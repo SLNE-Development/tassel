@@ -30,6 +30,7 @@ import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, usePro
 import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
+import { studioActions } from './studio/studioActions';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -287,6 +288,9 @@ export const actions: readonly Action[] = [
   ...minecraftActions(action),
   ...modelImportActions(action),
   ...itemActions(action),
+
+  // Video production (episodes, series formats, storyboards), figures and the asset generator
+  ...studioActions(action),
 
   // Ansicht
   ...shadings.map((shading) =>

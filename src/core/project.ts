@@ -5,7 +5,8 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
-import { isMinecraftFormat } from './formats';
+import { isMinecraftFormat, isStudioFormat } from './formats';
+import { studioFromProject, studioProjectFields, studioToProject } from './studio/docs';
 import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
@@ -157,6 +158,8 @@ const projectSchema = z.object({
   set: setSettingsSchema.optional(),
   setShots: z.array(setShotSchema).optional(),
   zoomChain: zoomChainSchema.optional(),
+  // Video production documents and figure rigs (core/studio); read by studioFromProject.
+  ...studioProjectFields,
 });
 
 export const PROJECT_EXTENSION = 'tessel';
@@ -182,6 +185,7 @@ export function serializeProject(doc: Doc): string {
     ...(doc.state.set ? { set: doc.state.set } : {}),
     ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
     ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
+    ...studioToProject(doc.state),
   };
   return JSON.stringify(project);
 }
@@ -272,6 +276,8 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
       ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
       ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
+      ...(isStudioFormat(format) ? { format } : {}),
+      ...studioFromProject(parsed.data, format, new Set(order)),
     },
   };
 }

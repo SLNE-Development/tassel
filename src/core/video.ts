@@ -133,6 +133,8 @@ export interface VideoSpec {
   quality: VideoQuality;
   /** Upper estimate of how long producing all pictures takes, in seconds, where that is known before the start (render quality). */
   estimateSeconds?: number;
+  /** An audio track (mixed PCM, one array per channel), encoded as AAC (MP4) or Opus (WebM / fallback). */
+  audio?: { sampleRate: number; channels: readonly Float32Array[] };
 }
 
 /** One picture of a video: the recording's own canvas (after it was drawn on), or an encoded image. */
@@ -150,6 +152,9 @@ export interface VideoRecording {
   readonly canvas: unknown;
   /** True once the user (or anything else) cancelled the export. */
   readonly cancelled: boolean;
+  /** With an audio track: what it was encoded as (e.g. `AAC`), and a sentence when a fallback was taken. */
+  readonly audioCodec?: string | null;
+  readonly audioNote?: string | null;
   /** Appends the next picture. Rejects with `VIDEO_CANCELLED` when the export was cancelled. */
   add(picture: VideoPicture): Promise<void>;
   /** Finishes the file. */

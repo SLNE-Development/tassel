@@ -2,6 +2,7 @@
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
 import { agentToolsDe } from './agentTools';
+import { studioDe } from './studio.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
@@ -2221,6 +2222,8 @@ export const de = {
     alive: (n: number) => (n === 1 ? '1 Partikel im Bild' : `${n} Partikel im Bild`),
     addParticles: (kind: string) => `${kind} hinzufügen`,
   },
+  /** Video production editors, figures and the asset generator (studio.de.ts). */
+  studio: studioDe,
 } as const;
 
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */

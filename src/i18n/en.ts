@@ -1,5 +1,6 @@
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { studioCommandTitles, studioEn } from './studio.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -2178,6 +2179,7 @@ export const en: Dictionary = {
     alive: (n) => (n === 1 ? '1 particle in the picture' : `${n} particles in the picture`),
     addParticles: (kind) => `Add ${kind}`,
   },
+  studio: studioEn,
 };
 
 /**
@@ -2525,4 +2527,5 @@ export const commandTitles: Record<string, string> = {
   'particles.set': 'Change Particles',
   'particles.set_rate_key': 'Key Particle Rate',
   'particles.evaluate': 'Evaluate Particles',
+  ...studioCommandTitles,
 };

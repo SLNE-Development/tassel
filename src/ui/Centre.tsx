@@ -1,4 +1,5 @@
-import { isMinecraftFormat } from '../core/formats';
+import { isMinecraftFormat, isStudioFormat } from '../core/formats';
+import { StudioCentre } from './studio/StudioCentre';
 import { memo } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { useT } from '../i18n';
@@ -58,6 +59,7 @@ export function Centre() {
   const minecraft = isMinecraftFormat(format);
   // Item definitions have no scene of their own: their tree sits left of the preview, in every workspace.
   const item = format === 'minecraft_item';
+  const studio = isStudioFormat(format);
   const workspace = useApp((s) => (item ? 'modeling' : s.workspace));
   const uvSplit = useUvUi((s) => s.split);
   const itemSplit = useItemUi((s) => s.split);
@@ -109,9 +111,11 @@ export function Centre() {
       </div>
       {uv && <SplitDivider />}
       <UvOverlays />
+      {/* Episodes, series formats and storyboards have editors of their own over the (still mounted) viewport. */}
+      {studio && <StudioCentre />}
       </div>
       {/* The timeline docks under the views and takes its height from them. */}
-      {!minecraft && !item && <TimelineDock />}
+      {!minecraft && !item && !studio && <TimelineDock />}
     </main>
   );
 }
