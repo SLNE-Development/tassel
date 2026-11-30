@@ -1,3 +1,4 @@
+import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 
 const locale = 'en-US';
@@ -1982,6 +1983,7 @@ export const en: Dictionary = {
     },
     frames: (from, to) => (from === to ? `Frame ${from}` : `Frames ${from}–${to}`),
   },
+  agentTools: agentToolsEn,
 };
 
 /**
@@ -2268,4 +2270,5 @@ export const commandTitles: Record<string, string> = {
   'history.commit_transaction': 'Batch Transaction',
   'history.rollback_transaction': 'Roll Back Transaction',
   'app.version': 'Show Version',
+  ...agentToolCommandTitles,
 };

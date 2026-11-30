@@ -6,6 +6,7 @@ import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_SHEET_VIEWS, PRESET_DIRECTIONS_HINT } from '../screenshotViews';
 import { activeDoc } from '../state';
 import { shadings, tools, viewPresets, workspaces, type ViewDocument } from '../types';
+import { contactSheetScreenshot, SCREENSHOT_EXTENSIONS_HINT, screenshotExtensionParams, wantsContactSheet } from './agentView';
 import { defineCommand, vec3, type CommandContext } from './registry';
 import { DOCUMENT_ID_HINT, requireOpenDocument } from './targeting';
 
@@ -116,6 +117,8 @@ export const viewCommands = [
       FRAME_HINT +
       ' The result then also has frame, time (seconds) and animationCamera (whether the animated camera was used). Use it to check the timing of an animation before render_video.' +
       ' Selected objects keep their highlight (accent-coloured outline and edges), in every tile, and an object in edit mode shows its edit-mode display with the selected elements; the transform gizmo is never drawn. ' +
+      SCREENSHOT_EXTENSIONS_HINT +
+      ' ' +
       'Returns the image and, as text, { views: [{ name, cameraPosition, cameraTarget, fov, direction, imageRight, imageUp, rect }], width, height, backend }: per view the exact camera (world coordinates), its direction in words (e.g. "camera at +Z looking toward -Z"), the world axes that point right / up in the image, and rect = where that view is in the image in pixels { x, y, width, height } from the top left.',
     params: z
       .object({
@@ -139,13 +142,16 @@ export const viewCommands = [
         xray: z.boolean().default(false).describe('Semi-transparent surfaces with edge lines, so that enclosed and occluded parts show through'),
         frame: z.number().min(0).max(MAX_KEY_FRAME).optional().describe('Animation frame to show (fractional allowed). Default: the static pose, no animation.'),
         useAnimationCamera: z.boolean().optional().describe('Look through the animated camera at "frame". Default: true when "frame" is given, the document has camera keys and neither "view", "camera" nor "views" is given.'),
+        ...screenshotExtensionParams,
       })
       .refine((p) => !(p.views && p.camera), { message: 'Give either "views" or "camera", not both: put the camera into the "views" list', path: ['camera'] }),
     async run(ctx, p) {
+      // Contact sheets of frames, labels, highlights, annotations, saveTo: core/commands/agentView.ts.
+      if (wantsContactSheet(p)) return contactSheetScreenshot(ctx, p);
       const doc = viewDoc(ctx);
       const state = doc.state;
       const refs = (list: readonly string[] | undefined) => (list ? resolveObjectIds(state, list) : undefined);
-      const { frame, useAnimationCamera, ...shot } = p;
+      const { frame, useAnimationCamera, frames: _frames, labels: _labels, columns: _columns, saveTo: _saveTo, highlight: _highlight, annotate: _annotate, ...shot } = p;
       const animated = pictureCamera(state.animation, frame, useAnimationCamera, p.view !== undefined || p.camera !== undefined || p.views !== undefined);
       const { base64, ...info } = await viewport(ctx).screenshot(
         {

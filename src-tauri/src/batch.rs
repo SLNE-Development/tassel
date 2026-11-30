@@ -698,7 +698,7 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
   let checked = check_commands(raw, &tool_problem);
 
   if options.validate_only {
-    return validate(frontend, total, checked).await;
+    return validate(frontend, total, checked, options.document_id.as_deref()).await;
   }
   if !checked.problems.is_empty() {
     let count = checked.problems.len();
@@ -1107,7 +1107,15 @@ fn identifying_fields(result: &Value) -> Map<String, Value> {
 
 /// Runs nothing: reports the problems found by `check_commands` and has the params of every other
 /// command validated - by the native tools' own checks and by the frontend's schemas.
-async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> ToolOutput {
+/// Params of app_validate_commands: the commands, and the document the batch runs against (for reference checks).
+fn validate_params(commands: Vec<Value>, document_id: Option<&str>) -> Value {
+  match document_id {
+    Some(id) => json!({ "commands": commands, "documentId": id }),
+    None => json!({ "commands": commands }),
+  }
+}
+
+async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, document_id: Option<&str>) -> ToolOutput {
   let Checked { commands, mut problems, .. } = checked;
   // Problems with a command whose params contain a "$label.path" reference are only warnings: the
   // placeholder that stands in for the reference is a string, whatever the real value will be.
@@ -1160,7 +1168,7 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> 
             .to_string(),
         );
       }
-      Some(command) => match frontend.call(&command, json!({ "commands": frontend_commands }), tools::FILE_TIMEOUT).await {
+      Some(command) => match frontend.call(&command, validate_params(frontend_commands, document_id), tools::FILE_TIMEOUT).await {
         Err(message) => {
           note = Some(format!(
             "The params of the commands were NOT validated against their schemas: {message}. Shape, tool names, \
@@ -1185,6 +1193,14 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> 
             };
             let problem = Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message };
             if typed_reference { warnings.push(problem) } else { problems.push(problem) }
+          }
+          // Uncertain findings of the editor (e.g. a name that may come from a later reference) are warnings.
+          for warning in report.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+            let position = warning.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+            let Some(&(index, _)) = position.and_then(|position| frontend_indices.get(position)) else { continue };
+            let (tool, label) = &identities[index];
+            let message = warning.get("message").and_then(Value::as_str).unwrap_or("check this command").to_string();
+            warnings.push(Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message });
           }
           if report.get("valid").and_then(Value::as_bool) == Some(false) && understood == 0 {
             problems.push(Problem {

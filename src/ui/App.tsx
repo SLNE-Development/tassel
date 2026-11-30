@@ -25,6 +25,7 @@ import { DockMenu, DockOverlay, DockSide } from './layout/Dock';
 import { LayoutsDialog } from './layout/LayoutMenu';
 import { KeymapDialog } from './KeymapDialog';
 import { UpdateDialog } from './UpdateDialog';
+import { AgentToolDialogs } from './agentTools/AgentToolDialogs';
 
 /**
  * The editor shell: the tool rail, the left sidebar, the centre and the right sidebar. The sidebars
@@ -63,6 +64,7 @@ export function App() {
         <LayoutsDialog />
         <KeymapDialog />
         <UpdateDialog />
+        <AgentToolDialogs />
         <DockMenu />
         <DockOverlay />
         <Toasts />

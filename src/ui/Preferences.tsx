@@ -8,6 +8,7 @@ import { useT } from '../i18n';
 import { dispatch } from './actions';
 import { Segmented, Switch } from './controls';
 import { MinecraftAssetsSection } from './preview/MinecraftAssetsSection';
+import { McpSection } from './agentTools/McpSection';
 import { ScrubField } from './ScrubField';
 import { ShellPreferences } from './ShellPreferences';
 import { useUi } from './uiStore';
@@ -281,6 +282,7 @@ function PreferencesBody() {
         </Section>
 
         <MinecraftAssetsSection />
+        <McpSection />
         <ShellPreferences />
       </div>
 

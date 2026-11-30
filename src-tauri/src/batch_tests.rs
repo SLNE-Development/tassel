@@ -704,7 +704,7 @@ fn validate_only_executes_nothing() {
       { "command": "group.create", "params": { "ids": ["reference"] } },
       { "command": "scene.null", "params": {} },
       { "command": "view.screenshot", "params": {} }
-    ] })
+    ], "documentId": "doc2" })
   );
 }
 

@@ -393,6 +393,7 @@ describe('app.validate_commands', () => {
         { command: 'material.assign', params: { materialId: '$ref', documentId: 'abc' } },
         { command: 'history.undo', params: null },
       ],
+      references: 'off',
     });
     expect(result).toEqual({ valid: true, errors: [] });
     expect(app).toBe(before);

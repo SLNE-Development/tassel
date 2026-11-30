@@ -497,7 +497,7 @@ pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> 
     "batch" => Err(NESTED_BATCH.into()),
     _ if workspace_tools::is_workspace_tool(tool) => workspace_tools::call(frontend, tool, args).await,
     _ => match frontend.command_id(tool) {
-      Some(command) => frontend.call(&command, args, CALL_TIMEOUT).await,
+      Some(command) => frontend.call(&command, args, crate::agent_tools::frontend_timeout(tool)).await,
       None => Err(unknown_tool(frontend, tool)),
     },
   }

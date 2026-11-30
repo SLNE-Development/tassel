@@ -1,6 +1,8 @@
 // German texts: the source dictionary. `en.ts` has to provide exactly the same keys.
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
+import { agentToolsDe } from './agentTools';
+
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
 
@@ -2022,6 +2024,8 @@ export const de = {
     },
     frames: (from: number, to: number) => (from === to ? `Bild ${from}` : `Bild ${from}–${to}`),
   },
+  /** Agent tools: script console, scene check, survey and gallery, MCP preferences (i18n/agentTools.ts). */
+  agentTools: agentToolsDe,
 } as const;
 
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */

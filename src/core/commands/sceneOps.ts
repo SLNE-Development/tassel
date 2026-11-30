@@ -13,6 +13,7 @@ import { relativeMatrix } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
+import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { applyMat, determinant, eulerMatrix, matrixEuler, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
@@ -554,22 +555,26 @@ export const sceneOpsCommands = [
       'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides. ' +
       '`maxDistance` (meters) limits the ray. Returns { hit: false } or { hit: true, objectId, name, point (world), normal (unit, world, the geometric normal of the hit face pointing to its outside), ' +
       'distance (meters from origin), faceIndex (index of the face in the mesh after modifiers; equals the base mesh face index for objects without modifiers), ' +
-      'frontFacing (false if the face was hit from behind, i.e. the origin is inside the object or the face is flipped) }. Changes nothing.',
+      'frontFacing (false if the face was hit from behind, i.e. the origin is inside the object or the face is flipped) }. Changes nothing. ' +
+      MANY_RAYS_HINT,
     params: z.object({
-      origin: vec3.describe('World-space start of the ray.'),
-      direction: vec3.describe('World-space direction (any length, not all zero).'),
+      origin: vec3.optional().describe('World-space start of the ray (required unless "rays" is given).'),
+      direction: vec3.optional().describe('World-space direction (any length, not all zero; required unless "rays" is given).'),
       maxDistance: z.number().positive().optional().describe('Maximum distance in meters. Default: unlimited.'),
       ids: idsParam('Default: all visible objects.'),
+      ...manyRaysParams,
     }),
     history: false,
     async run(ctx, p) {
+      if (p.rays) return castManyRays(await settle(ctx, (s) => (p.ids === undefined ? s.order : resolveObjectIds(s, p.ids)).filter((id) => s.objects[id].visible)), p.rays, p.maxDistance);
+      if (!p.origin || !p.direction) throw new Error('Give origin and direction, or a list of "rays"');
       const length = Math.hypot(...p.direction);
       if (!(length > 0)) throw new Error('direction must not be [0, 0, 0]');
       const direction = p.direction.map((v) => v / length) as Vec3;
       const { state, ids } = await settle(ctx, (s) =>
         (p.ids === undefined ? s.order : resolveObjectIds(s, p.ids)).filter((id) => s.objects[id].visible),
       );
-      const hit = raycast(state, ids, p.origin, direction, p.maxDistance);
+      const hit = raycast(state, ids, p.origin!, direction, p.maxDistance);
       if (!hit) return { hit: false };
       return {
         hit: true,

@@ -4,6 +4,7 @@
 
 import type { JobService } from './jobs';
 import type { UpdateService } from './update';
+import type { AgentToolsService } from './agent/service';
 import type { ItemDocSettings } from './minecraft/items/types';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
@@ -171,6 +172,8 @@ export interface SceneObject {
    * element's rotation origin (pivot) and `transform.rotation` its rotation. Scale is always [1, 1, 1].
    */
   readonly cuboid?: Cuboid;
+  /** Free-form metadata (e.g. `kind: 'road' | 'water' | 'building'`), used by filters and scene checks. Absent = none. */
+  readonly meta?: Readonly<Record<string, string | number | boolean>>;
 }
 
 /** The six faces of a cuboid, also the directions of cullface and shade_direction_override. */
@@ -885,4 +888,6 @@ export interface Services {
   jobs?: JobService | null;
   /** Version and update checks (src/app/updater.ts); only in the desktop app. */
   updater?: UpdateService | null;
+  /** Agent tools: contact sheets, files, scripts, app info (src/agentTools; core/agent/service.ts). */
+  agent?: AgentToolsService | null;
 }
