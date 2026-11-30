@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Eye, EyeOff, Folder, FolderOpen } from 'lucide-react';
+import { Box, ChevronRight, Eye, EyeOff, Folder, FolderOpen, Layers, Sparkles } from 'lucide-react';
 import { memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../app/store';
@@ -112,10 +112,13 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
+  // Set inclusions open their set on double-click (renaming stays in the context menu and F2); particles get their own icon.
+  const kind = useApp((s) => (selectDocState(s).objects[id]?.setRef ? 'set' : selectDocState(s).objects[id]?.particles ? 'particles' : 'object'));
   const t = useT();
 
   const select = (e: MouseEvent | KeyboardEvent) =>
     void dispatch('scene.select', { ids: [id], mode: e.ctrlKey || e.metaKey || e.shiftKey ? 'toggle' : 'replace' });
+  const RowIcon = kind === 'set' ? Layers : kind === 'particles' ? Sparkles : Box;
 
   return (
     <div
@@ -133,11 +136,11 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
         active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'
       } ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
-      onDoubleClick={() => useUi.setState({ renamingId: id })}
+      onDoubleClick={() => (kind === 'set' ? void dispatch('set.open', { id }) : useUi.setState({ renamingId: id }))}
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
     >
       {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-      <Box size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
+      <RowIcon size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
       {renaming ? (
         <RenameInput kind="object" id={id} name={name} />
       ) : (

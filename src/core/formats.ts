@@ -25,15 +25,20 @@ export const formatNames: Record<DocFormat, string> = {
   minecraft_java: 'Minecraft Java Block/Item',
   minecraft_item: 'Minecraft Item Definition',
   minecraft_factory: 'Minecraft Factory Model',
+  set: 'Set',
 };
 
 export const FREE_ONLY: readonly DocFormat[] = ['free'];
+/** Set documents only (set outputs, parameters, map building). */
+export const SET_ONLY: readonly DocFormat[] = ['set'];
+/** Whether the document is a set (core/sets). */
+export const isSet = (state: Pick<DocState, 'format'>): boolean => docFormat(state) === 'set';
 /** Minecraft Java models: plain ones and factory models, which extend them. */
 export const MINECRAFT_ONLY: readonly DocFormat[] = ['minecraft_java', 'minecraft_factory'];
 export const FACTORY_ONLY: readonly DocFormat[] = ['minecraft_factory'];
 export const ITEM_DEFINITION_ONLY: readonly DocFormat[] = ['minecraft_item'];
 /** The formats that hold a 3D scene (objects, groups, textures): everything but item definitions. */
-export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'minecraft_factory'];
+export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'minecraft_factory', 'set'];
 
 /**
  * Command prefixes that work in item definition documents too, although those have no scene: documents,
@@ -90,7 +95,15 @@ export function commandFormats(id: string, declared?: readonly DocFormat[]): rea
 
 export function commandAllowedIn(id: string, declared: readonly DocFormat[] | undefined, format: DocFormat): boolean {
   const formats = commandFormats(id, declared);
-  return !formats || formats.includes(format);
+  return !formats || formatListIncludes(formats, format);
+}
+
+/**
+ * Whether a list of formats admits a document of `format`. A set is a free 3D scene with set settings on top,
+ * so everything that works in free models works in sets too.
+ */
+export function formatListIncludes(formats: readonly DocFormat[], format: DocFormat): boolean {
+  return formats.includes(format) || (format === 'set' && formats.includes('free'));
 }
 
 /** The sentence MCP descriptions start with for commands that only work in some formats, or ''. */

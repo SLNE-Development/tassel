@@ -1,7 +1,8 @@
 // render.video: the animation of a document as a video file. The pictures come from the viewport
 // (off-screen, fast) or from the path tracer (one render per frame); the encoder is behind `VideoService`.
 import { z } from 'zod';
-import { MAX_KEY_FRAME, animatedState, cameraAt, defaultAnimation, type CameraFrame } from '../animation';
+import { MAX_KEY_FRAME, cameraAt, defaultAnimation, type CameraFrame } from '../animation';
+import { hasReferences, sceneAt } from '../sets/compose';
 import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_RENDER_SECONDS, renderCameraSchema } from '../render';
 import { PRESET_DIRECTIONS_HINT } from '../screenshotViews';
@@ -71,7 +72,8 @@ export const videoCommands = [
       const app = ctx.get();
       const doc = activeDoc(app);
       const animation = doc.state.animation ?? defaultAnimation();
-      if (Object.keys(animation.tracks).length === 0 && animation.camera.length === 0) {
+      // Particles and set shots (and animated sets) move without keys of the document's own.
+      if (Object.keys(animation.tracks).length === 0 && animation.camera.length === 0 && !hasReferences(doc.state)) {
         throw new Error('Nothing is animated in this document: it has no keys. Animate it first (anim_add_motion, anim_follow_path, anim_set_key, anim_camera_orbit, ...).');
       }
       const plan = planVideo({ fps: animation.fps, frameCount: animation.frameCount, fromFrame: p.fromFrame, toFrame: p.toFrame, width: p.width, height: p.height, format: p.format, bitrate: p.bitrate });
@@ -154,7 +156,7 @@ async function viewportFrames(ctx: CommandContext, recording: VideoRecording, do
     for (let frame = plan.fromFrame; frame <= plan.toFrame; frame++) {
       if (recording.cancelled) throw new Error(VIDEO_CANCELLED);
       const camera: ScreenshotCamera | CameraFrame | null = o.animatedCamera ? cameraAt(animation, frame) : fixed;
-      const info = await sequence.shot(camera ? { ...base, view: 'current', camera } : { ...base, view: o.view ?? 'current' }, animatedState(state, frame), recording.canvas);
+      const info = await sequence.shot(camera ? { ...base, view: 'current', camera } : { ...base, view: o.view ?? 'current' }, sceneAt(state, frame), recording.canvas);
       if (!o.animatedCamera && !fixed) {
         const view = info.views[0];
         fixed = { position: view.cameraPosition, target: view.cameraTarget, fov: view.fov };

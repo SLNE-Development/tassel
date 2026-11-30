@@ -4,7 +4,7 @@ import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
-import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
+import { commandAllowedIn, formatListIncludes, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
@@ -24,6 +24,7 @@ import { toggleLibraryPanel } from './library/libraryUi';
 import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
+import { setActions } from './sets/setUi';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
 
 /**
@@ -83,7 +84,7 @@ const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'video.', 'bake.'];
 /** Whether the action works in a document of this format: its own `formats`, and what its registry command allows. */
 export function actionAllowedIn(action: Pick<Action, 'id' | 'formats' | 'command'>, format: DocFormat): boolean {
   const declared = action.formats ?? (freeOnlyPrefixes.some((prefix) => action.id.startsWith(prefix)) ? FREE_ONLY : undefined);
-  if (declared && !declared.includes(format)) return false;
+  if (declared && !formatListIncludes(declared, format)) return false;
   const def = action.command ? commandsById.get(action.command) : undefined;
   return !def || commandAllowedIn(def.id, def.formats, format);
 }
@@ -359,6 +360,9 @@ export const actions: readonly Action[] = [
 
   action({ id: 'preferences.open', title: (t) => t.actions.preferences, group: 'file', keys: ['Ctrl+,'], inInputs: true, run: () => useUi.setState({ preferencesOpen: true }) }),
   action({ id: 'palette.open', title: (t) => t.actions.palette, group: 'view', keys: ['Ctrl+K'], inInputs: true, hidden: true, run: () => useUi.setState((s) => ({ paletteOpen: !s.paletteOpen })) }),
+
+  // Sets, maps and particles
+  ...setActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));

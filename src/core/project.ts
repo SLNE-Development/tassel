@@ -11,6 +11,7 @@ import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
+import { defaultSetSettings, metaSchema, particleSystemSchema, setRefSchema, setSettingsSchema, setShotSchema, zoomChainSchema } from './sets/schema';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
 import { blendModes, docFormats, textureMimeTypes, textureSlots } from './types';
@@ -125,6 +126,10 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
+      // Free-form metadata, set inclusions and particle systems (core/sets).
+      meta: metaSchema.optional(),
+      setRef: setRefSchema.optional(),
+      particles: particleSystemSchema.optional(),
     }),
   ),
   // In sibling order (DocState.groupOrder). Files written before groups existed have none.
@@ -145,6 +150,10 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
+  // Set documents (core/sets): parameters, outputs and map data. Set shots and zoom chains in any scene document.
+  set: setSettingsSchema.optional(),
+  setShots: z.array(setShotSchema).optional(),
+  zoomChain: zoomChainSchema.optional(),
 });
 
 export const PROJECT_EXTENSION = 'tessel';
@@ -166,6 +175,9 @@ export function serializeProject(doc: Doc): string {
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: doc.state.animation } : {}),
+    ...(doc.state.set ? { set: doc.state.set } : {}),
+    ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
+    ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
   };
   return JSON.stringify(project);
 }
@@ -251,6 +263,9 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(factory ? { factory } : {}),
       ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
+      ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
+      ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
+      ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
     },
   };
 }

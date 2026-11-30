@@ -30,6 +30,9 @@ import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
 import { viewCommands } from './view';
+import { setCommands } from './sets';
+import { mapCommands } from './map';
+import { particleCommands } from './particles';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -63,6 +66,10 @@ export const commands: readonly AnyCommand[] = [
   ...animPoseCommands,
   ...videoCommands,
   ...createValidateCommands(() => commands),
+  // Sets, maps and particles (core/sets, core/map, core/particles).
+  ...setCommands,
+  ...mapCommands,
+  ...particleCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));
