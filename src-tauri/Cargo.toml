@@ -39,3 +39,8 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"
+
+# Since git2 0.21 its HTTPS support uses OpenSSL on macOS too. The macOS runner has no OpenSSL for the
+# x86_64 half of the universal build, so it is built from source there; Linux keeps the system library.
+[target.'cfg(target_os = "macos")'.dependencies]
+openssl-sys = { version = "0.9", features = ["vendored"] }
