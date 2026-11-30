@@ -1,7 +1,8 @@
 // Pictures of an episode: the shot's scene rendered through the shot's camera (off-screen, with the viewport's
 // sequence service), the overlays painted over it. Scenes are referenced by file path (a set or any .tessel)
 // or by the name of an open document and loaded once per render.
-import { animatedState, cameraAt, defaultAnimation } from '../animation';
+import { cameraAt, defaultAnimation } from '../animation';
+import { sceneAt } from '../sets/compose';
 import type { CommandContext } from '../commands/registry';
 import { docFormat } from '../formats';
 import { parseProject } from '../project';
@@ -113,7 +114,8 @@ export async function renderShotPicture(env: ShotEnvironment, shot: ResolvedShot
   const scene = env.scenes.get(shot.scene)!;
   const animation = scene.animation ?? defaultAnimation();
   const frame = sceneTimeAt(env.resolved, shot, t) * animation.fps;
-  const state = animatedState(scene, frame);
+  // The scene at that frame, with included sets and set shots composed in (core/sets/compose.ts).
+  const state = sceneAt(scene, frame);
   const camera: ShotCamera = shotCameraAt(shot, t) ?? (cameraAt(scene.animation, frame) as ShotCamera | null) ?? OVERVIEW;
   let sequence = env.sequences.get(shot.scene);
   if (!sequence) {
