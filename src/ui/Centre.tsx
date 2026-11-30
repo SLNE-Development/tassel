@@ -18,6 +18,7 @@ import { PreviewOptions } from './preview/PreviewOptions';
 import { DisplayViewport } from './display/DisplayViewport';
 import { CameraViewBadge, TimelineDock } from './timeline/Timeline';
 import { SplitDivider } from './uv/SplitDivider';
+import { RendererSwitch } from './studio/RendererSwitch';
 import { CuboidUvEditor } from './uv/CuboidUvEditor';
 import { UvEditor } from './uv/UvEditor';
 import { SetBreadcrumb } from './sets/SetMenu';
@@ -104,6 +105,7 @@ export function Centre() {
         ) : (
           <>
             {!minecraft && !item && <ModeSwitch />}
+            {!minecraft && !item && workspace === 'modeling' && <RendererSwitch />}
             <PreviewOptions />
             {!minecraft && !item && <LastOpPanel />}
           </>

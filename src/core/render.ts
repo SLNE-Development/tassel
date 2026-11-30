@@ -2,6 +2,7 @@
 // DOM-free. The renderer itself (path tracing on the GPU) is src/render, behind `RenderService`.
 import { z } from 'zod';
 import { fitDistance, presetDirections } from './screenshotViews';
+import { defaultStudioSettings, studioSettingsSchema } from './studio';
 import { viewPresets, type CameraPose, type DocState, type Vec3, type ViewPreset } from './types';
 
 export const environmentPresets = ['outdoor', 'studio', 'sunset', 'night', 'neutral'] as const;
@@ -84,6 +85,7 @@ const groups = {
     format: z.enum(renderFormats).describe('Image file format.'),
     quality: z.number().min(0.1).max(1).describe('Compression quality for jpeg and webp (1 = best).'),
   }),
+  studio: studioSettingsSchema,
 } as const;
 
 export const renderSettingsSchema = z.object(groups);
@@ -100,6 +102,7 @@ export const renderSettingsPatchShape = {
   camera: groups.camera.partial().optional().describe('Where the picture is taken from.'),
   depthOfField: groups.depthOfField.partial().optional().describe('Lens blur.'),
   output: groups.output.partial().optional().describe('Image size, quality and file format.'),
+  studio: groups.studio.partial().optional().describe('The studio renderer (quality "studio"): preset, ambient occlusion, fog, haze, clouds, bloom, motion blur, reflections.'),
 } as const;
 export type RenderSettingsPatch = { [G in GroupName]?: Partial<RenderSettings[G]> };
 
@@ -112,6 +115,7 @@ export const defaultRenderSettings: RenderSettings = {
   camera: { view: 'current', fit: false },
   depthOfField: { enabled: false, fStop: 2.8, focusDistance: null },
   output: { width: 1280, height: 720, samples: 128, maxSeconds: 30, bounces: 5, denoise: 0.5, toneMapping: 'aces', exposure: 0, format: 'png', quality: 0.92 },
+  studio: defaultStudioSettings,
 };
 
 /** Sun direction and brightness that suit each environment preset (what the render dialog sets along with the preset). */

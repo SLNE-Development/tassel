@@ -12,6 +12,7 @@ import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
+import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
 import type { WorldState } from './world/types';
@@ -676,6 +677,8 @@ export interface AppState {
   readonly workspace: Workspace;
   readonly shading: Shading;
   readonly tool: Tool;
+  /** What the viewport draws with (core/studio.ts); absent = the editor look ('viewport'). */
+  readonly renderer?: ViewportRenderer;
 }
 
 export interface CameraPose {
@@ -719,6 +722,30 @@ export interface ScreenshotOptions {
    * of the document at another frame of its animation than the one the viewport shows.
    */
   offscreen?: boolean;
+  /** Draw with the studio renderer (src/studio) and these settings instead of the editor look. */
+  studio?: StudioShot;
+  /** Extra images of the same picture, drawn with exactly its camera (single views only). */
+  passes?: ShotPasses;
+  /** Encoding of the returned image (default PNG); `imageQuality` for JPEG / WebP (0..1). */
+  imageType?: 'image/png' | 'image/jpeg' | 'image/webp';
+  imageQuality?: number;
+}
+
+/** Extra images of a picture: linear depth and an object-id mask. */
+export interface ShotPasses {
+  /**
+   * 16-bit greyscale PNG of the distance along the viewing direction, from `near` (0) to `far` (65535):
+   * true = the clip planes of the picture, or a fixed range (the same for every frame of a sequence).
+   */
+  depth?: boolean | { near: number; far: number };
+  /** 8-bit RGB PNG with every object in its own colour (`idColor` of its index in this list); black = nothing. */
+  ids?: readonly string[];
+}
+
+/** The extra images of one picture (base64 PNGs) and what their values mean. */
+export interface ShotPassImages {
+  depth?: { base64: string; near: number; far: number };
+  ids?: { base64: string };
 }
 
 /**
@@ -758,6 +785,10 @@ export interface ScreenshotResult {
   width: number;
   height: number;
   backend: 'webgpu' | 'webgl2';
+  /** The extra images asked for with `passes`. */
+  passes?: ShotPassImages;
+  /** MIME type of `base64` when another than PNG was asked for. */
+  mimeType?: string;
 }
 
 /** The open document a viewport call is about: its id and its current state. */
@@ -1006,6 +1037,14 @@ export interface Services {
   studio?: StudioService | null;
   /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
+  /** Writes extra render outputs (depth / id image sequences) to disk; only in the desktop app. */
+  outputFiles?: OutputFileService | null;
+}
+
+/** Writes files the editor produces besides its documents, e.g. the frames of a depth sequence. */
+export interface OutputFileService {
+  /** Writes base64 bytes to an absolute path, creating missing folders; replaces an existing file. */
+  write(path: string, base64: string): Promise<void>;
 }
 
 /** Disk access for linked assets (core/assets). */

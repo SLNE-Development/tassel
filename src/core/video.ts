@@ -3,7 +3,7 @@
 
 export const videoFormats = ['mp4', 'webm'] as const;
 export type VideoFormat = (typeof videoFormats)[number];
-export const videoQualities = ['viewport', 'render'] as const;
+export const videoQualities = ['viewport', 'render', 'studio'] as const;
 export type VideoQuality = (typeof videoQualities)[number];
 
 /** Smallest and largest side of a video, in pixels. */
