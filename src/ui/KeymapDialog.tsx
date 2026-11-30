@@ -2,7 +2,8 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Plus, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useT } from '../i18n';
-import { actions, formatCombo } from './actions';
+import { docFormats } from '../core/types';
+import { actionAllowedIn, actions, formatCombo } from './actions';
 import { comboFromEvent, effectiveKeys, findConflicts, resetKeymap, setActionKeys, useKeymap } from './keymap';
 import { useUi } from './uiStore';
 
@@ -69,7 +70,12 @@ function KeymapBody() {
   const t = useT();
   const overrides = useKeymap((s) => s.overrides);
   const [query, setQuery] = useState('');
-  const conflicts = useMemo(() => findConflicts(actions, overrides), [overrides]);
+  // Actions that only appear in some contexts (a workspace, a selection) or in different document formats
+  // can share a key: only those that can be offered at the same time count as a conflict.
+  const conflicts = useMemo(
+    () => findConflicts(actions, overrides, (a, b) => !a.available && !b.available && docFormats.some((f) => actionAllowedIn(a, f) && actionAllowedIn(b, f))),
+    [overrides],
+  );
   const titleOf = useMemo(() => new Map(actions.map((a) => [a.id, a.title])), [t]);
 
   const groups = useMemo(() => {

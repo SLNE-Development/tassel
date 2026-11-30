@@ -95,10 +95,13 @@ export function comboFromEvent(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrl
 }
 
 /** Pairs of actions that share a shortcut (in the same mode), for the shortcut editor's warnings. */
-export function findConflicts(
-  actions: readonly { id: string; keys?: readonly string[]; when?: string }[],
+export function findConflicts<A extends { id: string; keys?: readonly string[]; when?: string }>(
+  actions: readonly A[],
   overrides: KeymapOverrides,
+  /** Whether two actions can be offered at the same time (same document formats, no context condition). */
+  together: (a: A, b: A) => boolean = () => true,
 ): Map<string, string[]> {
+  const byId = new Map(actions.map((a) => [a.id, a]));
   const byCombo = new Map<string, { id: string; when?: string }[]>();
   for (const action of actions) {
     for (const combo of effectiveKeys(action, overrides) ?? []) {
@@ -109,8 +112,11 @@ export function findConflicts(
   const conflicts = new Map<string, string[]>();
   for (const entries of byCombo.values()) {
     for (const a of entries) {
-      // Actions of different modes (object / edit) may share a key.
-      const clashing = entries.filter((b) => b.id !== a.id && (!a.when || !b.when || a.when === b.when)).map((b) => b.id);
+      // Actions of different modes (object / edit) may share a key, and a mode's own key wins over one
+      // for every mode (actions.ts `matchShortcut`): only the same mode clashes.
+      const clashing = entries
+        .filter((b) => b.id !== a.id && (a.when ?? '') === (b.when ?? '') && together(byId.get(a.id)!, byId.get(b.id)!))
+        .map((b) => b.id);
       if (clashing.length > 0) conflicts.set(a.id, [...new Set([...(conflicts.get(a.id) ?? []), ...clashing])]);
     }
   }

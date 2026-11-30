@@ -471,15 +471,15 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
   const ctrl = event.ctrlKey || event.metaKey;
   const mode: Mode = inEditMode() ? 'edit' : 'object';
   const numpad = code.startsWith('numpad');
-  return bindings.find(
-    ({ combo, mode: when, action }) =>
-      (!when || when === mode) &&
-      isAllowedHere(action) &&
-      (action.available?.() ?? true) &&
-      combo.ctrl === ctrl &&
-      (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
-      combo.alt === event.altKey &&
-      // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-      (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key),
-  )?.action;
+  const matches = (when: Mode | undefined) => (binding: (typeof bindings)[number]) => binding.mode === when && fits(binding);
+  const fits = ({ combo, action }: (typeof bindings)[number]) =>
+    isAllowedHere(action) &&
+    (action.available?.() ?? true) &&
+    combo.ctrl === ctrl &&
+    (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
+    combo.alt === event.altKey &&
+    // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
+    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key);
+  // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
+  return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

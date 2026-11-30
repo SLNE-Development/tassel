@@ -64,6 +64,16 @@ describe('the shortcuts of the requirements', () => {
     expect(matchShortcut(key(event))?.id).toBe(id);
   });
 
+  it('lets a key of the current mode win over one for every mode (Ctrl+R: loop cut in edit mode, render otherwise)', async () => {
+    const { execute } = await import('../app/store');
+    await execute('document.new', {});
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('edit.enter');
+    expect(matchShortcut(key({ key: 'r', code: 'KeyR', ctrlKey: true }))?.id).toBe('mesh.loop_cut');
+    await execute('edit.exit');
+    expect(matchShortcut(key({ key: 'r', code: 'KeyR', ctrlKey: true }))?.id).toBe('render.open');
+  });
+
   it('has no action twice', () => {
     const ids = actions.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids.length);

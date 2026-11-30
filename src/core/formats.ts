@@ -57,9 +57,12 @@ export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'm
  * history, preferences, the Minecraft assets source and the view (the preview of the chosen model).
  * Every other command that declares no formats only works in documents with a scene.
  */
-const SCENELESS_PREFIXES = ['app.', 'assets.', 'document.', 'history.', 'preferences.', 'font.', 'view.'];
-/** Single commands that also work there: export.file writes an item definition as .json. */
-const SCENELESS_IDS = ['export.file'];
+const SCENELESS_PREFIXES = ['app.', 'assets.', 'document.', 'history.', 'preferences.', 'font.', 'view.', 'job.', 'jobs.'];
+/**
+ * Single commands that also work there: export.file writes an item definition as .json; the set commands
+ * that create, open or list set documents do not need a scene in the active one.
+ */
+const SCENELESS_IDS = ['export.file', 'set.new', 'set.open', 'set.list', 'set.reload', 'set.list_outputs', 'set.render_frame'];
 
 /**
  * Formats of the commands that do not declare `formats` themselves, by id prefix or full id. Commands of
