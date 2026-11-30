@@ -1,4 +1,5 @@
 import type { Dictionary } from './de';
+import { studioCommandTitles, studioEn } from './studio.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1812,6 +1813,8 @@ export const en: Dictionary = {
       unavailable: 'Desktop app only',
     },
   },
+
+  studio: studioEn,
 };
 
 /**
@@ -2077,4 +2080,5 @@ export const commandTitles: Record<string, string> = {
   'texture.link': 'Link Texture',
   'texture.unlink': 'Unlink Texture',
   'texture.add_from_library': 'Add Library Texture',
+  ...studioCommandTitles,
 };

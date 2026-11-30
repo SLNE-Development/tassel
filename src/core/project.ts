@@ -5,7 +5,8 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
-import { isMinecraftFormat } from './formats';
+import { isMinecraftFormat, isStudioFormat } from './formats';
+import { studioFromProject, studioProjectFields, studioToProject } from './studio/docs';
 import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
@@ -145,6 +146,8 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
+  // Video production documents and figure rigs (core/studio); read by studioFromProject.
+  ...studioProjectFields,
 });
 
 export const PROJECT_EXTENSION = 'tessel';
@@ -166,6 +169,7 @@ export function serializeProject(doc: Doc): string {
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: doc.state.animation } : {}),
+    ...studioToProject(doc.state),
   };
   return JSON.stringify(project);
 }
@@ -251,6 +255,8 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(factory ? { factory } : {}),
       ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
+      ...(isStudioFormat(format) ? { format } : {}),
+      ...studioFromProject(parsed.data, format, new Set(order)),
     },
   };
 }

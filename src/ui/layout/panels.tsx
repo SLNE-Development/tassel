@@ -1,4 +1,4 @@
-import { isMinecraftFormat } from '../../core/formats';
+import { isMinecraftFormat, isStudioFormat } from '../../core/formats';
 import { FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, SquareDashedMousePointer, TestTube, View, Grid3x3 } from 'lucide-react';
 import { DisplayPanel } from '../display/DisplayPanel';
 import { HistoryPanel } from '../history/HistoryPanel';
@@ -20,6 +20,8 @@ import { registerPanel, type PanelContext } from './registry';
 // whatever the workspace and format edit instead (paint layers, pixel art, display transforms, items).
 
 const item = (c: PanelContext) => c.format === 'minecraft_item';
+// Studio documents (episodes, series formats, storyboards) have no scene: no outliner or properties there.
+const studio = (c: PanelContext) => isStudioFormat(c.format);
 const minecraft = (c: PanelContext) => isMinecraftFormat(c.format);
 
 let registered = false;
@@ -82,7 +84,7 @@ export function registerBuiltInPanels(): void {
     },
   });
   const right = { side: 'right', column: 'sidebar', width: 272 } as const;
-  registerPanel({ ...right, id: 'outliner', group: 'top', order: 30, weight: 2, title: (t) => t.outliner.title, icon: ListTree, component: Outliner, when: (c) => !item(c) });
+  registerPanel({ ...right, id: 'outliner', group: 'top', order: 30, weight: 2, title: (t) => t.outliner.title, icon: ListTree, component: Outliner, when: (c) => !item(c) && !studio(c) });
   registerPanel({ ...right, id: 'item-inputs', group: 'top', order: 31, weight: 2, title: (t) => t.items.inputs.title, icon: TestTube, component: TestInputs, when: item });
   registerPanel({
     ...right,
@@ -93,7 +95,7 @@ export function registerBuiltInPanels(): void {
     title: (t) => t.properties.title,
     icon: SlidersHorizontal,
     component: Properties,
-    when: (c) => !item(c) && c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c)),
+    when: (c) => !item(c) && !studio(c) && c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c)),
   });
   registerPanel({ ...right, id: 'paint', group: 'bottom', order: 41, weight: 3, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => !item(c) && c.workspace === 'paint' && !minecraft(c) });
   registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });

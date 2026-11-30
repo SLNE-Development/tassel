@@ -1,6 +1,8 @@
 // German texts: the source dictionary. `en.ts` has to provide exactly the same keys.
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
+import { studioDe } from './studio.de';
+
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
 
@@ -1845,6 +1847,9 @@ export const de = {
       unavailable: 'Nur in der Desktop-App',
     },
   },
+
+  /** Video production editors, figures and the asset generator (studio.de.ts). */
+  studio: studioDe,
 } as const;
 
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */

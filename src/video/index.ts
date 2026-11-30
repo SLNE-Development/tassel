@@ -5,6 +5,7 @@ import { ArrayBufferTarget as WebmTarget, Muxer as WebmMuxer } from 'webm-muxer'
 import { create } from 'zustand';
 import { VIDEO_CANCELLED, type VideoPicture, type VideoQuality, type VideoRecording, type VideoService, type VideoSpec } from '../core/video';
 import { cancelRender } from '../render';
+import { encodeAudio } from './audio';
 import { codecCandidates, fallbackNote, type CodecChoice } from './codecs';
 import { fixWebmDuration } from './webmDuration';
 
@@ -102,10 +103,20 @@ async function begin(spec: VideoSpec): Promise<VideoRecording> {
   try {
     const { choice, config } = await chooseCodec(spec);
     const video = { width: spec.width, height: spec.height, frameRate: spec.fps };
+    // A sound track is encoded completely first; the muxers interleave its chunks with the pictures.
+    const sound = spec.audio ? await encodeAudio(spec.audio, spec.format) : null;
+    const audioTrack = sound ? { numberOfChannels: sound.numberOfChannels, sampleRate: sound.sampleRate } : null;
     const muxer =
       spec.format === 'mp4'
-        ? new Mp4Muxer({ target: new Mp4Target(), video: { ...video, codec: choice.mux as 'avc' | 'vp9' | 'av1' }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' })
-        : new WebmMuxer({ target: new WebmTarget(), video: { ...video, codec: choice.mux }, firstTimestampBehavior: 'offset' });
+        ? new Mp4Muxer({
+            target: new Mp4Target(),
+            video: { ...video, codec: choice.mux as 'avc' | 'vp9' | 'av1' },
+            ...(audioTrack && sound ? { audio: { ...audioTrack, codec: sound.mp4 } } : {}),
+            fastStart: 'in-memory',
+            firstTimestampBehavior: 'offset',
+          })
+        : new WebmMuxer({ target: new WebmTarget(), video: { ...video, codec: choice.mux }, ...(audioTrack && sound ? { audio: { ...audioTrack, codec: sound.webm } } : {}), firstTimestampBehavior: 'offset' });
+    if (sound) for (const { chunk, meta } of sound.chunks) muxer.addAudioChunk(chunk, meta);
 
     let failure: Error | null = null;
     const encoder = new VideoEncoder({
@@ -151,6 +162,8 @@ async function begin(spec: VideoSpec): Promise<VideoRecording> {
       codecName: choice.name,
       mimeType: `video/${spec.format}`,
       fallback: fallbackNote(spec.format, choice),
+      audioCodec: sound?.name ?? null,
+      audioNote: sound?.note ?? null,
       canvas,
       get cancelled() {
         return state.cancelled;

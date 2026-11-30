@@ -30,6 +30,8 @@ import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
 import { viewCommands } from './view';
+import { studioCommands } from './studio';
+import { figureCommands } from './figure';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -62,6 +64,8 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...videoCommands,
+  ...studioCommands,
+  ...figureCommands,
   ...createValidateCommands(() => commands),
 ];
 

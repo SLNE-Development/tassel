@@ -14,6 +14,8 @@ import { initMinecraftAssets } from './mcassets';
 import { createRenderer } from './render';
 import { installTextureLibrary, startLibraryWatch } from './texlib';
 import { createVideoService } from './video';
+import { createStudioService } from './studio';
+import { registerStudioPanels } from './ui/studio/studioPanels';
 import { App } from './ui/App';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
@@ -33,6 +35,7 @@ services.renderer = createRenderer();
 services.video = createVideoService();
 services.fonts = createFontService();
 services.modelFiles = createModelFileService();
+services.studio = createStudioService();
 registerModelFileOpeners();
 installModelDrop();
 initMinecraftAssets();
@@ -42,6 +45,7 @@ startMcpBridge().catch(notifyError);
 installCloseGuard();
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
 registerBuiltInPanels();
+registerStudioPanels();
 initLayout();
 // Boolean modifiers need their WASM kernel; everything else works without waiting for it.
 // Once it is loaded, notify the store's subscribers so the viewport re-evaluates objects with booleans.

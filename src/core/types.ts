@@ -10,6 +10,8 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
+import type { StudioService } from './studio/service';
+import type { Episode, FigureRig, SeriesFormat, Storyboard } from './studio/types';
 
 export type Vec3 = [number, number, number];
 
@@ -319,9 +321,17 @@ export interface DocState {
   readonly factory?: FactoryMachine;
   /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
   readonly item?: ItemDocSettings;
+  /** The episode of an 'episode' document (core/studio). */
+  readonly episode?: Episode;
+  /** The series format of a 'series' document (core/studio). */
+  readonly series?: SeriesFormat;
+  /** The storyboard of a 'storyboard' document (core/studio). */
+  readonly storyboard?: Storyboard;
+  /** Character rigs by id, whose parts are objects of this document (core/studio/figure.ts). */
+  readonly figures?: Readonly<Record<string, FigureRig>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
+export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'episode', 'series', 'storyboard'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
  * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
@@ -826,4 +836,6 @@ export interface Services {
   modelFiles?: ModelFileService | null;
   /** Texture library files of projects, library folders and vanilla (src/texlib). */
   textureLibrary?: TextureLibraryService | null;
+  /** Files, overlay painting and audio mixing for episodes and storyboards (src/studio). */
+  studio?: StudioService | null;
 }

@@ -8,6 +8,7 @@ import { applyFactoryTemplate, factoryTemplates } from '../minecraft/factory/tem
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
 import { itemDocState, newItemSettings } from '../minecraft/items/document';
 import { singleModelDefinition } from '../minecraft/items/templates';
+import { studioDocState } from '../studio/docs';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
 import type { AppState, Doc, DocState } from '../types';
@@ -95,6 +96,8 @@ export const documentCommands = [
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
       if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate), format: p.format };
+      // Video production documents (episode_new, format_new and storyboard_new take their settings).
+      if (p.format === 'episode' || p.format === 'series' || p.format === 'storyboard') return { ...open(ctx, createDoc(name, studioDocState(p.format, name)), p.activate), format: p.format };
       if (p.format === 'minecraft_item') {
         // An item definition that shows no model yet; document.new_item takes the item's id and model directly.
         const item = newItemSettings(singleModelDefinition(''), { id: modelFileName(name), version: p.version });
