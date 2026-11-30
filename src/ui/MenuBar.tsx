@@ -17,6 +17,7 @@ import { UvMenuItems } from './uv/UvMenu';
 import { useProjects } from './projects/projectsStore';
 import { LayoutMenuItems } from './layout/LayoutMenu';
 import { ActionItem, MenuLabel, MenuPopup, MenuSeparator, RadioActionItem, Submenu } from './menu';
+import { SetAddItems, SetMenu } from './sets/SetMenu';
 
 function TopMenu({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
   return (
@@ -199,6 +200,8 @@ export function AddItems() {
       ))}
       <MenuSeparator />
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
+      <MenuSeparator />
+      <SetAddItems />
     </>
   );
 }
@@ -305,6 +308,7 @@ export function MenuBar() {
       </TopMenu>
       <MeshMenu />
       <ElementMenu />
+      <SetMenu />
       <TopMenu title={t.uv.menu}>
         <UvMenuSwitch />
       </TopMenu>

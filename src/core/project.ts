@@ -11,6 +11,7 @@ import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
+import { defaultSetSettings, metaSchema, particleSystemSchema, setRefSchema, setSettingsSchema, setShotSchema, zoomChainSchema } from './sets/schema';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
 import { parseWorld } from './world/types';
@@ -126,8 +127,10 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
-      // Free-form metadata (e.g. what the world tools generated).
-      meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      // Free-form metadata (world tools, set rules), set inclusions and particle systems (core/sets).
+      meta: metaSchema.optional(),
+      setRef: setRefSchema.optional(),
+      particles: particleSystemSchema.optional(),
     }),
   ),
   // In sibling order (DocState.groupOrder). Files written before groups existed have none.
@@ -150,6 +153,10 @@ const projectSchema = z.object({
   animation: animationSchema.optional(),
   // World tool source data (core/world): roads, terrain, water, building blocks. Read leniently: invalid data is dropped.
   world: z.unknown().optional(),
+  // Set documents (core/sets): parameters, outputs and map data. Set shots and zoom chains in any scene document.
+  set: setSettingsSchema.optional(),
+  setShots: z.array(setShotSchema).optional(),
+  zoomChain: zoomChainSchema.optional(),
 });
 
 export const PROJECT_EXTENSION = 'tessel';
@@ -172,6 +179,9 @@ export function serializeProject(doc: Doc): string {
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
     ...(doc.state.world ? { world: doc.state.world } : {}),
+    ...(doc.state.set ? { set: doc.state.set } : {}),
+    ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
+    ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
   };
   return JSON.stringify(project);
 }
@@ -259,6 +269,9 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
       ...(world ? { world } : {}),
+      ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
+      ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
+      ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
     },
   };
 }

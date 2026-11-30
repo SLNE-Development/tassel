@@ -342,9 +342,12 @@ pub async fn read_java_model_file(path: String) -> Result<serde_json::Value, Str
   read_model_bundle(&path).await
 }
 
+/// Text files the frontend reads itself: projects (also the sets other documents include) and GeoJSON for maps.
+pub const TEXT_READ_EXTENSIONS: [&str; 3] = ["tessel", "geojson", "json"];
+
 #[tauri::command]
 pub async fn read_text_file(path: String) -> Result<String, String> {
-  require_extension(&path, &["tessel"])?;
+  require_extension(&path, &TEXT_READ_EXTENSIONS)?;
   read_text(&path).await
 }
 
@@ -409,6 +412,8 @@ mod tests {
     assert!(require_extension("C:\\pack\\fire.png.mcmeta", &TEXT_EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\pack\\fire.png", &TEXT_EXPORT_EXTENSIONS).is_err());
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
+    assert!(require_extension("C:\\maps\\nrw.GeoJSON", &TEXT_READ_EXTENSIONS).is_ok());
+    assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
   }
 
   #[test]

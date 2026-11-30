@@ -10,6 +10,7 @@ import { itemDocState, newItemSettings } from '../minecraft/items/document';
 import { singleModelDefinition } from '../minecraft/items/templates';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
+import { defaultSetSettings } from '../sets/schema';
 import type { AppState, Doc, DocState } from '../types';
 import { defineCommand, type CommandContext } from './registry';
 import { DOCUMENT_ID_HINT } from './targeting';
@@ -87,7 +88,7 @@ export const documentCommands = [
         .enum(docFormats)
         .default('free')
         .describe(
-          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). "minecraft_item": a Minecraft item model definition (items/<id>.json; item_* tools; document_new_item sets its id and model directly). "minecraft_factory": a Minecraft Java model plus a machine definition with ports for a server plugin (also factory_* tools; exported as model .json plus <fileName>.factory.json). The format cannot be changed later.',
+          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). "minecraft_item": a Minecraft item model definition (items/<id>.json; item_* tools; document_new_item sets its id and model directly). "minecraft_factory": a Minecraft Java model plus a machine definition with ports for a server plugin (also factory_* tools; exported as model .json plus <fileName>.factory.json). "set": a scene with its own sky, light, ground and timeline that other documents include by reference (set_* tools; set_new has map and earth presets). The format cannot be changed later.',
         ),
       fileName: z.string().min(1).optional().describe('minecraft_java only: model file name without .json. Default: the document name in lower case.'),
       parent: z.string().default('').describe('minecraft_java only: parent model, e.g. "block/block" or "item/generated". Default: none.'),
@@ -106,6 +107,8 @@ export const documentCommands = [
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
       if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate, p.locked), format: p.format };
+      // A set: an empty scene with set settings (set_new has the map and earth presets).
+      if (p.format === 'set') return { ...open(ctx, createDoc(name, { ...emptyDocState, format: 'set', set: defaultSetSettings }), p.activate, p.locked), format: p.format };
       if (p.format === 'minecraft_item') {
         // An item definition that shows no model yet; document.new_item takes the item's id and model directly.
         const item = newItemSettings(singleModelDefinition(''), { id: modelFileName(name), version: p.version });

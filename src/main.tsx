@@ -26,6 +26,8 @@ import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
+import { registerSetPanels } from './ui/sets/panels';
+import { installSets } from './bridge/sets';
 import { notifyError } from './ui/toast';
 import { installAgentTools } from './ui/agentTools/install';
 import './index.css';
@@ -57,7 +59,10 @@ startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
 registerBuiltInPanels();
 installAgentTools();
+registerSetPanels();
 initLayout();
+// Sets included by reference: file reading and keeping inclusions up to date (src/bridge/sets.ts).
+installSets();
 // Boolean modifiers need their WASM kernel; everything else works without waiting for it.
 // Once it is loaded, notify the store's subscribers so the viewport re-evaluates objects with booleans.
 initModifiers().then(() => useApp.setState((app) => ({ ...app })), notifyError);

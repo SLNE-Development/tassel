@@ -11,6 +11,7 @@ import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
+import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
 import type { WorldState } from './world/types';
@@ -173,8 +174,12 @@ export interface SceneObject {
    * element's rotation origin (pivot) and `transform.rotation` its rotation. Scale is always [1, 1, 1].
    */
   readonly cuboid?: Cuboid;
-  /** Free-form metadata (e.g. `kind: 'road' | 'water' | 'building'`), used by filters and scene checks. Absent = none. */
+  /** Free-form metadata (tags, kind such as 'road' | 'water' | 'building', region...); used by filters, scene checks and set parameter rules (core/sets/params.ts). */
   readonly meta?: Readonly<Record<string, string | number | boolean>>;
+  /** Present on an inclusion of a set: the object stands for the set's content (core/sets). Its mesh is empty. */
+  readonly setRef?: SetRef;
+  /** Present on a particle object: its mesh is replaced by the particles at the shown frame (core/particles). */
+  readonly particles?: ParticleSystem;
 }
 
 /** The six faces of a cuboid, also the directions of cullface and shade_direction_override. */
@@ -366,13 +371,20 @@ export interface DocState {
   readonly item?: ItemDocSettings;
   /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
   readonly world?: WorldState;
+  /** Set settings (parameters, outputs, map data); present exactly when `format` is 'set' (core/sets). */
+  readonly set?: SetSettings;
+  /** Stretches of the timeline that show another set (with its own sky and light) instead of this scene. */
+  readonly setShots?: readonly SetShot[];
+  /** The zoom chain definition last generated in this document (zoom.chain). */
+  readonly zoomChain?: ZoomChain;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
+export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
  * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
  * 'minecraft_factory': a Minecraft Java model plus a machine definition (ports, footprint, facings) for a server plugin.
+ * 'set': a free 3D scene with its own sky, light, ground and timeline that other documents include by reference (core/sets).
  */
 export type DocFormat = (typeof docFormats)[number];
 

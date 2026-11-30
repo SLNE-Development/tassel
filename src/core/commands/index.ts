@@ -40,6 +40,9 @@ import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
 import { viewCommands } from './view';
 import { worldCommands } from './world';
+import { setCommands } from './sets';
+import { mapCommands } from './map';
+import { particleCommands } from './particles';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -84,6 +87,10 @@ export const commands: readonly AnyCommand[] = [
   ...agentViewCommands,
   ...createScriptCommands(() => commands),
   ...worldCommands,
+  // Sets, maps and particles (core/sets, core/map, core/particles).
+  ...setCommands,
+  ...mapCommands,
+  ...particleCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));
