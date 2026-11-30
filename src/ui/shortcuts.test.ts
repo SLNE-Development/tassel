@@ -1,0 +1,128 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Action } from './actions';
+
+// The UI modules read `window` while loading; tests run in node.
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+
+let actions: readonly Action[];
+let matchShortcut: (typeof import('./actions'))['matchShortcut'];
+let keymap: typeof import('./keymap');
+
+beforeAll(async () => {
+  ({ actions, matchShortcut } = await import('./actions'));
+  keymap = await import('./keymap');
+});
+
+const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, code: '', ...init }) as KeyboardEvent;
+
+describe('the shortcuts of the requirements', () => {
+  // Every row of the shortcut table: the key press and the action it must run (in object mode, free document).
+  const table: [Partial<KeyboardEvent>, string][] = [
+    [{ key: 'w', code: 'KeyW', ctrlKey: true }, 'file.close'],
+    [{ key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true }, 'file.reopen_closed'],
+    [{ key: 'Tab', code: 'Tab', ctrlKey: true }, 'tab.next'],
+    [{ key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true }, 'tab.previous'],
+    [{ key: '1', code: 'Digit1', ctrlKey: true }, 'tab.goto_1'],
+    [{ key: '9', code: 'Digit9', ctrlKey: true }, 'tab.goto_9'],
+    [{ key: 'n', code: 'KeyN', ctrlKey: true }, 'file.new'],
+    [{ key: 'o', code: 'KeyO', ctrlKey: true }, 'file.open'],
+    [{ key: 's', code: 'KeyS', ctrlKey: true }, 'file.save'],
+    [{ key: 'S', code: 'KeyS', ctrlKey: true, shiftKey: true }, 'file.save_as'],
+    [{ key: 'z', code: 'KeyZ', ctrlKey: true }, 'edit.undo'],
+    [{ key: 'y', code: 'KeyY', ctrlKey: true }, 'edit.redo'],
+    [{ key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true }, 'edit.redo'],
+    [{ key: 'c', code: 'KeyC', ctrlKey: true }, 'edit.copy'],
+    [{ key: 'v', code: 'KeyV', ctrlKey: true }, 'edit.paste'],
+    [{ key: 'd', code: 'KeyD', ctrlKey: true }, 'edit.duplicate'],
+    [{ key: 'Delete', code: 'Delete' }, 'edit.delete'],
+    [{ key: 'a', code: 'KeyA', ctrlKey: true }, 'edit.select_all'],
+    [{ key: 'g', code: 'KeyG', ctrlKey: true }, 'edit.group'],
+    [{ key: 'G', code: 'KeyG', ctrlKey: true, shiftKey: true }, 'edit.ungroup'],
+    [{ key: ' ', code: 'Space' }, 'timeline.play'],
+    [{ key: 'ArrowLeft', code: 'ArrowLeft' }, 'timeline.previous_frame'],
+    [{ key: 'ArrowRight', code: 'ArrowRight' }, 'timeline.next_frame'],
+    [{ key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }, 'timeline.back_second'],
+    [{ key: 'ArrowRight', code: 'ArrowRight', shiftKey: true }, 'timeline.forward_second'],
+    [{ key: 'Home', code: 'Home' }, 'timeline.start'],
+    [{ key: 'End', code: 'End' }, 'timeline.end'],
+    [{ key: 'k', code: 'KeyK' }, 'timeline.set_key'],
+    [{ key: 'f', code: 'KeyF' }, 'view.frame'],
+    [{ key: '1', code: 'Numpad1' }, 'view.front'],
+    [{ key: '3', code: 'Numpad3' }, 'view.right'],
+    [{ key: '7', code: 'Numpad7' }, 'view.top'],
+    [{ key: '0', code: 'Numpad0' }, 'timeline.camera_view'],
+    [{ key: 't', code: 'KeyT', ctrlKey: true }, 'timeline.toggle'],
+    [{ key: 'j', code: 'KeyJ', ctrlKey: true }, 'activity.toggle'],
+    [{ key: 'r', code: 'KeyR', ctrlKey: true }, 'render.open'],
+    [{ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true }, 'render.repeat'],
+    [{ key: 'F2', code: 'F2' }, 'edit.rename'],
+    [{ key: 'k', code: 'KeyK', ctrlKey: true }, 'palette.open'],
+    // "?" is Shift+ß on a German keyboard: Shift must not stop it.
+    [{ key: '?', code: 'Minus', shiftKey: true }, 'shortcuts.open'],
+  ];
+  it.each(table)('%o runs %s', (event, id) => {
+    expect(matchShortcut(key(event))?.id).toBe(id);
+  });
+
+  it('lets a key of the current mode win over one for every mode (Ctrl+R: loop cut in edit mode, render otherwise)', async () => {
+    const { execute } = await import('../app/store');
+    await execute('document.new', {});
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('edit.enter');
+    expect(matchShortcut(key({ key: 'r', code: 'KeyR', ctrlKey: true }))?.id).toBe('mesh.loop_cut');
+    await execute('edit.exit');
+    expect(matchShortcut(key({ key: 'r', code: 'KeyR', ctrlKey: true }))?.id).toBe('render.open');
+  });
+
+  it('has no action twice', () => {
+    const ids = actions.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('changing shortcuts', () => {
+  it('replaces, removes and restores the keys of an action', () => {
+    keymap.setActionKeys('activity.toggle', ['Ctrl+Alt+A']);
+    expect(matchShortcut(key({ key: 'j', code: 'KeyJ', ctrlKey: true }))?.id).not.toBe('activity.toggle');
+    expect(matchShortcut(key({ key: 'a', code: 'KeyA', ctrlKey: true, altKey: true }))?.id).toBe('activity.toggle');
+    keymap.setActionKeys('activity.toggle', []);
+    expect(matchShortcut(key({ key: 'a', code: 'KeyA', ctrlKey: true, altKey: true }))?.id).toBeUndefined();
+    keymap.setActionKeys('activity.toggle', null);
+    expect(matchShortcut(key({ key: 'j', code: 'KeyJ', ctrlKey: true }))?.id).toBe('activity.toggle');
+  });
+
+  it('reports actions that share a key in the same mode', () => {
+    const list = [
+      { id: 'a', keys: ['Ctrl+B'] },
+      { id: 'b', keys: ['ctrl+b'] },
+      { id: 'c', keys: ['X'], when: 'object' },
+      { id: 'd', keys: ['X'], when: 'edit' },
+    ];
+    const conflicts = keymap.findConflicts(list, {});
+    expect(conflicts.get('a')).toEqual(['b']);
+    expect(conflicts.has('c')).toBe(false);
+    expect(keymap.findConflicts(list, { b: ['Ctrl+Q'] }).has('a')).toBe(false);
+  });
+});
+
+describe('keymap helpers', () => {
+  it('spells combos one way', () => {
+    expect(keymap.normalizeCombo('shift+ctrl+z')).toBe('Ctrl+Shift+Z');
+    expect(keymap.normalizeCombo('Strg+Alt+k')).toBe('Ctrl+Alt+K');
+    expect(keymap.normalizeCombo('Ctrl++')).toBe('Ctrl++');
+    expect(keymap.normalizeCombo('Numpad1')).toBe('Numpad1');
+  });
+
+  it('records key presses as combos', () => {
+    expect(keymap.comboFromEvent(key({ key: 'z', code: 'KeyZ', ctrlKey: true, shiftKey: true }))).toBe('Ctrl+Shift+Z');
+    expect(keymap.comboFromEvent(key({ key: '1', code: 'Numpad1' }))).toBe('Numpad1');
+    expect(keymap.comboFromEvent(key({ key: '?', code: 'Minus', shiftKey: true }))).toBe('?');
+    expect(keymap.comboFromEvent(key({ key: 'Shift', code: 'ShiftLeft', shiftKey: true }))).toBeNull();
+    expect(keymap.comboFromEvent(key({ key: 'F2', code: 'F2' }))).toBe('F2');
+  });
+
+  it('keeps only well-formed stored entries', () => {
+    expect(keymap.sanitize({ a: ['ctrl+x', 3, ''], b: 'nope', c: [] })).toEqual({ a: ['Ctrl+X'], c: [] });
+    expect(keymap.sanitize(null)).toEqual({});
+  });
+});

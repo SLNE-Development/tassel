@@ -4,18 +4,27 @@
 //! Everything here works against the `Frontend` trait, so it is tested without the app.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
 use crate::bridge::Frontend;
 use crate::files;
+use crate::jobs;
 use crate::tools::{self, Image, ToolOutput, short};
 
 /// Most commands one batch may contain.
-pub const MAX_COMMANDS: usize = 20_000;
-/// Largest commands file that is read.
-pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_COMMANDS: usize = 200_000;
+/// Largest commands file that is read (compressed size for .gz files).
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Largest content of a .gz commands file once unpacked.
+const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
+/// How often a running batch reports its progress to the activity list.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+/// A checkpoint (results so far, for resumeFrom) is written every this many commands.
+const CHECKPOINT_EVERY: usize = 250;
 /// Deepest nesting of arrays and objects inside the params of a command.
 const MAX_DEPTH: usize = 64;
 /// Longest reference string and most path segments in one.
@@ -27,7 +36,18 @@ const MAX_REPORTED_ERRORS: usize = 100;
 const PLACEHOLDER: &str = "reference";
 const VALIDATE_TOOL: &str = "app_validate_commands";
 
-const OPTIONS: [&str; 6] = ["commands", "file", "resultMode", "continueOnError", "validateOnly", "documentId"];
+const OPTIONS: [&str; 10] = [
+  "commands",
+  "file",
+  "files",
+  "resultMode",
+  "continueOnError",
+  "validateOnly",
+  "documentId",
+  "transaction",
+  "resumeFrom",
+  "jobId",
+];
 /// Fields of a result that identify what a command made or touched (`resultMode: "ids"`).
 const ID_FIELDS: [&str; 10] =
   ["id", "name", "ids", "objectId", "objectIds", "groupId", "materialId", "textureId", "layerId", "modifierId"];
@@ -56,11 +76,19 @@ struct Options {
   continue_on_error: bool,
   validate_only: bool,
   document_id: Option<String>,
+  /// All or nothing: on any failure every change of the batch is undone; on success it is one undo step.
+  transaction: bool,
+  /// Index of the first command to run; earlier ones count as done (their results come from the checkpoint).
+  resume_from: usize,
+  /// The activity list entry (given by the caller for async batches).
+  job_id: String,
+  /// Whether the caller chose the job id (async batches): then the result names it.
+  job_id_given: bool,
 }
 
 enum Source {
   Inline(Vec<Value>),
-  File(String),
+  Files(Vec<String>),
 }
 
 struct Command {
@@ -132,6 +160,19 @@ fn parse_args(args: Value) -> Result<(Options, Source), String> {
   };
   let continue_on_error = flag("continueOnError", take("continueOnError"))?;
   let validate_only = flag("validateOnly", take("validateOnly"))?;
+  let transaction = flag("transaction", take("transaction"))?;
+  let resume_from = match take("resumeFrom") {
+    None => 0,
+    Some(value) => match value.as_u64().and_then(|n| usize::try_from(n).ok()) {
+      Some(index) => index,
+      None => return Err("\"resumeFrom\" must be the index (0-based) of the first command to run, e.g. the \"resumeFrom\" of a stopped batch".into()),
+    },
+  };
+  let (job_id, job_id_given) = match take("jobId") {
+    None => (jobs::new_id("batch"), false),
+    Some(Value::String(id)) if !id.trim().is_empty() => (id, true),
+    Some(_) => return Err("\"jobId\" must be a string".into()),
+  };
   let document_id = match take("documentId") {
     None => None,
     Some(Value::String(id)) if !id.trim().is_empty() => Some(id),
@@ -148,24 +189,102 @@ fn parse_args(args: Value) -> Result<(Options, Source), String> {
     Some(_) => return Err("\"resultMode\" must be \"full\", \"ids\" or \"summary\"".into()),
   };
 
-  let source = match (take("commands"), take("file")) {
-    (Some(_), Some(_)) => return Err("Pass either \"commands\" or \"file\", not both".into()),
-    (None, None) => {
+  let given = [take("commands"), take("file"), take("files")];
+  if given.iter().filter(|value| value.is_some()).count() > 1 {
+    return Err("Pass only one of \"commands\", \"file\" and \"files\"".into());
+  }
+  let [commands, file, files] = given;
+  let source = match (commands, file, files) {
+    (Some(Value::Array(commands)), _, _) => Source::Inline(commands),
+    (Some(other), _, _) => {
+      return Err(format!("\"commands\" must be an array of {{ tool, params, as }}, not {}", type_name(&other)));
+    }
+    (_, Some(Value::String(path)), _) if !path.trim().is_empty() => Source::Files(vec![path.trim().to_string()]),
+    (_, Some(_), _) => return Err("\"file\" must be the absolute path of a commands file (.json, .ndjson, .jsonl, optionally .gz)".into()),
+    (_, _, Some(Value::Array(paths))) if !paths.is_empty() => {
+      let mut list = Vec::with_capacity(paths.len());
+      for path in paths {
+        match path {
+          Value::String(path) if !path.trim().is_empty() => list.push(path.trim().to_string()),
+          _ => return Err("\"files\" must be an array of absolute paths of commands files".into()),
+        }
+      }
+      Source::Files(list)
+    }
+    (_, _, Some(_)) => return Err("\"files\" must be a non-empty array of absolute paths of commands files".into()),
+    (None, None, None) => {
       return Err(
-        "Pass \"commands\" (an array of { tool, params, as }) or \"file\" (absolute path of a .json file with that array)"
+        "Pass \"commands\" (an array of { tool, params, as }), \"file\" (absolute path of a .json / .ndjson file with those commands) or \"files\" (several such files, run in order as one batch)"
           .into(),
       );
     }
-    (Some(Value::Array(commands)), None) => Source::Inline(commands),
-    (Some(other), None) => {
-      return Err(format!("\"commands\" must be an array of {{ tool, params, as }}, not {}", type_name(&other)));
-    }
-    (None, Some(Value::String(path))) if !path.trim().is_empty() => Source::File(path.trim().to_string()),
-    (None, Some(_)) => return Err("\"file\" must be the absolute path of a .json file".into()),
   };
   // A file is run for its effect, so only what identifies the results comes back by default.
-  let default_mode = if matches!(source, Source::File(_)) { ResultMode::Ids } else { ResultMode::Full };
-  Ok((Options { mode: mode.unwrap_or(default_mode), continue_on_error, validate_only, document_id }, source))
+  let default_mode = if matches!(source, Source::Files(_)) { ResultMode::Ids } else { ResultMode::Full };
+  let options = Options {
+    mode: mode.unwrap_or(default_mode),
+    continue_on_error,
+    validate_only,
+    document_id,
+    transaction,
+    resume_from,
+    job_id,
+    job_id_given,
+  };
+  Ok((options, source))
+}
+
+/// The file the progress of a file batch is saved in, so that `resumeFrom` can pick up the results.
+fn checkpoint_path(first_file: &str) -> String {
+  format!("{first_file}.checkpoint.json")
+}
+
+/// Plain text of a commands file: .gz files are unpacked.
+fn unpacked_text(path: &str, bytes: Vec<u8>) -> Result<String, String> {
+  let shown = short(path);
+  let bytes = if path.to_ascii_lowercase().ends_with(".gz") {
+    let mut decoder = flate2::read::GzDecoder::new(bytes.as_slice()).take(MAX_UNPACKED_BYTES + 1);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).map_err(|e| format!("\"{shown}\" is not a valid .gz file: {e}"))?;
+    if out.len() as u64 > MAX_UNPACKED_BYTES {
+      return Err(format!("\"{shown}\" unpacks to more than {} MB", MAX_UNPACKED_BYTES / (1024 * 1024)));
+    }
+    out
+  } else {
+    bytes
+  };
+  files::decode_text(&bytes).map_err(|problem| format!("\"{shown}\" cannot be read as text: {problem}"))
+}
+
+/// The kind of commands file by its name: JSON (array or { commands }) or NDJSON (one command per line).
+fn file_kind(path: &str) -> Option<&'static str> {
+  let lower = path.to_ascii_lowercase();
+  let name = lower.strip_suffix(".gz").unwrap_or(&lower);
+  if name.ends_with(".json") {
+    Some("json")
+  } else if name.ends_with(".ndjson") || name.ends_with(".jsonl") {
+    Some("ndjson")
+  } else {
+    None
+  }
+}
+
+/// Commands of an NDJSON file: one JSON command per line; empty lines and lines starting with // are skipped.
+fn parse_ndjson(path: &str, text: &str) -> Result<Vec<Value>, String> {
+  let shown = short(path);
+  let mut commands = Vec::new();
+  for (number, line) in text.lines().enumerate() {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with("//") {
+      continue;
+    }
+    let value: Value = serde_json::from_str(line).map_err(|e| format!("\"{shown}\" line {}: not valid JSON: {e}", number + 1))?;
+    commands.push(value);
+    if commands.len() > MAX_COMMANDS {
+      break;
+    }
+  }
+  Ok(commands)
 }
 
 /// Reads the commands array from a JSON file: either the array itself or `{ "commands": [...] }`.
@@ -174,13 +293,18 @@ async fn load_file(path: &str) -> Result<Vec<Value>, String> {
   if !Path::new(path).is_absolute() {
     return Err(format!("\"{shown}\" is not an absolute path. Pass a full path such as C:\\Models\\build.json."));
   }
-  if files::extension(path) != "json" {
-    return Err(format!("\"{shown}\" is not a commands file: the path must end in .json"));
-  }
+  let Some(kind) = file_kind(path) else {
+    return Err(format!(
+      "\"{shown}\" is not a commands file: the path must end in .json, .ndjson or .jsonl (optionally followed by .gz)"
+    ));
+  };
   let bytes = files::read_bytes_capped(path, MAX_FILE_BYTES, "run as a batch").await?;
-  let text = files::decode_text(&bytes).map_err(|problem| format!("\"{shown}\" cannot be read as JSON: {problem}"))?;
+  let text = unpacked_text(path, bytes)?;
   if text.trim().is_empty() {
     return Err(format!("\"{shown}\" is empty"));
+  }
+  if kind == "ndjson" {
+    return parse_ndjson(path, &text);
   }
   let value: Value = serde_json::from_str(&text).map_err(|e| format!("\"{shown}\" is not valid JSON: {e}"))?;
   let wrong_shape = |found: &Value| {
@@ -526,9 +650,29 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
     Ok(parsed) => parsed,
     Err(message) => return ToolOutput::error(message),
   };
+  let first_file = match &source {
+    Source::Files(paths) => paths.first().cloned(),
+    Source::Inline(_) => None,
+  };
   let loaded = match source {
     Source::Inline(commands) => Ok(commands),
-    Source::File(path) => load_file(&path).await,
+    Source::Files(paths) => {
+      let mut all = Vec::new();
+      let mut failure = None;
+      for path in &paths {
+        match load_file(path).await {
+          Ok(mut commands) => all.append(&mut commands),
+          Err(message) => {
+            failure = Some(message);
+            break;
+          }
+        }
+        if all.len() > MAX_COMMANDS {
+          break;
+        }
+      }
+      failure.map_or(Ok(all), Err)
+    }
   };
   let raw = loaded.and_then(|commands| match commands.len() {
     0 => Err("The batch contains no commands".to_string()),
@@ -554,7 +698,7 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
   let checked = check_commands(raw, &tool_problem);
 
   if options.validate_only {
-    return validate(frontend, total, checked).await;
+    return validate(frontend, total, checked, options.document_id.as_deref()).await;
   }
   if !checked.problems.is_empty() {
     let count = checked.problems.len();
@@ -572,14 +716,54 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
     insert_errors(&mut value, "errors", &checked.problems);
     return ToolOutput { value: Value::Object(value), is_error: true, images: Vec::new() };
   }
+  if options.resume_from >= total {
+    return ToolOutput::error(format!(
+      "\"resumeFrom\" is {} but the batch has only {total} commands (0 .. {})",
+      options.resume_from,
+      total - 1
+    ));
+  }
   let commands: Vec<Command> = checked.commands.into_iter().flatten().collect();
-  execute(frontend, &options, commands, &checked.labels).await
+  let checkpoint = first_file.as_deref().map(checkpoint_path);
+  execute(frontend, &options, commands, &checked.labels, checkpoint.as_deref()).await
 }
 
 enum Slot {
   NotRun,
   Done(Value),
   Failed(String),
+  /// Before `resumeFrom` and not in the checkpoint: done in an earlier run, result unknown.
+  Skipped,
+}
+
+/// Results of earlier runs of the same batch file, by command index (written as the batch goes).
+async fn read_checkpoint(path: &str) -> HashMap<usize, Value> {
+  let Ok(text) = files::read_text(path).await else { return HashMap::new() };
+  let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(&text) else { return HashMap::new() };
+  let Some(Value::Object(results)) = root.remove("results") else { return HashMap::new() };
+  results.into_iter().filter_map(|(index, result)| index.parse::<usize>().ok().map(|index| (index, result))).collect()
+}
+
+async fn write_checkpoint(path: &str, total: usize, next: usize, results: &Map<String, Value>) {
+  let content = json!({
+    "note": "Written by Tessel while a batch runs. Run the batch again with resumeFrom to continue; references to earlier commands use these results.",
+    "total": total,
+    "resumeFrom": next,
+    "results": results,
+  });
+  if let Err(e) = files::write_bytes(path, content.to_string().as_bytes()).await {
+    log::warn!("Could not write the batch checkpoint {path}: {e}");
+  }
+}
+
+/// Undo bracket around a transaction batch (history.begin_transaction / commit / rollback in the frontend).
+async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Options) -> Result<Value, String> {
+  let mut params = Map::new();
+  if let Some(id) = &options.document_id {
+    params.insert("documentId".into(), json!(id));
+  }
+  params.insert("label".into(), json!(options.job_id));
+  frontend.call(command, Value::Object(params), tools::FILE_TIMEOUT).await
 }
 
 async fn execute<F: Frontend>(
@@ -587,14 +771,72 @@ async fn execute<F: Frontend>(
   options: &Options,
   mut commands: Vec<Command>,
   labels: &HashMap<String, usize>,
+  checkpoint: Option<&str>,
 ) -> ToolOutput {
   let total = commands.len();
+  let job_id = options.job_id.as_str();
+  let started = Instant::now();
+  frontend.notify(
+    jobs::JOB_EVENT,
+    json!({
+      "jobId": job_id, "phase": "start", "kind": "batch", "title": "batch", "detail": checkpoint.map(|c| c.trim_end_matches(".checkpoint.json")),
+      "documentId": options.document_id, "total": total, "done": options.resume_from, "origin": "agent",
+    }),
+  );
+
   let mut slots: Vec<Slot> = Vec::with_capacity(total);
+  // Results so far by index (identifying fields only), for the checkpoint file.
+  let mut saved: Map<String, Value> = Map::new();
+  if options.resume_from > 0 {
+    let earlier = match checkpoint {
+      Some(path) => read_checkpoint(path).await,
+      None => HashMap::new(),
+    };
+    for index in 0..options.resume_from {
+      match earlier.get(&index) {
+        Some(result) => {
+          saved.insert(index.to_string(), result.clone());
+          slots.push(Slot::Done(result.clone()));
+        }
+        None => slots.push(Slot::Skipped),
+      }
+    }
+  }
+
+  if options.transaction
+    && let Err(message) = transaction_call(frontend, "history.begin_transaction", options).await
+  {
+    frontend.notify(jobs::JOB_EVENT, json!({ "jobId": job_id, "phase": "end", "status": "failed", "error": message }));
+    return ToolOutput::error(format!("The transaction could not be started: {message}"));
+  }
+
   // (command index, image), in order.
   let mut images: Vec<(usize, Image)> = Vec::new();
   let mut stopped_at = None;
+  let mut cancelled: Option<String> = None;
+  // The first command that did not run successfully: where a rerun with resumeFrom should start.
+  let mut resume_at: Option<usize> = None;
+  let mut last_report = Instant::now();
 
-  for index in 0..total {
+  for index in options.resume_from..total {
+    if let Some(reason) = jobs::cancel_reason(job_id) {
+      cancelled = Some(reason);
+      resume_at = Some(index);
+      break;
+    }
+    if last_report.elapsed() >= PROGRESS_INTERVAL {
+      last_report = Instant::now();
+      frontend.notify(
+        jobs::JOB_EVENT,
+        json!({ "jobId": job_id, "phase": "progress", "done": index, "total": total, "current": format!("#{index} {}", commands[index].tool) }),
+      );
+    }
+    if let Some(path) = checkpoint
+      && index > options.resume_from
+      && (index - options.resume_from).is_multiple_of(CHECKPOINT_EVERY)
+    {
+      write_checkpoint(path, total, index, &saved).await;
+    }
     let mut params = Value::Object(std::mem::take(&mut commands[index].params));
     let resolved = {
       let mut resolve = |text: &str| match parse_reference(text)? {
@@ -626,10 +868,17 @@ async fn execute<F: Frontend>(
           }
           images.push((index, image));
         }
+        if checkpoint.is_some() {
+          let identifying = identifying_fields(&result);
+          if !identifying.is_empty() {
+            saved.insert(index.to_string(), Value::Object(identifying));
+          }
+        }
         slots.push(Slot::Done(result));
       }
       Err(message) => {
         slots.push(Slot::Failed(message));
+        resume_at.get_or_insert(index);
         if !options.continue_on_error {
           stopped_at = Some(index);
           break;
@@ -639,11 +888,34 @@ async fn execute<F: Frontend>(
   }
   slots.resize_with(total, || Slot::NotRun);
 
+  // All or nothing: a transaction with any failure (or a cancellation) is undone completely.
+  let failed_any = cancelled.is_some() || slots.iter().any(|slot| matches!(slot, Slot::Failed(_)));
+  let transaction_outcome = if options.transaction {
+    let command = if failed_any { "history.rollback_transaction" } else { "history.commit_transaction" };
+    Some(match transaction_call(frontend, command, options).await {
+      Ok(_) if failed_any => json!("rolledBack"),
+      Ok(_) => json!("committed"),
+      Err(message) => json!(format!("error: {message}")),
+    })
+  } else {
+    None
+  };
+
+  // The checkpoint stays while there is something left to resume; a complete run removes it.
+  if let Some(path) = checkpoint {
+    match resume_at {
+      Some(next) if !options.transaction => write_checkpoint(path, total, next, &saved).await,
+      _ => {
+        let _ = tokio::fs::remove_file(path).await;
+      }
+    }
+  }
+
   let mut errors = Vec::new();
   let mut completed = 0;
   for (index, slot) in slots.iter().enumerate() {
     match slot {
-      Slot::Done(_) => completed += 1,
+      Slot::Done(_) | Slot::Skipped => completed += 1,
       Slot::Failed(message) => errors.push(Problem {
         index: Some(index),
         tool: Some(commands[index].tool.clone()),
@@ -665,6 +937,28 @@ async fn execute<F: Frontend>(
   }
   if !errors.is_empty() {
     insert_errors(&mut value, "errors", &errors);
+  }
+  if options.job_id_given {
+    value.insert("jobId".into(), json!(job_id));
+  }
+  if options.resume_from > 0 {
+    value.insert("resumedFrom".into(), json!(options.resume_from));
+  }
+  if let Some(reason) = &cancelled {
+    value.insert("cancelled".into(), json!(reason));
+  }
+  if let Some(outcome) = &transaction_outcome {
+    value.insert("transaction".into(), outcome.clone());
+  }
+  if let Some(next) = resume_at.filter(|_| !options.transaction) {
+    value.insert("resumeFrom".into(), json!(next));
+    if let Some(path) = checkpoint {
+      value.insert("checkpoint".into(), json!(path));
+    }
+    value.insert(
+      "resumeHint".into(),
+      json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint.")),
+    );
   }
 
   let label_ids: Map<String, Value> = labels
@@ -691,7 +985,7 @@ async fn execute<F: Frontend>(
         entry.insert("as".into(), json!(label));
       }
       match (slot, options.mode) {
-        (Slot::NotRun, _) => continue,
+        (Slot::NotRun | Slot::Skipped, _) => continue,
         (Slot::Done(mut result), ResultMode::Full) => {
           if let (Some(note), Some(fields)) = (image_note(index), result.as_object_mut()) {
             fields.insert("image".into(), note);
@@ -734,11 +1028,26 @@ async fn execute<F: Frontend>(
     }
   }
 
-  ToolOutput {
-    value: Value::Object(value),
-    is_error: !errors.is_empty(),
-    images: images.into_iter().map(|(_, image)| image).collect(),
-  }
+  let is_error = !errors.is_empty() || cancelled.is_some();
+  let status = if cancelled.is_some() {
+    "cancelled"
+  } else if is_error {
+    "failed"
+  } else {
+    "done"
+  };
+  let listed: Vec<Value> = errors.iter().take(MAX_REPORTED_ERRORS).map(Problem::to_json).collect();
+  frontend.notify(
+    jobs::JOB_EVENT,
+    json!({
+      "jobId": job_id, "phase": "end", "status": status, "done": completed, "total": total,
+      "errors": listed, "error": cancelled, "seconds": started.elapsed().as_secs_f64(),
+      "result": { "completed": completed, "failed": errors.len(), "resumeFrom": value.get("resumeFrom"), "transaction": transaction_outcome },
+    }),
+  );
+  jobs::forget(job_id);
+
+  ToolOutput { value: Value::Object(value), is_error, images: images.into_iter().map(|(_, image)| image).collect() }
 }
 
 /// The value a reference stands for, from the result of an earlier command.
@@ -755,6 +1064,9 @@ fn lookup(
   match slots.get(found) {
     Some(Slot::Done(result)) => read_path(result, path, &source),
     Some(Slot::Failed(_)) => Err(format!("{source} failed, so it has no result")),
+    Some(Slot::Skipped) => Err(format!(
+      "{source} was skipped by resumeFrom and the checkpoint file has no result for it; resume from an earlier command or give the value directly"
+    )),
     _ => Err(format!("{source} was not executed")),
   }
 }
@@ -795,7 +1107,15 @@ fn identifying_fields(result: &Value) -> Map<String, Value> {
 
 /// Runs nothing: reports the problems found by `check_commands` and has the params of every other
 /// command validated - by the native tools' own checks and by the frontend's schemas.
-async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> ToolOutput {
+/// Params of app_validate_commands: the commands, and the document the batch runs against (for reference checks).
+fn validate_params(commands: Vec<Value>, document_id: Option<&str>) -> Value {
+  match document_id {
+    Some(id) => json!({ "commands": commands, "documentId": id }),
+    None => json!({ "commands": commands }),
+  }
+}
+
+async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, document_id: Option<&str>) -> ToolOutput {
   let Checked { commands, mut problems, .. } = checked;
   // Problems with a command whose params contain a "$label.path" reference are only warnings: the
   // placeholder that stands in for the reference is a string, whatever the real value will be.
@@ -848,7 +1168,7 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> 
             .to_string(),
         );
       }
-      Some(command) => match frontend.call(&command, json!({ "commands": frontend_commands }), tools::FILE_TIMEOUT).await {
+      Some(command) => match frontend.call(&command, validate_params(frontend_commands, document_id), tools::FILE_TIMEOUT).await {
         Err(message) => {
           note = Some(format!(
             "The params of the commands were NOT validated against their schemas: {message}. Shape, tool names, \
@@ -873,6 +1193,14 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked) -> 
             };
             let problem = Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message };
             if typed_reference { warnings.push(problem) } else { problems.push(problem) }
+          }
+          // Uncertain findings of the editor (e.g. a name that may come from a later reference) are warnings.
+          for warning in report.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+            let position = warning.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+            let Some(&(index, _)) = position.and_then(|position| frontend_indices.get(position)) else { continue };
+            let (tool, label) = &identities[index];
+            let message = warning.get("message").and_then(Value::as_str).unwrap_or("check this command").to_string();
+            warnings.push(Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message });
           }
           if report.get("valid").and_then(Value::as_bool) == Some(false) && understood == 0 {
             problems.push(Problem {

@@ -80,14 +80,30 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # Signed update files (and latest.json for the in-app updater) are only built when the signing key is
+      # configured as the repository secret TAURI_SIGNING_PRIVATE_KEY; without it the release still builds.
+      - id: updater
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ]; then
+            echo 'config=--config {"bundle":{"createUpdaterArtifacts":true}}' >> "$GITHUB_OUTPUT"
+          else
+            echo "config=" >> "$GITHUB_OUTPUT"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: no signed update files, the in-app updater will not see this release."
+          fi
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Public client id of the GitHub OAuth App (device flow); empty keeps the default in github.rs.
           TESSEL_GITHUB_CLIENT_ID: ${{ vars.TESSEL_GITHUB_CLIENT_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.config }}
+          includeUpdaterJson: true
 
   publish:
     needs: [prepare, build]

@@ -2,14 +2,22 @@
 // All state is immutable: commands produce new objects, which makes undo a stack of DocStates.
 // Conventions: Y is up, units are meters, rotations are Euler XYZ in degrees.
 
+import type { JobService } from './jobs';
+import type { UpdateService } from './update';
+import type { AgentToolsService } from './agent/service';
 import type { ItemDocSettings } from './minecraft/items/types';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
+import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
+import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
+import type { WorldState } from './world/types';
+import type { StudioService } from './studio/service';
+import type { Episode, FigureRig, SeriesFormat, Storyboard } from './studio/types';
 
 export type Vec3 = [number, number, number];
 
@@ -169,6 +177,95 @@ export interface SceneObject {
    * element's rotation origin (pivot) and `transform.rotation` its rotation. Scale is always [1, 1, 1].
    */
   readonly cuboid?: Cuboid;
+  /**
+   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. World tools tag what they
+   * generate with `kind` ('road' | 'water' | 'terrain' | 'building' | 'bridge'). Selectable as `@meta:key=value`;
+   * also used by scene checks and set parameter rules (core/sets/params.ts).
+   */
+  readonly meta?: Readonly<Record<string, MetaValue>>;
+  /** Present on an inclusion of a set: the object stands for the set's content (core/sets). Its mesh is empty. */
+  readonly setRef?: SetRef;
+  /** Present on a particle object: its mesh is replaced by the particles at the shown frame (core/particles). */
+  readonly particles?: ParticleSystem;
+  /**
+   * Present on placed assets (prefab instances, core/assets): `mesh` is then always the asset's shared mesh
+   * (the same object for every instance; never stored in the file) and `materialId` its first part's material.
+   */
+  readonly asset?: AssetRef;
+  /**
+   * Present on instance sets (core/instances): the object draws its (asset) mesh once per item, each item's
+   * transform applied inside the object's own `transform`. Instance sets always have `asset` too.
+   */
+  readonly instances?: InstanceSet;
+}
+
+/** A metadata value. */
+export type MetaValue = string | number | boolean;
+
+/** How an object refers to an asset of the document (`DocState.assets`). */
+export interface AssetRef {
+  /** Key of `DocState.assets`. */
+  readonly id: string;
+  /** Material per asset part name (or '*' for every part): a document material id that replaces the part's own. */
+  readonly overrides?: Readonly<Record<string, string>>;
+}
+
+/** One instance of an instance set. Rotation is Euler XYZ in degrees. */
+export interface InstanceItem {
+  /** Unique within its set. */
+  readonly id: string;
+  readonly position: Vec3;
+  readonly rotation: Vec3;
+  readonly scale: Vec3;
+  /** Absent = visible. */
+  readonly visible?: boolean;
+  readonly meta?: Readonly<Record<string, MetaValue>>;
+}
+
+/** Many copies of one asset, drawn instanced (core/instances). */
+export interface InstanceSet {
+  readonly items: readonly InstanceItem[];
+  /** Animation of single instances by instance id (evaluated with the document animation's fps). */
+  readonly tracks?: Readonly<Record<string, ObjectTrack>>;
+  /** Instance ids selected inside the set (UI highlight; `instances.select`). */
+  readonly selected?: readonly string[];
+}
+
+/** One mesh of an asset with its own material. Parts are concatenated (in order) into the asset's `mesh`. */
+export interface AssetPart {
+  readonly name: string;
+  /** Range of faces of the asset mesh that belong to this part. */
+  readonly faceStart: number;
+  readonly faceCount: number;
+  /** Document material id (the asset's materials are copied into the document), or null for the clay look. */
+  readonly materialId: string | null;
+}
+
+/** A reusable model (prefab). Instances refer to it by id; its geometry is held here once. */
+export interface AssetDef {
+  readonly id: string;
+  readonly name: string;
+  /** The .tessel file it was read from, or null for an asset made from objects of this document. */
+  readonly path: string | null;
+  readonly tags: readonly string[];
+  /** All parts in one mesh (in the asset's own space). Shared by every instance. */
+  readonly mesh: PolyMesh;
+  readonly smooth: boolean;
+  readonly parts: readonly AssetPart[];
+  /** Bumped by every reload. */
+  readonly revision: number;
+  /** Small preview image (PNG base64) made by the screenshot service; absent until made. */
+  readonly thumbnail?: string;
+}
+
+/** A named reusable area (`area.define`), e.g. a forest outline for `scatter`. Polygon in world XZ. */
+export interface AreaDef {
+  readonly id: string;
+  readonly name: string;
+  /** [x, z] points, at least 3, in order (either winding). */
+  readonly polygon: readonly (readonly [number, number])[];
+  /** 'wald' | 'feld' | 'wiese' | 'sport' | anything else. */
+  readonly kind: string;
 }
 
 /** The six faces of a cuboid, also the directions of cullface and shade_direction_override. */
@@ -258,8 +355,8 @@ export interface Key<T> {
 
 /**
  * The animated channels of one object. Every array is sorted by frame with at most one key per frame; a
- * channel without keys (absent) keeps the object's static value. Before the first and after the last
- * key the value holds. `visible` always switches at its keys.
+ * channel without keys (absent) keeps the object's static value. After the last key the value holds;
+ * before the first key see `holdBefore`. `visible` always switches at its keys.
  */
 export interface ObjectTrack {
   readonly position?: readonly Key<Vec3>[];
@@ -267,6 +364,41 @@ export interface ObjectTrack {
   readonly rotation?: readonly Key<Vec3>[];
   readonly scale?: readonly Key<Vec3>[];
   readonly visible?: readonly Key<boolean>[];
+  /**
+   * Per channel: what applies BEFORE its first key. true = the first key's value holds; false = the
+   * object's static value. Absent: true for position / rotation / scale, false for visible (core/animation.ts).
+   */
+  readonly holdBefore?: Readonly<Partial<Record<'position' | 'rotation' | 'scale' | 'visible', boolean>>>;
+}
+
+/** How the camera moves during a shot of a shot list (core/cameraShots.ts). */
+export const shotMoves = ['static', 'push', 'pan', 'crane', 'orbit'] as const;
+export type ShotMove = (typeof shotMoves)[number];
+
+/** One shot of the camera shot list: the frames `from` .. `to - 1`, cut hard to the next shot. */
+export interface CameraShot {
+  readonly name: string;
+  readonly from: number;
+  /** Exclusive: the shot shows the frames from .. to - 1. */
+  readonly to: number;
+  readonly position: Vec3;
+  readonly target: Vec3;
+  readonly fov: number;
+  readonly move: ShotMove;
+  readonly ease: 'linear' | 'smooth';
+  /** Strength of the move: push = meters towards the target, pan / orbit = degrees, crane = meters up. Absent: the move's default. */
+  readonly amount?: number;
+}
+
+/** A frame range of one channel that a motion command wrote (for warnings about two motions on the same frames). */
+export interface AnimWrite {
+  /** Object id, or '' for the camera. */
+  readonly id: string;
+  readonly channel: 'position' | 'rotation' | 'scale' | 'visible' | 'camera';
+  readonly from: number;
+  readonly to: number;
+  /** Command id that wrote it, e.g. 'anim.add_motion' or 'anim.preset:pop'. */
+  readonly by: string;
 }
 
 /** A keyframe of the animated camera; `fov` is the vertical field of view in degrees. */
@@ -288,6 +420,10 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
+  /** The camera shot list the camera keys were made from (camera.shots_set); absent = none. */
+  readonly shots?: readonly CameraShot[];
+  /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
+  readonly writes?: readonly AnimWrite[];
 }
 
 /** The undoable part of a document. */
@@ -319,13 +455,34 @@ export interface DocState {
   readonly factory?: FactoryMachine;
   /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
   readonly item?: ItemDocSettings;
+  /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
+  readonly world?: WorldState;
+  /** Set settings (parameters, outputs, map data); present exactly when `format` is 'set' (core/sets). */
+  readonly set?: SetSettings;
+  /** Stretches of the timeline that show another set (with its own sky and light) instead of this scene. */
+  readonly setShots?: readonly SetShot[];
+  /** The zoom chain definition last generated in this document (zoom.chain). */
+  readonly zoomChain?: ZoomChain;
+  /** The episode of an 'episode' document (core/studio). */
+  readonly episode?: Episode;
+  /** The series format of a 'series' document (core/studio). */
+  readonly series?: SeriesFormat;
+  /** The storyboard of a 'storyboard' document (core/studio). */
+  readonly storyboard?: Storyboard;
+  /** Character rigs by id, whose parts are objects of this document (core/studio/figure.ts). */
+  readonly figures?: Readonly<Record<string, FigureRig>>;
+  /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
+  readonly assets?: Readonly<Record<string, AssetDef>>;
+  /** Named areas (`area.define`), by id. Absent = none. */
+  readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
+export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set', 'episode', 'series', 'storyboard'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
  * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
  * 'minecraft_factory': a Minecraft Java model plus a machine definition (ports, footprint, facings) for a server plugin.
+ * 'set': a free 3D scene with its own sky, light, ground and timeline that other documents include by reference (core/sets).
  */
 export type DocFormat = (typeof docFormats)[number];
 
@@ -482,6 +639,20 @@ export interface Doc {
   readonly pastSteps: readonly HistoryStep[];
   /** What produced each entry of `future` (same length and order). */
   readonly futureSteps: readonly HistoryStep[];
+  /**
+   * Set while an AI client works in the document (document.new / file_open with `locked: true`, or
+   * document.lock): the tab shows a lock, and closing it in the UI asks first. Not saved with the file.
+   */
+  readonly locked?: DocLock;
+}
+
+export interface DocLock {
+  /** Who holds the lock; only agents lock documents today. */
+  readonly by: 'agent';
+  /** Shown with the lock, e.g. what the agent is doing. */
+  readonly note?: string;
+  /** ms since the epoch. */
+  readonly since: number;
 }
 
 export const workspaces = ['modeling', 'uv', 'paint', 'display'] as const;
@@ -506,6 +677,8 @@ export interface AppState {
   readonly workspace: Workspace;
   readonly shading: Shading;
   readonly tool: Tool;
+  /** What the viewport draws with (core/studio.ts); absent = the editor look ('viewport'). */
+  readonly renderer?: ViewportRenderer;
 }
 
 export interface CameraPose {
@@ -549,6 +722,30 @@ export interface ScreenshotOptions {
    * of the document at another frame of its animation than the one the viewport shows.
    */
   offscreen?: boolean;
+  /** Draw with the studio renderer (src/studio) and these settings instead of the editor look. */
+  studio?: StudioShot;
+  /** Extra images of the same picture, drawn with exactly its camera (single views only). */
+  passes?: ShotPasses;
+  /** Encoding of the returned image (default PNG); `imageQuality` for JPEG / WebP (0..1). */
+  imageType?: 'image/png' | 'image/jpeg' | 'image/webp';
+  imageQuality?: number;
+}
+
+/** Extra images of a picture: linear depth and an object-id mask. */
+export interface ShotPasses {
+  /**
+   * 16-bit greyscale PNG of the distance along the viewing direction, from `near` (0) to `far` (65535):
+   * true = the clip planes of the picture, or a fixed range (the same for every frame of a sequence).
+   */
+  depth?: boolean | { near: number; far: number };
+  /** 8-bit RGB PNG with every object in its own colour (`idColor` of its index in this list); black = nothing. */
+  ids?: readonly string[];
+}
+
+/** The extra images of one picture (base64 PNGs) and what their values mean. */
+export interface ShotPassImages {
+  depth?: { base64: string; near: number; far: number };
+  ids?: { base64: string };
 }
 
 /**
@@ -588,6 +785,10 @@ export interface ScreenshotResult {
   width: number;
   height: number;
   backend: 'webgpu' | 'webgl2';
+  /** The extra images asked for with `passes`. */
+  passes?: ShotPassImages;
+  /** MIME type of `base64` when another than PNG was asked for. */
+  mimeType?: string;
 }
 
 /** The open document a viewport call is about: its id and its current state. */
@@ -826,4 +1027,28 @@ export interface Services {
   modelFiles?: ModelFileService | null;
   /** Texture library files of projects, library folders and vanilla (src/texlib). */
   textureLibrary?: TextureLibraryService | null;
+  /** The activity list of long-running work (src/app/jobs.ts). */
+  jobs?: JobService | null;
+  /** Version and update checks (src/app/updater.ts); only in the desktop app. */
+  updater?: UpdateService | null;
+  /** Agent tools: contact sheets, files, scripts, app info (src/agentTools; core/agent/service.ts). */
+  agent?: AgentToolsService | null;
+  /** Files, overlay painting and audio mixing for episodes and storyboards (src/studio). */
+  studio?: StudioService | null;
+  /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
+  assetFiles?: AssetFileService | null;
+  /** Writes extra render outputs (depth / id image sequences) to disk; only in the desktop app. */
+  outputFiles?: OutputFileService | null;
+}
+
+/** Writes files the editor produces besides its documents, e.g. the frames of a depth sequence. */
+export interface OutputFileService {
+  /** Writes base64 bytes to an absolute path, creating missing folders; replaces an existing file. */
+  write(path: string, base64: string): Promise<void>;
+}
+
+/** Disk access for linked assets (core/assets). */
+export interface AssetFileService {
+  /** The text of a .tessel file. Rejects with a clear English message if it cannot be read. */
+  read(path: string): Promise<string>;
 }

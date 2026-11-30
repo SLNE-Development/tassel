@@ -4,7 +4,7 @@ import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
-import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
+import { commandAllowedIn, formatListIncludes, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
@@ -22,9 +22,16 @@ import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
 import { toggleHistoryPanel } from './history/historyUi';
+import { toggleWorldPanel } from './world/worldUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
+import { setActions } from './sets/setUi';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
+import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
+import { shellActions } from './shellActions';
+import { agentToolActions } from './agentTools/install';
+import { studioActions } from './studio/studioActions';
+import { sceneActions } from './scene/register';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -83,7 +90,7 @@ const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'video.', 'bake.'];
 /** Whether the action works in a document of this format: its own `formats`, and what its registry command allows. */
 export function actionAllowedIn(action: Pick<Action, 'id' | 'formats' | 'command'>, format: DocFormat): boolean {
   const declared = action.formats ?? (freeOnlyPrefixes.some((prefix) => action.id.startsWith(prefix)) ? FREE_ONLY : undefined);
-  if (declared && !declared.includes(format)) return false;
+  if (declared && !formatListIncludes(declared, format)) return false;
   const def = action.command ? commandsById.get(action.command) : undefined;
   return !def || commandAllowedIn(def.id, def.formats, format);
 }
@@ -150,9 +157,11 @@ const viewKeys: Partial<Record<ViewPreset, string>> = {
 const toolKeys = { select: 'Q', move: 'G', rotate: 'R', scale: 'S' } as const;
 
 /** Asks for confirmation if the document has unsaved changes, otherwise closes it right away. */
-export function requestCloseDoc(id: string): unknown {
+export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   const doc = useApp.getState().docs[id];
   if (!doc) return;
+  // A document an agent works in is only closed after the user confirmed it (see LockedCloseDialog).
+  if (doc.locked && !lockConfirmed) return useUi.setState({ lockedCloseId: id });
   if (doc.dirty) return useUi.setState({ closeDocId: id });
   return execute('document.close', { id });
 }
@@ -194,15 +203,16 @@ export const actions: readonly Action[] = [
     action({ id: `file.export_${format}`, title: (t) => t.files.exportAs(t.files.formats[format]), group: 'file', formats: FREE_ONLY, run: () => exportActiveDoc(format) }),
   ),
   action({ id: 'file.export_json', title: (t) => t.files.exportAs(t.files.formats.json), group: 'file', command: 'export.file', formats: MINECRAFT_ONLY, run: () => exportActiveDoc('json') }),
-  action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
-  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', command: 'document.close', run: () => requestCloseDoc(useApp.getState().activeDocId) }),
+  action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['Ctrl+R', 'F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
+  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', run: () => requestCloseDoc(useApp.getState().activeDocId) }),
+  ...shellActions(action),
 
   // Bearbeiten
   action({ id: 'edit.undo', title: (t) => t.actions.undo, group: 'edit', keys: ['Ctrl+Z'], command: 'history.undo', run: () => execute('history.undo') }),
   action({ id: 'edit.redo', title: (t) => t.actions.redo, group: 'edit', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], command: 'history.redo', run: () => execute('history.redo') }),
-  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Shift+D'], command: 'scene.duplicate_objects', run: onSelection(() => execute('scene.duplicate_objects')) }),
+  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Ctrl+D', 'Shift+D'], command: 'scene.duplicate_objects', run: onSelection(() => execute('scene.duplicate_objects')) }),
   action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', run: onSelection(() => execute('scene.delete_objects')) }),
-  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['A'], command: 'scene.select_all', run: () => execute('scene.select_all') }),
+  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['Ctrl+A', 'A'], command: 'scene.select_all', run: () => execute('scene.select_all') }),
   action({ id: 'edit.deselect', when: 'object', title: (t) => t.actions.deselect, group: 'edit', keys: ['Alt+A'], run: () => execute('scene.select', { ids: [] }) }),
   action({ id: 'edit.group', when: 'object', title: (t) => t.grouping.group, group: 'edit', keys: ['Ctrl+G'], command: 'group.create', run: groupSelection }),
   action({ id: 'edit.ungroup', when: 'object', title: (t) => t.grouping.ungroup, group: 'edit', keys: ['Ctrl+Shift+G'], command: 'group.ungroup', run: ungroupSelection }),
@@ -239,7 +249,7 @@ export const actions: readonly Action[] = [
   meshOp('mesh.fill', (t) => t.actions.fill, 'mesh.fill', ['F']),
   meshOp('mesh.flip_normals', (t) => t.actions.flipNormals, 'mesh.flip_normals'),
   meshOp('mesh.delete', (t) => t.actions.delete, 'mesh.delete', ['X', 'Delete']),
-  meshSelect('mesh.select_all', (t) => t.actions.selectAll, ['A']),
+  meshSelect('mesh.select_all', (t) => t.actions.selectAll, ['A', 'Ctrl+A']),
   meshSelect('mesh.select_none', (t) => t.actions.selectNone, ['Alt+A']),
   meshSelect('mesh.select_invert', (t) => t.actions.selectInvert, ['Ctrl+I']),
   meshSelect('mesh.select_linked', (t) => t.actions.selectLinked, ['Ctrl+L']),
@@ -280,6 +290,9 @@ export const actions: readonly Action[] = [
   ...modelImportActions(action),
   ...itemActions(action),
 
+  // Video production (episodes, series formats, storyboards), figures and the asset generator
+  ...studioActions(action),
+
   // Ansicht
   ...shadings.map((shading) =>
     action({
@@ -310,6 +323,9 @@ export const actions: readonly Action[] = [
     }),
   ),
   ...previewActions(action),
+  // Renderer of the viewport (the switch in its top centre).
+  action({ id: 'view.renderer_viewport', title: (t) => t.studioRender.actionViewport, group: 'view', command: 'view.set_renderer', run: () => execute('view.set_renderer', { renderer: 'viewport' }) }),
+  action({ id: 'view.renderer_studio', title: (t) => t.studioRender.actionStudio, group: 'view', command: 'view.set_renderer', formats: FREE_ONLY, run: () => execute('view.set_renderer', { renderer: 'studio' }) }),
   action({ id: 'view.frame', title: (t) => t.actions.frame, group: 'view', keys: ['F', 'NumpadDecimal'], editKeys: ['NumpadDecimal'], command: 'view.frame', run: () => execute('view.frame') }),
   action({ id: 'layout.manage', title: (t) => t.layout.manage, group: 'view', run: () => useLayout.setState({ manageOpen: true }) }),
   action({ id: 'layout.reset', title: (t) => t.layout.reset, group: 'view', run: resetLayout }),
@@ -342,6 +358,7 @@ export const actions: readonly Action[] = [
   action({ id: 'projects.toggle', title: (t) => t.projects.togglePanel, group: 'project', keys: ['Ctrl+Shift+E'], inInputs: true, run: togglePanel }),
   action({ id: 'library.toggle', title: (t) => t.library.togglePanel, group: 'project', keys: ['Ctrl+Shift+L'], inInputs: true, run: toggleLibraryPanel }),
   action({ id: 'history.toggle', title: (t) => t.history.togglePanel, group: 'view', keys: ['Ctrl+Shift+H'], inInputs: true, run: toggleHistoryPanel }),
+  action({ id: 'world.toggle', title: (t) => t.world.togglePanel, group: 'view', keys: ['Ctrl+Shift+W'], inInputs: true, formats: FREE_ONLY, run: toggleWorldPanel }),
   action({
     id: 'projects.save_into',
     title: (t) => t.projects.saveInto,
@@ -359,6 +376,13 @@ export const actions: readonly Action[] = [
 
   action({ id: 'preferences.open', title: (t) => t.actions.preferences, group: 'file', keys: ['Ctrl+,'], inInputs: true, run: () => useUi.setState({ preferencesOpen: true }) }),
   action({ id: 'palette.open', title: (t) => t.actions.palette, group: 'view', keys: ['Ctrl+K'], inInputs: true, hidden: true, run: () => useUi.setState((s) => ({ paletteOpen: !s.paletteOpen })) }),
+
+  // Agent tools: script console, scene check, survey and gallery.
+  ...agentToolActions(action),
+  // Sets, maps and particles
+  ...setActions(action),
+  // Assets, instance sets, areas and scatter (ui/scene).
+  ...sceneActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));
@@ -410,7 +434,7 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && action.editKeys) || action.keys;
+  const keys = (edit && action.editKeys) || effectiveKeys(action);
   return keys?.[0] ? formatCombo(keys[0]) : undefined;
 }
 
@@ -424,10 +448,21 @@ export function shortcutLabel(actionId: string): string | undefined {
 
 type Mode = 'object' | 'edit';
 
-const bindings = actions.flatMap((action) => {
-  const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
-  return [...bind(action.keys, action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+function buildBindings(overrides: KeymapOverrides) {
+  return actions.flatMap((action) => {
+    const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
+    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+  });
+}
+
+// Rebuilt whenever the user changes a shortcut (keymap.ts).
+let bindings = buildBindings(useKeymap.getState().overrides);
+useKeymap.subscribe((state) => {
+  bindings = buildBindings(state.overrides);
 });
+
+/** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
+const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
 
 /** The action bound to a keyboard event, if any. */
 export function matchShortcut(event: KeyboardEvent): Action | undefined {
@@ -436,15 +471,15 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
   const ctrl = event.ctrlKey || event.metaKey;
   const mode: Mode = inEditMode() ? 'edit' : 'object';
   const numpad = code.startsWith('numpad');
-  return bindings.find(
-    ({ combo, mode: when, action }) =>
-      (!when || when === mode) &&
-      isAllowedHere(action) &&
-      (action.available?.() ?? true) &&
-      combo.ctrl === ctrl &&
-      combo.shift === event.shiftKey &&
-      combo.alt === event.altKey &&
-      // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-      (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key),
-  )?.action;
+  const matches = (when: Mode | undefined) => (binding: (typeof bindings)[number]) => binding.mode === when && fits(binding);
+  const fits = ({ combo, action }: (typeof bindings)[number]) =>
+    isAllowedHere(action) &&
+    (action.available?.() ?? true) &&
+    combo.ctrl === ctrl &&
+    (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
+    combo.alt === event.altKey &&
+    // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
+    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key);
+  // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
+  return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

@@ -17,6 +17,8 @@ import { UvMenuItems } from './uv/UvMenu';
 import { useProjects } from './projects/projectsStore';
 import { LayoutMenuItems } from './layout/LayoutMenu';
 import { ActionItem, MenuLabel, MenuPopup, MenuSeparator, RadioActionItem, Submenu } from './menu';
+import { SetAddItems, SetMenu } from './sets/SetMenu';
+import { SceneAddItems } from './scene/SceneMenu';
 
 function TopMenu({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
   return (
@@ -199,6 +201,10 @@ export function AddItems() {
       ))}
       <MenuSeparator />
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
+      <MenuSeparator />
+      <SetAddItems />
+      {/* Assets, instances, areas and scatter (ui/scene). */}
+      <SceneAddItems />
     </>
   );
 }
@@ -248,6 +254,22 @@ function UvMenuSwitch() {
   );
 }
 
+/** Hilfe: shortcuts, the command palette, updates and the version. */
+function HelpItems() {
+  const t = useT();
+  return (
+    <>
+      <ActionItem id="shortcuts.open" />
+      <ActionItem id="palette.open" title={t.menu.palette} />
+      <MenuSeparator />
+      <ActionItem id="activity.toggle" />
+      <MenuSeparator />
+      <ActionItem id="app.check_updates" />
+      <ActionItem id="app.about" />
+    </>
+  );
+}
+
 export function MenuBar() {
   const t = useT();
   const hasProject = useProjects((s) => s.activeId !== null && s.projects.some((p) => p.id === s.activeId));
@@ -289,11 +311,15 @@ export function MenuBar() {
       </TopMenu>
       <MeshMenu />
       <ElementMenu />
+      <SetMenu />
       <TopMenu title={t.uv.menu}>
         <UvMenuSwitch />
       </TopMenu>
       <TopMenu title={t.menu.view}>
         <ViewItems />
+      </TopMenu>
+      <TopMenu title={t.shell.helpMenu}>
+        <HelpItems />
       </TopMenu>
     </Menubar>
   );

@@ -81,7 +81,7 @@ pub fn open(path: &Path) -> Result<Repository, String> {
 pub fn origin_url(path: &Path) -> Option<String> {
   let repo = Repository::open(path).ok()?;
   let remote = repo.find_remote("origin").ok()?;
-  remote.url().map(str::to_string)
+  remote.url().ok().map(str::to_string)
 }
 
 fn status_name(status: Status) -> Option<(&'static str, bool)> {
@@ -112,7 +112,7 @@ fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
   let mut files: Vec<FileStatus> = statuses
     .iter()
     .filter_map(|entry| {
-      let path = entry.path()?.to_string();
+      let path = entry.path().ok()?.to_string();
       let (status, staged) = status_name(entry.status())?;
       Some(FileStatus { path, status, staged })
     })
@@ -143,14 +143,14 @@ pub fn status_map(path: &Path) -> HashMap<String, String> {
 
 fn current_branch(repo: &Repository) -> (Option<String>, bool) {
   match repo.head() {
-    Ok(head) if head.is_branch() => (head.shorthand().map(str::to_string), false),
+    Ok(head) if head.is_branch() => (head.shorthand().ok().map(str::to_string), false),
     Ok(_) => (None, true),
     // An unborn branch (a new repository without commits): HEAD names it already.
     Err(_) => {
       let name = repo
         .find_reference("HEAD")
         .ok()
-        .and_then(|head| head.symbolic_target().map(str::to_string))
+        .and_then(|head| head.symbolic_target().ok().flatten().map(str::to_string))
         .and_then(|target| target.strip_prefix("refs/heads/").map(str::to_string));
       (name, false)
     }
@@ -256,7 +256,7 @@ pub fn switch_branch(path: &Path, name: &str) -> Result<String, String> {
       branch
     }
   };
-  let reference = local.get().name().ok_or("The branch name is not valid UTF-8")?.to_string();
+  let reference = local.get().name().ok().ok_or("The branch name is not valid UTF-8")?.to_string();
   let tree = local.get().peel_to_tree().map_err(describe)?;
   repo
     .checkout_tree(tree.as_object(), Some(CheckoutBuilder::new().safe()))

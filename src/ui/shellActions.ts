@@ -1,0 +1,77 @@
+// Actions of the editor shell: tabs, clipboard, rename, the activity panel, the shortcut overview and
+// repeating the last render. Defined here and merged into the action list by actions.ts.
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getLastRender } from '../app/lastRender';
+import { checkForUpdates, useUpdater } from '../app/updater';
+import { execute, selectDocState, useApp } from '../app/store';
+import { saveImage, saveVideo } from '../bridge/files';
+import { documentName, getT, type Dictionary } from '../i18n';
+import { toggleActivityPanel } from './activity/activityUi';
+import type { Action } from './actions';
+import { copySelection, cycleTab, gotoTab, pasteClipboard, reopenClosed } from './shellState';
+import { notifyInfo, notifySuccess } from './toast';
+import { useUi } from './uiStore';
+
+type Text = (t: Dictionary) => string;
+type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: keyof Dictionary['groups'] }) => Action;
+
+/** F2: renames the active object in the outliner. */
+function renameActive(): void {
+  const state = selectDocState(useApp.getState());
+  if (!state.activeId) return notifyInfo(getT().toasts.noActiveObject);
+  useUi.setState({ renamingId: state.activeId });
+}
+
+/** Ctrl+Shift+R: the last render again, with the same settings. */
+async function repeatLastRender(): Promise<void> {
+  const last = getLastRender();
+  if (!last) return notifyInfo(getT().shell.noLastRender, getT().shell.noLastRenderHint);
+  const params = { ...(last.params as Record<string, unknown>) };
+  const outputPath = typeof params.outputPath === 'string' ? params.outputPath : undefined;
+  delete params.jobId;
+  const result = (await execute(last.command, params, last.documentId ? { documentId: last.documentId } : undefined)) as {
+    video?: { mimeType: 'video/mp4' | 'video/webm'; base64: string };
+    image?: { mimeType: 'image/png'; base64: string };
+  };
+  const doc = useApp.getState().docs[last.documentId ?? useApp.getState().activeDocId];
+  const name = doc ? documentName(doc) : 'render';
+  if (outputPath && isTauri()) {
+    const base64 = result.video?.base64 ?? result.image?.base64;
+    if (base64) {
+      await invoke('write_binary_file', { path: outputPath, base64 });
+      notifySuccess(getT().shell.renderRepeated, outputPath);
+      return;
+    }
+  }
+  if (result.video) await saveVideo(result.video, name);
+  else if (result.image) await saveImage(result.image, name);
+}
+
+export const shellActions = (action: Define): Action[] => [
+  action({ id: 'file.reopen_closed', title: (t) => t.shell.reopenClosed, group: 'file', keys: ['Ctrl+Shift+T'], inInputs: true, run: reopenClosed }),
+  action({ id: 'tab.next', title: (t) => t.shell.nextTab, group: 'view', keys: ['Ctrl+Tab'], inInputs: true, run: () => cycleTab(1) }),
+  action({ id: 'tab.previous', title: (t) => t.shell.previousTab, group: 'view', keys: ['Ctrl+Shift+Tab'], inInputs: true, run: () => cycleTab(-1) }),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+    action({ id: `tab.goto_${n}`, title: (t) => t.shell.gotoTab(n), group: 'view', keys: [`Ctrl+${n}`], inInputs: true, hidden: true, run: () => gotoTab(n) }),
+  ),
+  action({ id: 'edit.copy', when: 'object', title: (t) => t.shell.copy, group: 'edit', keys: ['Ctrl+C'], run: copySelection }),
+  action({ id: 'edit.paste', when: 'object', title: (t) => t.shell.paste, group: 'edit', keys: ['Ctrl+V'], command: 'scene.paste_from', run: pasteClipboard }),
+  action({ id: 'edit.rename', when: 'object', title: (t) => t.shell.rename, group: 'edit', keys: ['F2'], run: renameActive }),
+  action({ id: 'render.repeat', title: (t) => t.shell.repeatRender, group: 'file', keys: ['Ctrl+Shift+R'], inInputs: true, run: repeatLastRender }),
+  action({ id: 'activity.toggle', title: (t) => t.activity.toggle, group: 'view', keys: ['Ctrl+J'], inInputs: true, run: toggleActivityPanel }),
+  action({ id: 'shortcuts.open', title: (t) => t.keymap.title, group: 'view', keys: ['?', 'F1'], run: () => useUi.setState({ keymapOpen: true }) }),
+  action({ id: 'app.check_updates', title: (t) => t.updates.checkMenu, group: 'file', command: 'app.version', run: checkUpdatesNow }),
+  action({ id: 'app.about', title: (t) => t.updates.about, group: 'file', run: about }),
+];
+
+async function checkUpdatesNow(): Promise<void> {
+  if (!isTauri()) return notifyInfo(getT().updates.unsupported);
+  const status = await checkForUpdates(true);
+  if (status.phase === 'error') throw new Error(status.error ?? getT().updates.error);
+  if (!status.available) notifySuccess(getT().updates.upToDate, `Tessel ${status.current}`);
+}
+
+function about(): void {
+  const { current } = useUpdater.getState();
+  notifyInfo(`Tessel ${current || ''}`.trim(), getT().updates.aboutText);
+}

@@ -8,8 +8,10 @@ import { applyFactoryTemplate, factoryTemplates } from '../minecraft/factory/tem
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
 import { itemDocState, newItemSettings } from '../minecraft/items/document';
 import { singleModelDefinition } from '../minecraft/items/templates';
+import { studioDocState } from '../studio/docs';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
+import { defaultSetSettings } from '../sets/schema';
 import type { AppState, Doc, DocState } from '../types';
 import { defineCommand, type CommandContext } from './registry';
 import { DOCUMENT_ID_HINT } from './targeting';
@@ -33,17 +35,27 @@ function docSummary(app: AppState, doc: Doc) {
     active: doc.id === app.activeDocId,
     format: docFormat(doc.state),
     objectCount: doc.state.order.length,
+    ...(doc.locked ? { locked: true } : {}),
   };
 }
 
-/** Adds the document as a new tab; `activate: false` leaves the visible tab as it is. */
-function open(ctx: CommandContext, doc: Doc, activate: boolean) {
+/** Adds the document as a new tab; `activate: false` leaves the visible tab as it is; `locked` locks it for the agent. */
+function open(ctx: CommandContext, doc: Doc, activate: boolean, locked?: boolean) {
+  const added: Doc = locked ? { ...doc, locked: { by: 'agent', since: Date.now() } } : doc;
   ctx.set((app) => {
-    const next = addDoc(app, doc);
+    const next = addDoc(app, added);
     return activate ? next : { ...next, activeDocId: app.activeDocId };
   });
-  return { id: doc.id, name: doc.name, active: activate };
+  return { id: doc.id, name: doc.name, active: activate, ...(locked ? { locked: true } : {}) };
 }
+
+/** `locked` of document.new / document.load (file_open). */
+export const lockedParam = z
+  .boolean()
+  .default(false)
+  .describe(
+    'true: lock the document for you while you work in it. The tab shows a lock and "wird vom Agenten bearbeitet", and closing it in the editor (also Ctrl+W) asks the user first, showing your running batch, so a batch is not cut off by an accidental close. Unlock with document_lock { locked: false } when you are done.',
+  );
 
 const activateParam = z
   .boolean()
@@ -72,11 +84,12 @@ export const documentCommands = [
     params: z.object({
       name: z.string().min(1).default(DEFAULT_DOC_NAME),
       activate: activateParam,
+      locked: lockedParam,
       format: z
         .enum(docFormats)
         .default('free')
         .describe(
-          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). "minecraft_item": a Minecraft item model definition (items/<id>.json; item_* tools; document_new_item sets its id and model directly). "minecraft_factory": a Minecraft Java model plus a machine definition with ports for a server plugin (also factory_* tools; exported as model .json plus <fileName>.factory.json). The format cannot be changed later.',
+          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). "minecraft_item": a Minecraft item model definition (items/<id>.json; item_* tools; document_new_item sets its id and model directly). "minecraft_factory": a Minecraft Java model plus a machine definition with ports for a server plugin (also factory_* tools; exported as model .json plus <fileName>.factory.json). "set": a scene with its own sky, light, ground and timeline that other documents include by reference (set_* tools; set_new has map and earth presets). The format cannot be changed later.',
         ),
       fileName: z.string().min(1).optional().describe('minecraft_java only: model file name without .json. Default: the document name in lower case.'),
       parent: z.string().default('').describe('minecraft_java only: parent model, e.g. "block/block" or "item/generated". Default: none.'),
@@ -94,11 +107,15 @@ export const documentCommands = [
     }),
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
-      if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate), format: p.format };
+      if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate, p.locked), format: p.format };
+      // A set: an empty scene with set settings (set_new has the map and earth presets).
+      if (p.format === 'set') return { ...open(ctx, createDoc(name, { ...emptyDocState, format: 'set', set: defaultSetSettings }), p.activate, p.locked), format: p.format };
+      // Video production documents (episode_new, format_new and storyboard_new take their settings).
+      if (p.format === 'episode' || p.format === 'series' || p.format === 'storyboard') return { ...open(ctx, createDoc(name, studioDocState(p.format, name)), p.activate, p.locked), format: p.format };
       if (p.format === 'minecraft_item') {
         // An item definition that shows no model yet; document.new_item takes the item's id and model directly.
         const item = newItemSettings(singleModelDefinition(''), { id: modelFileName(name), version: p.version });
-        return { ...open(ctx, createDoc(name, itemDocState(item)), p.activate), format: p.format };
+        return { ...open(ctx, createDoc(name, itemDocState(item)), p.activate, p.locked), format: p.format };
       }
       if (!isJavaVersion(p.version)) throw new Error(`Unknown Minecraft Java version "${p.version}". Known: ${javaVersions.map((v) => v.id).join(', ')}`);
       const java = defaultJavaSettings({
@@ -113,7 +130,7 @@ export const documentCommands = [
         state = applyFactoryTemplate(state, p.template, { fileName: java.fileName, displayName: name });
         if (p.machineId) state = { ...state, factory: { ...state.factory!, id: p.machineId } };
       }
-      return { ...open(ctx, createDoc(name, state), p.activate), format: p.format };
+      return { ...open(ctx, createDoc(name, state), p.activate, p.locked), format: p.format };
     },
   }),
 
@@ -180,10 +197,13 @@ export const documentCommands = [
     title: 'Dokument serialisieren',
     description:
       'Return a document as Tessel project JSON text. Usually you want the file_save tool instead, which writes it to disk.',
-    params: z.object({ id: docIdParam }),
+    params: z.object({
+      id: docIdParam,
+      compact: z.boolean().default(false).describe('Meshes and instance transforms as base64 typed arrays (what saved files use; much smaller). document.load reads both forms.'),
+    }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
-      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc) };
+      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc, { compact: p.compact }) };
     },
   }),
 
@@ -192,10 +212,28 @@ export const documentCommands = [
     title: 'Dokument laden',
     description:
       'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
-    params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam }),
+    params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate);
+      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+    },
+  }),
+
+  defineCommand({
+    id: 'document.lock',
+    title: 'Dokument sperren',
+    description:
+      'Lock (locked: true) or unlock a document for your work as an agent. A locked tab shows a lock and "wird vom Agenten bearbeitet"; closing it in the editor (button, middle click, Ctrl+W) asks the user first and names your running batch. Closing it with document_close still works. Lock documents you build in with long batches; unlock them when done. `note` is shown with the lock.',
+    params: z.object({ id: docIdParam, locked: z.boolean().default(true), note: z.string().max(200).optional() }),
+    history: false,
+    run(ctx, p) {
+      const doc = requireDoc(ctx.get(), p.id);
+      ctx.set((app) => {
+        const current = app.docs[doc.id];
+        const { locked: _old, ...rest } = current;
+        return withDoc(app, p.locked ? { ...rest, locked: { by: 'agent', since: current.locked?.since ?? Date.now(), ...(p.note ? { note: p.note } : {}) } } : rest);
+      });
+      return { id: doc.id, locked: p.locked };
     },
   }),
 

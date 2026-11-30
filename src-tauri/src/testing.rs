@@ -14,6 +14,7 @@ type Handler = Box<dyn Fn(&str, &Value) -> Option<Reply> + Send + Sync>;
 pub struct Mock {
   tools: Vec<String>,
   calls: Mutex<Vec<(String, Value)>>,
+  notes: Mutex<Vec<(String, Value)>>,
   handler: Option<Handler>,
 }
 
@@ -31,7 +32,12 @@ const TOOLS: [&str; 9] = [
 
 impl Mock {
   pub fn new() -> Self {
-    Self { tools: TOOLS.iter().map(|tool| tool.to_string()).collect(), calls: Mutex::new(Vec::new()), handler: None }
+    Self {
+      tools: TOOLS.iter().map(|tool| tool.to_string()).collect(),
+      calls: Mutex::new(Vec::new()),
+      notes: Mutex::new(Vec::new()),
+      handler: None,
+    }
   }
 
   /// An editor that does not know `tool`.
@@ -133,6 +139,10 @@ impl Mock {
       })),
       "material.import" => Ok(json!({ "materials": [{ "id": "m1", "name": "Oak", "reused": false }] })),
       "texture.add" => Ok(json!({ "id": "t1", "name": "wood.png" })),
+      "history.begin_transaction" => Ok(json!({ "label": params["label"] })),
+      "history.commit_transaction" => Ok(json!({ "committed": true })),
+      "history.rollback_transaction" => Ok(json!({ "rolledBack": true })),
+      "document.lock" => Ok(json!({ "id": params["id"], "locked": true })),
       other => Err(format!("Unknown command \"{other}\"")),
     }
   }
@@ -154,6 +164,17 @@ impl Frontend for Mock {
       calls.len()
     };
     self.reply(command, &params, number)
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    self.notes.lock().unwrap().push((event.to_string(), payload));
+  }
+}
+
+impl Mock {
+  /// Every event sent to the editor without waiting (activity list progress).
+  pub fn notes(&self) -> Vec<(String, Value)> {
+    self.notes.lock().unwrap().clone()
   }
 }
 

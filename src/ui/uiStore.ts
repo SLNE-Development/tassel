@@ -14,6 +14,10 @@ export interface UiState {
   newDocOpen: boolean;
   /** Object being renamed inline in the outliner. */
   renamingId: string | null;
+  /** A document locked by an agent, waiting for "close anyway?". */
+  lockedCloseId: string | null;
+  /** The keyboard shortcut overview and editor. */
+  keymapOpen: boolean;
 }
 
 export const useUi = create<UiState>(() => ({
@@ -25,4 +29,6 @@ export const useUi = create<UiState>(() => ({
   preferencesOpen: false,
   newDocOpen: false,
   renamingId: null,
+  lockedCloseId: null,
+  keymapOpen: false,
 }));

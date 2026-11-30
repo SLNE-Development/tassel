@@ -1,0 +1,198 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { commandsById } from '../commands/index';
+import { runCommand, type CommandContext } from '../commands/registry';
+import { parseProject, serializeProject } from '../project';
+import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
+import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
+import { flattenAssets, subMesh } from './model';
+
+let app: AppState;
+const files: Record<string, string> = {};
+let exported: DocState | null = null;
+const exporter: ExportService = {
+  async export(state) {
+    exported = state;
+    return { text: 'ok' };
+  },
+};
+const ctx: CommandContext = {
+  get: () => app,
+  set: (update) => {
+    app = update(app);
+  },
+  services: {
+    viewport: null,
+    exporter,
+    assetFiles: {
+      async read(path) {
+        if (!(path in files)) throw new Error(`Could not read "${path}"`);
+        return files[path];
+      },
+    },
+  },
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function run(id: string, params?: unknown): Promise<any> {
+  return runCommand(commandsById.get(id)!, ctx, params);
+}
+
+const state = (): DocState => activeDoc(app).state;
+
+/** A .tessel file with a window: a frame (2 quads, material "Rahmen") and a pane (1 quad, material "Glas"). */
+function windowFile(paneZ = 0.01, frameColor = '#ffffff'): string {
+  const material = (id: string, name: string, baseColor: string): Material => ({ id, name, baseColor, metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
+  const quad = (z: number, x0 = 0) => ({ positions: [x0, 0, z, x0 + 1, 0, z, x0 + 1, 1, z, x0, 1, z], faces: [[0, 1, 2, 3]] });
+  const obj = (id: string, name: string, mesh: SceneObject['mesh'], materialId: string): SceneObject => ({
+    id,
+    name,
+    visible: true,
+    transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    mesh,
+    modifiers: [],
+    smooth: false,
+    groupId: null,
+    materialId,
+  });
+  const frame = { positions: [...quad(0).positions, ...quad(0, 2).positions], faces: [[0, 1, 2, 3], [4, 5, 6, 7]] };
+  const doc = createDoc('Fenster', {
+    ...emptyDocState,
+    objects: { f: obj('f', 'Rahmen', frame, 'mr'), g: obj('g', 'Glas', quad(paneZ), 'mg') },
+    order: ['f', 'g'],
+    materials: { mr: material('mr', 'Rahmen', frameColor), mg: material('mg', 'Glas', '#88aaff') },
+  });
+  return serializeProject(doc);
+}
+
+beforeEach(() => {
+  app = createAppState();
+  exported = null;
+  for (const key of Object.keys(files)) delete files[key];
+  files['C:/assets/fenster.tessel'] = windowFile();
+});
+
+describe('assets (prefabs)', () => {
+  it('defines an asset from a file with one part per material and copies its materials', async () => {
+    const asset = await run('asset.define', { path: 'C:/assets/fenster.tessel', tags: ['fenster'] });
+    expect(asset).toMatchObject({ name: 'fenster', path: 'C:/assets/fenster.tessel', tags: ['fenster'], faces: 3, objects: 0 });
+    expect(asset.parts.map((p: { name: string; faces: number }) => [p.name, p.faces])).toEqual([
+      ['Rahmen', 2],
+      ['Glas', 1],
+    ]);
+    const def = state().assets![asset.id];
+    for (const part of def.parts) expect(state().materials[part.materialId!]).toBeDefined();
+    await expect(run('asset.define', { path: 'C:/assets/fenster.tessel' })).rejects.toThrow(/already the asset/);
+    await expect(run('asset.define', { path: 'C:/assets/missing.tessel' })).rejects.toThrow(/Could not read/);
+  });
+
+  it('places instances that share one mesh, and reloading updates all of them', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const ids: string[] = [];
+    for (let i = 0; i < 30; i++) ids.push((await run('asset.place', { asset: 'fenster', position: [i * 2, 0, 0] })).id);
+    const meshes = new Set(ids.map((id) => state().objects[id].mesh));
+    expect(meshes.size).toBe(1);
+    expect([...meshes][0]).toBe(state().assets![assetId].mesh);
+
+    // The file changes (the pane moves away from the frame): one reload fixes every window.
+    files['C:/assets/fenster.tessel'] = windowFile(0.05);
+    const reloaded = await run('asset.reload', { asset: assetId });
+    expect(reloaded).toMatchObject({ revision: 2, updated: 30 });
+    const next = state().assets![assetId].mesh;
+    expect(ids.every((id) => state().objects[id].mesh === next)).toBe(true);
+    const glass = state().assets![assetId].parts.find((p) => p.name === 'Glas')!;
+    expect(subMesh(next, glass.faceStart, glass.faceCount).positions[2]).toBeCloseTo(0.05);
+    // One undo step brings the old geometry back everywhere.
+    await run('history.undo');
+    expect(ids.every((id) => state().objects[id].mesh === state().assets![assetId].mesh)).toBe(true);
+    expect(state().assets![assetId].revision).toBe(1);
+  });
+
+  it('lists, selects and replaces instances, keeping overrides of parts the new asset has', async () => {
+    await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
+    files['C:/assets/fenster2.tessel'] = windowFile(0.02, '#ff0000');
+    await run('asset.define', { path: 'C:/assets/fenster2.tessel', name: 'Fenster rot' });
+    const a = (await run('asset.place', { asset: 'Fenster', overrides: { Rahmen: '#336699' } })).id;
+    const b = (await run('asset.place', { asset: 'Fenster' })).id;
+    expect(state().materials[state().objects[a].asset!.overrides!.Rahmen].baseColor).toBe('#336699');
+    // The same colour reuses the material.
+    const c = (await run('asset.place', { asset: 'Fenster', overrides: { Rahmen: '#336699' } })).id;
+    expect(state().objects[c].asset!.overrides).toEqual(state().objects[a].asset!.overrides);
+    await expect(run('asset.place', { asset: 'Fenster', overrides: { Dach: '#000000' } })).rejects.toThrow(/no part "Dach"/);
+
+    const listed = await run('asset.list_instances', { asset: 'Fenster' });
+    expect(listed.total).toBe(3);
+    await run('asset.select_instances', { asset: 'Fenster' });
+    expect(state().selection).toEqual([a, b, c]);
+    expect((await run('scene.list_objects', {})).objects.length).toBe(3);
+    // "@asset:" selects instances anywhere ids are accepted.
+    await run('scene.set_visible', { ids: ['@asset:Fenster'], visible: false });
+    expect([a, b, c].every((id) => !state().objects[id].visible)).toBe(true);
+
+    const replaced = await run('asset.replace', { from: 'Fenster', to: 'Fenster rot', ids: [a, b] });
+    expect(replaced.replaced).toEqual([a, b]);
+    const red = Object.values(state().assets!).find((x) => x.name === 'Fenster rot')!;
+    expect(state().objects[a].mesh).toBe(red.mesh);
+    expect(state().objects[a].asset!.overrides).toHaveProperty('Rahmen');
+    expect(state().objects[c].asset!.id).not.toBe(red.id);
+  });
+
+  it('defines an asset from objects, replacing them by an instance at the same place', async () => {
+    // A 2 m cube standing on the ground.
+    const cube = (await run('scene.add_primitive', { type: 'cube', position: [5, 1, 5] })).id;
+    const asset = await run('asset.define', { fromIds: [cube], name: 'Kiste', replace: true });
+    expect(state().objects[cube]).toBeUndefined();
+    const instance = state().objects[asset.instanceId];
+    expect(instance.asset!.id).toBe(asset.id);
+    expect(instance.transform.position).toEqual([5, 0, 5]);
+    expect(asset.bounds.min[1]).toBeCloseTo(0);
+    // Placed assets cannot be edited in place; unlinking makes them ordinary objects.
+    await expect(run('edit.enter', { id: asset.instanceId })).rejects.toThrow(/asset/);
+    await run('asset.unlink', { ids: [asset.instanceId] });
+    expect(state().objects[asset.instanceId].asset).toBeUndefined();
+    await run('edit.enter', { id: asset.instanceId });
+  });
+
+  it('exports placed assets flattened into one object per part', async () => {
+    await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
+    await run('asset.place', { asset: 'Fenster', position: [3, 0, 0] });
+    await run('export.file', { format: 'glb' });
+    expect(exported!.order).toHaveLength(2);
+    const names = exported!.order.map((id) => exported!.objects[id].name).sort();
+    expect(names).toEqual(['Fenster/Glas', 'Fenster/Rahmen']);
+    for (const id of exported!.order) {
+      expect(exported!.objects[id].asset).toBeUndefined();
+      expect(exported!.objects[id].transform.position).toEqual([3, 0, 0]);
+    }
+    expect(flattenAssets(emptyDocState)).toBe(emptyDocState);
+  });
+
+  it('saves only the reference: files with 100 instances are barely larger than with one, and load linked', async () => {
+    await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
+    await run('asset.place', { asset: 'Fenster' });
+    const one = serializeProject(activeDoc(app)).length;
+    for (let i = 0; i < 99; i++) await run('asset.place', { asset: 'Fenster', position: [i, 0, 0] });
+    const hundred = serializeProject(activeDoc(app), { compact: true });
+    expect(hundred.length).toBeLessThan(one + 99 * 400);
+    const loaded = parseProject(hundred).state;
+    const asset = Object.values(loaded.assets!)[0];
+    expect(loaded.order.every((id) => loaded.objects[id].mesh === asset.mesh)).toBe(true);
+    // A reference to an asset that is missing from the file is dropped instead of failing.
+    const raw = JSON.parse(serializeProject(activeDoc(app)));
+    delete raw.assets;
+    const orphan = parseProject(JSON.stringify(raw)).state;
+    expect(Object.values(orphan.objects).every((o) => o.asset === undefined && o.mesh.faces.length === 0)).toBe(true);
+  });
+
+  it('opens an asset made from objects as a document of its own', async () => {
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id;
+    const asset = await run('asset.define', { fromIds: [cube], name: 'Würfel-Asset' });
+    const opened = await run('asset.open', { asset: asset.id });
+    expect(app.activeDocId).toBe(opened.id);
+    expect(state().order).toHaveLength(1);
+  });
+
+  it('only works in free documents', async () => {
+    expect(commandsById.get('asset.place')!.formats).toEqual(['free']);
+    expect(commandsById.get('scatter')!.formats).toEqual(['free']);
+  });
+});

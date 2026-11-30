@@ -12,6 +12,7 @@ import {
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
+  Plane,
   Raycaster,
   Sphere,
   Vector2,
@@ -23,8 +24,13 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { frameOf, pause, usePlayback } from '../app/playback';
 import { selectPort, useFactorySelection } from '../app/factorySelection';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
-import { execute, useApp } from '../app/store';
+import { execute, selectDocState, useApp } from '../app/store';
+import { computeClipPlanes, type ClipPlanes } from '../core/clipPlanes';
+import { renderSettingsOf } from '../core/render';
+import { ShotPassRenderer } from '../studio/passes';
+import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
+import { hasReferences, ownerId, sceneAt } from '../core/sets/compose';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import type { Preferences } from '../core/preferences';
@@ -36,6 +42,7 @@ import type {
   ScreenshotResult,
   ScreenshotView,
   ScreenshotViewInfo,
+  ShotPassImages,
   ShotSequence,
   Tool,
   Transform,
@@ -48,10 +55,12 @@ import { itemPreviewScene, onItemPreviewChange } from './itemPreview';
 import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
 import { snapSteps, type SnapSteps } from './snapping';
 import { FactoryOverlay } from './factoryOverlay';
+import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
 import { DEFAULT_SPHERE, fitDistance, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
+import { groundClickHandler } from './groundClick';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
@@ -124,6 +133,8 @@ export class ViewportEngine {
   private readonly unsubscribePlayback: () => void;
   /** Port markers of a factory model (factoryOverlay.ts) and the subscription to the port selection. */
   private readonly factoryOverlay = new FactoryOverlay();
+  /** Named areas and the outline the area tool draws (areaOverlay.ts). */
+  private readonly areaOverlay = new AreaOverlay();
   private readonly unsubscribeFactory: () => void;
   private readonly unsubscribeItemPreview: () => void;
   /**
@@ -189,7 +200,8 @@ export class ViewportEngine {
   private drag: Drag | null = null;
 
   constructor(private readonly container: HTMLElement) {
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
     this.canvas = this.renderer.domElement as HTMLCanvasElement;
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', outline: 'none' });
     container.appendChild(this.canvas);
@@ -246,6 +258,7 @@ export class ViewportEngine {
     });
     this.scene.add(this.inherited.content);
     this.scene.add(this.factoryOverlay.object);
+    this.scene.add(this.areaOverlay.object);
     this.preview = new PreviewController(this.stage, this.invalidate);
 
     this.camera.position.set(6.5, 4.5, 8);
@@ -363,11 +376,16 @@ export class ViewportEngine {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
+    cancelAnimationFrame(this.refineRequest);
+    this.studio?.dispose();
+    this.pictureStudio?.dispose();
+    this.shotPasses?.dispose();
     this.unsubscribe();
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
     this.unsubscribeFactory();
     this.factoryOverlay.dispose();
+    this.areaOverlay.dispose();
     this.unsubscribeItemPreview();
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onModifierKey);
@@ -409,6 +427,7 @@ export class ViewportEngine {
 
   /** Requests a render on the next animation frame. Multiple requests collapse into one. */
   private readonly invalidate = (): void => {
+    this.studioFrames = 0;
     if (this.frameRequest || this.disposed) return;
     this.frameRequest = requestAnimationFrame(() => {
       this.frameRequest = 0;
@@ -420,11 +439,62 @@ export class ViewportEngine {
     if (!this.initialised || this.disposed) return;
     this.syncIfNeeded();
     const target = this.previewing ? this.animTarget : this.orbit.target;
+    if (this.studioOnScreen()) return this.renderStudio(target);
     const camera = this.viewCamera;
     const distance = (this.previewing ? this.animCamera : this.camera).position.distanceTo(target);
     // An orthographic camera stands further back than the view distance; fog has to start that much later.
     this.preview.beforeDraw(distance, camera.position.distanceTo(target) - distance);
-    this.stage.draw(this.renderer, camera, target, distance);
+    this.stage.draw(this.renderer, camera, target, distance, this.docScene.worldBox());
+  }
+
+  // ---------------------------------------------------------------- studio renderer
+
+  private studio: StudioRenderer | null = null;
+  /** A second studio renderer for pictures and videos: its temporal history never mixes with the screen's. */
+  private pictureStudio: StudioRenderer | null = null;
+  private shotPasses: ShotPassRenderer | null = null;
+  /** Pictures drawn of the current studio view since it last changed (temporal anti-aliasing refines it). */
+  private studioFrames = 0;
+  private refineRequest = 0;
+
+  private studioRenderer(): StudioRenderer {
+    if (!this.studio) {
+      this.studio = new StudioRenderer(this.renderer);
+      if (import.meta.env.DEV) (window as unknown as { __tesselStudio: unknown }).__tesselStudio = this.studio;
+    }
+    return this.studio;
+  }
+
+  /** Whether the viewport draws the visible document with the studio renderer (view.set_renderer). */
+  private studioOnScreen(): boolean {
+    const app = useApp.getState();
+    return app.renderer === 'studio' && app.workspace === 'modeling' && !isMinecraft(selectDocState(app));
+  }
+
+  /** The look the visible document is synced in: the studio always shows the materials. */
+  private screenLook(app: AppState): AppState {
+    return app.renderer === 'studio' && app.workspace === 'modeling' && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
+  }
+
+  /** Draws the visible document with the studio renderer, then the gizmo on top; refines a still view over a few frames. */
+  private renderStudio(target: Vector3): void {
+    const app = useApp.getState();
+    const doc = app.docs[app.activeDocId];
+    if (!doc) return;
+    const studio = this.studioRenderer();
+    const settings = renderSettingsOf(doc.state);
+    // The studio always looks through a perspective camera.
+    const camera = this.previewing ? this.animCamera : this.camera;
+    camera.updateMatrixWorld();
+    // The gizmo is drawn in the studio scene (its materials ignore depth, so it stays on top).
+    const overlays = this.gizmo.object && this.gizmoHelper.visible ? [this.gizmoHelper] : [];
+    studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.worldBox(), accumulate: 1, overlays });
+    if (studio.isTemporal(settings) && ++this.studioFrames < studio.accumulationOf(settings) && !this.refineRequest) {
+      this.refineRequest = requestAnimationFrame(() => {
+        this.refineRequest = 0;
+        if (!this.frameRequest) this.renderNow();
+      });
+    }
   }
 
   /** The camera the viewport is drawn through: the user's (perspective or orthographic), or the animated one in the camera preview. */
@@ -465,6 +535,8 @@ export class ViewportEngine {
     // Item definitions have no scene: they show the models picked for the editor's test inputs.
     if (doc.state.format === 'minecraft_item') return itemPreviewScene(doc.id) ?? doc.state;
     const state = doc.state;
+    // Set inclusions and particles are resolved (core/sets/compose.ts); set shots only show through the camera view.
+    if (hasReferences(state)) return sceneAt(state, frameOf(doc.id), { animate: !state.edit, shots: !state.edit && usePlayback.getState().cameraView });
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }
 
@@ -501,7 +573,7 @@ export class ViewportEngine {
    * zoom (plain browser) is not, and shows as the difference between the bounding rectangle (what
    * is on screen, and what pointer positions refer to) and the layout size.
    */
-  private resize(): void {
+  private resize(draw = true): void {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     const cssZoom = this.container.getBoundingClientRect().width / width || 1;
@@ -514,7 +586,7 @@ export class ViewportEngine {
     this.preview.setPixelRatio(this.renderer.getPixelRatio());
     this.renderer.setSize(width, height, false);
     // Resizing clears the canvas, so draw right away instead of waiting for the next frame.
-    this.renderNow();
+    if (draw) this.renderNow();
   }
 
   // ---------------------------------------------------------------- theme and preferences
@@ -587,9 +659,11 @@ export class ViewportEngine {
 
     const state = this.displayed(doc);
     const edit = state.edit;
-    this.docScene.sync(app, state);
+    // What the screen shows in studio mode: the materials (a picture with a look of its own keeps that).
+    this.docScene.sync(app === useApp.getState() ? this.screenLook(app) : app, state);
     this.inherited.sync(app, state);
     this.factoryOverlay.sync(state, useFactorySelection.getState().portUid);
+    this.areaOverlay.sync(state);
     this.updatePreview(app, doc);
     this.surfaces.sweep(app);
     this.surfaces.applyLighting(app, this.scene, this.ambient);
@@ -786,6 +860,20 @@ export class ViewportEngine {
   };
 
   private click(event: PointerEvent): void {
+    // World tools (ui/world): a click places on the ground instead of selecting.
+    const onGround = groundClickHandler();
+    if (onGround) {
+      const point = this.groundHit(event.clientX, event.clientY);
+      if (!point) return;
+      // How many meters 12 pixels are there: the snap distance for picking existing points.
+      const ray = this.raycaster.ray.clone();
+      const rect = this.canvas.getBoundingClientRect();
+      this.raycaster.setFromCamera(new Vector2(((event.clientX + 12 - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1), this.viewCamera);
+      const beside = this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -point.y), new Vector3());
+      this.raycaster.ray.copy(ray);
+      onGround(point.x, point.z, point.y, beside ? beside.distanceTo(point) : 1);
+      return;
+    }
     // Factory model: a port marker is picked before any object; a click elsewhere drops the port selection.
     if (this.docState()?.factory) {
       const rect = this.canvas.getBoundingClientRect();
@@ -907,6 +995,57 @@ export class ViewportEngine {
     return { id, face: face !== null && face >= 0 && face < 6 ? face : null };
   }
 
+  /** The point on the frontmost visible surface under the cursor, or on the plane y = 0 if there is none (world tools). */
+  private groundHit(clientX: number, clientY: number): Vector3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const targets: Mesh[] = [];
+    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    this.scene.updateMatrixWorld();
+    this.viewCamera.updateMatrixWorld();
+    this.raycaster.setFromCamera(ndc, this.viewCamera);
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    if (hit) return hit.point.clone();
+    return this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), 0), new Vector3());
+  }
+
+  /**
+   * The world point under the given client coordinates: on the frontmost visible object (`onObjects`) or else
+   * on the ground plane y = 0; null when the ray hits neither. For tools that place things (asset drop,
+   * instance brush, area drawing; ui/scene).
+   */
+  groundPoint(clientX: number, clientY: number, onObjects = true): Vec3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.scene.updateMatrixWorld();
+    this.viewCamera.updateMatrixWorld();
+    this.raycaster.setFromCamera(ndc, this.viewCamera);
+    if (onObjects) {
+      const targets: Mesh[] = [];
+      for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      if (hit) return [hit.point.x, hit.point.y, hit.point.z];
+    }
+    const { origin, direction } = this.raycaster.ray;
+    if (Math.abs(direction.y) < 1e-9) return null;
+    const t = -origin.y / direction.y;
+    return t > 0 ? [origin.x + direction.x * t, 0, origin.z + direction.z * t] : null;
+  }
+
+  /** Shows the outline the area tool is drawing ([x, z] points; [] hides it). */
+  setAreaDraft(points: readonly (readonly [number, number])[]): void {
+    this.areaOverlay.setDraft(points);
+    this.invalidate();
+  }
+
+  /** Marks preview points on the ground ([x, z]; [] removes them), e.g. where scatter would put instances. */
+  setPreviewPoints(points: readonly (readonly [number, number])[]): void {
+    this.areaOverlay.setPoints(points);
+    this.invalidate();
+  }
+
   /** Id of the frontmost visible object under the given client coordinates. */
   private pick(clientX: number, clientY: number): string | null {
     const rect = this.canvas.getBoundingClientRect();
@@ -922,7 +1061,9 @@ export class ViewportEngine {
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
-    return hit ? (hit.object.userData.id as string) : null;
+    // An object inside an included set picks its inclusion; a set shown by a set shot picks nothing.
+    const doc = useApp.getState().docs[this.docId ?? ''];
+    return hit ? (doc ? ownerId(doc.state, hit.object.userData.id as string) : (hit.object.userData.id as string)) : null;
   }
 
   // ---------------------------------------------------------------- gizmo
@@ -1199,7 +1340,13 @@ export class ViewportEngine {
     // Drawn apart from the scene on screen: a document in the background, or (`offscreen`) the state that came with the call.
     const apart = this.inBackground(doc) ?? (opts.offscreen && doc ? doc : null);
     const look = this.shotLook(opts, apart !== null);
-    const encode = (info: Omit<ScreenshotResult, 'base64'>): ScreenshotResult => ({ base64: output.toDataURL('image/png').slice('data:image/png;base64,'.length), ...info });
+    const type = opts.imageType ?? 'image/png';
+    const encode = (info: Omit<ScreenshotResult, 'base64'>): ScreenshotResult => {
+      const url = output.toDataURL(type, opts.imageQuality);
+      // A browser that cannot write the type falls back to PNG; say what it is.
+      const mimeType = url.slice(5, url.indexOf(';'));
+      return { base64: url.slice(url.indexOf(',') + 1), ...info, ...(opts.imageType ? { mimeType } : {}) };
+    };
     if (!apart) return encode(await this.renderShot(opts, output, context, sheet, views, rects, look, this.docScene, this.stage, null));
     const scene = new DocScene(this.looks);
     const stage = this.backgroundStage();
@@ -1233,6 +1380,7 @@ export class ViewportEngine {
   private sequence(doc: ViewDocument): ShotSequence {
     const scene = new DocScene(this.looks);
     let ended = false;
+    let count = 0;
     return {
       shot: async (opts, state, target) => {
         await this.ready;
@@ -1248,7 +1396,7 @@ export class ViewportEngine {
         stage.scene.add(scene.content);
         try {
           const single = { ...opts, views: undefined };
-          return await this.renderShot(single, output, context, null, screenshotViews(single), [{ x: 0, y: 0, width, height }], this.shotLook(opts, true), scene, stage, { id: doc.id, state });
+          return await this.renderShot(single, output, context, null, screenshotViews(single), [{ x: 0, y: 0, width, height }], this.shotLook(opts, true), scene, stage, { id: doc.id, state }, count++ === 0);
         } finally {
           stage.scene.remove(scene.content);
         }
@@ -1273,6 +1421,7 @@ export class ViewportEngine {
     scene: DocScene,
     stage: Stage,
     background: ViewDocument | null,
+    firstInRun = true,
   ): Promise<Omit<ScreenshotResult, 'base64'>> {
     const { width, height } = output;
     /** Brings `scene` to the look of `app`. */
@@ -1308,6 +1457,7 @@ export class ViewportEngine {
     const only = opts.onlyIds ? new Set(opts.onlyIds) : null;
     const infos: ScreenshotViewInfo[] = [];
     const undo: (() => void)[] = [];
+    let passes: Promise<ShotPassImages> | null = null;
     const pixelRatio = this.renderer.getPixelRatio();
     const gizmoVisible = this.gizmoHelper.visible;
     this.gizmoHelper.visible = false;
@@ -1339,15 +1489,36 @@ export class ViewportEngine {
         context.fillRect(0, 0, width, height);
       }
       this.renderer.setPixelRatio(1);
+      const studio = opts.studio ? (this.pictureStudio ??= new StudioRenderer(this.renderer)) : null;
+      if (import.meta.env.DEV && studio) (window as unknown as { __tesselPictureStudio: unknown }).__tesselPictureStudio = studio;
+      // A frame of a video continues the temporal history of the one before; anything else settles on its own.
+      const accumulate = studio && opts.studio ? (opts.studio.sequence && !firstInRun ? 1 : studio.accumulationOf(opts.studio.settings)) : 1;
       views.forEach(({ name, view }, i) => {
         const rect = rects[i];
         const camera = new PerspectiveCamera(this.camera.fov, rect.width / rect.height);
         const target = this.poseShot(camera, view, opts.fit !== false, frame, current);
         // Each view is rendered at its own size, not scaled down from a larger picture.
         this.renderer.setSize(rect.width, rect.height, false);
-        stage.draw(this.renderer, camera, target);
+        let drawn: PerspectiveCamera = camera;
+        let planes: ClipPlanes;
+        if (studio && opts.studio) {
+          planes = studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.worldBox(), accumulate });
+          drawn = studio.camera;
+        } else {
+          stage.draw(this.renderer, camera, target, undefined, scene.worldBox());
+          planes = { near: camera.near, far: camera.far };
+        }
         // Read the canvas in the same task, before the browser presents (and may discard) the frame.
         context.drawImage(this.canvas, rect.x, rect.y, rect.width, rect.height);
+        if (opts.passes && views.length === 1) {
+          // The depth image spans the scene itself, not the (wider) clip planes of the editor look.
+          const box = scene.worldBox();
+          const forward = drawn.getWorldDirection(new Vector3());
+          const range = box
+            ? computeClipPlanes({ position: drawn.position.toArray(), forward: forward.toArray(), bounds: { min: box.min.toArray(), max: box.max.toArray() }, focusDistance: drawn.position.distanceTo(target), reversed: true })
+            : planes;
+          passes = (this.shotPasses ??= new ShotPassRenderer(this.renderer)).render(scene.passScene(), drawn, rect.width, rect.height, opts.passes, range);
+        }
         const cameraPosition = toVec3(camera.position);
         const cameraTarget = toVec3(target);
         const words = describeCamera(cameraPosition, cameraTarget);
@@ -1365,9 +1536,14 @@ export class ViewportEngine {
       restorePreview();
       this.renderer.setPixelRatio(pixelRatio);
       // Draws what the user sees again, in this same task: the picture went through the visible canvas.
-      this.resize();
+      // (The studio look on screen is too slow to draw after every picture of a video: it follows on the next frame.)
+      if (this.studioOnScreen()) {
+        this.resize(false);
+        this.invalidate();
+      } else this.resize();
     }
-    return { views: infos, width, height, backend: this.backend ?? 'webgl2' };
+    const images = passes ? await passes : null;
+    return { views: infos, width, height, backend: this.backend ?? 'webgl2', ...(images ? { passes: images } : {}) };
   }
 
   /**

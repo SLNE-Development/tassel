@@ -1,5 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { Box, Factory, FileJson, Shapes, X } from 'lucide-react';
+import { Box, Clapperboard, Factory, FileJson, LayoutGrid, Palette, Shapes, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { execute } from '../../app/store';
 import { factoryTemplates, type FactoryTemplate } from '../../core/minecraft/factory/templates';
@@ -45,6 +45,7 @@ function NewDocBody({ close }: { close(): void }) {
   const t = useT().mc.newDoc;
   const tf = useT().factory.newDoc;
   const items = useT().items;
+  const studio = useT().studio;
   const [format, setFormat] = useState<DocFormat>('free');
   const [machineId, setMachineId] = useState('');
   const [template, setTemplate] = useState<FactoryTemplate>('machine');
@@ -102,6 +103,26 @@ function NewDocBody({ close }: { close(): void }) {
             openItemWizard();
           }}
         />
+        {/* Video production documents are created directly; their settings are edited in their own editors. */}
+        {(
+          [
+            ['episode.new', <Clapperboard key="e" size={15} strokeWidth={1.75} />, studio.newEpisode, studio.newEpisodeText],
+            ['format.new', <Palette key="f" size={15} strokeWidth={1.75} />, studio.newSeries, studio.newSeriesText],
+            ['storyboard.new', <LayoutGrid key="s" size={15} strokeWidth={1.75} />, studio.newStoryboard, studio.newStoryboardText],
+          ] as const
+        ).map(([command, icon, title, text]) => (
+          <FormatCard
+            key={command}
+            icon={icon}
+            title={title}
+            description={text}
+            selected={false}
+            onSelect={() => {
+              close();
+              execute(command, {}).catch(notifyError);
+            }}
+          />
+        ))}
       </div>
       {format !== 'free' && (
         <div className="mt-4 flex flex-col gap-2.5 border-t border-line px-5 pt-4">

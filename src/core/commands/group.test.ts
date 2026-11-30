@@ -100,6 +100,7 @@ describe('registration', () => {
       'group.rename',
       'group.select',
       'group.set_visible',
+      'group.sync',
       'group.ungroup',
     ]);
   });

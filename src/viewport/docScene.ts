@@ -4,6 +4,7 @@ import {
   DirectionalLight,
   Group,
   HemisphereLight,
+  InstancedMesh,
   LineSegments,
   MathUtils,
   Mesh,
@@ -19,8 +20,10 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
+import { partMaterial } from '../core/assets/model';
 import { evaluateObject } from '../core/modifiers/evaluate';
-import type { AppState, DocState, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import { addPartGroups, createInstancedMesh, updateInstances } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
@@ -170,9 +173,51 @@ export class DocScene {
       // Cuboid elements show their faces' own textures: one material per face (see `addFaceGroups`).
       const faces = obj.cuboid ? looks.surfaces.cuboidMaterials(app, state, obj) : null;
       if (faces) addFaceGroups(entry.geometry);
-      const surface = faces ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs);
+      // Assets with several parts show one material per part (core/assets; viewport/instancing.ts).
+      const parts = faces ? null : this.partMaterials(app, state, obj, entry, highlight);
+      const surface = faces ?? parts ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs);
+      // Instance sets draw with one instanced mesh.
+      if (obj.instances) this.syncInstances(entry, obj.instances);
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
     }
+    this.version++;
+  }
+
+  /** Bumped by every sync; the cached world box belongs to one version. */
+  private version = 0;
+  private boxCache: { version: number; box: Box3 | null } | null = null;
+
+  /**
+   * World-space box of the objects that are visible in the document (also those a picture leaves out,
+   * so that it is safe for clip planes), or null if there are none. Cached until the next sync.
+   */
+  worldBox(): Box3 | null {
+    if (this.boxCache?.version === this.version) return this.boxCache.box;
+    const box = new Box3();
+    const part = new Box3();
+    for (const entry of this.entries.values()) {
+      if (!entry.obj.visible) continue;
+      const geometry = entry.solid.geometry;
+      if (!entry.edit && !geometry.boundingBox) geometry.computeBoundingBox();
+      const local = entry.edit ? entry.edit.box : geometry.boundingBox;
+      if (!local || local.isEmpty()) continue;
+      entry.group.updateMatrixWorld();
+      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
+    }
+    const result = box.isEmpty() ? null : box;
+    this.boxCache = { version: this.version, box: result };
+    return result;
+  }
+
+  /** What the depth and id passes of a picture need of this scene. */
+  passScene(): { content: Object3D; solids: Map<string, Mesh>; overlays: Object3D[] } {
+    const solids = new Map<string, Mesh>();
+    const overlays: Object3D[] = [];
+    for (const [id, entry] of this.entries) {
+      if (entry.group.visible && entry.solid.visible) solids.set(id, entry.solid);
+      for (const o of [entry.wire, entry.outline, entry.creases, entry.edit?.group]) if (o) overlays.push(o);
+    }
+    return { content: this.content, solids, overlays };
   }
 
   /** Empties the scene and gives back its geometry. */
@@ -180,12 +225,48 @@ export class DocScene {
     for (const [id, entry] of this.entries) this.removeEntry(id, entry);
   }
 
+  /** The part materials of a multi-part asset in material shading (clay elsewhere), or null for anything else. */
+  private partMaterials(app: AppState, state: DocState, obj: SceneObject, entry: Entry, highlight: Highlight): MeshStandardMaterial[] | null {
+    const asset = obj.asset ? state.assets?.[obj.asset.id] : undefined;
+    if (!asset || asset.parts.length < 2 || entry.geometry.mesh !== asset.mesh) return null;
+    addPartGroups(entry.geometry, asset);
+    if (app.shading !== 'material' || app.workspace === 'uv') return null;
+    return asset.parts.map((part) => {
+      const materialId = partMaterial(part, obj.asset?.overrides);
+      return this.looks.surfaces.pick(app, state, { ...obj, materialId }, entry.geometry.hasUvs) ?? this.looks.clay[highlight];
+    });
+  }
+
+  /** Keeps the instanced mesh of an instance set in step with its items (rebuilt when it runs out of room). */
+  private syncInstances(entry: Entry, set: InstanceSet): void {
+    let solid = entry.solid as InstancedMesh;
+    if (!(solid instanceof InstancedMesh) || solid.instanceMatrix.count < set.items.length) {
+      const next = createInstancedMesh(entry.geometry, entry.solid.material as MeshStandardMaterial, set.items.length);
+      next.userData.id = entry.obj.id;
+      releaseObjects(entry.solid);
+      entry.group.remove(entry.solid);
+      entry.group.add(next);
+      entry.solid = next;
+      solid = next;
+      this.instanceSets.delete(entry);
+    }
+    if (this.instanceSets.get(entry) === set) return;
+    this.instanceSets.set(entry, set);
+    updateInstances(solid, set);
+  }
+
+  /** What each instance set's instanced mesh shows. */
+  private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
+
   private createEntry(state: DocState, obj: SceneObject): Entry {
     const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, obj.smooth);
     const group = new Group();
     applyTransform(group, obj.transform);
-    const solid = new Mesh(geometry.solid, this.looks.clay[0]);
+    const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
     solid.userData.id = obj.id;
+    // Only the studio renderer has a light that casts shadows; the editor look is not affected.
+    solid.castShadow = true;
+    solid.receiveShadow = true;
     group.add(solid);
     this.content.add(group);
     const entry: Entry = { obj, geometry, group, solid, wire: null, outline: null, creases: null, edit: null };
@@ -214,6 +295,8 @@ export class DocScene {
     this.looks.geometries.release(entry.geometry);
     entry.geometry = next;
     entry.solid.geometry = next.solid;
+    // An instanced mesh recomputes the bounds of its instances for the new shape.
+    this.instanceSets.delete(entry);
     // Edge objects are rebuilt lazily by applyLook.
     for (const lines of [entry.wire, entry.outline, entry.creases]) {
       if (!lines) continue;
@@ -228,11 +311,18 @@ export class DocScene {
   /** `dim`: another object is being edited; this one steps back and shows no selection. */
   private applyLook(entry: Entry, shading: Shading, highlight: Highlight, dim: boolean, surface: MeshStandardMaterial | MeshStandardMaterial[] | null): void {
     const { looks } = this;
-    const wireframe = shading === 'wireframe';
+    // Instance sets have no edge overlays (they would show one copy only); they stay solid in wireframe shading.
+    const instanced = entry.solid instanceof InstancedMesh;
+    const wireframe = shading === 'wireframe' && !instanced;
     if (dim) highlight = 0;
     entry.solid.visible = !wireframe;
     // `surface`: the object's PBR material or the UV checker instead of the clay (see surfaces.ts).
     entry.solid.material = dim ? looks.clayDim : (surface ?? looks.clay[highlight]);
+    if (instanced) {
+      if (entry.wire) entry.wire.visible = false;
+      if (entry.outline) entry.outline.visible = false;
+      return;
+    }
 
     // All edges: the object itself in wireframe shading, a faint overlay on selected solid objects.
     if (wireframe || highlight > 0) {
@@ -270,7 +360,8 @@ export class DocScene {
     const collect = (entries: Iterable<Entry | undefined>): Vector3[] => {
       const corners: Vector3[] = [];
       for (const entry of entries) {
-        const local = entry?.edit ? entry.edit.box : entry?.geometry.solid.boundingBox;
+        // Instance sets: the box around all instances.
+        const local = entry?.edit ? entry.edit.box : entry?.solid instanceof InstancedMesh ? entry.solid.boundingBox : entry?.geometry.solid.boundingBox;
         if (!entry || !entry.obj.visible || !local || local.isEmpty()) continue;
         entry.group.updateMatrix();
         for (const corner of boxCorners(local)) corners.push(corner.applyMatrix4(entry.group.matrix));
@@ -371,9 +462,9 @@ export class Stage {
    * Renders the scene from `camera`, which looks at `target`. An orthographic camera sets its own clip
    * planes and passes the viewing `distance` it stands for (it is pulled back further than that).
    */
-  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number): void {
+  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number, bounds?: Box3 | null): void {
     const distance = viewDistance ?? camera.position.distanceTo(target);
-    if (camera instanceof PerspectiveCamera) fitClipPlanes(camera, distance);
+    if (camera instanceof PerspectiveCamera) fitClipPlanes(camera, distance, bounds ?? null, renderer.reversedDepthBuffer === true);
     this.grid.update(target, distance);
     // Fog is measured from the camera, which an orthographic one stands further back than `distance`.
     const pulledBack = camera.position.distanceTo(target) - distance;

@@ -307,13 +307,13 @@ describe('documentTargeting', () => {
   it('classifies every registered command', () => {
     const byKind: Record<string, string[]> = { scoped: [], 'visible-only': [], 'as-id': [], 'as-param': [], ignored: [] };
     for (const def of commands) byKind[documentTargeting(def.id)].push(def.id);
-    expect(byKind['as-id'].sort()).toEqual(['document.close', 'document.mark_saved', 'document.rename', 'document.serialize']);
+    expect(byKind['as-id'].sort()).toEqual(['document.close', 'document.lock', 'document.mark_saved', 'document.rename', 'document.serialize']);
     // Only the settings of the whole app refuse a document in the background.
     expect(byKind['visible-only'].sort()).toEqual(['view.set_shading', 'view.set_tool']);
     expect(byKind['as-param']).toEqual(['app.get_state']);
     // An `as-param` command must really have the parameter the per-call documentId is handed to.
     for (const id of byKind['as-param']) expect(commands.find((c) => c.id === id)!.params.shape, id).toHaveProperty('documentId');
-    expect(byKind.ignored.every((id) => /^(document|preferences|app)\./.test(id))).toBe(true);
+    expect(byKind.ignored.every((id) => /^(document|preferences|app|jobs?)\./.test(id))).toBe(true);
     expect(byKind.scoped).toEqual(
       expect.arrayContaining([
         'scene.add_primitive',

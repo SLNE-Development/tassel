@@ -20,6 +20,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use serde_json::{Value, json};
 
 use crate::bridge::Bridge;
+use crate::jobs;
 use crate::tools::{self, ToolOutput};
 
 pub const PORT: u16 = 4737;
@@ -45,6 +46,10 @@ later commands instead of copying ids. For big files run batch with validateOnly
 \"summary\" keeps the answer small; end the batch with view_screenshot to get a picture back. \
 Wherever a tool takes an object, group or material id you can also pass its name, or for objects a glob such as \
 \"Leg*\" (* and ?, case-sensitive); a single-object parameter must match exactly one. \
+Tag objects with scene_set_meta { ids, meta: { kind: \"baum\" } } and address them as \"@meta:kind=baum\" (or all \
+instances of an asset as \"@asset:Fenster\") wherever ids are accepted. Repeated models (windows, trees, lamps): \
+define them once as an asset (asset_define from a .tessel file or from objects) and place references (asset_place), \
+or many copies as ONE instance set (instances_add, scatter) - files stay small and asset_reload updates every copy. \
 The user can switch tabs at any time. To keep working on your model regardless of what the user looks at, take \
 your document's id once (from document_new, file_open, document_list or app_get_state) and pass it as documentId \
 on every call, including view_screenshot and batch: the call then runs against that open document without \
@@ -68,7 +73,8 @@ pub fn url() -> String {
 }
 
 /// Binds the port and serves MCP in the background. Never fails: a bind error ends up in `mcp_status`.
-pub fn start(bridge: Arc<Bridge>, token: String) {
+/// Requests must carry the bridge's current token (`Bridge::token`).
+pub fn start(bridge: Arc<Bridge>) {
   let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
   let listener = std::net::TcpListener::bind(addr).and_then(|listener| {
     listener.set_nonblocking(true)?;
@@ -88,7 +94,7 @@ pub fn start(bridge: Arc<Bridge>, token: String) {
 
   tauri::async_runtime::spawn(async move {
     let result = match tokio::net::TcpListener::from_std(listener) {
-      Ok(listener) => axum::serve(listener, router(bridge.clone(), token)).await,
+      Ok(listener) => axum::serve(listener, router(bridge.clone())).await,
       Err(e) => Err(e),
     };
     let message = match result {
@@ -100,7 +106,8 @@ pub fn start(bridge: Arc<Bridge>, token: String) {
   });
 }
 
-fn router(bridge: Arc<Bridge>, token: String) -> Router {
+fn router(bridge: Arc<Bridge>) -> Router {
+  let token_source = bridge.clone();
   // Stateless with plain JSON responses: every POST is answered directly, no session to keep alive.
   // rmcp additionally rejects requests whose Host header is not a loopback name.
   let config = StreamableHttpServerConfig::default()
@@ -113,7 +120,7 @@ fn router(bridge: Arc<Bridge>, token: String) -> Router {
   );
   Router::new()
     .route_service(PATH, service)
-    .layer(middleware::from_fn_with_state(Arc::<str>::from(token), require_token))
+    .layer(middleware::from_fn_with_state(token_source, require_token))
     .layer(middleware::from_fn(reject_foreign_origins))
 }
 
@@ -126,6 +133,11 @@ pub fn load_or_create_token(path: &std::path::Path) -> std::io::Result<String> {
       return Ok(existing.to_string());
     }
   }
+  create_token(path)
+}
+
+/// Creates a new random token and stores it at `path` (replacing the old one).
+pub fn create_token(path: &std::path::Path) -> std::io::Result<String> {
   let mut bytes = [0u8; 32];
   getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
   let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -143,7 +155,9 @@ pub fn load_or_create_token(path: &std::path::Path) -> std::io::Result<String> {
 
 /// Every request must carry `Authorization: Bearer <token>`: the tools read and write files, so
 /// other local processes must not be able to use the server without the user handing them the token.
-async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
+/// The token is read from the bridge on every request, so `mcp_regenerate_token` takes effect at once.
+async fn require_token(State(bridge): State<Arc<Bridge>>, request: Request, next: Next) -> Response {
+  let token = bridge.token();
   let given = request
     .headers()
     .get(header::AUTHORIZATION)
@@ -267,7 +281,21 @@ impl ServerHandler for TesselServer {
     request: CallToolRequestParams,
     _context: RequestContext<RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
-    let args = Value::Object(request.arguments.unwrap_or_default());
+    let mut args = Value::Object(request.arguments.unwrap_or_default());
+    if jobs::ASYNC_TOOLS.contains(&request.name.as_ref()) {
+      match jobs::take_async(&mut args) {
+        Ok(true) => {
+          // Checked now, so that a wrong call fails at once instead of in the background.
+          if let Err(message) = tools::check_native(&request.name, &args) {
+            return Ok(to_result(ToolOutput::error(message)).into());
+          }
+          let started = jobs::spawn(self.bridge.clone(), request.name.to_string(), args);
+          return Ok(to_result(ToolOutput { value: started, is_error: false, images: Vec::new() }).into());
+        }
+        Ok(false) => {}
+        Err(message) => return Ok(to_result(ToolOutput::error(message)).into()),
+      }
+    }
     let output = tools::call(self.bridge.as_ref(), &request.name, args).await;
     Ok(to_result(output).into())
   }

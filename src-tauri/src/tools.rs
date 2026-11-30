@@ -63,7 +63,8 @@ pub fn native_tools() -> Vec<NativeTool> {
   let mut tools = vec![
     NativeTool {
       name: "file_save",
-      description: "Save a document as a Tessel project file (.tessel, JSON) on disk and mark it as saved. \
+      description: "Save a document as a Tessel project file (.tessel: compact JSON with meshes as base64 arrays, \
+        gzip-compressed from 1 MB on; file_open reads every form) on disk and mark it as saved. \
         Pass an absolute path ending in .tessel to save to a new location (\"save as\"); omit path to save to the \
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
@@ -105,6 +106,10 @@ pub fn native_tools() -> Vec<NativeTool> {
           "activate": {
             "type": "boolean",
             "description": "true (default): switch the visible tab to the opened document. false: open it as a tab in the background and leave the user where they are."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }."
           },
           "documentId": { "type": "string", "description": "Accepted for uniformity; opening always creates a new document." }
         },
@@ -248,7 +253,24 @@ pub fn native_tools() -> Vec<NativeTool> {
         grid, the chosen shading) and fast: typically dozens of frames per second at 1280 x 720. quality \"render\" \
         path traces every frame like render_image with the render settings of the document; each frame gets samples \
         samples per pixel but at most maxSecondsPerFrame seconds, so the export takes about frames x \
-        maxSecondsPerFrame seconds and is refused above one hour of that budget. With camera keys in the document \
+        maxSecondsPerFrame seconds and is refused above one hour of that budget. quality \"studio\" draws every frame \
+        with the real-time studio renderer and the studio settings of the document (render_set_studio): sun with \
+        cascaded soft shadows, sky light and reflections, ambient occlusion, distance fog fading into a hazy horizon, \
+        a cloud layer high in the sky, bloom, tone mapping, anti-aliasing against flickering thin lines, optional \
+        depth of field and motion blur; preset draft / standard / high (default: the document's) trades speed for \
+        quality, roughly 10-30+ frames per second at 1080 x 1920 on a current graphics card. EXTRA OUTPUTS: track \
+        [{ name, position: [x, y, z] } or { name, objectId, anchor?: center | top | bottom | origin, offset?: [x, y, z] }] \
+        writes <name>.track.json next to the video: per frame the camera and every point's pixel position (x from \
+        the left, y from the top, depth in meters, inFront, visible = in front and inside the picture), computed \
+        with exactly the camera of that frame - use it to place name tags that do not wobble. depth: true writes a \
+        16-bit greyscale PNG per frame into the folder <name>_depth (distance along the viewing direction from near \
+        = 0 to far = 65535, given in its depth.json); objectIds: true writes an RGB mask per frame into <name>_ids \
+        (every object in its own flat colour, black = nothing; colours in ids.json). Both need quality viewport or \
+        studio; files are named frame_000042.png by animation frame. aspects [\"9:16\", \"16:9\", \"1:1\"] makes one \
+        video per aspect ratio in one call, written as <name>_9x16.mp4, <name>_16x9.mp4, ... (track files and \
+        sequences per aspect too): each keeps the short side of width x height and the angle the camera sees across \
+        it, so the centre of the frame is in every format; the result then lists videos [{ aspect, path, bytes, \
+        width, height, ... }]. With camera keys in the document \
         (anim_set_camera_key, anim_camera_orbit) the video looks through the animated camera; otherwise, or when \
         view or camera is given, one fixed camera is used for the whole video (view \"current\" = the camera of that \
         document's viewport; a preset frames the scene once on the first frame). Pictures show no selection \
@@ -257,7 +279,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         call fails and says what fits. Nothing in the document or in what the user sees changes, other tool calls \
         are not blocked while it runs, and documentId exports a document in the background. Returns { exported, \
         path, bytes, frames, fps, seconds (length of the video), width, height, codec, codecName, format, bitrate, \
-        quality, camera (\"animated\" or \"fixed\"), fromFrame, toFrame, elapsedSeconds, framesPerSecond, warnings? }.",
+        quality, preset?, camera (\"animated\" or \"fixed\"), fromFrame, toFrame, elapsedSeconds, framesPerSecond, \
+        track?: { path, frames, points }, depth?: { dir, files, near, far }, ids?: { dir, files, legend }, warnings? }.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -266,7 +289,27 @@ pub fn native_tools() -> Vec<NativeTool> {
           "toFrame": { "type": "integer", "minimum": 0, "description": "Last frame (included). Default: the last frame of the animation, frameCount - 1 (see anim_get)." },
           "width": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 1280, "description": "Width in pixels (rounded to an even number)." },
           "height": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 720, "description": "Height in pixels (rounded to an even number)." },
-          "quality": { "type": "string", "enum": ["viewport", "render"], "default": "viewport", "description": "viewport: editor look, fast. render: path traced, each frame takes up to maxSecondsPerFrame." },
+          "quality": { "type": "string", "enum": ["viewport", "studio", "render"], "default": "viewport", "description": "viewport: editor look, fast. studio: real-time renderer with shadows, sky, AO, fog and anti-aliasing. render: path traced, each frame takes up to maxSecondsPerFrame." },
+          "preset": { "type": "string", "enum": ["draft", "standard", "high"], "description": "Studio quality only: draft (fastest: shadows, sky, fog), standard (adds AO, bloom, 4x MSAA), high (bigger shadow maps, screen-space reflections, temporal anti-aliasing). Default: the document's studio preset." },
+          "studio": { "type": "object", "description": "Studio quality only: studio settings for this video only, e.g. { fogDistance: 800, clouds: 0.5, aoStrength: 1.2, bloom: 0.3, motionBlur: 0.5 } (see render_set_studio)." },
+          "track": {
+            "type": "array",
+            "description": "Points to follow: their pixel position per frame goes into <name>.track.json next to the video.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "position": vec3("A fixed world position."),
+                "objectId": { "type": "string", "description": "An object (id or name), followed where the animation has it." },
+                "anchor": { "type": "string", "enum": ["center", "top", "bottom", "origin"], "description": "Point of the object's bounding box (default center; top suits name tags)." },
+                "offset": vec3("Added in world space, e.g. [0, 0.5, 0].")
+              },
+              "required": ["name"]
+            }
+          },
+          "depth": { "type": "boolean", "description": "Also write a 16-bit depth PNG per frame into the folder <name>_depth (viewport / studio quality)." },
+          "objectIds": { "type": "boolean", "description": "Also write an object-id mask PNG per frame into the folder <name>_ids (viewport / studio quality)." },
+          "aspects": { "type": "array", "items": { "type": "string" }, "description": "Several aspect ratios from one job, e.g. [\"9:16\", \"16:9\", \"1:1\"]: one file each, <name>_9x16.mp4 and so on." },
           "format": { "type": "string", "enum": ["mp4", "webm"], "description": "Follows from the file extension; if given it must agree with it." },
           "bitrate": { "type": "number", "minimum": 100000, "maximum": 200000000, "description": "Bits per second. Default: about 0.12 bits per pixel and frame (3.3 Mbit/s for 1280 x 720 at 30 fps)." },
           "samples": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Render quality only: samples per pixel and frame. Default 24." },
@@ -284,6 +327,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "shading": { "type": "string", "enum": ["solid", "wireframe", "material"], "description": "Viewport quality only: solid (neutral clay), wireframe or material (PBR materials and textures). Default: the current viewport shading." },
           "hideIds": { "type": "array", "items": { "type": "string" }, "description": "Objects (ids or names, * and ? globs) left out of the video." },
+          "async": { "type": "boolean", "default": false, "description": "Return { jobId } at once and render in the background. Renders queue up in the activity list and run one after another; poll job_status { jobId } (outputPath and result when done), job_cancel stops it." },
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -295,8 +339,18 @@ pub fn native_tools() -> Vec<NativeTool> {
       description: "Run many tool calls in order with ONE request - the fast way to build anything bigger than a \
         few objects. Recommended workflow: write a script that generates a JSON file with the commands, then call \
         batch { \"file\": \"C:\\\\work\\\\build.json\" }; nothing has to be typed into the conversation and hundreds of \
-        commands run in about a second. The file contains an array of commands or { \"commands\": [...] } (UTF-8, \
-        at most 16 MB, at most 20000 commands). Alternatively pass the commands inline. \
+        commands run in about a second. A .json file contains an array of commands or { \"commands\": [...] }; a \
+        .ndjson / .jsonl file one command per line; any of them may be gzipped (.json.gz, .ndjson.gz). At most \
+        256 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
+        batch (labels work across them). Alternatively pass the commands inline. \
+        transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
+        batch is undone, and on success the whole batch is ONE undo step. \
+        RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
+        the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
+        $label references are taken from the checkpoint. \
+        async: true returns { jobId } at once and runs in the background (progress in the editor's activity \
+        list; poll job_status { jobId }, stop with job_cancel). Every batch shows up in the activity list, and the \
+        user can cancel it there (the result then has cancelled: reason). \
         A command is { tool, params?, as? }. Any tool except batch can be used. \
         References instead of copying ids: give a command a label with \"as\": \"leg\", and use the string \
         \"$leg\" anywhere inside the params of a LATER command; it is replaced by the id field of that command's \
@@ -342,7 +396,28 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "file": {
             "type": "string",
-            "description": "Absolute path of a .json file with the commands: an array, or an object { \"commands\": [...] }. Pass either commands or file."
+            "description": "Absolute path of a commands file: .json (an array, or an object { \"commands\": [...] }), .ndjson / .jsonl (one command per line), optionally gzipped (.gz). Pass one of commands, file, files."
+          },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "Several commands files, run in this order as one batch; labels and $index references count across all of them."
+          },
+          "transaction": {
+            "type": "boolean",
+            "default": false,
+            "description": "All or nothing: any failure undoes every change of the batch; on success the batch is one undo step."
+          },
+          "resumeFrom": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run."
+          },
+          "async": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return { jobId } at once and run in the background; poll job_status { jobId }."
           },
           "resultMode": {
             "type": "string",
@@ -382,7 +457,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         render runs. Returns the image and { rendered, path?, bytes?, width, height, samples, seconds, converged, \
         camera: { position, target, fov, direction, imageRight, imageUp } }; converged false means the time ran out \
         before the sample count was reached (raise maxSeconds or lower the size if it looks grainy). An image \
-        written to path that is larger than about 4 MB is not also returned inline unless returnImage is true.",
+        written to path that is larger than about 4 MB is not also returned inline unless returnImage is true. \
+        quality \"studio\" draws the picture with the real-time studio renderer instead (the look of render_video \
+        quality studio, see render_set_studio) in well under a second, with preset draft / standard / high.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -424,6 +501,9 @@ pub fn native_tools() -> Vec<NativeTool> {
           "ground": { "type": "object", "description": "{ type?: plane | none, color? (#rrggbb), reflectivity? (0..1) } - a ground at the lowest point that catches the shadows." },
           "depthOfField": { "type": "object", "description": "{ enabled?, fStop?, focusDistance? (meters, null = distance to the camera target) }." },
           "output": { "type": "object", "description": "{ bounces? (1..16), denoise? (0..1), toneMapping?: aces | agx | neutral, exposure? (stops), quality? (jpeg / webp, 0.1..1) }." },
+          "quality": { "type": "string", "enum": ["render", "studio"], "description": "render (default): path traced. studio: drawn by the real-time studio renderer in well under a second (sun shadows, sky light, AO, fog, bloom) with the document's studio settings; samples, maxSeconds, bounces and denoise do not apply." },
+          "preset": { "type": "string", "enum": ["draft", "standard", "high"], "description": "Studio quality only: draft, standard or high. Default: the document's studio preset." },
+          "studio": { "type": "object", "description": "Studio quality only: studio settings for this picture only (see render_set_studio), e.g. { fogDistance: 500, clouds: 0.4 }." },
           "documentId": document_id_schema()
         },
         "additionalProperties": false
@@ -461,7 +541,7 @@ pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> 
     "batch" => Err(NESTED_BATCH.into()),
     _ if workspace_tools::is_workspace_tool(tool) => workspace_tools::call(frontend, tool, args).await,
     _ => match frontend.command_id(tool) {
-      Some(command) => frontend.call(&command, args, CALL_TIMEOUT).await,
+      Some(command) => frontend.call(&command, args, crate::agent_tools::frontend_timeout(tool)).await,
       None => Err(unknown_tool(frontend, tool)),
     },
   }
@@ -655,19 +735,26 @@ struct OpenArgs<'a> {
   path: &'a str,
   /// Whether the visible tab switches to the opened document; None leaves that to the editor (it does).
   activate: Option<bool>,
+  /// Lock the document for the agent (document.lock).
+  locked: Option<bool>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> OpenArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_open", &["path", "activate", "documentId"])?;
+    let map = object(args, "file_open", &["path", "activate", "locked", "documentId"])?;
     let path = req_str(map, "path")?;
     if matches!(files::extension(path).as_str(), "json" | "bbmodel") {
       require_absolute(path)?;
     } else {
       require_tessel(path)?;
     }
-    Ok(Self { path, activate: opt_bool(map, "activate")?, document_id: opt_str(map, "documentId")? })
+    Ok(Self {
+      path,
+      activate: opt_bool(map, "activate")?,
+      locked: opt_bool(map, "locked")?,
+      document_id: opt_str(map, "documentId")?,
+    })
   }
 }
 
@@ -827,9 +914,10 @@ impl<'a> MaterialImportArgs<'a> {
 
 pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let args = SaveArgs::parse(args)?;
+  // Saved files use the compact encoding (meshes as base64 typed arrays; large files gzip-compressed below).
   let target = match args.document_id {
-    Some(id) => json!({ "id": id }),
-    None => json!({}),
+    Some(id) => json!({ "id": id, "compact": true }),
+    None => json!({ "compact": true }),
   };
   let doc = frontend.call("document.serialize", target, CALL_TIMEOUT).await?;
   let path = match args.path.or_else(|| doc.get("filePath").and_then(Value::as_str)) {
@@ -843,7 +931,8 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   require_tessel(&path)?;
 
   let json = field(&doc, "json", "document.serialize")?;
-  files::write_bytes(&path, json.as_bytes()).await?;
+  let bytes = files::encode_project(json);
+  files::write_bytes(&path, &bytes).await?;
 
   let name = file_stem(&path);
   let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
@@ -855,7 +944,11 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   mark.insert("name".into(), json!(name));
   frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
 
-  let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": json.len() });
+  let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
+  if bytes.len() != json.len() {
+    // Written gzip-compressed: say how large the JSON was.
+    result["uncompressedBytes"] = json!(json.len());
+  }
   if let Some(id) = id {
     result["id"] = json!(id);
   }
@@ -889,7 +982,7 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
       params["activate"] = json!(activate);
     }
     let opened = frontend.call(command, with_document(params, args.document_id), FILE_TIMEOUT).await?;
-    return Ok(merged(json!({ "opened": true, "path": path }), &opened));
+    return finish_open(frontend, path, args.locked, opened).await;
   }
   if files::extension(path) == "bbmodel" {
     // A Blockbench project: a Minecraft Java document (Java Block/Item projects) or a free document.
@@ -899,7 +992,7 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
       params["activate"] = json!(activate);
     }
     let opened = frontend.call("document.import_bbmodel", with_document(params, args.document_id), FILE_TIMEOUT).await?;
-    return Ok(merged(json!({ "opened": true, "path": path }), &opened));
+    return finish_open(frontend, path, args.locked, opened).await;
   }
   let json = files::read_text(path).await?;
   let mut params = json!({ "json": json, "filePath": path, "name": file_stem(path) });
@@ -907,7 +1000,19 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
     params["activate"] = json!(activate);
   }
   let opened = frontend.call("document.load", with_document(params, args.document_id), CALL_TIMEOUT).await?;
-  Ok(merged(json!({ "opened": true, "path": path }), &opened))
+  finish_open(frontend, path, args.locked, opened).await
+}
+
+/// The answer of file_open; with `locked: true` the opened document is locked for the agent first.
+async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>, opened: Value) -> Result<Value, String> {
+  let mut result = merged(json!({ "opened": true, "path": path }), &opened);
+  if locked == Some(true)
+    && let Some(id) = opened.get("id").and_then(Value::as_str)
+  {
+    frontend.call("document.lock", json!({ "id": id, "locked": true }), CALL_TIMEOUT).await?;
+    result["locked"] = json!(true);
+  }
+  Ok(result)
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
@@ -1043,10 +1148,10 @@ async fn material_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Valu
   Ok(merged(result, &imported))
 }
 
-const RENDER_PARAMS: [&str; 21] = [
+const RENDER_PARAMS: [&str; 24] = [
   "path", "returnImage", "width", "height", "samples", "maxSeconds", "view", "camera", "fit", "hideIds", "focusOn",
   "format", "environment", "sun", "background", "ground", "depthOfField", "output", "documentId",
-  "frame", "useAnimationCamera",
+  "frame", "useAnimationCamera", "quality", "preset", "studio",
 ];
 /// Longest sampling time `render.image` accepts, in seconds.
 const RENDER_MAX_SECONDS: f64 = 600.0;
@@ -1078,6 +1183,18 @@ impl<'a> RenderArgs<'a> {
       && !["png", "jpeg", "webp"].contains(&format)
     {
       return Err(format!("\"format\" must be png, jpeg or webp, not \"{}\"", short(format)));
+    }
+    let quality = opt_str(map, "quality")?.unwrap_or("render");
+    if !["render", "studio"].contains(&quality) {
+      return Err(format!("\"quality\" must be render or studio, not \"{}\"", short(quality)));
+    }
+    if let Some(preset) = opt_str(map, "preset")? {
+      if quality != "studio" {
+        return Err("\"preset\" belongs to quality \"studio\".".into());
+      }
+      if !STUDIO_PRESETS.contains(&preset) {
+        return Err(format!("\"preset\" must be draft, standard or high, not \"{}\"", short(preset)));
+      }
     }
     let return_image = opt_bool(map, "returnImage")?;
     if path.is_none() && return_image == Some(false) {
@@ -1135,10 +1252,45 @@ async fn render_image<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, 
   Ok(merged(result, &rendered))
 }
 
-const VIDEO_PARAMS: [&str; 15] = [
+const VIDEO_PARAMS: [&str; 22] = [
   "path", "fromFrame", "toFrame", "width", "height", "quality", "format", "bitrate", "samples", "maxSecondsPerFrame",
-  "view", "camera", "shading", "hideIds", "documentId",
+  "view", "camera", "shading", "hideIds", "documentId", "preset", "studio", "track", "depth", "objectIds", "aspects",
+  "jobId",
 ];
+const STUDIO_PRESETS: [&str; 3] = ["draft", "standard", "high"];
+/// Most aspect ratios one export may produce.
+const MAX_ASPECTS: usize = 6;
+
+/// A file next to `path` named after it: `C:\out\clip.mp4` with "_9x16" and "mp4" is `C:\out\clip_9x16.mp4`.
+fn sibling(path: &str, suffix: &str, extension: &str) -> String {
+  let name = if extension.is_empty() { format!("{}{suffix}", file_stem(path)) } else { format!("{}{suffix}.{extension}", file_stem(path)) };
+  Path::new(path).with_file_name(name).to_string_lossy().into_owned()
+}
+
+/// The file-name part of an aspect ratio: "9:16" -> "9x16" (as the editor names it).
+fn aspect_suffix(aspect: &str) -> String {
+  aspect.trim().replace(':', "x").replace('.', "_")
+}
+
+/// Checks `aspects`: a list of 1 to 6 different "w:h" strings.
+fn parse_aspects(map: &Map<String, Value>) -> Result<Option<Vec<String>>, String> {
+  let Some(value) = map.get("aspects").filter(|v| !v.is_null()) else { return Ok(None) };
+  let Some(items) = value.as_array().filter(|items| !items.is_empty() && items.len() <= MAX_ASPECTS) else {
+    return Err(format!("\"aspects\" must be a list of 1 to {MAX_ASPECTS} aspect ratios such as [\"9:16\", \"16:9\", \"1:1\"]"));
+  };
+  let mut aspects: Vec<String> = Vec::new();
+  for item in items {
+    let text = item.as_str().map(str::trim).unwrap_or_default();
+    let valid = text.split_once(':').is_some_and(|(w, h)| [w, h].iter().all(|n| n.parse::<f64>().is_ok_and(|n| n > 0.0)));
+    if !valid {
+      return Err(format!("\"{}\" in \"aspects\" is not an aspect ratio: write width:height, e.g. \"9:16\"", short(&item.to_string())));
+    }
+    if !aspects.iter().any(|a| a == text) {
+      aspects.push(text.to_string());
+    }
+  }
+  Ok(Some(aspects))
+}
 /// How long to wait for a video in viewport quality: the largest one allowed (10 minutes of 4K) at a few frames per second.
 const VIDEO_TIMEOUT: Duration = Duration::from_secs(3600);
 /// In render quality the editor refuses more than one hour of sampling budget; scene preparation per frame comes on top.
@@ -1146,9 +1298,12 @@ const VIDEO_RENDER_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
 
 struct VideoArgs<'a> {
   path: &'a str,
-  /// The arguments for `render.video`: everything but `path`, with `format` set from the path.
+  /// The arguments for `render.video`: everything but `path`, with `format` set from the path and the
+  /// folders of the depth / id sequences worked out from it.
   params: Value,
   timeout: Duration,
+  /// Several aspect ratios: one file each, named with the ratio.
+  aspects: Option<Vec<String>>,
 }
 
 impl<'a> VideoArgs<'a> {
@@ -1172,33 +1327,94 @@ impl<'a> VideoArgs<'a> {
         return Err(format!("\"format\" is {format} but the path ends in .{extension}: leave format out or make them agree."));
       }
     }
-    let render = match opt_str(map, "quality")? {
-      None | Some("viewport") => false,
-      Some("render") => true,
-      Some(other) => return Err(format!("\"quality\" must be viewport or render, not \"{}\"", short(other))),
-    };
+    let quality = opt_str(map, "quality")?.unwrap_or("viewport");
+    if !["viewport", "render", "studio"].contains(&quality) {
+      return Err(format!("\"quality\" must be viewport, studio or render, not \"{}\"", short(quality)));
+    }
+    if let Some(preset) = opt_str(map, "preset")? {
+      if quality != "studio" {
+        return Err("\"preset\" belongs to quality \"studio\".".into());
+      }
+      if !STUDIO_PRESETS.contains(&preset) {
+        return Err(format!("\"preset\" must be draft, standard or high, not \"{}\"", short(preset)));
+      }
+    }
+    let depth = opt_bool(map, "depth")?.unwrap_or(false);
+    let object_ids = opt_bool(map, "objectIds")?.unwrap_or(false);
+    if (depth || object_ids) && quality == "render" {
+      return Err("Depth and object-id sequences come from the real-time renderers: use quality \"viewport\" or \"studio\".".into());
+    }
+    if map.get("track").is_some_and(|t| !t.is_null() && !t.is_array()) {
+      return Err("\"track\" must be a list of points: [{ name, position: [x, y, z] } or { name, objectId }]".into());
+    }
+    let aspects = parse_aspects(map)?;
     let mut params = map.clone();
     params.remove("path");
+    params.remove("depth");
+    params.remove("objectIds");
     params.insert("format".into(), json!(extension));
-    Ok(Self { path, params: Value::Object(params), timeout: if render { VIDEO_RENDER_TIMEOUT } else { VIDEO_TIMEOUT } })
+    // For the activity list: where the video goes (the command itself ignores it).
+    params.insert("outputPath".into(), json!(path));
+    // The sequences go into folders next to the video, named after it.
+    if depth {
+      params.insert("depthDir".into(), json!(sibling(path, "_depth", "")));
+    }
+    if object_ids {
+      params.insert("idsDir".into(), json!(sibling(path, "_ids", "")));
+    }
+    if let Some(aspects) = &aspects {
+      params.insert("aspects".into(), json!(aspects));
+    }
+    let files = aspects.as_ref().map_or(1, Vec::len) as u32;
+    let timeout = if quality == "render" { VIDEO_RENDER_TIMEOUT } else { VIDEO_TIMEOUT * files };
+    Ok(Self { path, params: Value::Object(params), timeout, aspects })
   }
 }
 
-async fn render_video<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let VideoArgs { path, params, timeout } = VideoArgs::parse(args)?;
-  let mut exported = frontend.call("render.video", params, timeout).await?;
+/// Writes one video of a `render.video` answer (and its track sidecar) and returns what is left of the answer.
+async fn write_video(path: &str, mut exported: Value) -> Result<Value, String> {
   let video = exported.get("video").ok_or("The editor returned no video from render.video")?;
   let bytes = files::decode_base64(field(video, "base64", "render.video")?)?;
   if bytes.is_empty() {
     return Err("The editor returned an empty video from render.video".into());
   }
   files::write_bytes(path, &bytes).await?;
+  let mut result = json!({ "path": path, "bytes": bytes.len() });
+  // Tracked screen positions go into a JSON file next to the video; the answer says where.
+  if let Some(track) = exported.get("track").filter(|t| !t.is_null()) {
+    let track_path = sibling(path, ".track", "json");
+    let text = serde_json::to_string_pretty(track).map_err(|e| e.to_string())?;
+    files::write_bytes(&track_path, text.as_bytes()).await?;
+    let frames = track.get("frames").and_then(Value::as_array).map_or(0, Vec::len);
+    result["track"] = json!({ "path": track_path, "frames": frames, "points": track.get("points").cloned().unwrap_or(Value::Null) });
+  }
   // The file is on disk; the answer carries the numbers only.
   if let Some(map) = exported.as_object_mut() {
     map.remove("video");
     map.remove("bytes");
+    map.remove("track");
   }
-  Ok(merged(json!({ "exported": true, "path": path, "bytes": bytes.len() }), &exported))
+  Ok(merged(result, &exported))
+}
+
+async fn render_video<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
+  let VideoArgs { path, params, timeout, aspects } = VideoArgs::parse(args)?;
+  let mut exported = frontend.call("render.video", params, timeout).await?;
+  let Some(aspects) = aspects else {
+    let written = write_video(path, exported).await?;
+    return Ok(merged(json!({ "exported": true }), &written));
+  };
+  let videos = match exported.as_object_mut().and_then(|map| map.remove("videos")) {
+    Some(Value::Array(videos)) if videos.len() == aspects.len() => videos,
+    _ => return Err("The editor returned no videos for the aspect ratios from render.video".into()),
+  };
+  let mut written = Vec::new();
+  for (video, aspect) in videos.into_iter().zip(&aspects) {
+    let suffix = video.get("suffix").and_then(Value::as_str).map_or_else(|| aspect_suffix(aspect), str::to_string);
+    let file = sibling(path, &format!("_{suffix}"), &files::extension(path));
+    written.push(write_video(&file, video).await?);
+  }
+  Ok(merged(json!({ "exported": true, "videos": written }), &exported))
 }
 
 #[cfg(test)]

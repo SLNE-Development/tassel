@@ -1,3 +1,4 @@
+import { resolveSelector } from './meta';
 import { own } from './state';
 import type { DocState } from './types';
 
@@ -107,6 +108,13 @@ export function resolveObjectIds(state: DocState, refs: readonly string[]): stri
       result.add(ref);
       continue;
     }
+    // `@meta:key=value` and `@asset:name` selectors (core/meta.ts).
+    const selected = resolveSelector(state, ref);
+    if (selected) {
+      if (selected.length === 0) throw new Error(`${quote(ref)} matches no object`);
+      for (const id of selected) result.add(id);
+      continue;
+    }
     const matches = matchNames(state.objects, state.order, ref);
     if (matches.length === 0) throw new Error(notFound('object', ref));
     for (const id of matches) result.add(id);
@@ -116,6 +124,11 @@ export function resolveObjectIds(state: DocState, refs: readonly string[]): stri
 
 /** Resolves one object reference (id or name pattern) to its id. Throws unless exactly one object matches. */
 export function resolveObjectId(state: DocState, ref: string): string {
+  const selected = own(state.objects, ref) ? null : resolveSelector(state, ref);
+  if (selected) {
+    if (selected.length === 1) return selected[0];
+    throw new Error(`${quote(ref)} matches ${selected.length} objects, but exactly one is needed here`);
+  }
   return resolveOne('object', state.objects, state.order, ref);
 }
 

@@ -17,12 +17,19 @@
 // keys that differ by more than 180° therefore turn the short way round (0° -> 270° about Y runs 90°
 // backwards, 0° -> 360° does not move). Longer turns need intermediate keys less than 180° apart.
 // `visible` has no in-between: it is the value of the last key at or before the frame.
-// Before the first key the first value holds, after the last key the last value.
+// After the last key the last value holds. Before the first key it depends on the channel's `holdBefore`
+// (ObjectTrack.holdBefore): true = the first value holds, false = the object's static value applies.
+// The default is true for position / rotation / scale (a motion that starts later rests in its start
+// pose, which is where every motion command puts its first key anyway) and FALSE for visible: a single
+// "invisible" key at second 20 hides the object from second 20 on, not from frame 0. Project files
+// written before this rule (no `animation.version`) are migrated on load so that they keep their look
+// (repairAnimation sets holdBefore.visible = true on exactly the tracks whose look would change).
 import { z } from 'zod';
+import { withAnimatedInstanceSets } from './instances/animate';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
-import { keyInterpolations } from './types';
-import type { Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
+import { keyInterpolations, shotMoves } from './types';
+import type { AnimWrite, Animation, CameraKey, CameraShot, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 export const DEFAULT_FPS = 24;
 export const DEFAULT_FRAME_COUNT = 120;
@@ -174,10 +181,21 @@ function rotationAt(keys: readonly Key<Vec3>[], frame: number): Vec3 {
   return quaternionEuler(x / n, y / n, z / n, w / n);
 }
 
-function visibleAt(keys: readonly Key<boolean>[], frame: number): boolean {
-  const i = keyIndex(keys, frame);
-  return keys[i < 0 ? 0 : i].value;
+/** Whether the first key of a channel also holds before it (see the header comment for the defaults). */
+export function holdsBefore(track: ObjectTrack | undefined, channel: AnimationChannel): boolean {
+  return track?.holdBefore?.[channel] ?? channel !== 'visible';
 }
+
+/** Visibility from keys: the last key at or before the frame; before the first key the first value if `hold`, else `fallback`. */
+export function visibleAt(keys: readonly Key<boolean>[], frame: number, hold = false, fallback = true): boolean {
+  const i = keyIndex(keys, frame);
+  if (i < 0) return hold ? keys[0].value : fallback;
+  return keys[i].value;
+}
+
+/** True when `frame` lies before the first key and that channel shows the static value there. */
+const staticBefore = (track: ObjectTrack, channel: AnimationChannel, keys: readonly { readonly frame: number }[], frame: number) =>
+  frame < keys[0].frame && !holdsBefore(track, channel);
 
 const same3 = (a: Vec3, b: Vec3) => a === b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
 
@@ -189,19 +207,24 @@ function transformAt(track: ObjectTrack, transform: Transform, frame: number): T
   let position = transform.position;
   let rotation = transform.rotation;
   let scale = transform.scale;
-  if (track.position && track.position.length > 0) {
+  if (track.position && track.position.length > 0 && !staticBefore(track, 'position', track.position, frame)) {
     const v = vec3At(track.position, frame);
     if (!same3(v, position)) position = v;
   }
-  if (track.rotation && track.rotation.length > 0) {
+  if (track.rotation && track.rotation.length > 0 && !staticBefore(track, 'rotation', track.rotation, frame)) {
     const v = rotationAt(track.rotation, frame);
     if (!same3(v, rotation)) rotation = v;
   }
-  if (track.scale && track.scale.length > 0) {
+  if (track.scale && track.scale.length > 0 && !staticBefore(track, 'scale', track.scale, frame)) {
     const v = vec3At(track.scale, frame);
     if (!same3(v, scale)) scale = v;
   }
   return position === transform.position && rotation === transform.rotation && scale === transform.scale ? transform : { position, rotation, scale };
+}
+
+/** The visibility of an object with this track at a frame (`visible` = its static flag). */
+function trackVisible(track: ObjectTrack, visible: boolean, frame: number): boolean {
+  return track.visible && track.visible.length > 0 ? visibleAt(track.visible, frame, holdsBefore(track, 'visible'), visible) : visible;
 }
 
 /**
@@ -209,7 +232,7 @@ function transformAt(track: ObjectTrack, transform: Transform, frame: number): T
  * without keys give the static values (same array identity); if nothing differs, `transform` itself.
  */
 export function evaluateTrack(track: ObjectTrack, transform: Transform, visible: boolean, frame: number): { transform: Transform; visible: boolean } {
-  return { transform: transformAt(track, transform, frame), visible: track.visible && track.visible.length > 0 ? visibleAt(track.visible, frame) : visible };
+  return { transform: transformAt(track, transform, frame), visible: trackVisible(track, visible, frame) };
 }
 
 /**
@@ -262,7 +285,7 @@ export function animatedState(state: DocState, frame: number): DocState {
     if (obj === undefined || obj.id !== id) continue;
     const track = tracks[id];
     const transform = transformAt(track, obj.transform, frame);
-    const visible = track.visible && track.visible.length > 0 ? visibleAt(track.visible, frame) : obj.visible;
+    const visible = trackVisible(track, obj.visible, frame);
     if (transform === obj.transform && visible === obj.visible) continue;
     const previous = before ? before[id] : undefined;
     objects ??= { ...statics };
@@ -275,6 +298,8 @@ export function animatedState(state: DocState, frame: number): DocState {
         ? previous
         : turned(obj, transform, visible);
   }
+  // Single instances of instance sets have tracks of their own (core/instances).
+  objects = withAnimatedInstanceSets(state, objects, frame);
   const result = objects ? { ...state, objects } : state;
   lastResult.set(state, { frame, result });
   return result;
@@ -359,17 +384,21 @@ export function replaceRange<K extends { readonly frame: number }>(keys: readonl
   return [...keys.filter((k) => k.frame < fromFrame), ...fresh, ...keys.filter((k) => k.frame > toFrame)];
 }
 
-/** The track without empty channels, or null if no channel has a key. */
+/** The track without empty channels (and `holdBefore` only for channels that have keys), or null if no channel has a key. */
 function cleanTrack(track: ObjectTrack): ObjectTrack | null {
-  const clean: { -readonly [C in AnimationChannel]?: ObjectTrack[C] } = {};
+  const clean: { -readonly [C in AnimationChannel]?: ObjectTrack[C] } & { holdBefore?: Partial<Record<AnimationChannel, boolean>> } = {};
   let any = false;
+  let hold: Partial<Record<AnimationChannel, boolean>> | null = null;
   for (const channel of animationChannels) {
     const keys = track[channel];
     if (!keys || keys.length === 0) continue;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     clean[channel] = keys as any;
     any = true;
+    const flag = track.holdBefore?.[channel];
+    if (flag !== undefined) (hold ??= {})[channel] = flag;
   }
+  if (hold) clean.holdBefore = hold;
   return any ? clean : null;
 }
 
@@ -399,7 +428,16 @@ export function pruneAnimation(state: DocState): DocState {
     tracks ??= { ...animation.tracks };
     delete tracks[id];
   }
-  return tracks ? { ...state, animation: { ...animation, tracks } } : state;
+  // The write log forgets deleted objects as well.
+  const writes = animation.writes?.filter((w) => w.id === '' || Object.hasOwn(state.objects, w.id));
+  const writesChanged = writes !== undefined && writes.length !== animation.writes!.length;
+  if (!tracks && !writesChanged) return state;
+  const next: Animation = { ...animation, ...(tracks ? { tracks } : {}) };
+  if (writesChanged) {
+    if (writes.length > 0) (next as { writes?: readonly AnimWrite[] }).writes = writes;
+    else delete (next as { writes?: readonly AnimWrite[] }).writes;
+  }
+  return { ...state, animation: next };
 }
 
 /**
@@ -447,8 +485,39 @@ const interpolation = z.enum(keyInterpolations).default('smooth');
 const keyOf = <T extends z.ZodType>(value: T) => z.object({ frame, value, interpolation });
 const scaleValue = vec3.refine((v) => v.every((s) => s !== 0), 'animation: a scale key must not be 0 on any axis');
 
+/**
+ * Version of the `animation` entry that project files are written with. 1 (or absent): before the first key
+ * of every channel the first value held; 2: `holdBefore` decides, and visibility shows the static value there.
+ */
+export const ANIMATION_FILE_VERSION = 2;
+
+const holdBeforeSchema = z
+  .object({ position: z.boolean().optional(), rotation: z.boolean().optional(), scale: z.boolean().optional(), visible: z.boolean().optional() })
+  .optional();
+
+const shotSchema = z.object({
+  name: z.string().max(200),
+  from: frame,
+  to: frame,
+  position: vec3,
+  target: vec3,
+  fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV),
+  move: z.enum(shotMoves).default('static'),
+  ease: z.enum(['linear', 'smooth']).default('smooth'),
+  amount: finite.optional(),
+});
+
+const writeSchema = z.object({
+  id: z.string(),
+  channel: z.enum(['position', 'rotation', 'scale', 'visible', 'camera']),
+  from: frame,
+  to: frame,
+  by: z.string().max(200),
+});
+
 /** The `animation` entry of a project file. Order and uniqueness of keys are repaired by `repairAnimation`. */
 export const animationSchema = z.object({
+  version: z.number().int().min(1).optional(),
   fps: z.number().min(1).max(MAX_FPS).default(DEFAULT_FPS),
   frameCount: z.number().int().min(1).max(MAX_FRAME_COUNT).default(DEFAULT_FRAME_COUNT),
   tracks: z
@@ -459,13 +528,21 @@ export const animationSchema = z.object({
         rotation: z.array(keyOf(vec3)).optional(),
         scale: z.array(keyOf(scaleValue)).optional(),
         visible: z.array(keyOf(z.boolean())).optional(),
+        holdBefore: holdBeforeSchema,
       }),
     )
     .default({}),
   camera: z
     .array(z.object({ frame, position: vec3, target: vec3, fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV), interpolation }))
     .default([]),
+  shots: z.array(shotSchema).max(10_000).optional(),
+  writes: z.array(writeSchema).optional(),
 });
+
+/** The animation as it is written into a project file: with the file version, so that loading knows its rules. */
+export function animationForFile(animation: Animation): Animation & { version: number } {
+  return { version: ANIMATION_FILE_VERSION, ...animation };
+}
 
 /** Sorted by frame with one key per frame (of several keys on one frame the last one in the file wins). */
 function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[] {
@@ -482,21 +559,40 @@ function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[]
  * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed. Throws when
  * the file holds more than MAX_KEYS keys.
  */
-export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, unknown>>): Animation {
+export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, { readonly visible?: boolean } | unknown>>): Animation {
   let count = parsed.camera.length;
   for (const track of Object.values(parsed.tracks)) count += trackKeyCount(track);
   if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
+  const legacy = (parsed.version ?? 1) < 2;
   const tracks: Record<string, ObjectTrack> = {};
   for (const id of Object.keys(parsed.tracks)) {
     if (!Object.hasOwn(objects, id)) continue;
     const track = parsed.tracks[id];
+    const visible = track.visible ? tidyKeys(track.visible) : undefined;
+    let holdBefore = track.holdBefore;
+    // Version 1 held the first visibility value before the first key. Where the static flag differs from
+    // that value and the first key is not on frame 0, the look would change: keep the old rule there.
+    if (legacy && visible && visible.length > 0 && visible[0].frame > 0) {
+      const object = objects[id] as { readonly visible?: boolean } | null;
+      if ((object?.visible ?? true) !== visible[0].value) holdBefore = { ...holdBefore, visible: true };
+    }
     const clean = cleanTrack({
       ...(track.position ? { position: tidyKeys(track.position) } : {}),
       ...(track.rotation ? { rotation: tidyKeys(track.rotation) } : {}),
       ...(track.scale ? { scale: tidyKeys(track.scale) } : {}),
-      ...(track.visible ? { visible: tidyKeys(track.visible) } : {}),
+      ...(visible ? { visible } : {}),
+      ...(holdBefore ? { holdBefore } : {}),
     });
     if (clean) tracks[id] = clean;
   }
-  return { fps: parsed.fps, frameCount: parsed.frameCount, tracks, camera: tidyKeys(parsed.camera) };
+  const shots: CameraShot[] | undefined = parsed.shots?.filter((s) => s.to > s.from).sort((a, b) => a.from - b.from);
+  const writes: AnimWrite[] | undefined = parsed.writes?.filter((w) => w.to >= w.from && (w.id === '' || Object.hasOwn(objects, w.id)));
+  return {
+    fps: parsed.fps,
+    frameCount: parsed.frameCount,
+    tracks,
+    camera: tidyKeys(parsed.camera),
+    ...(shots && shots.length > 0 ? { shots } : {}),
+    ...(writes && writes.length > 0 ? { writes } : {}),
+  };
 }

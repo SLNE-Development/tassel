@@ -29,6 +29,20 @@ export interface ExecuteOptions {
    * app.* ignore it or take it as their own parameter (see `documentTargeting` in core/commands/targeting.ts).
    */
   documentId?: string;
+  /** Who asked for the command: an AI client over MCP ('agent') or the user (default). Shown in the activity list. */
+  origin?: 'agent' | 'user';
+}
+
+/**
+ * Runs long commands (renders) as entries of the activity list: see src/app/commandJobs.ts. Installed at
+ * startup; `run` performs the command itself.
+ */
+export type JobWrapper = (id: string, params: unknown, options: ExecuteOptions | undefined, run: () => Promise<unknown>) => Promise<unknown> | null;
+
+let jobWrapper: JobWrapper | null = null;
+
+export function setJobWrapper(wrapper: JobWrapper | null): void {
+  jobWrapper = wrapper;
 }
 
 /**
@@ -46,7 +60,8 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   const def = commandsById.get(id);
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
-  const start = () => runCommandOn(def, ctx, params, options?.documentId);
+  const run = () => runCommandOn(def, ctx, params, options?.documentId);
+  const start = () => jobWrapper?.(id, params, options, run) ?? run();
   const result = tail ? tail.then(start) : start();
   // A concurrent command (a render) runs beside the queue: nothing waits for it.
   if (def.concurrent) return result;

@@ -12,6 +12,7 @@ import {
   animationChannels,
   animationSummary,
   cameraAt,
+  holdsBefore,
   countKeys,
   defaultAnimation,
   ease,
@@ -20,14 +21,17 @@ import {
   withTracks,
   type AnimationChannel,
 } from '../animation';
+import { checkAnimation, collisionWarnings, shiftWrites, withWrites, withoutWrites } from '../animWrites';
 import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
+import { EVALUATE_FILTER_HINT, evaluateFilter, evaluateFilterParams } from '../agent/evaluateFilter';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
+import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
 import { keyInterpolations } from '../types';
-import type { Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
+import type { AnimWrite, Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 /** Baked rotations get a key at least every this many degrees ... */
@@ -56,7 +60,7 @@ const groupParam = z.string().optional().describe('Group id or group name: all o
 const toVec3 = (s: number | Vec3): Vec3 => (typeof s === 'number' ? [s, s, s] : s);
 
 /** The objects a command acts on: the given references plus everything inside the group; with neither, the selection. */
-function targets(state: DocState, ids: readonly string[] | undefined, groupId: string | undefined): string[] {
+export function targets(state: DocState, ids: readonly string[] | undefined, groupId: string | undefined): string[] {
   if (ids === undefined && groupId === undefined) {
     if (state.selection.length === 0) throw new Error('No objects given (ids or groupId) and nothing is selected');
     return [...state.selection];
@@ -80,10 +84,10 @@ async function settle(ctx: CommandContext, pick: (state: DocState) => string[]):
   return { state: now, ids: pick(now) };
 }
 
-const animationOf = (state: DocState): Animation => state.animation ?? defaultAnimation();
+export const animationOf = (state: DocState): Animation => state.animation ?? defaultAnimation();
 
 /** Stores the animation (one undo step) after checking the document-wide key limit. */
-function commit(ctx: CommandContext, animation: Animation): void {
+export function commit(ctx: CommandContext, animation: Animation): void {
   const count = countKeys(animation);
   if (count > MAX_KEYS) {
     throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects, a shorter frame range, or remove keys with anim.clear.`);
@@ -92,7 +96,7 @@ function commit(ctx: CommandContext, animation: Animation): void {
 }
 
 /** `{ warnings }` when keys were written beyond the end of the animation range. */
-function rangeWarning(animation: Animation, lastFrame: number): { warnings?: string[] } {
+export function rangeWarning(animation: Animation, lastFrame: number): { warnings?: string[] } {
   if (lastFrame < animation.frameCount) return {};
   return {
     warnings: [
@@ -101,7 +105,7 @@ function rangeWarning(animation: Animation, lastFrame: number): { warnings?: str
   };
 }
 
-const seconds = (animation: Animation, frame: number) => Math.round((frame / animation.fps) * 1e6) / 1e6;
+export const seconds = (animation: Animation, frame: number) => Math.round((frame / animation.fps) * 1e6) / 1e6;
 
 /** Centre of the objects' combined world bounding box in `pose`, or the mean of their positions if they have no vertices. */
 function unitBounds(pose: DocState, ids: readonly string[]): { center: Vec3; min: Vec3 } {
@@ -185,7 +189,7 @@ export const animCommands = [
       'Give a value to key that value on EVERY target object, or `true` (position / rotation / scale) to key each object\'s own current static value. ' +
       'With no channel at all, position, rotation and scale of each object are keyed at their current static values - "remember the pose as it is now at this frame". ' +
       'A key already on that frame in the same channel is replaced. `interpolation` says how the value gets from this key to the next one (default smooth). ' +
-      'Between keys the value is interpolated, before the first key the first value holds, after the last key the last value; channels without keys keep the static value. ' +
+      'Between keys the value is interpolated, after the last key the last value holds; before the first key position / rotation / scale hold the first value, while visibility shows the object\'s STATIC visibility (so one visible:false key at frame 480 hides it from frame 480 on, not from the start; change this per channel with anim.set_hold_before). Channels without keys keep the static value. For visibility intervals prefer anim.show / anim.hide. ' +
       'Rotation is interpolated along the SHORTEST way between two keys: keys more than 180° apart turn the short way round, so key a long turn in steps below 180° (or use anim.add_motion, which does that for you). ' +
       'For moving or turning objects relative to where they are prefer anim.add_motion, for travelling along a route anim.follow_path. ' +
       'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `ids`, `frame`, `time` (seconds), the `channels` that were keyed and `keyCount` (keys in the document). One undo step.',
@@ -294,7 +298,14 @@ export const animCommands = [
       const camera = p.all || p.camera ? animation.camera.length : 0;
       const before = countKeys(animation);
       if (ids.length === 0 && camera === 0) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
-      const next: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      const cleared = new Set(ids);
+      let next: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      // The write log and (with the camera keys) the shot list go with the keys.
+      next = withoutWrites(next, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
+      if (camera > 0 && next.shots) {
+        const { shots: _, ...rest } = next;
+        next = rest;
+      }
       commit(ctx, next);
       return { ids, cameraKeysRemoved: camera, removed: before - countKeys(next) };
     },
@@ -353,7 +364,12 @@ export const animCommands = [
       }
       const camera = p.all || p.camera ? shift(animation.camera, 'the camera') : animation.camera;
       if (moved === 0) throw new Error(`No keys on frame ${p.fromFrame} or later in the given targets, so there is nothing to shift`);
-      const next: Animation = { ...withTracks(animation, entries), camera };
+      const shifted = new Set(entries.map(([id]) => id));
+      const cameraShifted = camera !== animation.camera;
+      let next: Animation = shiftWrites({ ...withTracks(animation, entries), camera }, (w) => (w.id === '' ? cameraShifted : shifted.has(w.id)), p.fromFrame, p.delta);
+      if (cameraShifted && next.shots) {
+        next = { ...next, shots: next.shots.map((s) => (s.from >= p.fromFrame ? { ...s, from: s.from + p.delta, to: s.to + p.delta } : s)) };
+      }
       commit(ctx, next);
       const lastKeyFrame = animationSummary(docState(ctx))!.lastKeyFrame!;
       return { moved, ids: entries.map(([id]) => id), cameraKeysMoved: camera !== animation.camera, lastKeyFrame, ...rangeWarning(next, lastKeyFrame) };
@@ -445,9 +461,14 @@ export const animCommands = [
         }
         return [id, track];
       });
-      const next = withTracks(animation, entries);
+      const fresh = ids.flatMap((id) => channels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.add_motion' })));
+      const written = withTracks(animation, entries);
+      const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
+      const next = withWrites(written, fresh);
       commit(ctx, next);
+      const range = rangeWarning(next, p.toFrame);
       return {
+        ...(collisions.length > 0 || range.warnings ? { warnings: [...collisions, ...(range.warnings ?? [])] } : {}),
         ids,
         pivot,
         fromFrame: p.fromFrame,
@@ -458,7 +479,6 @@ export const animCommands = [
         keyFrames: samples.map((s) => s.frame),
         keysWritten: samples.length * channels.length * ids.length,
         objects: ids.map((id, n) => ({ id, name: state.objects[id].name, from: starts[n], to: ends[n] })),
-        ...rangeWarning(next, p.toFrame),
       };
     },
   }),
@@ -571,9 +591,15 @@ export const animCommands = [
         result.push({ id, name: state.objects[id].name, from: poses[0], to: poses[last] });
         return [id, track];
       });
-      const next = withTracks(animation, entries);
+      const pathChannels: AnimationChannel[] = p.orient ? ['position', 'rotation'] : ['position'];
+      const fresh = ids.flatMap((id) => pathChannels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.follow_path' })));
+      const written = withTracks(animation, entries);
+      const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
+      const next = withWrites(written, fresh);
       commit(ctx, next);
+      const range = rangeWarning(next, p.toFrame);
       return {
+        ...(collisions.length > 0 || range.warnings ? { warnings: [...collisions, ...(range.warnings ?? [])] } : {}),
         ids,
         anchor,
         length: Math.round(length * 1e6) / 1e6,
@@ -585,7 +611,6 @@ export const animCommands = [
         keyFrames,
         keysWritten: keyFrames.length * (p.orient ? 2 : 1) * ids.length,
         objects: result,
-        ...rangeWarning(next, p.toFrame),
       };
     },
   }),
@@ -674,9 +699,13 @@ export const animCommands = [
           interpolation: i < samples.length - 1 ? 'linear' : p.interpolation,
         };
       });
-      const next: Animation = { ...animation, camera: replaceRange(animation.camera, p.fromFrame, p.toFrame, keys) };
+      const fresh: AnimWrite[] = [{ id: '', channel: 'camera', from: p.fromFrame, to: p.toFrame, by: 'anim.camera_orbit' }];
+      const collisions = collisionWarnings(docState(ctx), animation, fresh, 'replaced');
+      const next: Animation = withWrites({ ...animation, camera: replaceRange(animation.camera, p.fromFrame, p.toFrame, keys) }, fresh);
       commit(ctx, next);
+      const range = rangeWarning(next, p.toFrame);
       return {
+        ...(collisions.length > 0 || range.warnings ? { warnings: [...collisions, ...(range.warnings ?? [])] } : {}),
         fromFrame: p.fromFrame,
         toFrame: p.toFrame,
         fromTime: seconds(next, p.fromFrame),
@@ -685,7 +714,6 @@ export const animCommands = [
         endPosition: keys[keys.length - 1].position,
         keysWritten: keys.length,
         cameraKeys: next.camera.length,
-        ...rangeWarning(next, p.toFrame),
       };
     },
   }),
@@ -735,6 +763,8 @@ export const animCommands = [
             ...(track.scale ? { scale: list(track.scale, keyOut) } : {}),
             ...(track.visible ? { visible: list(track.visible, keyOut) } : {}),
           },
+          // What applies before the first key of each animated channel: true = the first value, false = the static value.
+          holdBefore: Object.fromEntries(animationChannels.filter((c) => track[c]).map((c) => [c, holdsBefore(track, c)])),
         };
       });
       const summary = animationSummary({ ...state, animation })!;
@@ -762,25 +792,30 @@ export const animCommands = [
       '`center` is the centre of the object\'s WORLD bounding box at that frame (meters; null for an object without vertices) - compare centres of two objects to see whether they meet. ' +
       '`camera` is the animated camera `{ position, target, fov }` at that frame, or null when there are no camera keys (the viewport camera is used then). ' +
       'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects. `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
-      'At most 5000 object samples (objects x frames) per call. Changes nothing.',
+      'At most 5000 object samples (objects x frames) per call. `warnings` lists problems of the target objects found by anim.check (two motions writing the same frames of a channel, a single visibility key). Changes nothing. ' +
+      EVALUATE_FILTER_HINT,
     params: z.object({
       frame: z.union([num.min(0).max(MAX_KEY_FRAME), z.array(num.min(0).max(MAX_KEY_FRAME)).min(1).max(200)]).describe('Frame or list of frames to evaluate.'),
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
       groupId: groupParam,
       offset: z.number().int().min(0).default(0).describe('Number of target objects to skip.'),
       limit: z.number().int().min(1).max(1000).default(200).describe('Maximum number of objects per frame.'),
+      ...evaluateFilterParams,
     }),
     history: false,
     async run(ctx, p) {
+      const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
-      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? animatedObjectIds(s) : targets(s, p.ids, p.groupId));
+      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, animatedObjectIds(s)) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
       const ids = all.slice(p.offset, p.offset + p.limit);
       if (ids.length * frames.length > 5000) {
         throw new Error(`${ids.length} objects x ${frames.length} frames are more than 5000 samples; ask for fewer frames or fewer objects (ids, groupId, limit)`);
       }
       const animation = animationOf(state);
+      const issues = checkAnimation(state, all).filter((i) => i.kind === 'overlap' || i.kind === 'single_visibility_key');
       return {
+        ...(issues.length > 0 ? { warnings: issues.map((i) => i.message) } : {}),
         fps: animation.fps,
         frameCount: animation.frameCount,
         total: all.length,
@@ -789,7 +824,7 @@ export const animCommands = [
           return {
             frame,
             time: seconds(animation, frame),
-            objects: ids.map((id) => {
+            objects: ids.filter((id) => keep(at, id)).map((id) => {
               const obj = at.objects[id];
               const bounds = objectWorldBounds(at, id);
               return {
@@ -799,6 +834,8 @@ export const animCommands = [
                 visible: obj.visible,
                 transform: { position: roundVec3(obj.transform.position), rotation: roundVec3(obj.transform.rotation), scale: roundVec3(obj.transform.scale) },
                 center: bounds ? describeBounds(bounds).center : null,
+                // Instance sets: visibility per instance at this frame (core/instances; instances.evaluate has more).
+                ...instanceVisibility(obj),
               };
             }),
             camera: cameraAt(animation, frame),

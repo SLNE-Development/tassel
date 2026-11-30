@@ -8,7 +8,9 @@ import { useT } from '../i18n';
 import { dispatch } from './actions';
 import { Segmented, Switch } from './controls';
 import { MinecraftAssetsSection } from './preview/MinecraftAssetsSection';
+import { McpSection } from './agentTools/McpSection';
 import { ScrubField } from './ScrubField';
+import { ShellPreferences } from './ShellPreferences';
 import { useUi } from './uiStore';
 
 const set = (changes: Partial<PreferenceValues>) => void dispatch('preferences.set', changes);
@@ -280,6 +282,8 @@ function PreferencesBody() {
         </Section>
 
         <MinecraftAssetsSection />
+        <McpSection />
+        <ShellPreferences />
       </div>
 
       <footer className="flex shrink-0 items-center border-t border-line px-3 py-2.5">

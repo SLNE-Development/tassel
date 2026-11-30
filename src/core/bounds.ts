@@ -1,4 +1,5 @@
 // World-space bounding boxes of objects (evaluated meshes, i.e. after modifiers). DOM-free.
+import { instanceSetBounds } from './instances/model';
 import { evaluateObject } from './modifiers/evaluate';
 import { transformMatrix } from './modifiers/boolean';
 import { roundVec3 } from './transformMath';
@@ -33,6 +34,11 @@ const cache = new WeakMap<PolyMesh, { transform: Transform; bounds: Bounds | nul
  * modifiers only count once `initModifiers()` has resolved (as everywhere else).
  */
 export function objectWorldBounds(state: DocState, id: string): Bounds | null {
+  // Instance sets cover all their instances (core/instances).
+  if (state.objects[id].instances) {
+    const box = instanceSetBounds(state.objects[id]);
+    return box ? { min: roundVec3(box.min), max: roundVec3(box.max) } : null;
+  }
   const { transform } = state.objects[id];
   const { mesh } = evaluateObject(state, id);
   const hit = cache.get(mesh);
