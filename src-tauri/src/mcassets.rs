@@ -145,7 +145,7 @@ impl Source {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut zip = ZipArchive::new(file).map_err(|e| format!("not a valid archive: {e}"))?;
     let mut namespaces: Vec<String> = Vec::new();
-    for name in zip.file_names() {
+    for name in zip.file_names().filter_map(Result::ok) {
       if let Some((ns, _)) = name.strip_prefix("assets/").and_then(|rest| rest.split_once('/'))
         && !ns.is_empty()
         && !namespaces.iter().any(|n| n == ns)
@@ -235,7 +235,7 @@ impl Source {
         }
       }
       Backing::Jar(zip) => {
-        out = zip.file_names().filter(|n| n.starts_with(&dir_prefix) && !n.ends_with('/')).map(String::from).collect();
+        out = zip.file_names().filter_map(Result::ok).filter(|n| n.starts_with(&dir_prefix) && !n.ends_with('/')).map(String::from).collect();
       }
     }
     out.sort();
