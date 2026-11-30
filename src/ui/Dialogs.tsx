@@ -2,7 +2,9 @@ import { AlertDialog } from '@base-ui/react/alert-dialog';
 import type { ReactNode } from 'react';
 import { execute, useApp } from '../app/store';
 import { documentName, useT } from '../i18n';
-import { saveActiveDoc } from './actions';
+import { useJobs } from '../app/jobs';
+import { isFinished } from '../core/jobs';
+import { requestCloseDoc, saveActiveDoc } from './actions';
 import { dirtyDocNames, quitNow } from './closeGuard';
 import { notifyError } from './toast';
 import { useUi } from './uiStore';
@@ -114,9 +116,41 @@ function QuitDialog() {
   );
 }
 
+/** "This document is being edited by the agent (batch 526/816). Close anyway?" */
+function LockedCloseDialog() {
+  const id = useUi((s) => s.lockedCloseId);
+  const t = useT();
+  const name = useApp((s) => (id && s.docs[id] ? documentName(s.docs[id], t) : undefined));
+  const allJobs = useJobs((s) => s.jobs);
+  const jobs = id ? allJobs.filter((job) => job.documentId === id && !isFinished(job.status)) : [];
+  const close = () => useUi.setState({ lockedCloseId: null });
+  const work = jobs.map((job) => t.shell.lockWork(t.activity.kinds[job.kind], job.done, job.total)).join(', ');
+  return (
+    <Confirm
+      open={id !== null && name !== undefined}
+      onClose={close}
+      title={t.shell.lockedTitle}
+      actions={
+        <button
+          className={dangerButton}
+          onClick={() => {
+            close();
+            if (id) void requestCloseDoc(id, true);
+          }}
+        >
+          {t.shell.closeAnyway}
+        </button>
+      }
+    >
+      {t.shell.lockedText(name ?? '', work)}
+    </Confirm>
+  );
+}
+
 export function Dialogs() {
   return (
     <>
+      <LockedCloseDialog />
       <CloseDocDialog />
       <QuitDialog />
     </>

@@ -106,6 +106,10 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "boolean",
             "description": "true (default): switch the visible tab to the opened document. false: open it as a tab in the background and leave the user where they are."
           },
+          "locked": {
+            "type": "boolean",
+            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }."
+          },
           "documentId": { "type": "string", "description": "Accepted for uniformity; opening always creates a new document." }
         },
         "required": ["path"],
@@ -284,6 +288,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "shading": { "type": "string", "enum": ["solid", "wireframe", "material"], "description": "Viewport quality only: solid (neutral clay), wireframe or material (PBR materials and textures). Default: the current viewport shading." },
           "hideIds": { "type": "array", "items": { "type": "string" }, "description": "Objects (ids or names, * and ? globs) left out of the video." },
+          "async": { "type": "boolean", "default": false, "description": "Return { jobId } at once and render in the background. Renders queue up in the activity list and run one after another; poll job_status { jobId } (outputPath and result when done), job_cancel stops it." },
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -295,8 +300,18 @@ pub fn native_tools() -> Vec<NativeTool> {
       description: "Run many tool calls in order with ONE request - the fast way to build anything bigger than a \
         few objects. Recommended workflow: write a script that generates a JSON file with the commands, then call \
         batch { \"file\": \"C:\\\\work\\\\build.json\" }; nothing has to be typed into the conversation and hundreds of \
-        commands run in about a second. The file contains an array of commands or { \"commands\": [...] } (UTF-8, \
-        at most 16 MB, at most 20000 commands). Alternatively pass the commands inline. \
+        commands run in about a second. A .json file contains an array of commands or { \"commands\": [...] }; a \
+        .ndjson / .jsonl file one command per line; any of them may be gzipped (.json.gz, .ndjson.gz). At most \
+        256 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
+        batch (labels work across them). Alternatively pass the commands inline. \
+        transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
+        batch is undone, and on success the whole batch is ONE undo step. \
+        RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
+        the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
+        $label references are taken from the checkpoint. \
+        async: true returns { jobId } at once and runs in the background (progress in the editor's activity \
+        list; poll job_status { jobId }, stop with job_cancel). Every batch shows up in the activity list, and the \
+        user can cancel it there (the result then has cancelled: reason). \
         A command is { tool, params?, as? }. Any tool except batch can be used. \
         References instead of copying ids: give a command a label with \"as\": \"leg\", and use the string \
         \"$leg\" anywhere inside the params of a LATER command; it is replaced by the id field of that command's \
@@ -342,7 +357,28 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "file": {
             "type": "string",
-            "description": "Absolute path of a .json file with the commands: an array, or an object { \"commands\": [...] }. Pass either commands or file."
+            "description": "Absolute path of a commands file: .json (an array, or an object { \"commands\": [...] }), .ndjson / .jsonl (one command per line), optionally gzipped (.gz). Pass one of commands, file, files."
+          },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "description": "Several commands files, run in this order as one batch; labels and $index references count across all of them."
+          },
+          "transaction": {
+            "type": "boolean",
+            "default": false,
+            "description": "All or nothing: any failure undoes every change of the batch; on success the batch is one undo step."
+          },
+          "resumeFrom": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run."
+          },
+          "async": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return { jobId } at once and run in the background; poll job_status { jobId }."
           },
           "resultMode": {
             "type": "string",
@@ -655,19 +691,26 @@ struct OpenArgs<'a> {
   path: &'a str,
   /// Whether the visible tab switches to the opened document; None leaves that to the editor (it does).
   activate: Option<bool>,
+  /// Lock the document for the agent (document.lock).
+  locked: Option<bool>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> OpenArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_open", &["path", "activate", "documentId"])?;
+    let map = object(args, "file_open", &["path", "activate", "locked", "documentId"])?;
     let path = req_str(map, "path")?;
     if matches!(files::extension(path).as_str(), "json" | "bbmodel") {
       require_absolute(path)?;
     } else {
       require_tessel(path)?;
     }
-    Ok(Self { path, activate: opt_bool(map, "activate")?, document_id: opt_str(map, "documentId")? })
+    Ok(Self {
+      path,
+      activate: opt_bool(map, "activate")?,
+      locked: opt_bool(map, "locked")?,
+      document_id: opt_str(map, "documentId")?,
+    })
   }
 }
 
@@ -889,7 +932,7 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
       params["activate"] = json!(activate);
     }
     let opened = frontend.call(command, with_document(params, args.document_id), FILE_TIMEOUT).await?;
-    return Ok(merged(json!({ "opened": true, "path": path }), &opened));
+    return finish_open(frontend, path, args.locked, opened).await;
   }
   if files::extension(path) == "bbmodel" {
     // A Blockbench project: a Minecraft Java document (Java Block/Item projects) or a free document.
@@ -899,7 +942,7 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
       params["activate"] = json!(activate);
     }
     let opened = frontend.call("document.import_bbmodel", with_document(params, args.document_id), FILE_TIMEOUT).await?;
-    return Ok(merged(json!({ "opened": true, "path": path }), &opened));
+    return finish_open(frontend, path, args.locked, opened).await;
   }
   let json = files::read_text(path).await?;
   let mut params = json!({ "json": json, "filePath": path, "name": file_stem(path) });
@@ -907,7 +950,19 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
     params["activate"] = json!(activate);
   }
   let opened = frontend.call("document.load", with_document(params, args.document_id), CALL_TIMEOUT).await?;
-  Ok(merged(json!({ "opened": true, "path": path }), &opened))
+  finish_open(frontend, path, args.locked, opened).await
+}
+
+/// The answer of file_open; with `locked: true` the opened document is locked for the agent first.
+async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>, opened: Value) -> Result<Value, String> {
+  let mut result = merged(json!({ "opened": true, "path": path }), &opened);
+  if locked == Some(true)
+    && let Some(id) = opened.get("id").and_then(Value::as_str)
+  {
+    frontend.call("document.lock", json!({ "id": id, "locked": true }), CALL_TIMEOUT).await?;
+    result["locked"] = json!(true);
+  }
+  Ok(result)
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
@@ -1135,9 +1190,9 @@ async fn render_image<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, 
   Ok(merged(result, &rendered))
 }
 
-const VIDEO_PARAMS: [&str; 15] = [
+const VIDEO_PARAMS: [&str; 16] = [
   "path", "fromFrame", "toFrame", "width", "height", "quality", "format", "bitrate", "samples", "maxSecondsPerFrame",
-  "view", "camera", "shading", "hideIds", "documentId",
+  "view", "camera", "shading", "hideIds", "documentId", "jobId",
 ];
 /// How long to wait for a video in viewport quality: the largest one allowed (10 minutes of 4K) at a few frames per second.
 const VIDEO_TIMEOUT: Duration = Duration::from_secs(3600);
@@ -1180,6 +1235,8 @@ impl<'a> VideoArgs<'a> {
     let mut params = map.clone();
     params.remove("path");
     params.insert("format".into(), json!(extension));
+    // For the activity list: where the video goes (the command itself ignores it).
+    params.insert("outputPath".into(), json!(path));
     Ok(Self { path, params: Value::Object(params), timeout: if render { VIDEO_RENDER_TIMEOUT } else { VIDEO_TIMEOUT } })
   }
 }

@@ -1,6 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initPreferences } from './app/preferences';
+import { installCommandJobs } from './app/commandJobs';
+import { jobService } from './app/jobs';
+import { startUpdater, updateService } from './app/updater';
+import { startNativeJobs } from './bridge/nativeJobs';
+import { startStartupFiles } from './bridge/startupFiles';
+import { installShellWatch } from './ui/shellState';
 import { execute, services, useApp } from './app/store';
 import { createBaker } from './bake';
 import { createFontService } from './bridge/fonts';
@@ -38,8 +44,15 @@ installModelDrop();
 initMinecraftAssets();
 installTextureLibrary(services);
 if (services.textureLibrary) startLibraryWatch();
+services.jobs = jobService;
+services.updater = updateService;
+installCommandJobs();
+installShellWatch();
+startNativeJobs().catch(notifyError);
 startMcpBridge().catch(notifyError);
 installCloseGuard();
+startStartupFiles().catch(notifyError);
+startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
 registerBuiltInPanels();
 initLayout();

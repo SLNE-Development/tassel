@@ -36,7 +36,9 @@ fn exactly_one_of_commands_and_file() {
   assert!(error_of(&batch(&mock, json!({}))).contains("Pass \"commands\""));
   assert!(error_of(&batch(&mock, json!({ "commands": null, "file": null }))).contains("Pass \"commands\""));
   let both = batch(&mock, json!({ "commands": [add("a")], "file": "C:\\a.json" }));
-  assert!(error_of(&both).contains("not both"));
+  assert!(error_of(&both).contains("only one of"));
+  let all = batch(&mock, json!({ "file": "C:\\a.json", "files": ["C:\\b.json"] }));
+  assert!(error_of(&all).contains("only one of"));
   assert!(mock.calls().is_empty());
 }
 
@@ -72,14 +74,14 @@ fn too_many_commands_are_refused() {
   let mock = Mock::new();
   let commands: Vec<Value> = (0..=MAX_COMMANDS).map(|_| json!({ "tool": "scene_transform" })).collect();
   let message = error_of(&batch(&mock, json!({ "commands": commands })));
-  assert!(message.contains("20001 commands") && message.contains("limit is 20000"), "{message}");
+  assert!(message.contains("200001 commands") && message.contains("limit is 200000"), "{message}");
   assert!(mock.calls().is_empty());
 
   // The limit itself is fine.
   let commands: Vec<Value> = (0..MAX_COMMANDS).map(|_| json!({ "tool": "scene_transform" })).collect();
   let output = batch(&mock, json!({ "commands": commands, "resultMode": "summary" }));
   assert!(!output.is_error);
-  assert_eq!(output.value["completed"], 20000);
+  assert_eq!(output.value["completed"], MAX_COMMANDS);
 }
 
 // ---- the commands file -----------------------------------------------------------------------
@@ -131,9 +133,10 @@ fn file_problems_are_named() {
 fn too_large_files_are_refused_before_reading() {
   let mock = Mock::new();
   let dir = TempDir::new("batch-file-large");
-  let path = dir.file("big.json", vec![b' '; MAX_FILE_BYTES as usize + 1]);
+  let path = dir.path("big.json");
+  std::fs::File::create(&path).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
   let message = error_of(&batch(&mock, json!({ "file": path })));
-  assert!(message.contains("too large to run as a batch") && message.contains("limit is 16 MB"), "{message}");
+  assert!(message.contains("too large to run as a batch") && message.contains("limit is 64 MB"), "{message}");
 }
 
 #[test]
@@ -952,4 +955,110 @@ fn results_of_any_shape_can_be_referenced_or_reduced() {
       assert_eq!(output.value["total"], 4, "{result} {mode}");
     }
   }
+}
+
+// ---- v2: files, transactions, resume, progress, cancel ------------------------------------------
+
+fn gzip(text: &str) -> Vec<u8> {
+  use std::io::Write;
+  let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+  encoder.write_all(text.as_bytes()).unwrap();
+  encoder.finish().unwrap()
+}
+
+#[test]
+fn ndjson_and_gzip_files_run_and_several_files_are_one_batch() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-v2-files");
+  let first = dir.file("a.ndjson", format!("{}\n\n// a comment\n{}\n", labelled("Seat", "seat"), add("Leg")));
+  let second = dir.file(
+    "b.json.gz",
+    gzip(&json!([{ "tool": "scene_transform", "params": { "id": "$seat" } }]).to_string()),
+  );
+  let output = batch(&mock, json!({ "files": [first, second], "resultMode": "summary" }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(output.value["total"], 3);
+  assert_eq!(output.value["completed"], 3);
+  assert_eq!(params_of(&mock, "scene.transform", 0)["id"], "obj1");
+
+  let broken = dir.file("broken.ndjson", "{\"tool\":\"scene_transform\"}\n{not json\n");
+  assert!(error_of(&batch(&mock, json!({ "file": broken }))).contains("line 2"));
+  let wrong = dir.file("wrong.txt", "[]");
+  assert!(error_of(&batch(&mock, json!({ "file": wrong }))).contains(".ndjson"));
+}
+
+#[test]
+fn a_transaction_commits_or_rolls_back_everything() {
+  let mock = Mock::new();
+  let ok = batch(&mock, json!({ "transaction": true, "commands": [add("a"), add("b")] }));
+  assert!(!ok.is_error, "{}", ok.value);
+  assert_eq!(ok.value["transaction"], "committed");
+  assert_eq!(mock.calls_of("history.begin_transaction").len(), 1);
+  assert_eq!(mock.calls_of("history.commit_transaction").len(), 1);
+
+  let mock = Mock::new();
+  let failed = batch(
+    &mock,
+    json!({ "transaction": true, "continueOnError": true, "documentId": "doc2", "commands": [add("a"), { "tool": "scene_fail" }, add("c")] }),
+  );
+  assert!(failed.is_error);
+  assert_eq!(failed.value["transaction"], "rolledBack");
+  assert_eq!(mock.calls_of("history.rollback_transaction")[0]["documentId"], "doc2");
+  assert!(mock.calls_of("history.commit_transaction").is_empty());
+  // An all-or-nothing batch has nothing to resume.
+  assert!(failed.value.get("resumeFrom").is_none());
+}
+
+#[test]
+fn a_stopped_file_batch_resumes_with_the_results_of_the_checkpoint() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-v2-resume");
+  let file = dir.file(
+    "city.json",
+    json!([labelled("House", "house"), { "tool": "scene_fail" }, { "tool": "scene_transform", "params": { "id": "$house" } }]).to_string(),
+  );
+  let stopped = batch(&mock, json!({ "file": file }));
+  assert!(stopped.is_error);
+  assert_eq!(stopped.value["resumeFrom"], 1);
+  let checkpoint = stopped.value["checkpoint"].as_str().unwrap().to_string();
+  assert!(std::path::Path::new(&checkpoint).exists());
+
+  // The failing command is "fixed" by resuming after it; $house comes from the checkpoint.
+  let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 2 }));
+  assert!(!resumed.is_error, "{}", resumed.value);
+  assert_eq!(resumed.value["resumedFrom"], 2);
+  assert_eq!(mock.calls_of("scene.transform").last().unwrap()["id"], "obj1");
+  // A complete run removes the checkpoint.
+  assert!(!std::path::Path::new(&checkpoint).exists());
+
+  // Without a checkpoint, a reference to a skipped command says so.
+  let inline = batch(&mock, json!({ "resumeFrom": 1, "commands": [labelled("A", "a"), { "tool": "scene_transform", "params": { "id": "$a" } }] }));
+  assert!(only_error(&inline).contains("skipped by resumeFrom"));
+  assert!(error_of(&batch(&mock, json!({ "resumeFrom": 5, "commands": [add("a")] }))).contains("only 1 commands"));
+}
+
+#[test]
+fn a_batch_reports_to_the_activity_list_and_can_be_cancelled() {
+  let job = "batch-test-cancel";
+  // Cancelled before the second command (the handler asks for it while the first runs).
+  let mock = Mock::with(move |command, _| {
+    if command == "scene.add_primitive" {
+      jobs::request_cancel(job, "Dokument geschlossen");
+    }
+    None
+  });
+  let output = batch(&mock, json!({ "jobId": job, "commands": [add("a"), add("b"), add("c")] }));
+  assert!(output.is_error);
+  assert_eq!(output.value["cancelled"], "Dokument geschlossen");
+  assert_eq!(output.value["jobId"], job);
+  assert_eq!(output.value["completed"], 1);
+  assert_eq!(output.value["resumeFrom"], 1);
+  let notes = mock.notes();
+  assert_eq!(notes.first().unwrap().1["phase"], "start");
+  assert_eq!(notes.first().unwrap().1["total"], 3);
+  let end = &notes.last().unwrap().1;
+  assert_eq!(end["phase"], "end");
+  assert_eq!(end["status"], "cancelled");
+  // The request is forgotten once the batch ended.
+  assert!(jobs::cancel_reason(job).is_none());
 }

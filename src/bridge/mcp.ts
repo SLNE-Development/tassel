@@ -113,7 +113,7 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
-    const result = await execute(command, call.params, call.documentId === undefined ? undefined : { documentId: call.documentId });
+    const result = await execute(command, call.params, call.documentId === undefined ? { origin: 'agent' } : { documentId: call.documentId, origin: 'agent' });
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;
     if (typeof opened === 'string') noteAgentActivity(opened);
     else if (worked && own(useApp.getState().docs, worked)) noteAgentActivity(worked);

@@ -23,6 +23,8 @@ import { GitHubDialog } from './projects/GitHubDialog';
 import { ProjectDialogs } from './projects/ProjectDialogs';
 import { DockMenu, DockOverlay, DockSide } from './layout/Dock';
 import { LayoutsDialog } from './layout/LayoutMenu';
+import { KeymapDialog } from './KeymapDialog';
+import { UpdateDialog } from './UpdateDialog';
 
 /**
  * The editor shell: the tool rail, the left sidebar, the centre and the right sidebar. The sidebars
@@ -59,6 +61,8 @@ export function App() {
         <GitHubDialog />
         <ProjectDialogs />
         <LayoutsDialog />
+        <KeymapDialog />
+        <UpdateDialog />
         <DockMenu />
         <DockOverlay />
         <Toasts />

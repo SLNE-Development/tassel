@@ -28,6 +28,8 @@ pub trait Frontend: Sync {
   fn is_ready(&self) -> bool;
   /// Runs a frontend command by its dotted id and waits for the result.
   fn call(&self, command: &str, params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send;
+  /// Sends an event to the editor window without waiting (progress of long work for the activity list).
+  fn notify(&self, _event: &str, _payload: Value) {}
 }
 
 /// A frontend command as exposed to MCP clients.
@@ -152,6 +154,14 @@ impl Frontend for Bridge {
 
   async fn call(&self, command: &str, params: Value, timeout: Duration) -> Reply {
     self.call_with_timeout(command, params, timeout).await
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    if let Some(window) = self.app.get_webview_window(MAIN_WINDOW)
+      && let Err(e) = window.emit_to(MAIN_WINDOW, event, payload)
+    {
+      log::warn!("Could not send {event} to the editor window: {e}");
+    }
   }
 }
 

@@ -1,5 +1,8 @@
 import { isMinecraftFormat } from '../../core/formats';
 import { FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, SquareDashedMousePointer, TestTube, View, Grid3x3 } from 'lucide-react';
+import { Activity } from 'lucide-react';
+import { ActivityPanel } from '../activity/ActivityPanel';
+import { setActivityPanelOpen, useActivityUi } from '../activity/activityUi';
 import { DisplayPanel } from '../display/DisplayPanel';
 import { HistoryPanel } from '../history/HistoryPanel';
 import { setHistoryPanelOpen, useHistoryUi } from '../history/historyUi';
@@ -99,4 +102,22 @@ export function registerBuiltInPanels(): void {
   registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
   registerPanel({ ...right, id: 'display', group: 'bottom', order: 43, weight: 3, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
   registerPanel({ ...right, id: 'item-inspector', group: 'bottom', order: 44, weight: 3, title: (t) => t.items.inspector, icon: SquareDashedMousePointer, component: ItemInspector, when: item });
+  registerPanel({
+    id: 'activity',
+    title: (t) => t.activity.title,
+    icon: Activity,
+    component: ActivityPanel,
+    side: 'right',
+    column: 'activity',
+    group: 'activity',
+    order: 26,
+    width: 280,
+    open: false,
+    shortcutAction: 'activity.toggle',
+    binding: {
+      isOpen: () => useActivityUi.getState().panelOpen,
+      setOpen: setActivityPanelOpen,
+      subscribe: (listener) => useActivityUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
+    },
+  });
 }

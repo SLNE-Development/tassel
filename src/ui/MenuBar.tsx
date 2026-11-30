@@ -248,6 +248,22 @@ function UvMenuSwitch() {
   );
 }
 
+/** Hilfe: shortcuts, the command palette, updates and the version. */
+function HelpItems() {
+  const t = useT();
+  return (
+    <>
+      <ActionItem id="shortcuts.open" />
+      <ActionItem id="palette.open" title={t.menu.palette} />
+      <MenuSeparator />
+      <ActionItem id="activity.toggle" />
+      <MenuSeparator />
+      <ActionItem id="app.check_updates" />
+      <ActionItem id="app.about" />
+    </>
+  );
+}
+
 export function MenuBar() {
   const t = useT();
   const hasProject = useProjects((s) => s.activeId !== null && s.projects.some((p) => p.id === s.activeId));
@@ -294,6 +310,9 @@ export function MenuBar() {
       </TopMenu>
       <TopMenu title={t.menu.view}>
         <ViewItems />
+      </TopMenu>
+      <TopMenu title={t.shell.helpMenu}>
+        <HelpItems />
       </TopMenu>
     </Menubar>
   );

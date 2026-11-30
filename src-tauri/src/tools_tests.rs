@@ -275,7 +275,7 @@ fn render_video_checks_the_path_and_writes_the_file() {
   assert!(output.images.is_empty());
   assert_eq!(
     params_of(&mock, "render.video"),
-    json!({ "width": 640, "height": 360, "toFrame": 71, "documentId": "doc2", "format": "mp4" })
+    json!({ "width": 640, "height": 360, "toFrame": 71, "documentId": "doc2", "format": "mp4", "outputPath": mp4 })
   );
 
   let mock = Mock::with(reply);
@@ -283,7 +283,10 @@ fn render_video_checks_the_path_and_writes_the_file() {
   let output = call(&mock, "render_video", json!({ "path": webm, "format": "webm", "quality": "render", "samples": 8, "maxSecondsPerFrame": 2 }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(output.value["format"], "webm");
-  assert_eq!(params_of(&mock, "render.video"), json!({ "format": "webm", "quality": "render", "samples": 8, "maxSecondsPerFrame": 2 }));
+  assert_eq!(
+    params_of(&mock, "render.video"),
+    json!({ "format": "webm", "quality": "render", "samples": 8, "maxSecondsPerFrame": 2, "outputPath": webm })
+  );
   assert!(std::path::Path::new(&webm).is_file());
 
   // Everything is checked before the editor is asked to export.

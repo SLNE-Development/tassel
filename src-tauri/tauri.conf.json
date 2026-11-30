@@ -29,9 +29,34 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEM0RBMTkxNTUyRTE4QzIKUldUQ0dDNVZrYUU5N1dEKzF6TWE5OU9Xc0hBWjdaaFNkdEpkZ2p0Zk52dnIrdzFVNFl4M3dlTy8K",
+      "endpoints": ["https://github.com/slne-development/tassel/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Tessel",
+    "shortDescription": "3D editor with MCP integration",
+    "fileAssociations": [
+      {
+        "ext": ["tessel"],
+        "name": "Tessel Project",
+        "description": "Tessel 3D project",
+        "role": "Editor",
+        "mimeType": "application/x-tessel"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "languages": ["German", "English"]
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

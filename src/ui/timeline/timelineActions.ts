@@ -115,6 +115,9 @@ export function stepKey(direction: 1 | -1): void {
   if (frame !== null) setFrame(frame);
 }
 
+/** Frames per second of the active document's animation (30 when it has none). */
+const fps = (): number => docState().animation?.fps ?? 30;
+
 export function stepFrame(delta: number): void {
   pause();
   setFrame(playhead() + delta);
@@ -131,10 +134,12 @@ type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: '
 
 /** The animation actions: timeline buttons, menus, command palette and shortcuts. */
 export const timelineActions = (action: Define): Action[] => [
-  action({ id: 'timeline.toggle', title: (t) => t.timeline.show, group: 'view', keys: ['Shift+T'], run: () => setTimelineOpen(!usePlayback.getState().timelineOpen) }),
+  action({ id: 'timeline.toggle', title: (t) => t.timeline.show, group: 'view', keys: ['Ctrl+T', 'Shift+T'], inInputs: true, run: () => setTimelineOpen(!usePlayback.getState().timelineOpen) }),
   action({ id: 'timeline.play', title: (t) => t.timeline.playPause, group: 'animation', keys: [' '], when: 'object', run: togglePlay }),
-  action({ id: 'timeline.start', title: (t) => t.timeline.toStart, group: 'animation', keys: ['Shift+ArrowLeft'], run: () => setFrame(0) }),
-  action({ id: 'timeline.end', title: (t) => t.timeline.toEnd, group: 'animation', keys: ['Shift+ArrowRight'], run: () => setFrame(Infinity) }),
+  action({ id: 'timeline.start', title: (t) => t.timeline.toStart, group: 'animation', keys: ['Home'], run: () => setFrame(0) }),
+  action({ id: 'timeline.end', title: (t) => t.timeline.toEnd, group: 'animation', keys: ['End'], run: () => setFrame(Infinity) }),
+  action({ id: 'timeline.back_second', title: (t) => t.shell.backSecond, group: 'animation', keys: ['Shift+ArrowLeft'], when: 'object', run: () => stepFrame(-fps()) }),
+  action({ id: 'timeline.forward_second', title: (t) => t.shell.forwardSecond, group: 'animation', keys: ['Shift+ArrowRight'], when: 'object', run: () => stepFrame(fps()) }),
   action({ id: 'timeline.previous_frame', title: (t) => t.timeline.previousFrame, group: 'animation', keys: ['ArrowLeft'], when: 'object', run: () => stepFrame(-1) }),
   action({ id: 'timeline.next_frame', title: (t) => t.timeline.nextFrame, group: 'animation', keys: ['ArrowRight'], when: 'object', run: () => stepFrame(1) }),
   action({ id: 'timeline.previous_key', title: (t) => t.timeline.previousKey, group: 'animation', keys: ['ArrowDown'], when: 'object', run: () => stepKey(-1) }),

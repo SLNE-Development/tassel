@@ -58,6 +58,8 @@ export const uvActions = (action: Define): Action[] => [
     group: 'uv',
     keys: ['Home'],
     hidden: true,
+    // Elsewhere Home jumps to the first frame of the animation.
+    available: () => useApp.getState().workspace === 'uv',
     run: () => useUvUi.setState((s) => ({ fitRequests: s.fitRequests + 1 })),
   }),
 ];

@@ -2,6 +2,8 @@
 // All state is immutable: commands produce new objects, which makes undo a stack of DocStates.
 // Conventions: Y is up, units are meters, rotations are Euler XYZ in degrees.
 
+import type { JobService } from './jobs';
+import type { UpdateService } from './update';
 import type { ItemDocSettings } from './minecraft/items/types';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
@@ -482,6 +484,20 @@ export interface Doc {
   readonly pastSteps: readonly HistoryStep[];
   /** What produced each entry of `future` (same length and order). */
   readonly futureSteps: readonly HistoryStep[];
+  /**
+   * Set while an AI client works in the document (document.new / file_open with `locked: true`, or
+   * document.lock): the tab shows a lock, and closing it in the UI asks first. Not saved with the file.
+   */
+  readonly locked?: DocLock;
+}
+
+export interface DocLock {
+  /** Who holds the lock; only agents lock documents today. */
+  readonly by: 'agent';
+  /** Shown with the lock, e.g. what the agent is doing. */
+  readonly note?: string;
+  /** ms since the epoch. */
+  readonly since: number;
 }
 
 export const workspaces = ['modeling', 'uv', 'paint', 'display'] as const;
@@ -826,4 +842,8 @@ export interface Services {
   modelFiles?: ModelFileService | null;
   /** Texture library files of projects, library folders and vanilla (src/texlib). */
   textureLibrary?: TextureLibraryService | null;
+  /** The activity list of long-running work (src/app/jobs.ts). */
+  jobs?: JobService | null;
+  /** Version and update checks (src/app/updater.ts); only in the desktop app. */
+  updater?: UpdateService | null;
 }

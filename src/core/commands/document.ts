@@ -33,17 +33,27 @@ function docSummary(app: AppState, doc: Doc) {
     active: doc.id === app.activeDocId,
     format: docFormat(doc.state),
     objectCount: doc.state.order.length,
+    ...(doc.locked ? { locked: true } : {}),
   };
 }
 
-/** Adds the document as a new tab; `activate: false` leaves the visible tab as it is. */
-function open(ctx: CommandContext, doc: Doc, activate: boolean) {
+/** Adds the document as a new tab; `activate: false` leaves the visible tab as it is; `locked` locks it for the agent. */
+function open(ctx: CommandContext, doc: Doc, activate: boolean, locked?: boolean) {
+  const added: Doc = locked ? { ...doc, locked: { by: 'agent', since: Date.now() } } : doc;
   ctx.set((app) => {
-    const next = addDoc(app, doc);
+    const next = addDoc(app, added);
     return activate ? next : { ...next, activeDocId: app.activeDocId };
   });
-  return { id: doc.id, name: doc.name, active: activate };
+  return { id: doc.id, name: doc.name, active: activate, ...(locked ? { locked: true } : {}) };
 }
+
+/** `locked` of document.new / document.load (file_open). */
+export const lockedParam = z
+  .boolean()
+  .default(false)
+  .describe(
+    'true: lock the document for you while you work in it. The tab shows a lock and "wird vom Agenten bearbeitet", and closing it in the editor (also Ctrl+W) asks the user first, showing your running batch, so a batch is not cut off by an accidental close. Unlock with document_lock { locked: false } when you are done.',
+  );
 
 const activateParam = z
   .boolean()
@@ -72,6 +82,7 @@ export const documentCommands = [
     params: z.object({
       name: z.string().min(1).default(DEFAULT_DOC_NAME),
       activate: activateParam,
+      locked: lockedParam,
       format: z
         .enum(docFormats)
         .default('free')
@@ -94,11 +105,11 @@ export const documentCommands = [
     }),
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
-      if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate), format: p.format };
+      if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate, p.locked), format: p.format };
       if (p.format === 'minecraft_item') {
         // An item definition that shows no model yet; document.new_item takes the item's id and model directly.
         const item = newItemSettings(singleModelDefinition(''), { id: modelFileName(name), version: p.version });
-        return { ...open(ctx, createDoc(name, itemDocState(item)), p.activate), format: p.format };
+        return { ...open(ctx, createDoc(name, itemDocState(item)), p.activate, p.locked), format: p.format };
       }
       if (!isJavaVersion(p.version)) throw new Error(`Unknown Minecraft Java version "${p.version}". Known: ${javaVersions.map((v) => v.id).join(', ')}`);
       const java = defaultJavaSettings({
@@ -113,7 +124,7 @@ export const documentCommands = [
         state = applyFactoryTemplate(state, p.template, { fileName: java.fileName, displayName: name });
         if (p.machineId) state = { ...state, factory: { ...state.factory!, id: p.machineId } };
       }
-      return { ...open(ctx, createDoc(name, state), p.activate), format: p.format };
+      return { ...open(ctx, createDoc(name, state), p.activate, p.locked), format: p.format };
     },
   }),
 
@@ -192,10 +203,28 @@ export const documentCommands = [
     title: 'Dokument laden',
     description:
       'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
-    params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam }),
+    params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate);
+      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+    },
+  }),
+
+  defineCommand({
+    id: 'document.lock',
+    title: 'Dokument sperren',
+    description:
+      'Lock (locked: true) or unlock a document for your work as an agent. A locked tab shows a lock and "wird vom Agenten bearbeitet"; closing it in the editor (button, middle click, Ctrl+W) asks the user first and names your running batch. Closing it with document_close still works. Lock documents you build in with long batches; unlock them when done. `note` is shown with the lock.',
+    params: z.object({ id: docIdParam, locked: z.boolean().default(true), note: z.string().max(200).optional() }),
+    history: false,
+    run(ctx, p) {
+      const doc = requireDoc(ctx.get(), p.id);
+      ctx.set((app) => {
+        const current = app.docs[doc.id];
+        const { locked: _old, ...rest } = current;
+        return withDoc(app, p.locked ? { ...rest, locked: { by: 'agent', since: current.locked?.since ?? Date.now(), ...(p.note ? { note: p.note } : {}) } } : rest);
+      });
+      return { id: doc.id, locked: p.locked };
     },
   }),
 

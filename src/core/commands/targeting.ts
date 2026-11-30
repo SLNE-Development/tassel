@@ -21,7 +21,7 @@ import { runCommand, type AnyCommand, type CommandContext } from './registry';
 export type DocumentTargeting = 'scoped' | 'visible-only' | 'as-id' | 'as-param' | 'ignored';
 
 /** document.* commands whose optional `id` names the document they act on. */
-const DOCUMENT_ID_COMMANDS = new Set(['document.close', 'document.rename', 'document.serialize', 'document.mark_saved']);
+const DOCUMENT_ID_COMMANDS = new Set(['document.close', 'document.rename', 'document.serialize', 'document.mark_saved', 'document.lock']);
 
 export function documentTargeting(commandId: string): DocumentTargeting {
   if (DOCUMENT_ID_COMMANDS.has(commandId)) return 'as-id';
@@ -29,6 +29,7 @@ export function documentTargeting(commandId: string): DocumentTargeting {
   if (commandId === 'view.set_tool' || commandId === 'view.set_shading') return 'visible-only';
   if (commandId === 'app.get_state') return 'as-param';
   if (commandId.startsWith('document.') || commandId.startsWith('preferences.') || commandId.startsWith('app.')) return 'ignored';
+  if (commandId.startsWith('job.') || commandId.startsWith('jobs.')) return 'ignored';
   return 'scoped';
 }
 

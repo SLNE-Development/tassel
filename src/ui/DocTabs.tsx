@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { agentActivityLeft, useAgentActivity } from '../app/agentActivity';
 import { useApp } from '../app/store';
@@ -51,6 +51,8 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
   const name = useApp((s) => (s.docs[id] ? documentName(s.docs[id], t) : ''));
   const dirty = useApp((s) => s.docs[id]?.dirty ?? false);
   const active = useApp((s) => s.activeDocId === id);
+  const locked = useApp((s) => s.docs[id]?.locked !== undefined);
+  const lockNote = useApp((s) => s.docs[id]?.locked?.note);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -82,6 +84,13 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
         <span className="truncate">{name}</span>
         {dirty && <span className="sr-only">{t.topBar.unsaved}</span>}
       </button>
+      {locked && (
+        <Tip label={lockNote ? `${t.shell.lockedTab} – ${lockNote}` : t.shell.lockedTab}>
+          <span role="img" aria-label={t.shell.lockedTab} className="flex shrink-0 items-center pr-0.5 text-accent">
+            <Lock size={11} strokeWidth={2} />
+          </span>
+        </Tip>
+      )}
       <AgentIndicator id={id} />
       <button
         aria-label={t.topBar.closeDocument(name)}

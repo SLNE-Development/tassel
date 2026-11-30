@@ -1,6 +1,7 @@
 import { animCommands } from './anim';
 import { animPoseCommands } from './animPose';
 import { bakeCommands } from './bake';
+import { clipboardCommands } from './clipboard';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
@@ -9,6 +10,7 @@ import { fileCommands } from './files';
 import { fontCommands } from './font';
 import { groupCommands } from './group';
 import { itemCommands } from './item';
+import { jobCommands } from './jobs';
 import { libraryCommands } from './library';
 import { materialCommands } from './material';
 import { minecraftCommands } from './minecraft';
@@ -26,6 +28,8 @@ import { sceneCommands } from './scene';
 import { sceneOpsCommands } from './sceneOps';
 import { shapeCommands } from './shapes';
 import { textureCommands } from './texture';
+import { transactionCommands } from './transaction';
+import { appInfoCommands } from './appInfo';
 import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
@@ -62,6 +66,10 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...videoCommands,
+  ...jobCommands,
+  ...clipboardCommands,
+  ...transactionCommands,
+  ...appInfoCommands,
   ...createValidateCommands(() => commands),
 ];
 

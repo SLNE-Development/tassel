@@ -3,6 +3,7 @@ mod bridge;
 mod files;
 mod fonts;
 mod git;
+mod jobs;
 mod mcassets;
 mod mcp;
 mod model_files;
@@ -11,6 +12,7 @@ mod projects;
 mod testing;
 mod texlib;
 mod tools;
+mod updater;
 mod workspace;
 mod workspace_tools;
 mod github;
@@ -18,15 +20,31 @@ mod github;
 use std::sync::Arc;
 
 use bridge::Bridge;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>());
   tauri::Builder::default()
+    // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
+    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+      let files = updater::file_arguments(&args);
+      if let Some(window) = app.get_webview_window(bridge::MAIN_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if !files.is_empty() {
+          let _ = window.emit("app://open-files", files);
+        }
+      }
+    }))
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
+    .plugin(tauri_plugin_updater::Builder::new().build())
     .manage(mcassets::McAssetsState::default())
+    .manage(updater::UpdaterState::default())
+    .manage(updater::StartupFiles(std::sync::Mutex::new(startup)))
     .setup(|app| {
+      updater::record_start(app.handle());
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()
@@ -46,6 +64,16 @@ pub fn run() {
       bridge::mcp_register_commands,
       bridge::mcp_respond,
       bridge::mcp_status,
+      jobs::job_cancel_native,
+      jobs::reveal_path,
+      jobs::open_path,
+      updater::update_check,
+      updater::update_download,
+      updater::update_install,
+      updater::update_health,
+      updater::update_confirm_started,
+      updater::update_rollback,
+      updater::startup_files,
       files::read_text_file,
       files::read_java_model_file,
       files::read_binary_file,

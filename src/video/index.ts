@@ -19,12 +19,44 @@ export interface VideoProgress {
   phase: 'frames' | 'finishing';
   quality: VideoQuality;
   codecName: string;
+  /** A small JPEG data URL of a recent picture, for the activity list. */
+  preview?: string;
+  /** True while the export waits because the user paused it. */
+  paused?: boolean;
 }
 
 /** What the export dialog shows: the running export, or null. */
 export const useVideoStatus = create<{ progress: VideoProgress | null }>(() => ({ progress: null }));
 
-let active: { cancelled: boolean; quality: VideoQuality } | null = null;
+let active: { cancelled: boolean; paused: boolean; quality: VideoQuality } | null = null;
+
+/** Pauses or resumes the running export: no further pictures are taken while it is paused. */
+export function pauseVideo(paused: boolean): boolean {
+  if (!active || active.cancelled) return false;
+  active.paused = paused;
+  const progress = useVideoStatus.getState().progress;
+  if (progress) useVideoStatus.setState({ progress: { ...progress, paused } });
+  return true;
+}
+
+/** Width of the preview thumbnails in the activity list. */
+const PREVIEW_WIDTH = 160;
+/** How often a new preview thumbnail is taken, in ms. */
+const PREVIEW_INTERVAL = 1000;
+
+function thumbnail(source: CanvasImageSource, width: number, height: number): string | undefined {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = PREVIEW_WIDTH;
+    canvas.height = Math.max(1, Math.round((PREVIEW_WIDTH * height) / Math.max(1, width)));
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.6);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Cancels the running export: its command fails with `VIDEO_CANCELLED`. */
 export function cancelVideo(): void {
@@ -94,7 +126,7 @@ async function chooseCodec(spec: VideoSpec): Promise<{ choice: CodecChoice; conf
 
 async function begin(spec: VideoSpec): Promise<VideoRecording> {
   if (active) throw new Error('Another video export is running; wait for it to finish or cancel it first.');
-  const state = (active = { cancelled: false, quality: spec.quality });
+  const state = (active = { cancelled: false, paused: false, quality: spec.quality });
   const release = () => {
     if (active === state) active = null;
     useVideoStatus.setState({ progress: null });
@@ -129,13 +161,15 @@ async function begin(spec: VideoSpec): Promise<VideoRecording> {
     let count = 0;
     let lastBreath = started;
     let lastReport = 0;
+    let lastPreview = 0;
+    let preview: string | undefined;
     let done = false;
     // A key frame every two seconds keeps seeking quick without costing much.
     const keyInterval = Math.max(1, Math.round(spec.fps * 2));
     const report = (phase: VideoProgress['phase']) => {
       const elapsed = (performance.now() - started) / 1000;
       const remaining = count > 0 ? (elapsed / count) * (spec.frames - count) : (spec.estimateSeconds ?? null);
-      useVideoStatus.setState({ progress: { frame: count, frames: spec.frames, elapsed, remaining, phase, quality: spec.quality, codecName: choice.name } });
+      useVideoStatus.setState({ progress: { frame: count, frames: spec.frames, elapsed, remaining, phase, quality: spec.quality, codecName: choice.name, preview, paused: state.paused } });
     };
     report('frames');
 
@@ -156,13 +190,19 @@ async function begin(spec: VideoSpec): Promise<VideoRecording> {
         return state.cancelled;
       },
       async add(picture: VideoPicture) {
+        while (state.paused && !state.cancelled) await new Promise((resolve) => setTimeout(resolve, 100));
         if (state.cancelled) throw new Error(VIDEO_CANCELLED);
         if (failure) throw failure;
         if (count >= spec.frames) throw new Error('More pictures than the video was planned for');
         const timestamp = Math.round((count * 1e6) / spec.fps);
         const duration = Math.round(((count + 1) * 1e6) / spec.fps) - timestamp;
         let frame: VideoFrame;
+        const takePreview = performance.now() - lastPreview > PREVIEW_INTERVAL;
         if ('canvas' in picture) {
+          if (takePreview) {
+            lastPreview = performance.now();
+            preview = thumbnail(picture.canvas as HTMLCanvasElement, spec.width, spec.height) ?? preview;
+          }
           frame = new VideoFrame(picture.canvas as HTMLCanvasElement, { timestamp, duration });
         } else {
           const bitmap = await decodeImage(picture);
@@ -175,6 +215,10 @@ async function begin(spec: VideoSpec): Promise<VideoRecording> {
               frame = new VideoFrame(canvas, { timestamp, duration });
             } else {
               frame = new VideoFrame(bitmap, { timestamp, duration });
+            }
+            if (takePreview) {
+              lastPreview = performance.now();
+              preview = thumbnail(bitmap, spec.width, spec.height) ?? preview;
             }
           } finally {
             bitmap.close();

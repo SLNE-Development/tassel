@@ -1,0 +1,118 @@
+// User-defined keyboard shortcuts. The defaults live with the actions (actions.ts); this module only
+// keeps what the user changed, per action id, and is persisted in localStorage.
+import { create } from 'zustand';
+
+const STORAGE_KEY = 'tessel.keymap';
+
+/** Action id -> the shortcuts that replace the action's default `keys` (an empty list removes them). */
+export type KeymapOverrides = Readonly<Record<string, readonly string[]>>;
+
+function load(): KeymapOverrides {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    return sanitize(parsed);
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps only well-formed entries of a stored keymap (it may be old or edited by hand). */
+export function sanitize(value: unknown): KeymapOverrides {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const result: Record<string, string[]> = {};
+  for (const [id, keys] of Object.entries(value)) {
+    if (!Array.isArray(keys)) continue;
+    const combos = keys.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length < 40).map(normalizeCombo);
+    result[id] = [...new Set(combos)];
+  }
+  return result;
+}
+
+function save(overrides: KeymapOverrides): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+  } catch {
+    // Storage full or blocked: the change still applies for this session.
+  }
+}
+
+export const useKeymap = create<{ overrides: KeymapOverrides }>(() => ({ overrides: load() }));
+
+/** Replaces the shortcuts of one action; `null` goes back to its defaults. */
+export function setActionKeys(id: string, keys: readonly string[] | null): void {
+  const overrides = { ...useKeymap.getState().overrides };
+  if (keys === null) delete overrides[id];
+  else overrides[id] = [...new Set(keys.map(normalizeCombo))];
+  save(overrides);
+  useKeymap.setState({ overrides });
+}
+
+/** Back to the default shortcuts of every action. */
+export function resetKeymap(): void {
+  save({});
+  useKeymap.setState({ overrides: {} });
+}
+
+/** The shortcuts an action has now: the user's, or its defaults. */
+export function effectiveKeys(action: { id: string; keys?: readonly string[] }, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.keys;
+}
+
+const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
+
+/** Canonical spelling of a combo: modifiers in the order Ctrl, Shift, Alt; single letters upper-case. */
+export function normalizeCombo(text: string): string {
+  // "Ctrl++" names the plus key: the last part is the key even if it is "+".
+  const plusKey = text.endsWith('++');
+  const parts = (plusKey ? text.slice(0, -2) : text).split('+').filter((p) => p.length > 0);
+  let key = plusKey ? '+' : (parts.pop() ?? '');
+  const mods = MODIFIERS.filter((m) => parts.some((p) => p.toLowerCase() === m.toLowerCase() || (m === 'Ctrl' && /^(control|cmd|meta|strg)$/i.test(p))));
+  if (key.length === 1) key = key === ' ' ? ' ' : key.toUpperCase();
+  return [...mods, key].join('+');
+}
+
+/** Keys that are only modifiers: pressing them alone records nothing. */
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
+
+/**
+ * The combo a key press stands for, in the spelling of the action list ("Ctrl+Shift+Z", "Numpad1", "F2"),
+ * or null for a lone modifier. Numpad keys are told apart from the digits above the letters by their code.
+ */
+export function comboFromEvent(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): string | null {
+  if (MODIFIER_KEYS.has(event.key)) return null;
+  let key = event.code.startsWith('Numpad') ? event.code : event.key;
+  if (key === 'Esc') key = 'Escape';
+  if (key === 'Del') key = 'Delete';
+  // Printed symbols already carry Shift ("?" is Shift+ß on a German keyboard): do not add it twice.
+  const symbol = key.length === 1 && !/[a-z0-9 ]/i.test(key);
+  const parts: string[] = [];
+  if (event.ctrlKey || event.metaKey) parts.push('Ctrl');
+  if (event.shiftKey && !symbol) parts.push('Shift');
+  if (event.altKey) parts.push('Alt');
+  parts.push(key.length === 1 && key !== ' ' ? key.toUpperCase() : key);
+  return parts.join('+');
+}
+
+/** Pairs of actions that share a shortcut (in the same mode), for the shortcut editor's warnings. */
+export function findConflicts(
+  actions: readonly { id: string; keys?: readonly string[]; when?: string }[],
+  overrides: KeymapOverrides,
+): Map<string, string[]> {
+  const byCombo = new Map<string, { id: string; when?: string }[]>();
+  for (const action of actions) {
+    for (const combo of effectiveKeys(action, overrides) ?? []) {
+      const key = normalizeCombo(combo).toLowerCase();
+      byCombo.set(key, [...(byCombo.get(key) ?? []), { id: action.id, when: action.when }]);
+    }
+  }
+  const conflicts = new Map<string, string[]>();
+  for (const entries of byCombo.values()) {
+    for (const a of entries) {
+      // Actions of different modes (object / edit) may share a key.
+      const clashing = entries.filter((b) => b.id !== a.id && (!a.when || !b.when || a.when === b.when)).map((b) => b.id);
+      if (clashing.length > 0) conflicts.set(a.id, [...new Set([...(conflicts.get(a.id) ?? []), ...clashing])]);
+    }
+  }
+  return conflicts;
+}

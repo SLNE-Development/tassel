@@ -20,6 +20,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use serde_json::{Value, json};
 
 use crate::bridge::Bridge;
+use crate::jobs;
 use crate::tools::{self, ToolOutput};
 
 pub const PORT: u16 = 4737;
@@ -267,7 +268,21 @@ impl ServerHandler for TesselServer {
     request: CallToolRequestParams,
     _context: RequestContext<RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
-    let args = Value::Object(request.arguments.unwrap_or_default());
+    let mut args = Value::Object(request.arguments.unwrap_or_default());
+    if jobs::ASYNC_TOOLS.contains(&request.name.as_ref()) {
+      match jobs::take_async(&mut args) {
+        Ok(true) => {
+          // Checked now, so that a wrong call fails at once instead of in the background.
+          if let Err(message) = tools::check_native(&request.name, &args) {
+            return Ok(to_result(ToolOutput::error(message)).into());
+          }
+          let started = jobs::spawn(self.bridge.clone(), request.name.to_string(), args);
+          return Ok(to_result(ToolOutput { value: started, is_error: false, images: Vec::new() }).into());
+        }
+        Ok(false) => {}
+        Err(message) => return Ok(to_result(ToolOutput::error(message)).into()),
+      }
+    }
     let output = tools::call(self.bridge.as_ref(), &request.name, args).await;
     Ok(to_result(output).into())
   }

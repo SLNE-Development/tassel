@@ -8,12 +8,24 @@ import { notifyError } from './toast';
 // The native title bar is switched off (tauri.conf.json: decorations false), so the top bar
 // doubles as the title bar: empty space drags the window, and these are the window buttons.
 
-const INTERACTIVE = 'button, a, input, select, textarea, [role="tab"], [role="menuitem"], [role="radio"]';
+const INTERACTIVE =
+  'button, a, input, select, textarea, [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="radio"], [role="menu"], [role="menubar"], [role="dialog"], [role="listbox"], [role="option"]';
+
+/**
+ * Whether a mouse-down on the top bar should drag the window. React bubbles events from portals (menu
+ * popups, dialogs, tooltips) through their React parents, so a click on a menu entry also reaches the
+ * top bar's handler although it is not inside the bar on screen: starting a window drag there swallowed
+ * the click (e.g. "Zeitleiste anzeigen" did nothing). Only empty space that really is part of the bar drags.
+ */
+export function startsWindowDrag(bar: Element, target: Element | null): boolean {
+  if (!target || !bar.contains(target)) return false;
+  return !target.closest(INTERACTIVE);
+}
 
 /** Mouse-down handler for the top bar: drag the window, double-click toggles maximize. */
 export function dragWindow(event: MouseEvent<HTMLElement>): void {
   if (!isTauri() || event.button !== 0) return;
-  if ((event.target as HTMLElement).closest(INTERACTIVE)) return;
+  if (!startsWindowDrag(event.currentTarget, event.target instanceof Element ? event.target : null)) return;
   const win = getCurrentWindow();
   (event.detail === 2 ? win.toggleMaximize() : win.startDragging()).catch(notifyError);
 }

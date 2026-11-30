@@ -25,6 +25,8 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
+import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
+import { shellActions } from './shellActions';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -150,9 +152,11 @@ const viewKeys: Partial<Record<ViewPreset, string>> = {
 const toolKeys = { select: 'Q', move: 'G', rotate: 'R', scale: 'S' } as const;
 
 /** Asks for confirmation if the document has unsaved changes, otherwise closes it right away. */
-export function requestCloseDoc(id: string): unknown {
+export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   const doc = useApp.getState().docs[id];
   if (!doc) return;
+  // A document an agent works in is only closed after the user confirmed it (see LockedCloseDialog).
+  if (doc.locked && !lockConfirmed) return useUi.setState({ lockedCloseId: id });
   if (doc.dirty) return useUi.setState({ closeDocId: id });
   return execute('document.close', { id });
 }
@@ -194,15 +198,16 @@ export const actions: readonly Action[] = [
     action({ id: `file.export_${format}`, title: (t) => t.files.exportAs(t.files.formats[format]), group: 'file', formats: FREE_ONLY, run: () => exportActiveDoc(format) }),
   ),
   action({ id: 'file.export_json', title: (t) => t.files.exportAs(t.files.formats.json), group: 'file', command: 'export.file', formats: MINECRAFT_ONLY, run: () => exportActiveDoc('json') }),
-  action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
-  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', command: 'document.close', run: () => requestCloseDoc(useApp.getState().activeDocId) }),
+  action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['Ctrl+R', 'F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
+  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', run: () => requestCloseDoc(useApp.getState().activeDocId) }),
+  ...shellActions(action),
 
   // Bearbeiten
   action({ id: 'edit.undo', title: (t) => t.actions.undo, group: 'edit', keys: ['Ctrl+Z'], command: 'history.undo', run: () => execute('history.undo') }),
   action({ id: 'edit.redo', title: (t) => t.actions.redo, group: 'edit', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], command: 'history.redo', run: () => execute('history.redo') }),
-  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Shift+D'], command: 'scene.duplicate_objects', run: onSelection(() => execute('scene.duplicate_objects')) }),
+  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Ctrl+D', 'Shift+D'], command: 'scene.duplicate_objects', run: onSelection(() => execute('scene.duplicate_objects')) }),
   action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', run: onSelection(() => execute('scene.delete_objects')) }),
-  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['A'], command: 'scene.select_all', run: () => execute('scene.select_all') }),
+  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['Ctrl+A', 'A'], command: 'scene.select_all', run: () => execute('scene.select_all') }),
   action({ id: 'edit.deselect', when: 'object', title: (t) => t.actions.deselect, group: 'edit', keys: ['Alt+A'], run: () => execute('scene.select', { ids: [] }) }),
   action({ id: 'edit.group', when: 'object', title: (t) => t.grouping.group, group: 'edit', keys: ['Ctrl+G'], command: 'group.create', run: groupSelection }),
   action({ id: 'edit.ungroup', when: 'object', title: (t) => t.grouping.ungroup, group: 'edit', keys: ['Ctrl+Shift+G'], command: 'group.ungroup', run: ungroupSelection }),
@@ -239,7 +244,7 @@ export const actions: readonly Action[] = [
   meshOp('mesh.fill', (t) => t.actions.fill, 'mesh.fill', ['F']),
   meshOp('mesh.flip_normals', (t) => t.actions.flipNormals, 'mesh.flip_normals'),
   meshOp('mesh.delete', (t) => t.actions.delete, 'mesh.delete', ['X', 'Delete']),
-  meshSelect('mesh.select_all', (t) => t.actions.selectAll, ['A']),
+  meshSelect('mesh.select_all', (t) => t.actions.selectAll, ['A', 'Ctrl+A']),
   meshSelect('mesh.select_none', (t) => t.actions.selectNone, ['Alt+A']),
   meshSelect('mesh.select_invert', (t) => t.actions.selectInvert, ['Ctrl+I']),
   meshSelect('mesh.select_linked', (t) => t.actions.selectLinked, ['Ctrl+L']),
@@ -410,7 +415,7 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && action.editKeys) || action.keys;
+  const keys = (edit && action.editKeys) || effectiveKeys(action);
   return keys?.[0] ? formatCombo(keys[0]) : undefined;
 }
 
@@ -424,10 +429,21 @@ export function shortcutLabel(actionId: string): string | undefined {
 
 type Mode = 'object' | 'edit';
 
-const bindings = actions.flatMap((action) => {
-  const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
-  return [...bind(action.keys, action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+function buildBindings(overrides: KeymapOverrides) {
+  return actions.flatMap((action) => {
+    const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
+    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+  });
+}
+
+// Rebuilt whenever the user changes a shortcut (keymap.ts).
+let bindings = buildBindings(useKeymap.getState().overrides);
+useKeymap.subscribe((state) => {
+  bindings = buildBindings(state.overrides);
 });
+
+/** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
+const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
 
 /** The action bound to a keyboard event, if any. */
 export function matchShortcut(event: KeyboardEvent): Action | undefined {
@@ -442,7 +458,7 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
       isAllowedHere(action) &&
       (action.available?.() ?? true) &&
       combo.ctrl === ctrl &&
-      combo.shift === event.shiftKey &&
+      (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
       combo.alt === event.altKey &&
       // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
       (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key),
