@@ -22,6 +22,7 @@ import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
 import { toggleHistoryPanel } from './history/historyUi';
+import { toggleWorldPanel } from './world/worldUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
@@ -342,6 +343,7 @@ export const actions: readonly Action[] = [
   action({ id: 'projects.toggle', title: (t) => t.projects.togglePanel, group: 'project', keys: ['Ctrl+Shift+E'], inInputs: true, run: togglePanel }),
   action({ id: 'library.toggle', title: (t) => t.library.togglePanel, group: 'project', keys: ['Ctrl+Shift+L'], inInputs: true, run: toggleLibraryPanel }),
   action({ id: 'history.toggle', title: (t) => t.history.togglePanel, group: 'view', keys: ['Ctrl+Shift+H'], inInputs: true, run: toggleHistoryPanel }),
+  action({ id: 'world.toggle', title: (t) => t.world.togglePanel, group: 'view', keys: ['Ctrl+Shift+W'], inInputs: true, formats: FREE_ONLY, run: toggleWorldPanel }),
   action({
     id: 'projects.save_into',
     title: (t) => t.projects.saveInto,

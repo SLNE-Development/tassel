@@ -13,6 +13,9 @@ import { ProjectsPanel } from '../projects/ProjectsPanel';
 import { setPanelOpen as setProjectsPanelOpen, useProjects } from '../projects/projectsStore';
 import { Properties } from '../Properties';
 import { registerPanel, type PanelContext } from './registry';
+import { Map } from 'lucide-react';
+import { WorldPanel } from '../world/WorldPanel';
+import { setWorldPanelOpen, useWorldUi } from '../world/worldUi';
 
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
@@ -99,4 +102,24 @@ export function registerBuiltInPanels(): void {
   registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
   registerPanel({ ...right, id: 'display', group: 'bottom', order: 43, weight: 3, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
   registerPanel({ ...right, id: 'item-inspector', group: 'bottom', order: 44, weight: 3, title: (t) => t.items.inspector, icon: SquareDashedMousePointer, component: ItemInspector, when: item });
+  // World tools (roads, terrain, water, building blocks): a column of its own, closed until opened.
+  registerPanel({
+    id: 'world',
+    title: (t) => t.world.title,
+    icon: Map,
+    component: WorldPanel,
+    side: 'right',
+    column: 'world',
+    group: 'world',
+    order: 26,
+    width: 340,
+    open: false,
+    shortcutAction: 'world.toggle',
+    when: (c) => c.format === 'free',
+    binding: {
+      isOpen: () => useWorldUi.getState().panelOpen,
+      setOpen: setWorldPanelOpen,
+      subscribe: (listener) => useWorldUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
+    },
+  });
 }

@@ -13,6 +13,7 @@ import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, 
 import { parseRenderSettings } from './render';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
+import { parseWorld } from './world/types';
 import { blendModes, docFormats, textureMimeTypes, textureSlots } from './types';
 import type { Doc, DocState, Group, Material, SceneObject, Texture } from './types';
 
@@ -125,6 +126,8 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
+      // Free-form metadata (e.g. what the world tools generated).
+      meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
     }),
   ),
   // In sibling order (DocState.groupOrder). Files written before groups existed have none.
@@ -145,6 +148,8 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
+  // World tool source data (core/world): roads, terrain, water, building blocks. Read leniently: invalid data is dropped.
+  world: z.unknown().optional(),
 });
 
 export const PROJECT_EXTENSION = 'tessel';
@@ -166,6 +171,7 @@ export function serializeProject(doc: Doc): string {
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: doc.state.animation } : {}),
+    ...(doc.state.world ? { world: doc.state.world } : {}),
   };
   return JSON.stringify(project);
 }
@@ -234,6 +240,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const world = parseWorld(parsed.data.world);
   return {
     name: parsed.data.name,
     state: {
@@ -251,6 +258,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(factory ? { factory } : {}),
       ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
+      ...(world ? { world } : {}),
     },
   };
 }

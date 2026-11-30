@@ -12,6 +12,7 @@ import {
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
+  Plane,
   Raycaster,
   Sphere,
   Vector2,
@@ -52,6 +53,7 @@ import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
 import { DEFAULT_SPHERE, fitDistance, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
+import { groundClickHandler } from './groundClick';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
@@ -786,6 +788,20 @@ export class ViewportEngine {
   };
 
   private click(event: PointerEvent): void {
+    // World tools (ui/world): a click places on the ground instead of selecting.
+    const onGround = groundClickHandler();
+    if (onGround) {
+      const point = this.groundPoint(event.clientX, event.clientY);
+      if (!point) return;
+      // How many meters 12 pixels are there: the snap distance for picking existing points.
+      const ray = this.raycaster.ray.clone();
+      const rect = this.canvas.getBoundingClientRect();
+      this.raycaster.setFromCamera(new Vector2(((event.clientX + 12 - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1), this.viewCamera);
+      const beside = this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -point.y), new Vector3());
+      this.raycaster.ray.copy(ray);
+      onGround(point.x, point.z, point.y, beside ? beside.distanceTo(point) : 1);
+      return;
+    }
     // Factory model: a port marker is picked before any object; a click elsewhere drops the port selection.
     if (this.docState()?.factory) {
       const rect = this.canvas.getBoundingClientRect();
@@ -905,6 +921,21 @@ export class ViewportEngine {
     // A cuboid's six quads are two triangles each, in face order (and one geometry group per face).
     const face = cuboid ? (hit.face?.materialIndex ?? (hit.faceIndex != null ? Math.floor(hit.faceIndex / 2) : null)) : null;
     return { id, face: face !== null && face >= 0 && face < 6 ? face : null };
+  }
+
+  /** The point on the frontmost visible surface under the cursor, or on the plane y = 0 if there is none. */
+  private groundPoint(clientX: number, clientY: number): Vector3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const targets: Mesh[] = [];
+    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    this.scene.updateMatrixWorld();
+    this.viewCamera.updateMatrixWorld();
+    this.raycaster.setFromCamera(ndc, this.viewCamera);
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    if (hit) return hit.point.clone();
+    return this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), 0), new Vector3());
   }
 
   /** Id of the frontmost visible object under the given client coordinates. */
