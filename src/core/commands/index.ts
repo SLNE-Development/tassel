@@ -1,5 +1,6 @@
 import { animCommands } from './anim';
 import { animPoseCommands } from './animPose';
+import { animToolCommands } from './animTools';
 import { bakeCommands } from './bake';
 import { clipboardCommands } from './clipboard';
 import { cuboidCommands } from './cuboid';
@@ -27,6 +28,7 @@ import { renderCommands } from './render';
 import { sceneCommands } from './scene';
 import { sceneOpsCommands } from './sceneOps';
 import { shapeCommands } from './shapes';
+import { shotCommands } from './shots';
 import { textureCommands } from './texture';
 import { transactionCommands } from './transaction';
 import { appInfoCommands } from './appInfo';
@@ -65,6 +67,8 @@ export const commands: readonly AnyCommand[] = [
   ...renderCommands,
   ...animCommands,
   ...animPoseCommands,
+  ...animToolCommands,
+  ...shotCommands,
   ...videoCommands,
   ...jobCommands,
   ...clipboardCommands,

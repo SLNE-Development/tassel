@@ -1,5 +1,5 @@
 import { Menu } from '@base-ui/react/menu';
-import { Check, Clapperboard, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Check, Clapperboard, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
@@ -7,7 +7,12 @@ import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
-import { keyInterpolations } from '../../core/types';
+import { keyInterpolations, type Animation } from '../../core/types';
+import { animationIssues } from '../../core/animIssues';
+import { visibilitySpans } from '../../core/animVisibility';
+import type { AnimIssue } from '../../core/animWrites';
+import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
+import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { itemClass, popupClass } from '../menu';
@@ -140,6 +145,8 @@ function InterpolationMenu() {
 
 function Header() {
   const t = useT().timeline;
+  const tools = useT().animTools;
+  const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
   const cameraView = usePlayback((s) => s.cameraView);
   return (
     <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-line px-1.5 py-1">
@@ -151,11 +158,15 @@ function Header() {
       <ActionButton id="timeline.delete_key" label={t.deleteKey} icon={DiamondMinus} />
       <InterpolationMenu />
       <Divider />
+      <ActionButton id="timeline.show_from_here" label={tools.showFromHere} icon={Eye} />
+      <ActionButton id="timeline.hide_from_here" label={tools.hideFromHere} icon={EyeOff} />
+      <Divider />
       <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text />
       <ActionButton id="timeline.camera_view" label={t.cameraView} icon={Video} active={cameraView} />
       <div className="ml-auto flex items-center gap-1">
         <RangeFields />
         <Divider />
+        <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={toolsOpen} />
         <ActionButton id="video.export" label={t.exportVideo} icon={Clapperboard} text />
         <ActionButton id="timeline.toggle" label={t.close} icon={X} />
       </div>
@@ -163,9 +174,29 @@ function Header() {
   );
 }
 
+/**
+ * A row with what is drawn besides its keys: the shots of the camera row, the visibility bar of an object
+ * with visibility keys (`staticVisible` null = the camera row) and the frames anim.check finds a problem on.
+ */
+function withExtras(row: Row, animation: Animation | undefined, staticVisible: boolean | null, issues: readonly AnimIssue[]): Row {
+  const own_ = row.id === CAMERA_ROW ? '' : row.id;
+  const found = issues.filter((i) => i.id === own_);
+  const extra: Partial<Row> = {};
+  if (found.length > 0) extra.warnings = found.map((i) => ({ from: i.from, to: i.to }));
+  if (staticVisible === null) {
+    if (animation?.shots && animation.shots.length > 0) extra.segments = animation.shots.map((s) => ({ from: s.from, to: s.to, label: s.name }));
+  } else {
+    const track = animation ? own(animation.tracks, row.id) : undefined;
+    if (track?.visible && track.visible.length > 0) extra.visibility = visibilitySpans(track, staticVisible);
+  }
+  if (found.length > 0) extra.messages = found.map((i) => i.message);
+  return { ...row, ...extra };
+}
+
 /** The ruler and the key rows of the selection. */
 function Tracks() {
   const t = useT().timeline;
+  const tools = useT().animTools;
   const docId = useApp((s) => s.activeDocId);
   const state = useApp(selectDocState);
   const frame = usePlayback((s) => frameOf(docId, s));
@@ -174,14 +205,16 @@ function Tracks() {
   const { animation, selection, objects } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
+  const issues = useMemo(() => animationIssues(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo((): Row[] => {
-    const list: Row[] = [{ id: CAMERA_ROW, label: t.cameraRow, lists: animation && animation.camera.length > 0 ? [animation.camera] : [] }];
+    const camera: Row = { id: CAMERA_ROW, label: t.cameraRow, lists: animation && animation.camera.length > 0 ? [animation.camera] : [] };
+    const list: Row[] = [withExtras(camera, animation, null, issues)];
     for (const id of selection) {
       const object = own(objects, id);
-      if (object) list.push({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) });
+      if (object) list.push(withExtras({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) }, animation, object.visible, issues));
     }
     return list;
-  }, [animation, selection, objects, t.cameraRow]);
+  }, [animation, selection, objects, t.cameraRow, issues]);
   const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0);
 
   // The frames in view; null shows the whole animation.
@@ -217,7 +250,7 @@ function Tracks() {
   useEffect(() => {
     if (!palette || size.width === 0) return;
     if (ruler.current) drawRuler(ruler.current, scale, frameCount, frame, fontScale, palette);
-    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
+    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag, fontScale }, palette);
   }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, picked, drag]);
 
   // Ctrl + wheel (or the wheel over the ruler) zooms about the pointer, Shift + wheel moves along the time.
@@ -351,6 +384,21 @@ function Tracks() {
               endPointer(event);
               setDrag(null);
             }}
+            // A motion preset dropped on a row: that object (the selection on the camera row) from the frame under the pointer.
+            onDragOver={(event) => {
+              if (!isPresetDrag(event)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'copy';
+            }}
+            onDrop={(event) => {
+              const preset = droppedPreset(event);
+              if (!preset) return;
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+              const at = Math.max(0, Math.round(xFrame(scale, event.clientX - rect.left)));
+              void applyPresetTo(preset, row && row.id !== CAMERA_ROW ? [row.id] : undefined, at);
+            }}
           />
           {visible.map((row, i) => (
             <div
@@ -360,6 +408,20 @@ function Tracks() {
             >
               {row.id === CAMERA_ROW && <Video size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
               <span className={`min-w-0 truncate ${row.lists.length > 0 ? 'text-text' : ''}`}>{row.label}</span>
+              {row.messages && (
+                <Tip label={row.messages.join('\n\n')} side="top">
+                  <button
+                    aria-label={tools.tabs.checks}
+                    className="ml-auto flex shrink-0 text-danger"
+                    onClick={() => {
+                      useAnimTools.setState({ tab: 'checks' });
+                      openPanel(ANIM_TOOLS_PANEL);
+                    }}
+                  >
+                    <AlertTriangle size={12} strokeWidth={2} />
+                  </button>
+                </Tip>
+              )}
             </div>
           ))}
         </div>

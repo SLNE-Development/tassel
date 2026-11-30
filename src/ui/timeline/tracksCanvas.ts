@@ -10,6 +10,14 @@ export interface Row {
   label: string;
   /** The key lists of the row (the channels of an object, or the camera keys). */
   lists: readonly Frames[];
+  /** Shown / hidden spans of an object with visibility keys, drawn as a bar (`to` exclusive, Infinity = to the end). */
+  visibility?: readonly { from: number; to: number; visible: boolean }[];
+  /** Named stretches drawn behind the keys (the shots of the camera row; `to` exclusive). */
+  segments?: readonly { from: number; to: number; label: string }[];
+  /** Frame ranges with a problem (anim.check), underlined in red. */
+  warnings?: readonly { from: number; to: number }[];
+  /** What is wrong on those frames, for the row's tooltip. */
+  messages?: readonly string[];
 }
 
 export const ROW_HEIGHT = 22;
@@ -40,6 +48,8 @@ export interface Palette {
   accent: string;
   accentInk: string;
   font: string;
+  danger: string;
+  ok: string;
 }
 
 /** The colours of the current theme, from the design tokens. */
@@ -57,6 +67,8 @@ export function readPalette(): Palette {
     faint: token('--faint'),
     accent: token('--accent'),
     accentInk: token('--accent-ink'),
+    danger: token('--danger'),
+    ok: token('--ok'),
     font: getComputedStyle(document.body).fontFamily,
   };
 }
@@ -182,6 +194,70 @@ function mark(keys: Frames, scale: Scale): void {
   }
 }
 
+/** x of a span end, clamped to a little outside the canvas (Infinity = the end of the animation). */
+function spanX(scale: Scale, frame: number, frameCount: number): number {
+  const f = frame === Infinity ? Math.max(frameCount, scale.end + 1) : frame;
+  return Math.max(-2, Math.min(scale.width + 2, frameX(scale, f)));
+}
+
+/** Shot segments, the visibility bar and warning underlines of a row, behind its keys. */
+function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, top: number, frameCount: number, fontScale: number, palette: Palette): void {
+  if (row.segments) {
+    context.font = `${11 * fontScale}px ${palette.font}`;
+    context.textBaseline = 'middle';
+    row.segments.forEach((segment, i) => {
+      const x0 = spanX(scale, segment.from, frameCount);
+      const x1 = spanX(scale, segment.to, frameCount);
+      if (x1 <= 0 || x0 >= scale.width) return;
+      context.fillStyle = i % 2 === 0 ? palette.raised : palette.lineStrong;
+      context.globalAlpha = 0.9;
+      context.fillRect(x0, top + 2, Math.max(1, x1 - x0 - 1), ROW_HEIGHT - 5);
+      context.globalAlpha = 1;
+      context.fillStyle = palette.accent;
+      context.fillRect(x0, top + 2, 2, ROW_HEIGHT - 5);
+      if (x1 - x0 > 24) {
+        context.save();
+        context.beginPath();
+        context.rect(x0 + 4, top, x1 - x0 - 6, ROW_HEIGHT);
+        context.clip();
+        context.fillStyle = palette.text;
+        context.fillText(segment.label, Math.max(x0 + 5, 4), top + ROW_HEIGHT / 2);
+        context.restore();
+      }
+    });
+  }
+  if (row.visibility) {
+    const y = top + ROW_HEIGHT - 6;
+    for (const span of row.visibility) {
+      const x0 = spanX(scale, span.from, frameCount);
+      const x1 = spanX(scale, span.to, frameCount);
+      if (x1 <= 0 || x0 >= scale.width) continue;
+      if (span.visible) {
+        context.fillStyle = palette.ok;
+        context.globalAlpha = 0.55;
+        context.fillRect(x0, y, x1 - x0, 3);
+        context.globalAlpha = 1;
+      } else {
+        // Hidden: a dashed outline, so that it reads as "nothing there".
+        context.strokeStyle = palette.faint;
+        context.lineWidth = 1;
+        context.setLineDash([3, 3]);
+        context.strokeRect(x0 + 0.5, y + 0.5, Math.max(0, x1 - x0 - 1), 2);
+        context.setLineDash([]);
+      }
+    }
+  }
+  if (row.warnings) {
+    context.fillStyle = palette.danger;
+    for (const range of row.warnings) {
+      const x0 = spanX(scale, range.from, frameCount);
+      const x1 = Math.max(x0 + 3, spanX(scale, range.to, frameCount));
+      if (x1 <= 0 || x0 >= scale.width) continue;
+      context.fillRect(x0 - 1, top + 1, x1 - x0 + 2, 2);
+    }
+  }
+}
+
 export interface RowsView {
   rows: readonly Row[];
   /** Vertical scroll offset and height of the visible part, CSS pixels. */
@@ -190,6 +266,8 @@ export interface RowsView {
   frameCount: number;
   playhead: number;
   selected: { row: string; frame: number } | null;
+  /** UI font scale for the labels of segments. */
+  fontScale?: number;
   /** A key being dragged: drawn at `to` instead of `from`. */
   drag: { row: string; from: number; to: number } | null;
 }
@@ -209,6 +287,8 @@ export function drawRows(canvas: HTMLCanvasElement, scale: Scale, view: RowsView
     const y = top + ROW_HEIGHT / 2;
     context.fillStyle = palette.line;
     context.fillRect(0, Math.round(top + ROW_HEIGHT) - 1, scale.width, 1);
+
+    drawExtras(context, scale, row, top, view.frameCount, view.fontScale ?? 1, palette);
 
     marks.fill(0);
     for (const keys of row.lists) mark(keys, scale);

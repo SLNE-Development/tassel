@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { animationSchema, repairAnimation } from './animation';
+import { animationForFile, animationSchema, repairAnimation } from './animation';
 import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
@@ -165,7 +165,7 @@ export function serializeProject(doc: Doc): string {
     textures: Object.values(doc.state.textures),
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
-    ...(doc.state.animation ? { animation: doc.state.animation } : {}),
+    ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
   };
   return JSON.stringify(project);
 }

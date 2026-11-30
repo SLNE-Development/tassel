@@ -260,8 +260,8 @@ export interface Key<T> {
 
 /**
  * The animated channels of one object. Every array is sorted by frame with at most one key per frame; a
- * channel without keys (absent) keeps the object's static value. Before the first and after the last
- * key the value holds. `visible` always switches at its keys.
+ * channel without keys (absent) keeps the object's static value. After the last key the value holds;
+ * before the first key see `holdBefore`. `visible` always switches at its keys.
  */
 export interface ObjectTrack {
   readonly position?: readonly Key<Vec3>[];
@@ -269,6 +269,41 @@ export interface ObjectTrack {
   readonly rotation?: readonly Key<Vec3>[];
   readonly scale?: readonly Key<Vec3>[];
   readonly visible?: readonly Key<boolean>[];
+  /**
+   * Per channel: what applies BEFORE its first key. true = the first key's value holds; false = the
+   * object's static value. Absent: true for position / rotation / scale, false for visible (core/animation.ts).
+   */
+  readonly holdBefore?: Readonly<Partial<Record<'position' | 'rotation' | 'scale' | 'visible', boolean>>>;
+}
+
+/** How the camera moves during a shot of a shot list (core/cameraShots.ts). */
+export const shotMoves = ['static', 'push', 'pan', 'crane', 'orbit'] as const;
+export type ShotMove = (typeof shotMoves)[number];
+
+/** One shot of the camera shot list: the frames `from` .. `to - 1`, cut hard to the next shot. */
+export interface CameraShot {
+  readonly name: string;
+  readonly from: number;
+  /** Exclusive: the shot shows the frames from .. to - 1. */
+  readonly to: number;
+  readonly position: Vec3;
+  readonly target: Vec3;
+  readonly fov: number;
+  readonly move: ShotMove;
+  readonly ease: 'linear' | 'smooth';
+  /** Strength of the move: push = meters towards the target, pan / orbit = degrees, crane = meters up. Absent: the move's default. */
+  readonly amount?: number;
+}
+
+/** A frame range of one channel that a motion command wrote (for warnings about two motions on the same frames). */
+export interface AnimWrite {
+  /** Object id, or '' for the camera. */
+  readonly id: string;
+  readonly channel: 'position' | 'rotation' | 'scale' | 'visible' | 'camera';
+  readonly from: number;
+  readonly to: number;
+  /** Command id that wrote it, e.g. 'anim.add_motion' or 'anim.preset:pop'. */
+  readonly by: string;
 }
 
 /** A keyframe of the animated camera; `fov` is the vertical field of view in degrees. */
@@ -290,6 +325,10 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
+  /** The camera shot list the camera keys were made from (camera.shots_set); absent = none. */
+  readonly shots?: readonly CameraShot[];
+  /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
+  readonly writes?: readonly AnimWrite[];
 }
 
 /** The undoable part of a document. */
