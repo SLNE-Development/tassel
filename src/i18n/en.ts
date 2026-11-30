@@ -1,3 +1,4 @@
+import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 
 const locale = 'en-US';
@@ -1812,6 +1813,8 @@ export const en: Dictionary = {
       unavailable: 'Desktop app only',
     },
   },
+
+  agentTools: agentToolsEn,
 };
 
 /**
@@ -2077,4 +2080,5 @@ export const commandTitles: Record<string, string> = {
   'texture.link': 'Link Texture',
   'texture.unlink': 'Unlink Texture',
   'texture.add_from_library': 'Add Library Texture',
+  ...agentToolCommandTitles,
 };

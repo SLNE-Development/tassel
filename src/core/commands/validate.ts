@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { referenceCheckParams, referenceProblems, REFERENCES_HINT } from '../agent/validateCommand';
 import { defineCommand, type AnyCommand } from './registry';
 
 /** Upper limit for one validation call; a batch file of 16 MB cannot hold more commands than this. */
@@ -25,17 +26,20 @@ export function createValidateCommands(all: () => readonly AnyCommand[]) {
       id: 'app.validate_commands',
       title: 'Befehle prüfen',
       description:
-        'Check commands without running them: for every entry the params are parsed with the schema of that command (types, required fields, value ranges, enum values), exactly as a real call would do first. Nothing is executed and nothing changes, so what only shows at run time is NOT checked: whether ids / names exist, whether the command makes sense in the current mode. "command" is the dotted command id (e.g. "scene.add_primitive"; the tool name "scene_add_primitive" works too). A top-level "documentId" inside params is allowed and not checked. Returns { valid, errors: [{ index, message }] }: index is the 0-based position in "commands"; an unknown command is an error for its index; valid is true when there are no errors. Not an undo step.',
+        'Check commands without running them: for every entry the params are parsed with the schema of that command (types, required fields, value ranges, enum values), exactly as a real call would do first. Nothing is executed and nothing changes, so what only shows at run time is NOT checked: whether ids / names exist, whether the command makes sense in the current mode. "command" is the dotted command id (e.g. "scene.add_primitive"; the tool name "scene_add_primitive" works too). A top-level "documentId" inside params is allowed and not checked. Returns { valid, errors: [{ index, message }] }: index is the 0-based position in "commands"; an unknown command is an error for its index; valid is true when there are no errors. Not an undo step. ' + REFERENCES_HINT,
       params: z.object({
         commands: z
           .array(z.object({ command: z.string(), params: z.unknown().optional() }))
           .max(MAX_VALIDATED_COMMANDS)
           .describe('The commands to check, in order.'),
+        ...referenceCheckParams,
       }),
       history: false,
-      run(_ctx, p) {
+      run(ctx, p) {
         const errors: { index: number; message: string }[] = [];
+        const checked: { command: string; params: unknown }[] = [];
         p.commands.forEach(({ command, params }, index) => {
+          checked[index] = { command: lookup(command)?.id ?? command, params };
           const def = lookup(command);
           if (!def) {
             const shown = command.length > 80 ? `${command.slice(0, 77)}...` : command;
@@ -58,7 +62,9 @@ export function createValidateCommands(all: () => readonly AnyCommand[]) {
           const parsed = def.params.safeParse(input);
           if (!parsed.success) errors.push({ index, message: `${def.id}: invalid parameters:\n${z.prettifyError(parsed.error)}` });
         });
-        return { valid: errors.length === 0, errors };
+        // Object / group / material references (core/agent/validateRefs.ts): what would certainly fail is an error.
+        const warnings = referenceProblems(ctx, p, checked, errors);
+        return { valid: errors.length === 0, errors, ...(warnings.length > 0 ? { warnings } : {}) };
       },
     }),
   ];

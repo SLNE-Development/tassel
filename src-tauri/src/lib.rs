@@ -1,3 +1,4 @@
+mod agent_tools;
 mod batch;
 mod bridge;
 mod files;
@@ -37,9 +38,9 @@ pub fn run() {
       app.manage(workspace::init(&app.path().app_config_dir()?));
       app.manage(texlib::init(&app.path().app_config_dir()?));
       let token = mcp::load_or_create_token(&app.path().app_config_dir()?.join("mcp-token"))?;
-      let bridge = Arc::new(Bridge::new(app.handle().clone(), token.clone()));
+      let bridge = Arc::new(Bridge::new(app.handle().clone(), token));
       app.manage(bridge.clone());
-      mcp::start(bridge, token);
+      mcp::start(bridge);
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
@@ -107,6 +108,11 @@ pub fn run() {
       texlib::texlib_stat,
       texlib::texlib_list_files,
       texlib::texlib_reveal,
+      agent_tools::app_info,
+      agent_tools::mcp_regenerate_token,
+      agent_tools::script_read_file,
+      agent_tools::script_python_info,
+      agent_tools::script_run_python,
     ])
     .run(tauri::generate_context!())
     .expect("error while running Tessel");

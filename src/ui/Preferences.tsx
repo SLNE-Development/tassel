@@ -8,6 +8,7 @@ import { useT } from '../i18n';
 import { dispatch } from './actions';
 import { Segmented, Switch } from './controls';
 import { MinecraftAssetsSection } from './preview/MinecraftAssetsSection';
+import { McpSection } from './agentTools/McpSection';
 import { ScrubField } from './ScrubField';
 import { useUi } from './uiStore';
 
@@ -280,6 +281,8 @@ function PreferencesBody() {
         </Section>
 
         <MinecraftAssetsSection />
+
+        <McpSection />
       </div>
 
       <footer className="flex shrink-0 items-center border-t border-line px-3 py-2.5">

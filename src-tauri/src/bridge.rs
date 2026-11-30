@@ -87,6 +87,16 @@ impl Bridge {
     self.commands.read().unwrap().iter().find(|c| c.name == tool).cloned()
   }
 
+  /// The access token MCP clients must send.
+  pub fn token(&self) -> String {
+    self.status.read().unwrap().token.clone()
+  }
+
+  /// Replaces the access token (requests are checked against it from now on).
+  pub fn set_token(&self, token: String) {
+    self.status.write().unwrap().token = token;
+  }
+
   pub fn set_status(&self, running: bool, error: Option<String>) {
     let mut status = self.status.write().unwrap();
     status.running = running;

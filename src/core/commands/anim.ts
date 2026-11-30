@@ -21,6 +21,7 @@ import {
   type AnimationChannel,
 } from '../animation';
 import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
+import { EVALUATE_FILTER_HINT, evaluateFilter, evaluateFilterParams } from '../agent/evaluateFilter';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
 import { resolveGroupId, resolveObjectIds } from '../refs';
@@ -762,16 +763,19 @@ export const animCommands = [
       '`center` is the centre of the object\'s WORLD bounding box at that frame (meters; null for an object without vertices) - compare centres of two objects to see whether they meet. ' +
       '`camera` is the animated camera `{ position, target, fov }` at that frame, or null when there are no camera keys (the viewport camera is used then). ' +
       'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects. `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
-      'At most 5000 object samples (objects x frames) per call. Changes nothing.',
+      'At most 5000 object samples (objects x frames) per call. Changes nothing. ' +
+      EVALUATE_FILTER_HINT,
     params: z.object({
       frame: z.union([num.min(0).max(MAX_KEY_FRAME), z.array(num.min(0).max(MAX_KEY_FRAME)).min(1).max(200)]).describe('Frame or list of frames to evaluate.'),
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
       groupId: groupParam,
       offset: z.number().int().min(0).default(0).describe('Number of target objects to skip.'),
       limit: z.number().int().min(1).max(1000).default(200).describe('Maximum number of objects per frame.'),
+      ...evaluateFilterParams,
     }),
     history: false,
     async run(ctx, p) {
+      const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
       const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? animatedObjectIds(s) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
@@ -789,7 +793,7 @@ export const animCommands = [
           return {
             frame,
             time: seconds(animation, frame),
-            objects: ids.map((id) => {
+            objects: ids.filter((id) => keep(at, id)).map((id) => {
               const obj = at.objects[id];
               const bounds = objectWorldBounds(at, id);
               return {

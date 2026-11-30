@@ -1,3 +1,6 @@
+import { agentSceneCommands } from './agentScene';
+import { createScriptCommands } from './agentScript';
+import { agentViewCommands } from './agentView';
 import { animCommands } from './anim';
 import { animPoseCommands } from './animPose';
 import { bakeCommands } from './bake';
@@ -63,6 +66,10 @@ export const commands: readonly AnyCommand[] = [
   ...animPoseCommands,
   ...videoCommands,
   ...createValidateCommands(() => commands),
+  // Agent tools (Tessel v2 5.3-5.8): bulk meshes, sync, queries, checks, contact sheets, survey, scripts.
+  ...agentSceneCommands,
+  ...agentViewCommands,
+  ...createScriptCommands(() => commands),
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));

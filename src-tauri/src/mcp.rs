@@ -68,7 +68,8 @@ pub fn url() -> String {
 }
 
 /// Binds the port and serves MCP in the background. Never fails: a bind error ends up in `mcp_status`.
-pub fn start(bridge: Arc<Bridge>, token: String) {
+/// Requests must carry the bridge's current token (`Bridge::token`).
+pub fn start(bridge: Arc<Bridge>) {
   let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PORT));
   let listener = std::net::TcpListener::bind(addr).and_then(|listener| {
     listener.set_nonblocking(true)?;
@@ -88,7 +89,7 @@ pub fn start(bridge: Arc<Bridge>, token: String) {
 
   tauri::async_runtime::spawn(async move {
     let result = match tokio::net::TcpListener::from_std(listener) {
-      Ok(listener) => axum::serve(listener, router(bridge.clone(), token)).await,
+      Ok(listener) => axum::serve(listener, router(bridge.clone())).await,
       Err(e) => Err(e),
     };
     let message = match result {
@@ -100,7 +101,8 @@ pub fn start(bridge: Arc<Bridge>, token: String) {
   });
 }
 
-fn router(bridge: Arc<Bridge>, token: String) -> Router {
+fn router(bridge: Arc<Bridge>) -> Router {
+  let token_source = bridge.clone();
   // Stateless with plain JSON responses: every POST is answered directly, no session to keep alive.
   // rmcp additionally rejects requests whose Host header is not a loopback name.
   let config = StreamableHttpServerConfig::default()
@@ -113,7 +115,7 @@ fn router(bridge: Arc<Bridge>, token: String) -> Router {
   );
   Router::new()
     .route_service(PATH, service)
-    .layer(middleware::from_fn_with_state(Arc::<str>::from(token), require_token))
+    .layer(middleware::from_fn_with_state(token_source, require_token))
     .layer(middleware::from_fn(reject_foreign_origins))
 }
 
@@ -126,6 +128,11 @@ pub fn load_or_create_token(path: &std::path::Path) -> std::io::Result<String> {
       return Ok(existing.to_string());
     }
   }
+  create_token(path)
+}
+
+/// Creates a new random token and stores it at `path` (replacing the old one).
+pub fn create_token(path: &std::path::Path) -> std::io::Result<String> {
   let mut bytes = [0u8; 32];
   getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
   let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -143,7 +150,9 @@ pub fn load_or_create_token(path: &std::path::Path) -> std::io::Result<String> {
 
 /// Every request must carry `Authorization: Bearer <token>`: the tools read and write files, so
 /// other local processes must not be able to use the server without the user handing them the token.
-async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
+/// The token is read from the bridge on every request, so `mcp_regenerate_token` takes effect at once.
+async fn require_token(State(bridge): State<Arc<Bridge>>, request: Request, next: Next) -> Response {
+  let token = bridge.token();
   let given = request
     .headers()
     .get(header::AUTHORIZATION)
