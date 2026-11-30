@@ -17,6 +17,9 @@ import { setPanelOpen as setProjectsPanelOpen, useProjects } from '../projects/p
 import { Properties } from '../Properties';
 import { registerPanel, type PanelContext } from './registry';
 import { registerAnimToolsPanel } from '../animation/registerAnimTools';
+import { Map } from 'lucide-react';
+import { WorldPanel } from '../world/WorldPanel';
+import { setWorldPanelOpen, useWorldUi } from '../world/worldUi';
 
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
@@ -122,4 +125,24 @@ export function registerBuiltInPanels(): void {
     },
   });
   registerAnimToolsPanel();
+  // World tools (roads, terrain, water, building blocks): a column of its own, closed until opened.
+  registerPanel({
+    id: 'world',
+    title: (t) => t.world.title,
+    icon: Map,
+    component: WorldPanel,
+    side: 'right',
+    column: 'world',
+    group: 'world',
+    order: 27,
+    width: 340,
+    open: false,
+    shortcutAction: 'world.toggle',
+    when: (c) => c.format === 'free',
+    binding: {
+      isOpen: () => useWorldUi.getState().panelOpen,
+      setOpen: setWorldPanelOpen,
+      subscribe: (listener) => useWorldUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
+    },
+  });
 }

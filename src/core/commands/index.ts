@@ -39,6 +39,7 @@ import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
 import { viewCommands } from './view';
+import { worldCommands } from './world';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -82,6 +83,7 @@ export const commands: readonly AnyCommand[] = [
   ...agentSceneCommands,
   ...agentViewCommands,
   ...createScriptCommands(() => commands),
+  ...worldCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));

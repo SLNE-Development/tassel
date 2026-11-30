@@ -13,6 +13,7 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
+import type { WorldState } from './world/types';
 
 export type Vec3 = [number, number, number];
 
@@ -363,6 +364,8 @@ export interface DocState {
   readonly factory?: FactoryMachine;
   /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
   readonly item?: ItemDocSettings;
+  /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
+  readonly world?: WorldState;
 }
 
 export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
