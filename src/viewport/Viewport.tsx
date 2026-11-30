@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { services } from '../app/store';
 import { cuboidFaces } from '../core/types';
+import { dispatch } from '../ui/actions';
 import { addLibraryTexture, droppedTexture, isTextureDrag } from '../ui/library/libraryUi';
+import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
+import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { ViewportEngine } from './engine';
 
 /** The 3D viewport of the active document. Fills its parent. */
@@ -14,8 +17,11 @@ export function Viewport() {
     const created = new ViewportEngine(container.current);
     engine.current = created;
     services.viewport = created.service;
+    // The asset / instance / area tools (ui/scene) draw and pick through the engine.
+    setViewportTools(created);
     return () => {
       if (services.viewport === created.service) services.viewport = null;
+      setViewportTools(null);
       engine.current = null;
       created.dispose();
     };
@@ -29,12 +35,25 @@ export function Viewport() {
       onContextMenu={(event) => event.preventDefault()}
       // A texture dragged from the library onto an object: a cuboid face gets it (Minecraft), any other
       // object gets it as its material's base colour (free documents); dropped on nothing it is just added.
+      // An asset dragged from the asset browser is placed where it is dropped.
       onDragOver={(event) => {
+        if (event.dataTransfer.types.includes(ASSET_DRAG_TYPE)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          return;
+        }
         if (!isTextureDrag(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'link';
       }}
       onDrop={(event) => {
+        const asset = event.dataTransfer.getData(ASSET_DRAG_TYPE);
+        if (asset) {
+          event.preventDefault();
+          const point = engine.current?.groundPoint(event.clientX, event.clientY) ?? [0, 0, 0];
+          void dispatch('asset.place', { asset, position: point });
+          return;
+        }
         const dragged = droppedTexture(event);
         if (!dragged) return;
         event.preventDefault();
@@ -44,6 +63,8 @@ export function Viewport() {
           hit ? { objects: [hit.id], ...(hit.face !== null ? { faces: [cuboidFaces[hit.face]] } : {}) } : {},
         );
       }}
-    />
+    >
+      <SceneToolOverlay />
+    </div>
   );
 }

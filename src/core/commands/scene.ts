@@ -12,6 +12,8 @@ import type { DocState, SceneObject, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
 import { boundsResult, objectResults } from './results';
 import { elementInfo } from './cuboid';
+import { matchesWhere } from '../meta';
+import { whereParam } from './meta';
 
 const primitiveNames: Record<(typeof primitiveTypes)[number], string> = {
   cube: 'Würfel',
@@ -49,6 +51,10 @@ function summary(obj: SceneObject) {
     materialId: obj.materialId,
     transform: obj.transform,
     ...meshStats(obj.mesh),
+    // Metadata, asset reference and instance count (core/meta.ts, core/assets, core/instances).
+    ...(obj.meta ? { meta: obj.meta } : {}),
+    ...(obj.asset ? { asset: obj.asset } : {}),
+    ...(obj.instances ? { instanceCount: obj.instances.items.length } : {}),
     // Minecraft cuboid elements: their box, pivot and faces in model-space pixels (see cuboid_list).
     ...(obj.cuboid ? { element: elementInfo({ ...obj, cuboid: obj.cuboid }) } : {}),
   };
@@ -135,16 +141,18 @@ export const sceneCommands = [
     id: 'scene.list_objects',
     title: 'Objekte auflisten',
     description:
-      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible. Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
+      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
     params: z.object({
       ...objectFilters,
       visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
       offset: z.number().int().min(0).default(0).describe('Number of matching objects to skip.'),
       limit: z.number().int().min(1).max(5000).default(500).describe('Maximum number of objects returned.'),
       includeBounds: z.boolean().default(false).describe('Add the world-space bounding box of every returned object.'),
+      where: whereParam.optional(),
     }),
     async run(ctx, p) {
-      const ids = filterObjects(docState(ctx), p);
+      // `where`: metadata filter (core/meta.ts); results then carry each object's `meta`.
+      const ids = p.where ? filterObjects(docState(ctx), p).filter((id) => matchesWhere(docState(ctx).objects[id].meta, p.where!)) : filterObjects(docState(ctx), p);
       const page = ids.slice(p.offset, p.offset + p.limit);
       if (p.includeBounds) {
         // Booleans can only be evaluated once the WASM is there; without it the bounds are those before the boolean.

@@ -25,6 +25,7 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
+import { sceneActions } from './scene/register';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -359,6 +360,9 @@ export const actions: readonly Action[] = [
 
   action({ id: 'preferences.open', title: (t) => t.actions.preferences, group: 'file', keys: ['Ctrl+,'], inInputs: true, run: () => useUi.setState({ preferencesOpen: true }) }),
   action({ id: 'palette.open', title: (t) => t.actions.palette, group: 'view', keys: ['Ctrl+K'], inInputs: true, hidden: true, run: () => useUi.setState((s) => ({ paletteOpen: !s.paletteOpen })) }),
+
+  // Assets, instance sets, areas and scatter (ui/scene).
+  ...sceneActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));

@@ -12,6 +12,7 @@ import { useOutliner } from './outlinerState';
 import { buildRows } from './outlinerTree';
 import { notifyError } from './toast';
 import { useUi } from './uiStore';
+import { AssetContextItems } from './scene/OutlinerExtras';
 
 function Item({
   icon: Icon,
@@ -144,6 +145,8 @@ function Items({ startRename }: { startRename(id: string): void }) {
         <Submenu title={t.grouping.moveTo} icon={FolderInput}>
           <MoveTargets moving={null} onMove={(targetGroupId) => dispatch('group.move', { objectIds: ids, targetGroupId })} />
         </Submenu>
+        {/* Placed assets: open the asset, select or replace its instances (ui/scene). */}
+        <AssetContextItems id={id} />
         <MenuSeparator />
         <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => dispatch('scene.delete_objects', { ids })} />
       </>

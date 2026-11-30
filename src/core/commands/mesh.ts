@@ -125,6 +125,8 @@ function enterEdit(ctx: CommandContext, objectId: string | undefined) {
   if (!id) throw new Error('No object given and there is no active object to edit');
   const obj = own(state.objects, id);
   if (!obj) throw new Error(`Object "${id}" does not exist`);
+  // A placed asset shows the asset's shared mesh (core/assets): edit the asset (asset.open) or unlink it first.
+  if (obj.asset) throw new Error(`"${obj.name}" places the asset ${JSON.stringify(state.assets?.[obj.asset.id]?.name ?? obj.asset.id)}: open the asset to edit it (asset.open), or make the object independent first (asset.unlink)`);
   let edit = state.edit;
   if (edit?.objectId !== id) {
     const fresh: EditState = { objectId: id, ...makeSelection(lastElementMode.get(activeDoc(ctx.get()).id) ?? 'vertex', []) };

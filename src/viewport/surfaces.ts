@@ -373,7 +373,10 @@ export class SurfaceMaterials {
     const used = new Set<Texture>(this.keepTextures?.() ?? []);
     for (const { state } of docs) {
       const seen = new Set<string>();
-      for (const obj of Object.values(state.objects)) {
+      // Parts of assets (core/assets) and their overrides show materials no object names directly.
+      const partMaterialIds = Object.values(state.assets ?? {}).flatMap((a) => a.parts.map((p) => p.materialId));
+      const overrideIds = Object.values(state.objects).flatMap((o) => Object.values(o.asset?.overrides ?? {}));
+      for (const obj of [...Object.values(state.objects), ...[...partMaterialIds, ...overrideIds].map((materialId) => ({ materialId }))]) {
         if (obj.materialId === null || seen.has(obj.materialId)) continue;
         seen.add(obj.materialId);
         for (const id of Object.values(state.materials[obj.materialId]?.maps ?? {})) {

@@ -12,6 +12,7 @@ import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
 import { ScrubField } from './ScrubField';
+import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
 
 const axes = [
@@ -184,6 +185,8 @@ function ObjectProperties({ id }: { id: string }) {
       )}
       {!editing && <Materials id={id} />}
       <Modifiers id={id} />
+      {/* Asset, instance set and metadata (ui/scene). */}
+      {!editing && <ObjectExtras id={id} />}
     </div>
   );
 }

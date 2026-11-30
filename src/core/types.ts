@@ -169,6 +169,90 @@ export interface SceneObject {
    * element's rotation origin (pivot) and `transform.rotation` its rotation. Scale is always [1, 1, 1].
    */
   readonly cuboid?: Cuboid;
+  /**
+   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. World tools tag what they
+   * generate with `kind` ('road' | 'water' | 'terrain' | 'building' | 'bridge'). Selectable as `@meta:key=value`.
+   */
+  readonly meta?: Readonly<Record<string, MetaValue>>;
+  /**
+   * Present on placed assets (prefab instances, core/assets): `mesh` is then always the asset's shared mesh
+   * (the same object for every instance; never stored in the file) and `materialId` its first part's material.
+   */
+  readonly asset?: AssetRef;
+  /**
+   * Present on instance sets (core/instances): the object draws its (asset) mesh once per item, each item's
+   * transform applied inside the object's own `transform`. Instance sets always have `asset` too.
+   */
+  readonly instances?: InstanceSet;
+}
+
+/** A metadata value. */
+export type MetaValue = string | number | boolean;
+
+/** How an object refers to an asset of the document (`DocState.assets`). */
+export interface AssetRef {
+  /** Key of `DocState.assets`. */
+  readonly id: string;
+  /** Material per asset part name (or '*' for every part): a document material id that replaces the part's own. */
+  readonly overrides?: Readonly<Record<string, string>>;
+}
+
+/** One instance of an instance set. Rotation is Euler XYZ in degrees. */
+export interface InstanceItem {
+  /** Unique within its set. */
+  readonly id: string;
+  readonly position: Vec3;
+  readonly rotation: Vec3;
+  readonly scale: Vec3;
+  /** Absent = visible. */
+  readonly visible?: boolean;
+  readonly meta?: Readonly<Record<string, MetaValue>>;
+}
+
+/** Many copies of one asset, drawn instanced (core/instances). */
+export interface InstanceSet {
+  readonly items: readonly InstanceItem[];
+  /** Animation of single instances by instance id (evaluated with the document animation's fps). */
+  readonly tracks?: Readonly<Record<string, ObjectTrack>>;
+  /** Instance ids selected inside the set (UI highlight; `instances.select`). */
+  readonly selected?: readonly string[];
+}
+
+/** One mesh of an asset with its own material. Parts are concatenated (in order) into the asset's `mesh`. */
+export interface AssetPart {
+  readonly name: string;
+  /** Range of faces of the asset mesh that belong to this part. */
+  readonly faceStart: number;
+  readonly faceCount: number;
+  /** Document material id (the asset's materials are copied into the document), or null for the clay look. */
+  readonly materialId: string | null;
+}
+
+/** A reusable model (prefab). Instances refer to it by id; its geometry is held here once. */
+export interface AssetDef {
+  readonly id: string;
+  readonly name: string;
+  /** The .tessel file it was read from, or null for an asset made from objects of this document. */
+  readonly path: string | null;
+  readonly tags: readonly string[];
+  /** All parts in one mesh (in the asset's own space). Shared by every instance. */
+  readonly mesh: PolyMesh;
+  readonly smooth: boolean;
+  readonly parts: readonly AssetPart[];
+  /** Bumped by every reload. */
+  readonly revision: number;
+  /** Small preview image (PNG base64) made by the screenshot service; absent until made. */
+  readonly thumbnail?: string;
+}
+
+/** A named reusable area (`area.define`), e.g. a forest outline for `scatter`. Polygon in world XZ. */
+export interface AreaDef {
+  readonly id: string;
+  readonly name: string;
+  /** [x, z] points, at least 3, in order (either winding). */
+  readonly polygon: readonly (readonly [number, number])[];
+  /** 'wald' | 'feld' | 'wiese' | 'sport' | anything else. */
+  readonly kind: string;
 }
 
 /** The six faces of a cuboid, also the directions of cullface and shade_direction_override. */
@@ -319,6 +403,10 @@ export interface DocState {
   readonly factory?: FactoryMachine;
   /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
   readonly item?: ItemDocSettings;
+  /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
+  readonly assets?: Readonly<Record<string, AssetDef>>;
+  /** Named areas (`area.define`), by id. Absent = none. */
+  readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
 export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
@@ -826,4 +914,12 @@ export interface Services {
   modelFiles?: ModelFileService | null;
   /** Texture library files of projects, library folders and vanilla (src/texlib). */
   textureLibrary?: TextureLibraryService | null;
+  /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
+  assetFiles?: AssetFileService | null;
+}
+
+/** Disk access for linked assets (core/assets). */
+export interface AssetFileService {
+  /** The text of a .tessel file. Rejects with a clear English message if it cannot be read. */
+  read(path: string): Promise<string>;
 }

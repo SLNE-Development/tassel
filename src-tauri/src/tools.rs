@@ -63,7 +63,8 @@ pub fn native_tools() -> Vec<NativeTool> {
   let mut tools = vec![
     NativeTool {
       name: "file_save",
-      description: "Save a document as a Tessel project file (.tessel, JSON) on disk and mark it as saved. \
+      description: "Save a document as a Tessel project file (.tessel: compact JSON with meshes as base64 arrays, \
+        gzip-compressed from 1 MB on; file_open reads every form) on disk and mark it as saved. \
         Pass an absolute path ending in .tessel to save to a new location (\"save as\"); omit path to save to the \
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
@@ -827,9 +828,10 @@ impl<'a> MaterialImportArgs<'a> {
 
 pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let args = SaveArgs::parse(args)?;
+  // Saved files use the compact encoding (meshes as base64 typed arrays; large files gzip-compressed below).
   let target = match args.document_id {
-    Some(id) => json!({ "id": id }),
-    None => json!({}),
+    Some(id) => json!({ "id": id, "compact": true }),
+    None => json!({ "compact": true }),
   };
   let doc = frontend.call("document.serialize", target, CALL_TIMEOUT).await?;
   let path = match args.path.or_else(|| doc.get("filePath").and_then(Value::as_str)) {
@@ -843,7 +845,8 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   require_tessel(&path)?;
 
   let json = field(&doc, "json", "document.serialize")?;
-  files::write_bytes(&path, json.as_bytes()).await?;
+  let bytes = files::encode_project(json);
+  files::write_bytes(&path, &bytes).await?;
 
   let name = file_stem(&path);
   let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
@@ -855,7 +858,11 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   mark.insert("name".into(), json!(name));
   frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
 
-  let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": json.len() });
+  let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
+  if bytes.len() != json.len() {
+    // Written gzip-compressed: say how large the JSON was.
+    result["uncompressedBytes"] = json!(json.len());
+  }
   if let Some(id) = id {
     result["id"] = json!(id);
   }

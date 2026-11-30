@@ -48,6 +48,7 @@ import { itemPreviewScene, onItemPreviewChange } from './itemPreview';
 import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
 import { snapSteps, type SnapSteps } from './snapping';
 import { FactoryOverlay } from './factoryOverlay';
+import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
 import { DEFAULT_SPHERE, fitDistance, viewDirection } from './framing';
@@ -124,6 +125,8 @@ export class ViewportEngine {
   private readonly unsubscribePlayback: () => void;
   /** Port markers of a factory model (factoryOverlay.ts) and the subscription to the port selection. */
   private readonly factoryOverlay = new FactoryOverlay();
+  /** Named areas and the outline the area tool draws (areaOverlay.ts). */
+  private readonly areaOverlay = new AreaOverlay();
   private readonly unsubscribeFactory: () => void;
   private readonly unsubscribeItemPreview: () => void;
   /**
@@ -246,6 +249,7 @@ export class ViewportEngine {
     });
     this.scene.add(this.inherited.content);
     this.scene.add(this.factoryOverlay.object);
+    this.scene.add(this.areaOverlay.object);
     this.preview = new PreviewController(this.stage, this.invalidate);
 
     this.camera.position.set(6.5, 4.5, 8);
@@ -368,6 +372,7 @@ export class ViewportEngine {
     this.unsubscribePlayback();
     this.unsubscribeFactory();
     this.factoryOverlay.dispose();
+    this.areaOverlay.dispose();
     this.unsubscribeItemPreview();
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onModifierKey);
@@ -590,6 +595,7 @@ export class ViewportEngine {
     this.docScene.sync(app, state);
     this.inherited.sync(app, state);
     this.factoryOverlay.sync(state, useFactorySelection.getState().portUid);
+    this.areaOverlay.sync(state);
     this.updatePreview(app, doc);
     this.surfaces.sweep(app);
     this.surfaces.applyLighting(app, this.scene, this.ambient);
@@ -905,6 +911,42 @@ export class ViewportEngine {
     // A cuboid's six quads are two triangles each, in face order (and one geometry group per face).
     const face = cuboid ? (hit.face?.materialIndex ?? (hit.faceIndex != null ? Math.floor(hit.faceIndex / 2) : null)) : null;
     return { id, face: face !== null && face >= 0 && face < 6 ? face : null };
+  }
+
+  /**
+   * The world point under the given client coordinates: on the frontmost visible object (`onObjects`) or else
+   * on the ground plane y = 0; null when the ray hits neither. For tools that place things (asset drop,
+   * instance brush, area drawing; ui/scene).
+   */
+  groundPoint(clientX: number, clientY: number, onObjects = true): Vec3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.scene.updateMatrixWorld();
+    this.viewCamera.updateMatrixWorld();
+    this.raycaster.setFromCamera(ndc, this.viewCamera);
+    if (onObjects) {
+      const targets: Mesh[] = [];
+      for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      if (hit) return [hit.point.x, hit.point.y, hit.point.z];
+    }
+    const { origin, direction } = this.raycaster.ray;
+    if (Math.abs(direction.y) < 1e-9) return null;
+    const t = -origin.y / direction.y;
+    return t > 0 ? [origin.x + direction.x * t, 0, origin.z + direction.z * t] : null;
+  }
+
+  /** Shows the outline the area tool is drawing ([x, z] points; [] hides it). */
+  setAreaDraft(points: readonly (readonly [number, number])[]): void {
+    this.areaOverlay.setDraft(points);
+    this.invalidate();
+  }
+
+  /** Marks preview points on the ground ([x, z]; [] removes them), e.g. where scatter would put instances. */
+  setPreviewPoints(points: readonly (readonly [number, number])[]): void {
+    this.areaOverlay.setPoints(points);
+    this.invalidate();
   }
 
   /** Id of the frontmost visible object under the given client coordinates. */

@@ -30,6 +30,10 @@ import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { videoCommands } from './video';
 import { viewCommands } from './view';
+import { metaCommands } from './meta';
+import { assetCommands } from './assets';
+import { instanceCommands } from './instances';
+import { areaCommands } from './scatter';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -63,6 +67,11 @@ export const commands: readonly AnyCommand[] = [
   ...animPoseCommands,
   ...videoCommands,
   ...createValidateCommands(() => commands),
+  // Metadata, assets (prefabs), instance sets, areas and scatter.
+  ...metaCommands,
+  ...assetCommands,
+  ...instanceCommands,
+  ...areaCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));

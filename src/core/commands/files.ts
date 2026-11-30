@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flattenAssets } from '../assets/model';
 import { isFactory, isItemDefinition, isMinecraft } from '../formats';
 import { exportFactorySidecar, sidecarFileName } from '../minecraft/factory/sidecar';
 import { serializeItemDefinition } from '../minecraft/items/codec';
@@ -39,9 +40,11 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
   if (!ids.some((id) => state.objects[id]?.visible)) {
     throw new Error(selectionOnly ? 'Nothing to export: all selected objects are hidden' : 'Nothing to export: the document has no visible objects');
   }
-  const result = await ctx.services.exporter.export(state, {
+  // Placed assets and instance sets are written as plain objects (one per part and instance; core/assets).
+  const flat = flattenAssets(state);
+  const result = await ctx.services.exporter.export(flat, {
     format,
-    ids: selectionOnly ? state.selection : undefined,
+    ids: selectionOnly ? flat.selection : undefined,
     name: name ?? activeDoc(ctx.get()).name,
   });
   return { format, ...result };

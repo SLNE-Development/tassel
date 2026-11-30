@@ -181,7 +181,7 @@ fn file_save_reports_the_rename_and_the_object_count() {
     json!({ "saved": true, "path": path, "name": "Chair", "bytes": 12, "id": "doc1", "renamedFrom": "Model", "objectCount": 7 })
   );
   assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"tessel\":1}");
-  assert_eq!(params_of(&mock, "document.serialize"), json!({}));
+  assert_eq!(params_of(&mock, "document.serialize"), json!({ "compact": true }));
   assert_eq!(params_of(&mock, "document.mark_saved"), json!({ "id": "doc1", "filePath": path, "name": "Chair" }));
 
   // Saving under the name the document already has is not a rename; documentId picks the document.
@@ -192,7 +192,7 @@ fn file_save_reports_the_rename_and_the_object_count() {
     output.value,
     json!({ "saved": true, "path": same, "name": "Model", "bytes": 12, "id": "doc2", "objectCount": 3 })
   );
-  assert_eq!(params_of(&mock, "document.serialize"), json!({ "id": "doc2" }));
+  assert_eq!(params_of(&mock, "document.serialize"), json!({ "id": "doc2", "compact": true }));
   assert_eq!(params_of(&mock, "document.mark_saved")["id"], "doc2");
 
   // Without a path the document's own file is used.

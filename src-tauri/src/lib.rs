@@ -50,6 +50,7 @@ pub fn run() {
       files::read_java_model_file,
       files::read_binary_file,
       files::write_text_file,
+      files::project_file_times,
       files::write_binary_file,
       files::write_obj_export,
       model_files::read_java_asset_file,
