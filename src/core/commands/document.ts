@@ -197,10 +197,13 @@ export const documentCommands = [
     title: 'Dokument serialisieren',
     description:
       'Return a document as Tessel project JSON text. Usually you want the file_save tool instead, which writes it to disk.',
-    params: z.object({ id: docIdParam }),
+    params: z.object({
+      id: docIdParam,
+      compact: z.boolean().default(false).describe('Meshes and instance transforms as base64 typed arrays (what saved files use; much smaller). document.load reads both forms.'),
+    }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
-      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc) };
+      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc, { compact: p.compact }) };
     },
   }),
 

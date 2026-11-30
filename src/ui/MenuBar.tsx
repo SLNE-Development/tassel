@@ -18,6 +18,7 @@ import { useProjects } from './projects/projectsStore';
 import { LayoutMenuItems } from './layout/LayoutMenu';
 import { ActionItem, MenuLabel, MenuPopup, MenuSeparator, RadioActionItem, Submenu } from './menu';
 import { SetAddItems, SetMenu } from './sets/SetMenu';
+import { SceneAddItems } from './scene/SceneMenu';
 
 function TopMenu({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
   return (
@@ -202,6 +203,8 @@ export function AddItems() {
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
       <MenuSeparator />
       <SetAddItems />
+      {/* Assets, instances, areas and scatter (ui/scene). */}
+      <SceneAddItems />
     </>
   );
 }

@@ -5,9 +5,40 @@ use std::path::Path;
 use base64::Engine;
 
 pub async fn read_text(path: &str) -> Result<String, String> {
-  tokio::fs::read_to_string(path)
+  let bytes = tokio::fs::read(path)
     .await
-    .map_err(|e| format!("Could not read \"{path}\": {e}"))
+    .map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  // Large project files are stored gzip-compressed (see `encode_project`).
+  let bytes = gunzip_if_compressed(&bytes).map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  String::from_utf8(bytes.into_owned()).map_err(|_| format!("Could not read \"{path}\": it is not valid UTF-8 text"))
+}
+
+/// Project files (.tessel) at least this large are written gzip-compressed; smaller ones stay plain JSON text.
+pub const COMPRESS_PROJECT_BYTES: usize = 1024 * 1024;
+
+/// The bytes a project file is written as: the JSON text, gzip-compressed when it is large.
+pub fn encode_project(text: &str) -> Vec<u8> {
+  if text.len() < COMPRESS_PROJECT_BYTES {
+    return text.as_bytes().to_vec();
+  }
+  use std::io::Write;
+  let mut encoder = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 4), flate2::Compression::new(6));
+  // Writing into a Vec cannot fail.
+  encoder.write_all(text.as_bytes()).expect("gzip into memory");
+  encoder.finish().expect("gzip into memory")
+}
+
+/// The bytes unpacked if they are gzip data (magic 1f 8b), else the bytes themselves.
+pub fn gunzip_if_compressed(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+  if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
+    return Ok(std::borrow::Cow::Borrowed(bytes));
+  }
+  use std::io::Read;
+  let mut out = Vec::with_capacity(bytes.len() * 4);
+  flate2::read::MultiGzDecoder::new(bytes)
+    .read_to_end(&mut out)
+    .map_err(|e| format!("the compressed data is damaged ({e})"))?;
+  Ok(std::borrow::Cow::Owned(out))
 }
 
 /// Writes a file, creating parent directories as needed.
@@ -83,6 +114,11 @@ pub async fn read_bytes_capped(path: &str, max: u64, purpose: &str) -> Result<Ve
 /// Text of a file an AI client or a script wrote: UTF-8 with or without a byte order mark, or
 /// UTF-16 with one (what Windows PowerShell 5 writes by default).
 pub fn decode_text(bytes: &[u8]) -> Result<String, String> {
+  // A compressed project file (see `encode_project`).
+  if bytes.starts_with(&[0x1f, 0x8b]) {
+    let plain = gunzip_if_compressed(bytes)?;
+    return decode_text(&plain);
+  }
   let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
     let (pairs, rest) = bytes.as_chunks::<2>();
     if !rest.is_empty() {
@@ -362,7 +398,28 @@ pub async fn read_binary_file(path: String) -> Result<String, String> {
 pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
   // .mcmeta: the animation file Minecraft reads next to an exported texture (`name.png.mcmeta`).
   require_extension(&path, &TEXT_EXPORT_EXTENSIONS)?;
+  if extension(&path) == "tessel" {
+    return write_bytes(&path, &encode_project(&contents)).await;
+  }
   write_bytes(&path, contents.as_bytes()).await
+}
+
+/// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable. The
+/// editor polls them to reload linked assets when their file changes.
+#[tauri::command]
+pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+  let mut times = Vec::with_capacity(paths.len());
+  for path in &paths {
+    require_extension(path, &["tessel"])?;
+    let time = tokio::fs::metadata(path)
+      .await
+      .ok()
+      .and_then(|meta| meta.modified().ok())
+      .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+      .map(|duration| duration.as_millis() as u64);
+    times.push(time);
+  }
+  Ok(times)
 }
 
 #[tauri::command]
@@ -388,6 +445,30 @@ pub async fn write_obj_export(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn large_project_files_are_gzipped_and_read_back() {
+    // Small files stay plain text.
+    assert_eq!(encode_project("{\"a\":1}"), b"{\"a\":1}");
+    // Large ones are gzip data that every reader unpacks again.
+    let big = format!("{{\"objects\":[{}]}}", vec!["{\"x\":1.25}"; 200_000].join(","));
+    let packed = encode_project(&big);
+    assert_eq!(&packed[..2], &[0x1f, 0x8b]);
+    assert!(packed.len() < big.len() / 10, "{} of {}", packed.len(), big.len());
+    assert_eq!(decode_text(&packed).unwrap(), big);
+    let dir = std::env::temp_dir().join(format!("tessel-gzip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("big.tessel").to_string_lossy().into_owned();
+    std::fs::write(&path, &packed).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    assert_eq!(rt.block_on(read_text(&path)).unwrap(), big);
+    let times = rt.block_on(project_file_times(vec![path.clone(), dir.join("missing.tessel").to_string_lossy().into_owned()])).unwrap();
+    assert!(times[0].is_some() && times[1].is_none());
+    assert!(rt.block_on(project_file_times(vec![dir.join("x.png").to_string_lossy().into_owned()])).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+    // Damaged gzip data is an error, not garbage text.
+    assert!(decode_text(&[0x1f, 0x8b, 1, 2, 3]).is_err());
+  }
 
   #[test]
   fn file_names_from_the_document_are_made_safe() {

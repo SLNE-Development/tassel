@@ -46,6 +46,10 @@ later commands instead of copying ids. For big files run batch with validateOnly
 \"summary\" keeps the answer small; end the batch with view_screenshot to get a picture back. \
 Wherever a tool takes an object, group or material id you can also pass its name, or for objects a glob such as \
 \"Leg*\" (* and ?, case-sensitive); a single-object parameter must match exactly one. \
+Tag objects with scene_set_meta { ids, meta: { kind: \"baum\" } } and address them as \"@meta:kind=baum\" (or all \
+instances of an asset as \"@asset:Fenster\") wherever ids are accepted. Repeated models (windows, trees, lamps): \
+define them once as an asset (asset_define from a .tessel file or from objects) and place references (asset_place), \
+or many copies as ONE instance set (instances_add, scatter) - files stay small and asset_reload updates every copy. \
 The user can switch tabs at any time. To keep working on your model regardless of what the user looks at, take \
 your document's id once (from document_new, file_open, document_list or app_get_state) and pass it as documentId \
 on every call, including view_screenshot and batch: the call then runs against that open document without \

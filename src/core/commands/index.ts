@@ -45,6 +45,10 @@ import { mapCommands } from './map';
 import { particleCommands } from './particles';
 import { studioCommands } from './studio';
 import { figureCommands } from './figure';
+import { metaCommands } from './meta';
+import { assetCommands } from './assets';
+import { instanceCommands } from './instances';
+import { areaCommands } from './scatter';
 
 export const commands: readonly AnyCommand[] = [
   ...viewCommands,
@@ -95,6 +99,11 @@ export const commands: readonly AnyCommand[] = [
   ...setCommands,
   ...mapCommands,
   ...particleCommands,
+  // Metadata, assets (prefabs), instance sets, areas and scatter.
+  ...metaCommands,
+  ...assetCommands,
+  ...instanceCommands,
+  ...areaCommands,
 ];
 
 export const commandsById: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.id, c]));

@@ -20,6 +20,7 @@ import { registerAnimToolsPanel } from '../animation/registerAnimTools';
 import { Map } from 'lucide-react';
 import { WorldPanel } from '../world/WorldPanel';
 import { setWorldPanelOpen, useWorldUi } from '../world/worldUi';
+import { registerScenePanels } from '../scene/register';
 
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
@@ -147,4 +148,6 @@ export function registerBuiltInPanels(): void {
       subscribe: (listener) => useWorldUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
     },
   });
+  // The asset browser (ui/scene).
+  registerScenePanels();
 }

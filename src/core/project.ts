@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { animationForFile, animationSchema, repairAnimation } from './animation';
+import { MAX_KEY_FRAME, animationForFile, animationSchema, repairAnimation } from './animation';
+import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
@@ -16,8 +17,11 @@ import { defaultSetSettings, metaSchema, particleSystemSchema, setRefSchema, set
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
 import { parseWorld } from './world/types';
-import { blendModes, docFormats, textureMimeTypes, textureSlots } from './types';
-import type { Doc, DocState, Group, Material, SceneObject, Texture } from './types';
+import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
+import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
+
+/** Most instances one instance set may hold. */
+export const MAX_INSTANCES = 1_000_000;
 
 // Project file format (.tessel): JSON, validated on load because files are untrusted input.
 
@@ -102,6 +106,65 @@ const materialSchema = z.object({
   maps: z.object(Object.fromEntries(textureSlots.map((slot) => [slot, z.string().optional()]))).default({}),
 });
 
+const assetRefSchema = z.object({ id: z.string().min(1), overrides: z.record(z.string(), z.string()).optional() });
+const keysOf = <T extends z.ZodType>(value: T) =>
+  z.array(z.object({ frame: z.number().int().min(0).max(MAX_KEY_FRAME), value, interpolation: z.enum(keyInterpolations).default('smooth') })).optional();
+const instanceTrackSchema = z.object({ position: keysOf(vec3), rotation: keysOf(vec3), scale: keysOf(vec3), visible: keysOf(z.boolean()) });
+const instanceSetSchema = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          position: vec3,
+          rotation: vec3,
+          scale: vec3,
+          visible: z.boolean().optional(),
+          meta: metaSchema.optional(),
+        }),
+      )
+      .max(MAX_INSTANCES),
+    tracks: z.record(z.string(), instanceTrackSchema).optional(),
+    selected: z.array(z.string()).optional(),
+  })
+  .superRefine((set, ctx) => {
+    if (new Set(set.items.map((i) => i.id)).size !== set.items.length) ctx.addIssue({ code: 'custom', message: 'an instance set has two instances with the same id' });
+  })
+  .transform((set) => {
+    // Keys sorted, one per frame; tracks of instances that are not there are dropped.
+    const ids = new Set(set.items.map((i) => i.id));
+    const tracks = Object.fromEntries(
+      Object.entries(set.tracks ?? {})
+        .filter(([id]) => ids.has(id))
+        .map(([id, track]) => [id, Object.fromEntries(Object.entries(track).filter(([, keys]) => keys && keys.length > 0).map(([c, keys]) => [c, [...keys!].sort((a, b) => a.frame - b.frame)]))]),
+    );
+    const { tracks: _tracks, selected, ...rest } = set;
+    return {
+      ...rest,
+      ...(Object.keys(tracks).length > 0 ? { tracks } : {}),
+      ...(selected && selected.length > 0 ? { selected: selected.filter((id) => ids.has(id)) } : {}),
+    } as InstanceSet;
+  });
+const assetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  path: z.string().nullable().default(null),
+  tags: z.array(z.string()).default([]),
+  mesh: polyMeshSchema,
+  smooth: z.boolean().default(false),
+  parts: z
+    .array(z.object({ name: z.string(), faceStart: z.number().int().min(0), faceCount: z.number().int().min(0), materialId: z.string().nullable().default(null) }))
+    .default([]),
+  revision: z.number().int().min(0).default(1),
+  thumbnail: z.string().optional(),
+});
+const areaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  polygon: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3),
+  kind: z.string().default(''),
+});
+
 const projectSchema = z.object({
   format: z.literal('tessel'),
   version: z.literal(1),
@@ -120,7 +183,12 @@ const projectSchema = z.object({
       name: z.string(),
       visible: z.boolean(),
       transform: z.object({ position: vec3, rotation: vec3, scale: vec3 }),
-      mesh: polyMeshSchema,
+      // Placed assets (and instance sets of assets) leave their mesh out: it is the asset's (see `assets`).
+      mesh: polyMeshSchema.optional(),
+      // Metadata, asset reference and instance set (core/meta.ts, core/assets, core/instances); older files have none.
+      meta: metaSchema.optional(),
+      asset: assetRefSchema.optional(),
+      instances: instanceSetSchema.optional(),
       // Added after the first version of the format; older files simply lack them.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
@@ -128,8 +196,7 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
-      // Free-form metadata (world tools, set rules), set inclusions and particle systems (core/sets).
-      meta: metaSchema.optional(),
+      // Set inclusions and particle systems (core/sets).
       setRef: setRefSchema.optional(),
       particles: particleSystemSchema.optional(),
     }),
@@ -160,11 +227,32 @@ const projectSchema = z.object({
   zoomChain: zoomChainSchema.optional(),
   // Video production documents and figure rigs (core/studio); read by studioFromProject.
   ...studioProjectFields,
+  // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
+  assets: z.array(assetSchema).optional(),
+  areas: z.array(areaSchema).optional(),
 });
 
 export const PROJECT_EXTENSION = 'tessel';
 
-export function serializeProject(doc: Doc): string {
+/**
+ * The document as project file text. `compact`: meshes and instance transforms as base64 typed arrays
+ * (core/fileFormat.ts), what saving to disk writes; the default is the plain JSON form. Placed assets never
+ * repeat the asset's mesh.
+ */
+export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): string {
+  const compact = opts.compact === true;
+  const assets = doc.state.assets ?? {};
+  const objects = doc.state.order.map((id) => {
+    const obj = doc.state.objects[id];
+    if (!obj.asset && !obj.instances && !compact) return obj;
+    const linked = obj.asset !== undefined && Object.hasOwn(assets, obj.asset.id);
+    const { mesh, ...rest } = obj;
+    return {
+      ...rest,
+      ...(linked ? {} : { mesh: compact ? encodeMesh(mesh) : mesh }),
+      ...(obj.instances && compact ? { instances: { ...obj.instances, items: encodeItems(obj.instances.items) } } : {}),
+    };
+  });
   const project = {
     format: 'tessel',
     version: 1,
@@ -174,7 +262,7 @@ export function serializeProject(doc: Doc): string {
     ...(doc.state.java ? { java: doc.state.java } : {}),
     ...(doc.state.factory ? { factory: doc.state.factory } : {}),
     ...(doc.state.item ? { item: itemSettingsToJson(doc.state.item) } : {}),
-    objects: doc.state.order.map((id) => doc.state.objects[id]),
+    objects,
     groups: doc.state.groupOrder.map((id) => doc.state.groups[id]),
     materials: Object.values(doc.state.materials),
     textures: Object.values(doc.state.textures),
@@ -186,6 +274,8 @@ export function serializeProject(doc: Doc): string {
     ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
     ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
     ...studioToProject(doc.state),
+    ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
+    ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
   return JSON.stringify(project);
 }
@@ -197,6 +287,12 @@ export function parseProject(json: string): { name: string; state: DocState } {
     raw = JSON.parse(json);
   } catch {
     throw new Error('File is not valid JSON');
+  }
+  // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
+  try {
+    raw = expandCompact(raw);
+  } catch (error) {
+    throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
@@ -213,12 +309,13 @@ export function parseProject(json: string): { name: string; state: DocState } {
     }
   }
   const size = uvSize({ java });
+  const assets = parseAssets(parsed.data.assets);
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
   for (const raw of parsed.data.objects) {
     const id = Object.hasOwn(objects, raw.id) ? newId() : raw.id;
     // Cuboids only exist in Minecraft documents; their mesh is always derived, never trusted from the file.
-    const { cuboid, ...rest } = raw;
+    const { cuboid, ...rest } = linkObject(raw, assets);
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
     objects[id] = obj;
     order.push(id);
@@ -278,8 +375,42 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
       ...(isStudioFormat(format) ? { format } : {}),
       ...studioFromProject(parsed.data, format, new Set(order)),
+      ...(Object.keys(assets).length > 0 ? { assets } : {}),
+      ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/** The assets of a file by id (a duplicate id keeps the first). */
+function parseAssets(list: z.infer<typeof assetSchema>[] | undefined): Record<string, AssetDef> {
+  const assets: Record<string, AssetDef> = {};
+  for (const asset of list ?? []) {
+    if (Object.hasOwn(assets, asset.id)) continue;
+    const faces = asset.mesh.faces.length;
+    // Parts must lie inside the mesh; broken ranges are clamped rather than rejected.
+    const parts = asset.parts
+      .map((p) => ({ ...p, faceStart: Math.min(p.faceStart, faces), faceCount: Math.max(0, Math.min(p.faceCount, faces - Math.min(p.faceStart, faces))) }))
+      .filter((p) => p.faceCount > 0);
+    assets[asset.id] = { ...asset, parts: parts.length > 0 ? parts : [{ name: asset.name, faceStart: 0, faceCount: faces, materialId: null }] };
+  }
+  return assets;
+}
+
+/**
+ * An object of the file with its asset link resolved: a placed asset gets the asset's mesh (the very same mesh
+ * object for all instances); a reference to an asset that is not in the file is dropped, and an object left
+ * without any mesh gets an empty one.
+ */
+function linkObject<T extends { mesh?: PolyMesh; asset?: AssetRef; smooth: boolean; materialId: string | null }>(raw: T, assets: Record<string, AssetDef>): Omit<T, 'mesh'> & { mesh: PolyMesh } {
+  const asset = raw.asset && Object.hasOwn(assets, raw.asset.id) ? assets[raw.asset.id] : undefined;
+  if (asset) {
+    const first = asset.parts[0];
+    const overrides = raw.asset!.overrides;
+    const materialId = first ? (overrides?.[first.name] ?? overrides?.['*'] ?? first.materialId) : null;
+    return { ...raw, mesh: asset.mesh, smooth: asset.smooth, materialId };
+  }
+  const { asset: _dropped, ...rest } = raw;
+  return { ...(rest as T), mesh: raw.mesh ?? { positions: [], faces: [] } } as Omit<T, 'mesh'> & { mesh: PolyMesh };
 }
 
 /** Drops a particle reference to a texture that is not in the document. */

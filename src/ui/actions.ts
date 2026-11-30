@@ -31,6 +31,7 @@ import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
+import { sceneActions } from './scene/register';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -377,6 +378,8 @@ export const actions: readonly Action[] = [
   ...agentToolActions(action),
   // Sets, maps and particles
   ...setActions(action),
+  // Assets, instance sets, areas and scatter (ui/scene).
+  ...sceneActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));

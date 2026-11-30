@@ -81,7 +81,8 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
     path = withExtension(chosen, 'tessel');
   }
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
-  const doc = (await execute('document.serialize', { id: current.id })) as { id: string; json: string };
+  // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.
+  const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string };
   await invoke('write_text_file', { path, contents: doc.json });
   await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path) });
   return true;

@@ -26,6 +26,7 @@ import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
 import { EVALUATE_FILTER_HINT, evaluateFilter, evaluateFilterParams } from '../agent/evaluateFilter';
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
+import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
@@ -805,7 +806,7 @@ export const animCommands = [
     async run(ctx, p) {
       const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
-      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? animatedObjectIds(s) : targets(s, p.ids, p.groupId));
+      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, animatedObjectIds(s)) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
       const ids = all.slice(p.offset, p.offset + p.limit);
       if (ids.length * frames.length > 5000) {
@@ -833,6 +834,8 @@ export const animCommands = [
                 visible: obj.visible,
                 transform: { position: roundVec3(obj.transform.position), rotation: roundVec3(obj.transform.rotation), scale: roundVec3(obj.transform.scale) },
                 center: bounds ? describeBounds(bounds).center : null,
+                // Instance sets: visibility per instance at this frame (core/instances; instances.evaluate has more).
+                ...instanceVisibility(obj),
               };
             }),
             camera: cameraAt(animation, frame),

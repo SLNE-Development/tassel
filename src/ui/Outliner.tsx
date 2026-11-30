@@ -1,5 +1,7 @@
 import { Box, ChevronRight, Eye, EyeOff, Folder, FolderOpen, Layers, Sparkles } from 'lucide-react';
-import { memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { filteredObjects, InstanceChildren, ObjectKindIcon, OutlinerFilter } from './scene/OutlinerExtras';
+import { useSceneUi } from './scene/sceneUi';
+import { Fragment, memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../app/store';
 import { getT, useT } from '../i18n';
@@ -140,7 +142,12 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
     >
       {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-      <RowIcon size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
+      {/* Set inclusions and particles have their own icon; otherwise a box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
+      {kind === 'set' || kind === 'particles' ? (
+        <RowIcon size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
+      ) : (
+        <ObjectKindIcon id={id} selected={selected} visible={visible} />
+      )}
       {renaming ? (
         <RenameInput kind="object" id={id} name={name} />
       ) : (
@@ -408,7 +415,20 @@ function prepareMenu(e: MouseEvent): void {
 export function Outliner() {
   const objectCount = useApp((s) => selectDocState(s).order.length);
   const collapsed = useOutliner((s) => s.collapsed);
-  const keys = useApp(useShallow((s) => buildRows(selectDocState(s), collapsed).map(rowKey)));
+  // The metadata / name filter (ui/scene) shows matching objects with their groups, all expanded.
+  const filter = useSceneUi((s) => s.outlinerFilter);
+  const keys = useApp(
+    useShallow((s) => {
+      const state = selectDocState(s);
+      const shown = filteredObjects(state, filter);
+      if (!shown) return buildRows(state, collapsed).map(rowKey);
+      const groups = new Set<string>();
+      for (const id of shown) for (let g = state.objects[id].groupId; g !== null && !groups.has(g); g = state.groups[g]?.parentId ?? null) groups.add(g);
+      return buildRows(state, {})
+        .filter((row) => (row.kind === 'group' ? groups.has(row.id) : shown.has(row.id)))
+        .map(rowKey);
+    }),
+  );
   const activeId = useApp((s) => selectDocState(s).activeId);
   const rootDrop = useOutliner((s) => (s.drag?.drop?.kind === 'into' && s.drag.drop.targetGroupId === null ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const t = useT();
@@ -423,10 +443,13 @@ export function Outliner() {
         <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.outliner.title}</h2>
         <span className="tnum text-[calc(12px*var(--font-scale))] text-faint">{objectCount || ''}</span>
       </header>
+      {objectCount > 0 && <OutlinerFilter />}
       <OutlinerContextMenu className="flex min-h-0 flex-1 flex-col">
         {/* The menu is prepared in the capture phase, before the trigger opens it. */}
         <div className="flex min-h-0 flex-1 flex-col" onContextMenuCapture={prepareMenu}>
-          {rows.length === 0 ? (
+          {rows.length === 0 && filter.trim() ? (
+            <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.prefabs.filterNone}</p>
+          ) : rows.length === 0 ? (
             <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
               {t.outliner.empty.before}
               <kbd className="font-sans text-dim">{shortcutLabel('add.menu')}</kbd>
@@ -446,7 +469,10 @@ export function Outliner() {
                 row.kind === 'group' ? (
                   <GroupRow key={row.id} id={row.id} depth={row.depth} tabStop={row === tabStop} />
                 ) : (
-                  <ObjectRow key={row.id} id={row.id} depth={row.depth} tabStop={row === tabStop} />
+                  <Fragment key={row.id}>
+                    <ObjectRow id={row.id} depth={row.depth} tabStop={row === tabStop} />
+                    <InstanceChildren id={row.id} depth={row.depth} />
+                  </Fragment>
                 ),
               )}
               <DragFeedback />

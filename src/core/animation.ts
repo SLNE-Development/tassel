@@ -25,6 +25,7 @@
 // written before this rule (no `animation.version`) are migrated on load so that they keep their look
 // (repairAnimation sets holdBefore.visible = true on exactly the tracks whose look would change).
 import { z } from 'zod';
+import { withAnimatedInstanceSets } from './instances/animate';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
 import { keyInterpolations, shotMoves } from './types';
@@ -297,6 +298,8 @@ export function animatedState(state: DocState, frame: number): DocState {
         ? previous
         : turned(obj, transform, visible);
   }
+  // Single instances of instance sets have tracks of their own (core/instances).
+  objects = withAnimatedInstanceSets(state, objects, frame);
   const result = objects ? { ...state, objects } : state;
   lastResult.set(state, { frame, result });
   return result;
