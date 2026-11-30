@@ -298,7 +298,7 @@ fn render_video_checks_the_path_and_writes_the_file() {
   assert!(run(json!({ "path": dir.path("clip.mp4.png") })).contains("Cannot write a video as .png"));
   assert!(run(json!({ "path": dir.path("b.mp4"), "format": "webm" })).contains("make them agree"));
   assert!(run(json!({ "path": dir.path("b.mp4"), "format": "avi" })).contains("must be mp4 or webm"));
-  assert!(run(json!({ "path": dir.path("b.mp4"), "quality": "best" })).contains("\"quality\" must be viewport or render"));
+  assert!(run(json!({ "path": dir.path("b.mp4"), "quality": "best" })).contains("\"quality\" must be viewport, studio or render"));
   assert!(run(json!({ "path": dir.path("b.mp4"), "frames": 10 })).contains("Unknown parameter \"frames\""));
   assert!(run(json!({ "path": "" })).contains("\"path\" must be a non-empty string"));
   assert!(run(json!({ "path": 7 })).contains("\"path\" must be a non-empty string"));
@@ -516,6 +516,72 @@ fn every_native_tool_is_listed_with_document_id() {
     assert_eq!(tool.input_schema["properties"]["documentId"].is_object(), on_document, "{}", tool.name);
     assert!(!tool.description.contains("  "), "{}: the description has a run of spaces", tool.name);
   }
+}
+
+#[test]
+fn render_video_writes_studio_extras_and_one_file_per_aspect() {
+  let dir = TempDir::new("render-video-studio");
+  let track = json!({ "width": 64, "height": 64, "fps": 24, "points": ["tag"], "frames": [{ "frame": 0, "points": { "tag": { "x": 32, "y": 10 } } }] });
+  let reply = move |command: &str, params: &Value| {
+    (command == "render.video").then(|| {
+      let one = |suffix: &str, base64: &str| json!({ "suffix": suffix, "aspect": suffix.replace('x', ":"), "video": { "mimeType": "video/mp4", "base64": base64 }, "bytes": 3, "width": 64, "height": 64, "track": track.clone() });
+      Ok(match params.get("aspects") {
+        Some(_) => json!({ "videos": [one("9x16", "AQID"), one("16x9", "BAUG")], "frames": 1, "quality": "studio" }),
+        None => json!({ "video": { "mimeType": "video/mp4", "base64": "AQID" }, "bytes": 3, "frames": 1, "quality": "studio", "track": track.clone(), "depth": { "dir": "x", "files": 1 } }),
+      })
+    })
+  };
+
+  // Studio quality with a preset, a track and the sequences: the folders are named after the video.
+  let mock = Mock::with(reply.clone());
+  let mp4 = dir.path("clip.mp4");
+  let output = call(&mock, "render_video", json!({ "path": mp4, "quality": "studio", "preset": "high", "track": [{ "name": "tag", "objectId": "Tree" }], "depth": true, "objectIds": true }));
+  assert!(!output.is_error, "{}", output.value);
+  let params = params_of(&mock, "render.video");
+  assert_eq!(params["preset"], "high");
+  assert_eq!(params["depthDir"], json!(dir.path("clip_depth")));
+  assert_eq!(params["idsDir"], json!(dir.path("clip_ids")));
+  assert!(params.get("depth").is_none() && params.get("objectIds").is_none());
+  let track_path = dir.path("clip.track.json");
+  assert_eq!(output.value["track"], json!({ "path": track_path, "frames": 1, "points": ["tag"] }));
+  let written: Value = serde_json::from_slice(&std::fs::read(&track_path).unwrap()).unwrap();
+  assert_eq!(written["frames"][0]["points"]["tag"]["x"], 32);
+  assert_eq!(std::fs::read(&mp4).unwrap(), [1, 2, 3]);
+  assert_eq!(output.value["depth"]["files"], 1);
+
+  // Several aspect ratios: one file each, with its own track.
+  let mock = Mock::with(reply);
+  let output = call(&mock, "render_video", json!({ "path": mp4, "quality": "studio", "aspects": ["9:16", "16:9", "9:16"], "track": [] }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(params_of(&mock, "render.video")["aspects"], json!(["9:16", "16:9"]));
+  let videos = output.value["videos"].as_array().unwrap();
+  assert_eq!(videos.len(), 2);
+  assert_eq!(videos[0]["path"], json!(dir.path("clip_9x16.mp4")));
+  assert_eq!(videos[1]["path"], json!(dir.path("clip_16x9.mp4")));
+  assert_eq!(std::fs::read(dir.path("clip_16x9.mp4")).unwrap(), [4, 5, 6]);
+  assert!(std::path::Path::new(&dir.path("clip_9x16.track.json")).is_file());
+  assert!(videos[0].get("video").is_none());
+
+  // Wrong combinations are refused before anything is rendered.
+  let mock = Mock::new();
+  let run = |args: Value| error_of(&call(&mock, "render_video", args));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "preset": "high" })).contains("belongs to quality \"studio\""));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "quality": "studio", "preset": "ultra" })).contains("draft, standard or high"));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "quality": "render", "depth": true })).contains("real-time renderers"));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "aspects": ["wide"] })).contains("not an aspect ratio"));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "aspects": [] })).contains("1 to 6"));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "track": "tag" })).contains("\"track\" must be a list"));
+  assert!(run(json!({ "path": dir.path("a.mp4"), "depth": "yes" })).contains("\"depth\" must be true or false"));
+  assert!(mock.calls_of("render.video").is_empty());
+
+  // render_image knows the studio quality too.
+  let mock = Mock::with(|command, _| (command == "render.image").then(|| Ok(json!({ "image": { "mimeType": "image/png", "base64": "AQID" }, "quality": "studio" }))));
+  let output = call(&mock, "render_image", json!({ "quality": "studio", "preset": "draft", "studio": { "fogDistance": 300 } }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(params_of(&mock, "render.image"), json!({ "quality": "studio", "preset": "draft", "studio": { "fogDistance": 300 } }));
+  let run = |args: Value| error_of(&call(&mock, "render_image", args));
+  assert!(run(json!({ "quality": "fast" })).contains("must be render or studio"));
+  assert!(run(json!({ "preset": "high" })).contains("belongs to quality \"studio\""));
 }
 
 #[test]

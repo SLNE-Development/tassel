@@ -310,6 +310,9 @@ export const actions: readonly Action[] = [
     }),
   ),
   ...previewActions(action),
+  // Renderer of the viewport (the switch in its top centre).
+  action({ id: 'view.renderer_viewport', title: (t) => t.studio.actionViewport, group: 'view', command: 'view.set_renderer', run: () => execute('view.set_renderer', { renderer: 'viewport' }) }),
+  action({ id: 'view.renderer_studio', title: (t) => t.studio.actionStudio, group: 'view', command: 'view.set_renderer', formats: FREE_ONLY, run: () => execute('view.set_renderer', { renderer: 'studio' }) }),
   action({ id: 'view.frame', title: (t) => t.actions.frame, group: 'view', keys: ['F', 'NumpadDecimal'], editKeys: ['NumpadDecimal'], command: 'view.frame', run: () => execute('view.frame') }),
   action({ id: 'layout.manage', title: (t) => t.layout.manage, group: 'view', run: () => useLayout.setState({ manageOpen: true }) }),
   action({ id: 'layout.reset', title: (t) => t.layout.reset, group: 'view', run: resetLayout }),

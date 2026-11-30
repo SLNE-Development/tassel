@@ -173,6 +173,44 @@ export class DocScene {
       const surface = faces ?? looks.surfaces.pick(app, state, obj, entry.geometry.hasUvs);
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
     }
+    this.version++;
+  }
+
+  /** Bumped by every sync; the cached world box belongs to one version. */
+  private version = 0;
+  private boxCache: { version: number; box: Box3 | null } | null = null;
+
+  /**
+   * World-space box of the objects that are visible in the document (also those a picture leaves out,
+   * so that it is safe for clip planes), or null if there are none. Cached until the next sync.
+   */
+  worldBox(): Box3 | null {
+    if (this.boxCache?.version === this.version) return this.boxCache.box;
+    const box = new Box3();
+    const part = new Box3();
+    for (const entry of this.entries.values()) {
+      if (!entry.obj.visible) continue;
+      const geometry = entry.solid.geometry;
+      if (!entry.edit && !geometry.boundingBox) geometry.computeBoundingBox();
+      const local = entry.edit ? entry.edit.box : geometry.boundingBox;
+      if (!local || local.isEmpty()) continue;
+      entry.group.updateMatrixWorld();
+      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
+    }
+    const result = box.isEmpty() ? null : box;
+    this.boxCache = { version: this.version, box: result };
+    return result;
+  }
+
+  /** What the depth and id passes of a picture need of this scene. */
+  passScene(): { content: Object3D; solids: Map<string, Mesh>; overlays: Object3D[] } {
+    const solids = new Map<string, Mesh>();
+    const overlays: Object3D[] = [];
+    for (const [id, entry] of this.entries) {
+      if (entry.group.visible && entry.solid.visible) solids.set(id, entry.solid);
+      for (const o of [entry.wire, entry.outline, entry.creases, entry.edit?.group]) if (o) overlays.push(o);
+    }
+    return { content: this.content, solids, overlays };
   }
 
   /** Empties the scene and gives back its geometry. */
@@ -186,6 +224,9 @@ export class DocScene {
     applyTransform(group, obj.transform);
     const solid = new Mesh(geometry.solid, this.looks.clay[0]);
     solid.userData.id = obj.id;
+    // Only the studio renderer has a light that casts shadows; the editor look is not affected.
+    solid.castShadow = true;
+    solid.receiveShadow = true;
     group.add(solid);
     this.content.add(group);
     const entry: Entry = { obj, geometry, group, solid, wire: null, outline: null, creases: null, edit: null };
@@ -371,9 +412,9 @@ export class Stage {
    * Renders the scene from `camera`, which looks at `target`. An orthographic camera sets its own clip
    * planes and passes the viewing `distance` it stands for (it is pulled back further than that).
    */
-  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number): void {
+  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number, bounds?: Box3 | null): void {
     const distance = viewDistance ?? camera.position.distanceTo(target);
-    if (camera instanceof PerspectiveCamera) fitClipPlanes(camera, distance);
+    if (camera instanceof PerspectiveCamera) fitClipPlanes(camera, distance, bounds ?? null, renderer.reversedDepthBuffer === true);
     this.grid.update(target, distance);
     // Fog is measured from the camera, which an orthographic one stands further back than `distance`.
     const pulledBack = camera.position.distanceTo(target) - distance;

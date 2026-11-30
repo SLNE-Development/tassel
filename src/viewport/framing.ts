@@ -1,6 +1,7 @@
-import { PerspectiveCamera, Sphere, Vector3 } from 'three/webgpu';
+import { type Box3, PerspectiveCamera, Sphere, Vector3 } from 'three/webgpu';
+import { computeClipPlanes } from '../core/clipPlanes';
 import { presetDirections } from '../core/screenshotViews';
-import type { ViewPreset } from '../core/types';
+import type { Vec3, ViewPreset } from '../core/types';
 
 /** Direction from the orbit target towards the camera; see `presetDirections` (Y is up, "front" looks along -Z). */
 export function viewDirection(preset: ViewPreset): Vector3 {
@@ -17,10 +18,29 @@ export function fitDistance(radius: number, fovDeg: number, aspect: number): num
   return (radius / Math.sin(Math.min(v, h))) * 1.15;
 }
 
-/** Near/far planes that work for any scene scale, derived from the distance to the point of interest. */
-export function fitClipPlanes(camera: PerspectiveCamera, distance: number): void {
+const forward = new Vector3();
+
+/**
+ * Near/far planes for the editor look, for every picture: at least what the distance to the point of
+ * interest always gave (2 % and 200 times of it, which the grid relies on), widened to everything in
+ * `bounds` - a far-away part of a large scene is never cut off, and with a reversed depth buffer
+ * (`reversed`) surfaces millimetres apart stay apart even hundreds of meters away (core/clipPlanes.ts).
+ */
+export function fitClipPlanes(camera: PerspectiveCamera, distance: number, bounds: Box3 | null = null, reversed = false): void {
   const d = Math.max(distance, 1e-6);
-  camera.near = d * 0.02;
-  camera.far = d * 200;
+  camera.updateMatrixWorld();
+  camera.getWorldDirection(forward);
+  const planes = computeClipPlanes({
+    position: camera.position.toArray() as Vec3,
+    forward: forward.toArray() as Vec3,
+    // A fixed-point buffer keeps the planes it always had: a far plane further out would cost it precision.
+    bounds: reversed && bounds && !bounds.isEmpty() ? { min: bounds.min.toArray() as Vec3, max: bounds.max.toArray() as Vec3 } : null,
+    focusDistance: d,
+    reversed,
+    maxNear: d * 0.02,
+    minFar: d * 200,
+  });
+  camera.near = planes.near;
+  camera.far = planes.far;
   camera.updateProjectionMatrix();
 }

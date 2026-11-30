@@ -3,6 +3,9 @@ import { Check, Download, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { saveVideo } from '../../bridge/files';
+import { chooseOutputFolder } from '../../bridge/outputFiles';
+import { renderSettingsOf } from '../../core/render';
+import { studioPresets, type StudioPreset } from '../../core/studio';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT } from '../../core/animation';
 import { DEFAULT_SECONDS_PER_FRAME, DEFAULT_VIDEO_SAMPLES, MAX_VIDEO_SIZE, MIN_VIDEO_SIZE, VIDEO_CANCELLED, type VideoFormat, type VideoQuality } from '../../core/video';
 import { documentName, useT, type Dictionary } from '../../i18n';
@@ -19,7 +22,13 @@ interface Result {
   bytes: number;
   elapsedSeconds: number;
   warnings?: string[];
+  /** One video per aspect ratio (studio formats). */
+  videos?: { suffix: string; video: Result['video']; bytes: number; codecName: string }[];
 }
+
+const aspectChoices = ['9:16', '16:9', '1:1'] as const;
+const chip = (active: boolean) =>
+  `h-7 rounded-md px-2 text-[calc(12.5px*var(--font-scale))] ring-1 ring-inset ${active ? 'bg-raised text-accent ring-accent' : 'bg-ink text-dim ring-line hover:text-text'}`;
 
 const sizes = [
   [640, 360],
@@ -74,6 +83,10 @@ function VideoBody() {
   const [samples, setSamples] = useState(DEFAULT_VIDEO_SAMPLES);
   const [perFrame, setPerFrame] = useState(DEFAULT_SECONDS_PER_FRAME);
   const [format, setFormat] = useState<VideoFormat>('mp4');
+  const [preset, setPreset] = useState<StudioPreset>(renderSettingsOf(doc.state).studio.preset);
+  const [aspects, setAspects] = useState<string[]>([]);
+  const [extras, setExtras] = useState({ depth: false, ids: false });
+  const ts = useT().studio;
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -94,20 +107,46 @@ function VideoBody() {
   );
 
   const save = async (out: Result) => {
+    if (out.videos) {
+      let saved = false;
+      for (const one of out.videos) saved = (await saveVideo(one.video, `${documentName(doc)}_${one.suffix}`)) || saved;
+      if (saved) notifySuccess(t.saved);
+      return;
+    }
     if (await saveVideo(out.video, documentName(doc))) notifySuccess(t.saved);
   };
 
   const start = async () => {
     const token = ++run.current;
+    // Depth and id images go into a folder chosen up front (they are written while the video is made).
+    let folder: string | null = null;
+    if (quality !== 'render' && (extras.depth || extras.ids)) {
+      folder = await chooseOutputFolder(ts.chooseOutputFolder);
+      if (!folder) return;
+    }
     setRunning(true);
     setResult(null);
     setNote(null);
     try {
+      const join = (name: string) => `${folder}${/[\\/]$/.test(folder!) ? '' : folder!.includes('\\') ? '\\' : '/'}${name}`;
       const out = (await execute(
         'render.video',
-        { fromFrame: first, toFrame: end, width: size.width, height: size.height, quality, format, ...(quality === 'render' ? { samples, maxSecondsPerFrame: perFrame } : {}) },
+        {
+          fromFrame: first,
+          toFrame: end,
+          width: size.width,
+          height: size.height,
+          quality,
+          format,
+          ...(quality === 'render' ? { samples, maxSecondsPerFrame: perFrame } : {}),
+          ...(quality === 'studio' ? { preset } : {}),
+          ...(aspects.length > 0 ? { aspects } : {}),
+          ...(folder && extras.depth ? { depthDir: join('depth') } : {}),
+          ...(folder && extras.ids ? { idsDir: join('ids') } : {}),
+        },
         { documentId: doc.id },
       )) as Result;
+      if (out.videos) Object.assign(out, { bytes: out.videos.reduce((n, v) => n + v.bytes, 0), codecName: out.videos[0].codecName });
       if (run.current !== token) return;
       setResult(out);
       setRunning(false);
@@ -151,9 +190,36 @@ function VideoBody() {
         </Row>
         <Row label={t.quality}>
           <div className="min-w-0 flex-1">
-            <Segmented<VideoQuality> label={t.quality} value={quality} options={(['viewport', 'render'] as const).map((value) => ({ value, title: t.qualities[value] }))} onChange={setQuality} />
+            <Segmented<VideoQuality> label={t.quality} value={quality} options={(['viewport', 'studio', 'render'] as const).map((value) => ({ value, title: t.qualities[value] }))} onChange={setQuality} />
           </div>
         </Row>
+        {quality === 'studio' && (
+          <Row label={ts.preset}>
+            <div className="min-w-0 flex-1">
+              <Segmented<StudioPreset> label={ts.preset} value={preset} options={studioPresets.map((value) => ({ value, title: ts.presets[value] }))} onChange={setPreset} />
+            </div>
+          </Row>
+        )}
+        <Row label={ts.aspects}>
+          <div className="flex gap-1" title={ts.aspectsHint}>
+            {aspectChoices.map((aspect) => (
+              <button key={aspect} aria-pressed={aspects.includes(aspect)} className={chip(aspects.includes(aspect))} onClick={() => setAspects((list) => (list.includes(aspect) ? list.filter((a) => a !== aspect) : [...list, aspect]))}>
+                {aspect}
+              </button>
+            ))}
+          </div>
+        </Row>
+        {quality !== 'render' && (
+          <Row label={ts.extras}>
+            <div className="flex gap-1">
+              {(['depth', 'ids'] as const).map((kind) => (
+                <button key={kind} aria-pressed={extras[kind]} className={chip(extras[kind])} onClick={() => setExtras((e) => ({ ...e, [kind]: !e[kind] }))}>
+                  {ts[kind]}
+                </button>
+              ))}
+            </div>
+          </Row>
+        )}
         {quality === 'render' && (
           <>
             <Row label={t.samples}>
@@ -183,7 +249,7 @@ function VideoBody() {
         <p className="col-span-2 mt-1 text-[calc(12.5px*var(--font-scale))] leading-snug text-faint">
           {t.summary(frames, number(frames / fps, 1), number(fps, Number.isInteger(fps) ? 0 : 2))}
           {'. '}
-          {quality === 'render' ? `${t.renderHint} ${t.estimate(duration(frames * perFrame, t))}.` : t.viewportHint}
+          {quality === 'render' ? `${t.renderHint} ${t.estimate(duration(frames * perFrame, t))}.` : quality === 'studio' ? ts.videoHint : t.viewportHint}
         </p>
       </div>
       <footer className="flex min-h-14 shrink-0 items-center gap-3 border-t border-line px-5 py-3" aria-live="polite">

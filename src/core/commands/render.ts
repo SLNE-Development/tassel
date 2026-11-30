@@ -17,12 +17,13 @@ import {
   type RenderSettingsPatch,
 } from '../render';
 import { PRESET_DIRECTIONS_HINT, describeCamera } from '../screenshotViews';
+import { studioPresets } from '../studio';
 import { activeDoc } from '../state';
 import { viewPresets, type DocState, type Vec3 } from '../types';
 import { defineCommand, docState, updateDocState } from './registry';
 
 const SETTINGS_HINT =
-  'Settings are grouped: environment { preset, intensity, rotation }, sun { enabled, azimuth, elevation, intensity, softness }, background { type, color, topColor }, ground { type, color, reflectivity }, camera { view, fit }, depthOfField { enabled, fStop, focusDistance }, output { width, height, samples, maxSeconds, bounces, denoise, toneMapping, exposure, format, quality }.';
+  'Settings are grouped: environment { preset, intensity, rotation }, sun { enabled, azimuth, elevation, intensity, softness }, background { type, color, topColor }, ground { type, color, reflectivity }, camera { view, fit }, depthOfField { enabled, fStop, focusDistance }, output { width, height, samples, maxSeconds, bounces, denoise, toneMapping, exposure, format, quality }, studio { preset, aoStrength, fogDistance, fogColor, sky, haze, clouds, cloudHeight, bloom, motionBlur, reflections } (the real-time studio renderer only; see render_set_studio).';
 
 /** The eight corners of a box. */
 function corners(b: Bounds): Vec3[] {
@@ -121,13 +122,18 @@ export const renderCommands = [
         frame: z.number().min(0).max(MAX_KEY_FRAME).optional().describe('Animation frame to render (fractional allowed). Default: the static pose, no animation.'),
         useAnimationCamera: z.boolean().optional().describe('Look through the animated camera at "frame". Default: true when "frame" is given, the document has camera keys and neither "view" nor "camera" is given.'),
         interactive: z.boolean().default(false).describe('Used by the render dialog: such a render is cancelled when another render is asked for. Leave it out.'),
+        quality: z.enum(['render', 'studio']).default('render').describe('"render" (default): path traced as described. "studio": drawn by the real-time studio renderer instead (sun shadows, sky light, AO, fog, bloom; well under a second), with the studio settings of the document (render_set_studio); samples, maxSeconds, bounces and denoise do not apply.'),
+        preset: z.enum(studioPresets).optional().describe('Studio quality only: draft, standard or high instead of the document\'s preset.'),
+        studio: renderSettingsPatchShape.studio,
       })
       .refine((p) => !(p.view && p.camera), { message: 'Give either "view" or "camera", not both', path: ['camera'] }),
     history: false,
     concurrent: true,
     async run(ctx, p) {
       const renderer = ctx.services.renderer;
-      if (!renderer) throw new Error('The renderer is not ready yet');
+      const studio = p.quality === 'studio';
+      if (!studio && p.preset !== undefined) throw new Error('"preset" belongs to quality "studio".');
+      if (!renderer && !studio) throw new Error('The renderer is not ready yet');
       // Everything is taken from the document as it is now; the render then works on that snapshot.
       const app = ctx.get();
       const doc = activeDoc(app);
@@ -144,7 +150,9 @@ export const renderCommands = [
         depthOfField: p.depthOfField,
         camera: { view: animated ?? p.camera ?? p.view, fit: p.fit === undefined ? (animated ? false : undefined) : p.fit !== false },
         output: { ...p.output, ...(p.width !== undefined && { width: p.width }), ...(p.height !== undefined && { height: p.height }), ...(p.samples !== undefined && { samples: p.samples }), ...(p.maxSeconds !== undefined && { maxSeconds: p.maxSeconds }), ...(p.format !== undefined && { format: p.format }) },
+        studio: { ...p.studio, ...(p.preset !== undefined && { preset: p.preset }) },
       });
+      if (studio && !ctx.services.viewport) throw new Error('The 3D viewport is not ready yet');
       const problem = settingsProblem(settings);
       if (problem) throw new Error(problem);
 
@@ -175,12 +183,47 @@ export const renderCommands = [
         focusDistance = Math.max(1e-3, distance(camera.position, [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2]));
       }
 
+      const frameInfo = p.frame !== undefined ? { frame: p.frame, time: Math.round((p.frame / (doc.state.animation?.fps ?? DEFAULT_FPS)) * 1e6) / 1e6, animationCamera: animated !== null } : {};
+      if (studio) {
+        const started = Date.now();
+        const look = settings.depthOfField.focusDistance === null && p.focusOn === undefined ? settings : mergeRenderSettings(settings, { depthOfField: { focusDistance: focusDistance } });
+        const shot = await ctx.services.viewport!.screenshot(
+          {
+            width,
+            height,
+            view: 'current',
+            fit: false,
+            camera: { position: camera.position, target: camera.target, fov: camera.fov },
+            hideIds,
+            shading: 'material',
+            offscreen: true,
+            studio: { settings: look },
+            imageType: `image/${settings.output.format}`,
+            imageQuality: settings.output.quality,
+          },
+          { id: doc.id, state },
+        );
+        const warnings = settings.background.type === 'transparent' && !settings.studio.sky ? ['The studio renderer draws the sky behind the model: a transparent background needs quality "render".'] : [];
+        return {
+          image: { mimeType: shot.mimeType ?? 'image/png', base64: shot.base64 },
+          width: shot.width,
+          height: shot.height,
+          quality: 'studio',
+          preset: settings.studio.preset,
+          seconds: Math.round((Date.now() - started) / 10) / 100,
+          backend: shot.backend,
+          camera: { ...camera, ...describeCamera(camera.position, camera.target) },
+          ...frameInfo,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
+      }
+      if (!renderer) throw new Error('The renderer is not ready yet');
       const { mimeType, base64, ...info } = await renderer.render(state, { settings, camera, hideIds, focusDistance, interactive: p.interactive });
       return {
         image: { mimeType, base64 },
         ...info,
         camera: { ...camera, ...describeCamera(camera.position, camera.target) },
-        ...(p.frame !== undefined ? { frame: p.frame, time: Math.round((p.frame / (doc.state.animation?.fps ?? DEFAULT_FPS)) * 1e6) / 1e6, animationCamera: animated !== null } : {}),
+        ...frameInfo,
       };
     },
   }),
