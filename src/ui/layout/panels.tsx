@@ -13,6 +13,7 @@ import { ProjectsPanel } from '../projects/ProjectsPanel';
 import { setPanelOpen as setProjectsPanelOpen, useProjects } from '../projects/projectsStore';
 import { Properties } from '../Properties';
 import { registerPanel, type PanelContext } from './registry';
+import { registerAnimToolsPanel } from '../animation/registerAnimTools';
 
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
@@ -99,4 +100,5 @@ export function registerBuiltInPanels(): void {
   registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
   registerPanel({ ...right, id: 'display', group: 'bottom', order: 43, weight: 3, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
   registerPanel({ ...right, id: 'item-inspector', group: 'bottom', order: 44, weight: 3, title: (t) => t.items.inspector, icon: SquareDashedMousePointer, component: ItemInspector, when: item });
+  registerAnimToolsPanel();
 }

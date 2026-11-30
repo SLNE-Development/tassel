@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ANIMATION_FILE_VERSION,
   animatedObjectIds,
   animatedState,
   animationSummary,
@@ -14,9 +15,10 @@ import {
   withKey,
   withTrack,
 } from './animation';
+import { parseProject, serializeProject } from './project';
 import { emptyDocState } from './state';
 import { apply3, eulerMatrix } from './transformMath';
-import type { Animation, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
+import type { Animation, Doc, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 const mesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] };
 const rest: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
@@ -121,10 +123,102 @@ describe('interpolation between keys', () => {
     // Channels without keys keep the static arrays themselves.
     expect(at(5).transform.position).toBe(rest.position);
     expect(at(5).transform.rotation).toBe(rest.rotation);
-    // Visibility switches at its keys; before the first key the first value holds.
-    expect([0, 4.9, 5, 9.9, 10, 19.9, 20, 99].map((f) => at(f).visible)).toEqual([false, false, false, false, true, true, false, false]);
+    // Visibility switches at its keys; before the first key the static flag applies (holdBefore defaults to false).
+    expect([0, 4.9, 5, 9.9, 10, 19.9, 20, 99].map((f) => at(f).visible)).toEqual([true, true, false, false, true, true, false, false]);
+    // With holdBefore the first value holds before the first key (the rule before version 2).
+    const held = { ...track, holdBefore: { visible: true } };
+    expect([0, 4.9, 5].map((f) => evaluateTrack(held, rest, true, f).visible)).toEqual([false, false, false]);
     // Without visibility keys the static flag is used.
     expect(evaluateTrack({}, rest, false, 3).visible).toBe(false);
+  });
+});
+
+describe('holdBefore', () => {
+  it('one "hidden" key at frame 480 hides the object from frame 480 on, not from frame 0', () => {
+    const track: ObjectTrack = { visible: [key(480, false, 'step')] };
+    expect(evaluateTrack(track, rest, true, 0).visible).toBe(true);
+    expect(evaluateTrack(track, rest, true, 479.9).visible).toBe(true);
+    expect(evaluateTrack(track, rest, true, 480).visible).toBe(false);
+    expect(evaluateTrack(track, rest, true, 9999).visible).toBe(false);
+    // A statically hidden object with one "shown" key appears there.
+    expect(evaluateTrack({ visible: [key(10, true, 'step')] }, rest, false, 5).visible).toBe(false);
+    expect(evaluateTrack({ visible: [key(10, true, 'step')] }, rest, false, 10).visible).toBe(true);
+  });
+
+  it('transform channels hold the first value by default, and the static value with holdBefore false', () => {
+    const moved: Transform = { position: [7, 0, 0], rotation: [0, 30, 0], scale: [2, 2, 2] };
+    const track: ObjectTrack = {
+      position: [key<Vec3>(10, [0, 0, 0]), key<Vec3>(20, [10, 0, 0])],
+      rotation: [key<Vec3>(10, [0, 0, 0]), key<Vec3>(20, [0, 90, 0])],
+      scale: [key<Vec3>(10, [1, 1, 1]), key<Vec3>(20, [3, 3, 3])],
+    };
+    expect(evaluateTrack(track, moved, true, 5).transform).toEqual({ position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+    const loose: ObjectTrack = { ...track, holdBefore: { position: false, rotation: false, scale: false } };
+    // Before the first key: the static values, the same arrays.
+    expect(evaluateTrack(loose, moved, true, 5).transform).toBe(moved);
+    expect(evaluateTrack(loose, moved, true, 9.99).transform).toBe(moved);
+    // From the first key on nothing changes.
+    expect(evaluateTrack(loose, moved, true, 10).transform).toEqual({ position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+    expectVec(evaluateTrack(loose, moved, true, 15).transform.position, [5, 0, 0]);
+  });
+
+  it('animatedState follows holdBefore', () => {
+    const state = doc([object('a')], { a: { visible: [key(30, false, 'step')], position: [key<Vec3>(30, [5, 0, 0])], holdBefore: { position: false } } });
+    expect(animatedState(state, 0)).toBe(state);
+    expect(animatedState(state, 30).objects.a).toMatchObject({ visible: false, transform: { position: [5, 0, 0] } });
+  });
+
+  it('withTrack keeps holdBefore only for channels with keys', () => {
+    const animation = withTrack(defaultAnimation(), 'a', { visible: [key(3, true)], holdBefore: { visible: true, position: false } });
+    expect(animation.tracks.a).toEqual({ visible: [key(3, true)], holdBefore: { visible: true } });
+    expect(withTrack(animation, 'a', { holdBefore: { visible: true } }).tracks.a).toBeUndefined();
+  });
+});
+
+describe('project files', () => {
+  const fileOf = (animation: object, visible = true) =>
+    serializeProject({
+      name: 'T',
+      state: { ...emptyDocState, objects: { a: { ...object('a'), visible } }, order: ['a'], animation: animation as Animation },
+    } as unknown as Doc);
+
+  it('are written with the animation file version', () => {
+    const json = JSON.parse(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(5, false, 'step')] } } }));
+    expect(json.animation.version).toBe(ANIMATION_FILE_VERSION);
+    expect(parseProject(JSON.stringify(json)).state.animation!.tracks.a).toEqual({ visible: [key(5, false, 'step')] });
+  });
+
+  it('files from before version 2 keep their look: the first visibility value holds where it differs from the static flag', () => {
+    const old = (visible: boolean, frame: number, value: boolean) => {
+      const json = JSON.parse(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(frame, value, 'step')] } } }, visible));
+      delete json.animation.version;
+      return parseProject(JSON.stringify(json)).state;
+    };
+    // Static visible, one "hidden" key at 20: used to be hidden from frame 0, and still is.
+    const hidden = old(true, 20, false);
+    expect(hidden.animation!.tracks.a.holdBefore).toEqual({ visible: true });
+    expect(animatedState(hidden, 0).objects.a.visible).toBe(false);
+    // Where the old and the new rule agree nothing is added.
+    expect(old(false, 20, false).animation!.tracks.a.holdBefore).toBeUndefined();
+    expect(old(true, 0, false).animation!.tracks.a.holdBefore).toBeUndefined();
+    // Statically hidden, one "shown" key at 20: used to be shown from frame 0.
+    const shown = old(false, 20, true);
+    expect(animatedState(shown, 0).objects.a.visible).toBe(true);
+  });
+
+  it('round-trip shots and the write log', () => {
+    const animation: Animation = {
+      ...defaultAnimation(),
+      camera: [{ frame: 0, position: [0, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'step' }],
+      shots: [{ name: 'Totale', from: 0, to: 24, position: [0, 1, 5], target: [0, 0, 0], fov: 40, move: 'static', ease: 'smooth' }],
+      writes: [
+        { id: 'a', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
+        { id: 'gone', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
+      ],
+    };
+    const parsed = parseProject(fileOf(animation)).state.animation!;
+    expect(parsed.shots).toEqual(animation.shots);
+    expect(parsed.writes).toEqual([animation.writes![0]]);
   });
 });
 

@@ -120,18 +120,25 @@ describe('registration', () => {
     ).toEqual([
       'anim.add_motion',
       'anim.camera_orbit',
+      'anim.check',
       'anim.clear',
+      'anim.clear_warnings',
       'anim.delete_camera_key',
       'anim.delete_key',
       'anim.evaluate',
       'anim.follow_path',
       'anim.get',
+      'anim.hide',
       'anim.move_key',
+      'anim.preset',
       'anim.set_camera_key',
+      'anim.set_hold_before',
       'anim.set_key',
       'anim.set_pose',
       'anim.set_range',
       'anim.shift_keys',
+      'anim.show',
+      'anim.timeline',
     ]);
   });
 
@@ -198,7 +205,9 @@ describe('anim.set_key', () => {
       visible: [{ frame: 24, value: false, interpolation: 'step' }],
     });
     expectVec(pos(id, 12), [3, 0, 0]);
-    expect(animatedState(state(), 23).objects[id].visible).toBe(false); // the first visibility key holds before it
+    // Before the first visibility key the static visibility applies (holdBefore defaults to false for visible).
+    expect(animatedState(state(), 23).objects[id].visible).toBe(true);
+    expect(animatedState(state(), 24).objects[id].visible).toBe(false);
     // The static object is untouched.
     expect(state().objects[id].transform.position).toEqual([1, 0, 0]);
     expect(state().objects[id].visible).toBe(true);
@@ -901,8 +910,10 @@ describe('queries', () => {
           ],
         },
       },
+      holdBefore: { position: true },
     });
     expect(Object.keys(all.objects[1].channels)).toEqual(['position', 'rotation', 'visible']);
+    expect(all.objects[1].holdBefore).toEqual({ position: true, rotation: true, visible: false });
     expect(all.objects[1].channels.visible.keys).toEqual([{ frame: 30, value: false, interpolation: 'step' }]);
     expect(all.camera).toMatchObject({ count: 2, firstFrame: 0, lastFrame: 40 });
     expect(all.camera.keys[1]).toEqual({ frame: 40, position: [0, 5, 20], target: [0, 0, 0], fov: 40, interpolation: 'smooth' });
@@ -945,7 +956,7 @@ describe('queries', () => {
     expect(many.total).toBe(2);
     expect(many.samples.map((s: { frame: number }) => s.frame)).toEqual([0, 29.5, 30, 40, 99]);
     expect(many.samples.map((s: { time: number }) => s.time)).toEqual([0, 1.475, 1.5, 2, 4.95]);
-    expect(many.samples.map((s: { objects: { visible: boolean }[] }) => s.objects[0].visible)).toEqual([false, false, false, false, false]);
+    expect(many.samples.map((s: { objects: { visible: boolean }[] }) => s.objects[0].visible)).toEqual([true, true, false, false, false]);
     expect(many.samples[3].objects[0].transform).toEqual({ position: [0, 0, -5], rotation: [0, 90, 0], scale: [1, 1, 1] });
     expect(many.samples[4].objects[1]).toEqual({ id: c, name: 'C', animated: false, visible: true, transform: { position: [9, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, center: [9, 0, 0] });
     expect(many.samples[4].camera.position).toEqual([0, 5, 20]);
