@@ -6,7 +6,7 @@ import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
 import { copyModifiers } from '../modifiers/copy';
-import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
+import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, imageDimensions, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
@@ -134,6 +134,8 @@ function addAssets(
   options: { skip?: { materials: ReadonlySet<number>; textures: ReadonlySet<number> }; owners?: Owners } = {},
 ) {
   const { owners, skip } = options;
+  // An importer may state another size than the image has, and a file with such a texture would not open.
+  scene = { ...scene, textures: scene.textures.map((t) => ({ ...t, ...imageDimensions(t.data, t.width, t.height) })) };
   const existingTextures = Object.values(state.textures);
   const textures: Record<string, Texture> = { ...state.textures };
   const textureName = nameAllocator(existingTextures.map((t) => t.name));

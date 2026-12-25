@@ -1,7 +1,7 @@
 import { isMinecraft, MINECRAFT_ONLY } from '../formats';
 import { z } from 'zod';
 import { base64ImageSize } from '../imageInfo';
-import { defaultMaterial, textureDataProblem } from '../materials';
+import { MAX_TEXTURE_SIZE, defaultMaterial, textureDataProblem } from '../materials';
 import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
@@ -68,13 +68,61 @@ function entrySummary(entry: LibraryEntry) {
   };
 }
 
-/** Size of a PNG from its header, checked against the data. */
-function pngSize(data: string): { width: number; height: number } {
+/** Why a library file cannot become the image of a texture. */
+export type RefusedReason = 'tooLarge' | 'notPng' | 'damaged';
+
+/** A refused image; the message of the error a command gives for it. */
+class RefusedImage extends Error {
+  constructor(
+    readonly reason: RefusedReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Size of a PNG from its header, checked against the data; a `RefusedImage` if no texture can hold it. */
+function checkPng(data: string): { width: number; height: number } | RefusedImage {
   const problem = textureDataProblem('image/png', data);
-  if (problem) throw new Error(problem === 'signature' ? 'The image is not a PNG file' : `The image data is ${problem === 'tooLarge' ? 'too large' : problem === 'empty' ? 'empty' : 'not valid base64'}`);
+  if (problem === 'signature') return new RefusedImage('notPng', 'The image is not a PNG file');
+  if (problem === 'tooLarge') return new RefusedImage('tooLarge', 'The image data is too large');
+  if (problem) return new RefusedImage('damaged', `The image data is ${problem === 'empty' ? 'empty' : 'not valid base64'}`);
   const size = base64ImageSize(data);
-  if (!size) throw new Error('The PNG has no readable size (damaged file?)');
+  if (!size || size.width < 1 || size.height < 1) return new RefusedImage('damaged', 'The PNG has no readable size (damaged file?)');
+  if (size.width > MAX_TEXTURE_SIZE || size.height > MAX_TEXTURE_SIZE) {
+    return new RefusedImage('tooLarge', `The image is ${size.width} x ${size.height} pixels; the limit of a texture is ${MAX_TEXTURE_SIZE} x ${MAX_TEXTURE_SIZE}`);
+  }
   return size;
+}
+
+function pngSize(data: string): { width: number; height: number } {
+  const size = checkPng(data);
+  if (size instanceof RefusedImage) throw size;
+  return size;
+}
+
+/**
+ * For a library file that no document takes. Reading it made it the baseline, so the images that open
+ * documents (and their histories) hold for it would count as painting and be written over it. `before` is
+ * the baseline from before that read: once a file has been refused, a later read marks only documents
+ * without history (opened since), so that what was painted in the meantime is still written.
+ */
+function keepFromWriting(ctx: CommandContext, link: TextureLink, before: string | undefined, data: string): void {
+  const lib = library(ctx);
+  for (const doc of Object.values(ctx.get().docs)) {
+    if (before === data && hasHistory(doc)) continue;
+    for (const state of [doc.state, ...doc.past, ...doc.future]) {
+      for (const t of Object.values(state.textures)) if (sameLink(t.link, link)) lib.markOutdated(doc.id, t.id, t.data);
+    }
+  }
+}
+
+/** pngSize of a library file that was just read, for a command that refuses a file it cannot use. */
+function fileSize(ctx: CommandContext, link: TextureLink, before: string | undefined, data: string): { width: number; height: number } {
+  const size = checkPng(data);
+  if (!(size instanceof RefusedImage)) return size;
+  keepFromWriting(ctx, link, before, data);
+  throw new RefusedImage(size.reason, `${linkLocation(link)}: ${size.message}`);
 }
 
 interface Image {
@@ -191,8 +239,8 @@ export interface SyncReport {
   conflicts: { documentId: string; textureId: string; location: string }[];
   /** Linked textures with pixel changes not yet written to their file. */
   unsaved: { documentId: string; textureId: string; location: string }[];
-  /** Linked textures with paint layers that keep their image although their file has a different one. */
-  outdated: { documentId: string; textureId: string; location: string }[];
+  /** Linked textures that keep their image although their file has a different one: with paint layers, or (`reason`) a refused file. */
+  outdated: { documentId: string; textureId: string; location: string; reason?: RefusedReason }[];
 }
 
 /** Brings linked textures of open documents up to date with their library files. */
@@ -201,7 +249,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
   if (opts.rescan !== false) await lib.entries({ refresh: true });
   const report: SyncReport = { updated: [], missing: [], conflicts: [], unsaved: [], outdated: [] };
   const wanted = opts.locations ? new Set(opts.locations) : null;
-  const files = new Map<string, Promise<(Image & { animation: LibraryEntry['animation']; readOnly: boolean }) | null>>();
+  const files = new Map<string, Promise<(Image & { animation: LibraryEntry['animation']; readOnly: boolean }) | RefusedImage | null>>();
   const baselines = new Map<string, string | undefined>();
   const docs = Object.values(ctx.get().docs).filter((d) => !opts.documentIds || opts.documentIds.includes(d.id));
   // One unreadable file must not leave the other textures unchecked: thrown after all of them.
@@ -218,7 +266,12 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
           location,
           lib.read(link).then((file) => {
             if (!file) return null;
-            const size = base64ImageSize(file.data) ?? { width: file.entry.width, height: file.entry.height };
+            // An image no document can hold is left alone: the file with it would not open again.
+            const size = checkPng(file.data);
+            if (size instanceof RefusedImage) {
+              keepFromWriting(ctx, link, baselines.get(location), file.data);
+              return size;
+            }
             return { data: file.data, ...size, animation: file.entry.animation, readOnly: file.entry.readOnly };
           }),
         );
@@ -233,6 +286,10 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       const item = { documentId: doc.id, textureId: texture.id, location };
       if (!file) {
         report.missing.push(item);
+        continue;
+      }
+      if (file instanceof RefusedImage) {
+        report.outdated.push({ ...item, reason: file.reason });
         continue;
       }
       // Re-read: an earlier await may have let another change in.
@@ -253,7 +310,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       }
       let decision = syncDecision(current.data, file.data, baselines.get(location));
       // Pixels painted onto a read-only (vanilla) texture cannot be saved there: never replace them silently.
-      if (decision === 'update' && file.readOnly && baselines.get(location) === undefined) decision = 'local';
+      if (decision === 'update' && file.readOnly && baselines.get(location) === undefined && current.data !== MISSING_TEXTURE_PNG) decision = 'local';
       // Painted layers that differ from the file in a just opened document are not a change of this session.
       if ((decision === 'local' || decision === 'conflict') && !file.readOnly && current.layers?.length && !hasHistory(ctx.get().docs[doc.id])) {
         lib.markOutdated(doc.id, texture.id, current.data);
@@ -316,6 +373,7 @@ export async function writeLinkedTextures(
     const location = linkLocation(texture.link);
     try {
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
+      if (texture.data === MISSING_TEXTURE_PNG) throw new Error(`Texture "${texture.name}" only holds the missing-texture placeholder: it is not written over the library file`);
       const before = lib.baseline(location);
       // `doc` may be the state a project file was written from: saved or synced since then, the file stays.
       if (before !== expected.get(location)) {
@@ -569,7 +627,7 @@ export const libraryCommands = [
     id: 'library.refresh',
     title: 'Bibliothek aktualisieren',
     description:
-      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). A texture with paint layers is never replaced: it keeps its image and layers and is reported as outdated when the file has a different image (also one in a just opened document, which may be unsaved painting or an old image). Saving the document does not write an outdated texture; texture_link with its own location takes the library version (an undo step that drops the layers), library_save_texture writes its image to the file, and painting on it and saving overwrites the file too. Returns { updated, missing, conflicts, unsaved, outdated }.',
+      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). No texture takes a file that is not a PNG, is damaged or is too large for a document: it is reported as outdated with reason notPng, damaged or tooLarge. A texture with paint layers is never replaced: it keeps its image and layers and is reported as outdated when the file has a different image (also one in a just opened document, which may be unsaved painting or an old image). Saving the document does not write an outdated texture; texture_link with its own location takes the library version (an undo step that drops the layers), library_save_texture writes its image to the file, and painting on it and saving overwrites the file too. Returns { updated, missing, conflicts, unsaved, outdated }.',
     params: z.object({ locations: z.array(z.string()).optional(), documentIds: z.array(z.string()).optional() }),
     history: false,
     async run(ctx, p) {
@@ -609,7 +667,7 @@ export const libraryCommands = [
     id: 'library.link_all',
     title: 'Texturen mit Bibliothek verknüpfen',
     description:
-      'Link every texture of the active Minecraft document that has a resource location but no link to the library file at that location, loading its image from there. Textures whose file is not in the library are linked too when they only hold the missing-texture placeholder (they then show as missing with a locate action). Returns { linked, missing }.',
+      'Link every texture of the active Minecraft document that has a resource location but no link to the library file at that location, loading its image from there. Textures whose file is not in the library are linked too when they only hold the missing-texture placeholder (they then show as missing with a locate action). A file that is not a PNG, is damaged or is too large is not linked; the others still are. Returns { linked, missing, refused: [{ id, name, location, reason }] }.',
     params: z.object({}),
     formats: MINECRAFT_ONLY,
     async run(ctx) {
@@ -617,20 +675,26 @@ export const libraryCommands = [
       const entries = await lib.entries();
       const linked: string[] = [];
       const missing: string[] = [];
+      const refused: { id: string; name: string; location: string; reason: RefusedReason }[] = [];
       for (const texture of Object.values(docState(ctx).textures)) {
         if (texture.link) continue;
         const link = textureLink(texture);
         if (!link) continue;
         const found = entries.some((e) => e.location === linkLocation(link));
         if (found) {
-          await linkTexture(ctx, texture.id, link, undefined, false);
-          linked.push(texture.id);
+          try {
+            await linkTexture(ctx, texture.id, link, undefined, false);
+            linked.push(texture.id);
+          } catch (error) {
+            if (!(error instanceof RefusedImage)) throw error;
+            refused.push({ id: texture.id, name: texture.name, location: linkLocation(link), reason: error.reason });
+          }
         } else if (texture.data === MISSING_TEXTURE_PNG) {
           updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [texture.id]: { ...s.textures[texture.id], link } } }));
           missing.push(texture.id);
         }
       }
-      return { linked, missing };
+      return { linked, missing, refused };
     },
   }),
 
@@ -672,9 +736,10 @@ export const libraryCommands = [
       let id = Object.values(docState(ctx).textures).find((t) => sameLink(t.link, link))?.id;
       const reused = !!id;
       if (!id) {
+        const before = lib.baseline(linkLocation(link));
         const file = await lib.read(link, { source: p.source });
         if (!file) throw new Error(`The texture library has no ${linkLocation(link)} (see library_list)`);
-        const size = pngSize(file.data);
+        const size = fileSize(ctx, link, before, file.data);
         let added = '';
         updateDocState(ctx, (s) => {
           const result = addLinkedTexture(s, link, { data: file.data, ...size }, file.entry.animation);
@@ -693,12 +758,13 @@ export const libraryCommands = [
 
 /** Links a texture to a library file and loads its image. */
 async function linkTexture(ctx: CommandContext, id: string, link: TextureLink, source: string | undefined, required: boolean): Promise<void> {
+  const before = library(ctx).baseline(linkLocation(link));
   const file = await library(ctx).read(link, { source });
   if (!file) {
     if (required) throw new Error(`The texture library has no ${linkLocation(link)} (see library_list)`);
     return;
   }
-  const size = pngSize(file.data);
+  const size = fileSize(ctx, link, before, file.data);
   updateDocState(ctx, (s) => {
     const texture = own(s.textures, id);
     if (!texture) return s;

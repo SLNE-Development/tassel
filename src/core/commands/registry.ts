@@ -3,9 +3,10 @@ import { pruneAnimation } from '../animation';
 import { originStep, stepDetail } from '../history';
 import { pushHistory } from '../historyMemory';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
+import { textureProblem } from '../materials';
 import { syncCuboids } from '../minecraft/cuboid';
 import { activeDoc, own, withDoc } from '../state';
-import type { AppState, DocFormat, DocState, HistoryStep, Services } from '../types';
+import type { AppState, Doc, DocFormat, DocState, HistoryStep, Services } from '../types';
 import { withRollback } from './rollback';
 
 export interface CommandContext {
@@ -81,6 +82,24 @@ export function docState(ctx: CommandContext): DocState {
 
 
 /**
+ * Refuses a command that left an image in a document which the file loader would not take: the saved file
+ * would not open again. Checked here, for every command, rather than by each one that writes pixels.
+ */
+function checkNewImages(before: Readonly<Record<string, Doc>>, after: Readonly<Record<string, Doc>>): void {
+  for (const doc of Object.values(after)) {
+    const old = before[doc.id]?.state.textures;
+    if (doc.state.textures === old) continue;
+    for (const texture of Object.values(doc.state.textures)) {
+      const earlier = old && own(old, texture.id);
+      if (texture === earlier) continue;
+      // Only what differs from the texture's previous state is scanned (a paint stroke changes one layer).
+      const problem = textureProblem(texture, earlier);
+      if (problem) throw new Error(`Texture "${texture.name}": ${problem}, so nothing was changed.`);
+    }
+  }
+}
+
+/**
  * Validates params, runs the command and records undo history for every document it changed. A command that
  * throws leaves the documents as they were (rollback.ts).
  */
@@ -93,6 +112,7 @@ export async function runCommand(def: AnyCommand, ctx: CommandContext, rawParams
   let result: unknown;
   try {
     result = await def.run(attempt.ctx, params);
+    if (!def.concurrent) checkNewImages(before, ctx.get().docs);
   } catch (error) {
     attempt.rollback();
     throw error;

@@ -1057,15 +1057,7 @@ describe('project files', () => {
 
   it('rejects invalid textures with a readable message', () => {
     const load = (overrides: Record<string, unknown>) => () => parseProject(project({ textures: [fileTexture('t', { name: 'Holz', ...overrides })] }));
-    expect(load({ data: JPEG })).toThrow('Not a valid Tessel file: texture "Holz": image data is not an image of type image/png');
-    expect(load({ mimeType: 'image/webp' })).toThrow('texture "Holz": image data is not an image of type image/webp');
-    expect(load({ data: 'kein base64!' })).toThrow('Not a valid Tessel file: texture "Holz": image data is not valid base64');
-    expect(load({ data: '' })).toThrow('Not a valid Tessel file: texture "Holz": has no image data');
-    for (const size of [0, -4, 1.5, 16385]) {
-      const message = 'Not a valid Tessel file: texture "Holz": width and height must be integers from 1 to 16384';
-      expect(load({ width: size }), String(size)).toThrow(message);
-      expect(load({ height: size }), String(size)).toThrow(message);
-    }
+    // What earlier versions could save is repaired instead (fileImages.test.ts).
     const invalid = /^Not a valid Tessel file: /;
     expect(load({ mimeType: 'image/gif' })).toThrow(invalid);
     expect(load({ data: undefined })).toThrow(invalid);

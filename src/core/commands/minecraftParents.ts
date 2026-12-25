@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { inheritedSummary, mergeInherited, ownVariables, normaliseId, resolveParentChain } from '../minecraft/parents';
 import { textureLocation } from '../minecraft/javaExport';
+import { repairForeignImages } from '../materials';
 import type { DocState } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 import { MINECRAFT_ONLY } from '../formats';
@@ -83,7 +84,9 @@ export const minecraftParentCommands = [
     async run(ctx) {
       const warnings = docState(ctx).java?.inherited ? [] : await refreshParent(ctx);
       const result = mergeInherited(docState(ctx));
-      updateDocState(ctx, () => result.state);
+      // A parent's image that no file could hold is the placeholder, with a warning, rather than a reason to refuse.
+      const textures = repairForeignImages(result.state.textures, warnings);
+      updateDocState(ctx, () => ({ ...result.state, textures }));
       return { elements: result.elements, textures: result.textures, warnings };
     },
   }),

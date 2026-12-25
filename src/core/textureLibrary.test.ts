@@ -19,6 +19,7 @@ import {
   textureLink,
   type LibraryEntry,
 } from './textureLibrary';
+import { MISSING_TEXTURE_PNG } from './materials';
 
 function entry(location: string, sourceKind: LibraryEntry['sourceKind'], source = sourceKind === 'vanilla' ? 'vanilla' : `${sourceKind}:1`): LibraryEntry {
   const link = parseTextureLocation(location);
@@ -147,6 +148,8 @@ describe('sync decisions', () => {
     expect(syncDecision('base', 'new', 'base')).toBe('update');
     expect(syncDecision('painted', 'base', 'base')).toBe('local');
     expect(syncDecision('painted', 'new', 'base')).toBe('conflict');
+    // The placeholder takes the file even when another document already set the baseline to it.
+    expect(syncDecision(MISSING_TEXTURE_PNG, 'file', 'file')).toBe('update');
   });
 });
 

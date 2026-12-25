@@ -3,6 +3,7 @@
 // *link* to by resource location instead of embedding a copy for good. DOM-free and I/O-free: the
 // files are reached through `TextureLibraryService` (implemented in src/texlib).
 
+import { MISSING_TEXTURE_PNG } from './materials';
 import { parseResourceLocation } from './minecraftAssets';
 import type { Texture } from './types';
 
@@ -294,6 +295,8 @@ export function libraryTree(entries: readonly LibraryEntry[]): { namespace: stri
  */
 export function syncDecision(textureData: string, fileData: string, baseline: string | undefined): 'same' | 'update' | 'local' | 'conflict' {
   if (fileData === textureData) return 'same';
+  // The placeholder stands for an image that could not be read: it is never a change of the document's own.
+  if (textureData === MISSING_TEXTURE_PNG) return 'update';
   if (baseline === undefined || textureData === baseline) return 'update';
   if (fileData === baseline) return 'local';
   return 'conflict';
@@ -309,7 +312,8 @@ export function isOutdated(library: Pick<TextureLibraryService, 'baseline' | 'is
 
 /** Linked textures whose pixels differ from what the library file had when last read or written. */
 export function pendingWrites(textures: Readonly<Record<string, Texture>>, baseline: (location: string) => string | undefined): Texture[] {
-  return Object.values(textures).filter((t) => t.link && t.mimeType === 'image/png' && baseline(linkLocation(t.link)) !== undefined && baseline(linkLocation(t.link)) !== t.data);
+  // The placeholder stands for an image that could not be read: saving must not put it into the file.
+  return Object.values(textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && baseline(linkLocation(t.link)) !== undefined && baseline(linkLocation(t.link)) !== t.data);
 }
 
 // ---- rewriting references after a move ------------------------------------------------------------
