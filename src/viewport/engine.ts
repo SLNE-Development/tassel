@@ -52,6 +52,7 @@ import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
+import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
@@ -192,6 +193,9 @@ export class ViewportEngine {
   private readonly pixelPaintView: PixelPaintView;
   /** Rectangle of a box selection in progress. */
   private readonly boxElement = document.createElement('div');
+  private readonly tools: EditTools;
+  /** Whether the knife / slide tools leave the gizmo switched on (it goes off after a running drag). */
+  private gizmoWanted = true;
 
   private initialised = false;
   private disposed = false;
@@ -291,6 +295,32 @@ export class ViewportEngine {
     this.gizmo.addEventListener('objectChange', this.onGizmoChange);
     this.gizmo.addEventListener('dragging-changed', this.onGizmoDragging);
 
+    // The knife and slide tools take the pointer first (their listeners go in ahead of the ones below).
+    this.tools = new EditTools({
+      container,
+      canvas: this.canvas,
+      frame: () => this.editFrame(),
+      context: () => this.editContext(),
+      camera: () => this.viewCamera,
+      raycaster: this.raycaster,
+      onGizmo: () => this.gizmo.enabled && this.gizmo.object !== undefined && this.gizmo.axis !== null,
+      gizmoEnabled: (on) => {
+        // A drag that is running ends first (disabling the controls under it would leave the camera controls off).
+        this.gizmoWanted = on;
+        if (!on && this.gizmo.dragging) {
+          const apply = (event: { value: unknown }) => {
+            if (event.value) return;
+            this.gizmo.removeEventListener('dragging-changed', apply);
+            this.setGizmoEnabled(this.gizmoWanted);
+          };
+          this.gizmo.addEventListener('dragging-changed', apply);
+          return;
+        }
+        this.setGizmoEnabled(on);
+      },
+      sync: () => this.syncIfNeeded(),
+      invalidate: this.invalidate,
+    });
     // Registered after the controls so that the gizmo has already updated its hover state.
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
@@ -401,6 +431,7 @@ export class ViewportEngine {
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
     this.areaOverlay.dispose();
+    this.tools.dispose();
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onModifierKey);
     window.removeEventListener('keyup', this.onModifierKey);
@@ -457,6 +488,7 @@ export class ViewportEngine {
   private renderNow(): void {
     if (!this.initialised || this.disposed) return;
     this.syncIfNeeded();
+    this.tools.refresh();
     const target = this.previewing ? this.animTarget : this.orbit.target;
     if (this.studioOnScreen()) return this.renderStudio(target);
     const camera = this.viewCamera;
@@ -875,7 +907,7 @@ export class ViewportEngine {
   // ---------------------------------------------------------------- edit mode picking
 
   /** The edit state, the view that shows it and a picker for the current camera; null if not ready. */
-  private editContext() {
+  private editFrame() {
     const edit = this.docState()?.edit;
     const entry = edit ? this.entries.get(edit.objectId) : undefined;
     const view = entry?.edit;
@@ -887,12 +919,19 @@ export class ViewportEngine {
     const matrix = new Matrix4()
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       .multiply(entry.group.matrixWorld);
+    return { edit, entry, view, rect, camera, matrix };
+  }
+
+  private editContext() {
+    const frame = this.editFrame();
+    if (!frame) return null;
+    const { edit, entry, view, rect, camera, matrix } = frame;
     // In wireframe shading the elements behind faces are visible, so they can be picked.
     const occlusion = useApp.getState().shading !== 'wireframe';
     // The projection matrix is built for the depth range the camera was last rendered with.
     const orthographic = (camera as OrthographicCamera).isOrthographicCamera === true;
     const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, orthographic, camera.reversedDepth);
-    return { edit, view, rect, picker };
+    return { edit, view, rect, picker, matrix, group: entry.group };
   }
 
   private select(command: string, params: object): void {
@@ -1037,6 +1076,12 @@ export class ViewportEngine {
   }
 
   // ---------------------------------------------------------------- gizmo
+
+  /** Switches the gizmo on or off. A disabled gizmo no longer updates its hover, so it must not keep the axis it had. */
+  private setGizmoEnabled(on: boolean): void {
+    this.gizmo.enabled = on;
+    if (!on) this.gizmo.axis = null;
+  }
 
   private readonly onGizmoDragging = (event: { value: unknown }): void => {
     const dragging = event.value === true;
