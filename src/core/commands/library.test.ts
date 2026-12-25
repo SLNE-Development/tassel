@@ -341,6 +341,24 @@ describe('importing into the library', () => {
     expect(Object.keys(t.state().objects)).toHaveLength(1);
   });
 
+  it('keeps the undo history of the linked texture whose painting it saves', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    const paint = defineCommand({
+      id: 'test.paint',
+      title: 'Malen',
+      description: '',
+      params: z.object({}),
+      run: (ctx) => updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data: PAINTED } } })),
+    });
+    await runCommand(paint, t.ctx, {});
+    await t.run('library.import', { name: 'rock', data: PAINTED, overwrite: true, link: id });
+    while (t.state().textures[id]?.data === PAINTED && activeDoc(t).past.length > 0) await t.run('history.undo', {});
+    expect(t.state().textures[id]?.data).toBe(ROCK);
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+  });
+
   it('gives an overwritten image to open linked textures without an undo step', async () => {
     const t = await mcApp();
     const first = t.app().activeDocId;

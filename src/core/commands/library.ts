@@ -26,6 +26,7 @@ import {
 import { cuboidFaces, textureSlots } from '../types';
 import type { AppState, CuboidFaceName, Doc, DocState, Texture } from '../types';
 import { resolveTextureId } from './cuboid';
+import { replaceMaterial, shownMaterials } from './material';
 import { defineCommand, docState, runCommand, updateDocState, type CommandContext } from './registry';
 
 // The texture library (core/textureLibrary.ts): browsing, importing and moving library files, and
@@ -377,6 +378,7 @@ export const libraryCommands = [
         if (existing) throw new Error(`The library already has ${linkLocation(link)} (${existing.file}); pass overwrite: true to replace it`);
       }
       // Before writing: a wrong id must not leave a file behind.
+      const docId = ctx.get().activeDocId;
       const id = p.link ? resolveTextureId(docState(ctx), p.link) : null;
       let before = lib.baseline(linkLocation(link));
       if (before === undefined && p.overwrite) {
@@ -385,7 +387,12 @@ export const libraryCommands = [
         if (old && !old.entry.readOnly && (!p.source || old.entry.source === p.source)) before = old.data;
       }
       const entry = await lib.write(link, p.data, { source: p.source, mcmeta: p.mcmeta });
-      if (before !== undefined) updateLinkedCopies(ctx, link, before, { data: p.data, ...size }, entry.animation);
+      if (before !== undefined) {
+        // Importing what the linked texture itself holds is that texture saving (see updateLinkedCopies).
+        const linked = id ? own(ctx.get().docs[docId]?.state.textures ?? {}, id) : undefined;
+        const writer = linked && sameLink(linked.link, link) && linked.data === p.data ? { docId, textureId: linked.id } : undefined;
+        updateLinkedCopies(ctx, link, before, { data: p.data, ...size }, entry.animation, writer);
+      }
       // Importing is not undoable, linking is: run it as a command of its own.
       if (id) await runCommand(linkTextureCommand, ctx, { id, location: linkLocation(link), source: entry.source });
       return { entry: entrySummary(entry) };
@@ -525,7 +532,7 @@ export const libraryCommands = [
     id: 'texture.add_from_library',
     title: 'Bibliothekstextur hinzufügen',
     description:
-      'Add a texture library file to the active document as a LINKED texture, animated if the file has a .png.mcmeta (an existing texture linked to the same location is reused) and optionally assign it. Minecraft documents: objects = cuboid elements whose faces get it (faces, default every enabled face). Free documents: objects get it in their material\'s slot (default baseColor; objects without a material get a new one), or give materialId. Returns { id, name, location, reused }.',
+      'Add a texture library file to the active document as a LINKED texture, animated if the file has a .png.mcmeta (an existing texture linked to the same location is reused) and optionally assign it. Minecraft documents: objects = cuboid elements whose faces get it (faces, default every enabled face). Free documents: objects get it in their material\'s slot (default baseColor; objects without a material get a new one; on a placed asset every part\'s material does, parts without one get the new one as an override), or give materialId. Returns { id, name, location, reused }.',
     params: z.object({
       location: locationParam,
       source: z.string().optional(),
@@ -617,12 +624,14 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
     const created = new Map<string, string>();
     for (const objectId of ids) {
       const obj = s.objects[objectId];
-      const existing = obj.materialId && own(materials, obj.materialId);
-      if (existing) {
-        materials[existing.id] = { ...existing, maps: { ...existing.maps, [slot]: textureId } };
-        continue;
+      // A placed asset shows one material per part; each gets the texture.
+      const shown = shownMaterials(s, obj);
+      for (const mid of shown) {
+        const existing = mid && own(materials, mid);
+        if (existing) materials[existing.id] = { ...existing, maps: { ...existing.maps, [slot]: textureId } };
       }
-      // Objects without a material share one new material per texture.
+      if (!shown.includes(null)) continue;
+      // Objects (and parts) without a material share one new material per texture.
       let mid = created.get(textureId);
       if (!mid) {
         mid = newId();
@@ -630,7 +639,7 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         materials[mid] = { ...defaultMaterial, id: mid, name, maps: { [slot]: textureId } };
         created.set(textureId, mid);
       }
-      nextObjects[objectId] = { ...obj, materialId: mid };
+      nextObjects[objectId] = replaceMaterial(s, obj, null, mid);
     }
     return { ...s, materials, objects: nextObjects };
   });
