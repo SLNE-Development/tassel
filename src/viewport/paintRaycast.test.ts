@@ -1,6 +1,7 @@
 import {
   BackSide,
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   DoubleSide,
   FrontSide,
@@ -133,6 +134,18 @@ describe('nearestHit', () => {
     expect(expectSame([mesh(geometry)])).toBeGreaterThan(50);
   });
 
+  it('picks the same of two coincident triangles as three', () => {
+    const once = sphere();
+    const twice = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(once.attributes)) {
+      const array = Float32Array.from([...attribute.array, ...attribute.array]);
+      twice.setAttribute(name, new BufferAttribute(array, attribute.itemSize));
+    }
+    twice.computeBoundingBox();
+    twice.computeBoundingSphere();
+    expect(expectSame([mesh(twice)], 100)).toBeGreaterThan(20);
+  });
+
   it('gives what three gives for an instanced mesh and objects on another layer', () => {
     const instanced = new InstancedMesh(sphere(), new MeshBasicMaterial(), 2);
     instanced.setMatrixAt(0, new Matrix4().makeTranslation(-0.8, 0, 0));
@@ -157,10 +170,12 @@ describe('nearestHit', () => {
       boundingSphere: geometry.boundingSphere!.clone(),
     });
     const before = snapshot();
+    const position = geometry.getAttribute('position');
     const raycaster = new Raycaster(new Vector3(0.11, 0.07, 6), new Vector3(0, 0, -1));
     const keys = Object.keys(raycaster);
     expect(nearestHit(raycaster, [mesh(geometry)])).not.toBeNull();
     expect(snapshot()).toEqual(before);
+    expect(geometry.getAttribute('position')).toBe(position);
     expect(Object.keys(raycaster)).toEqual(keys);
   });
 
