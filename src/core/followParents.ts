@@ -3,6 +3,7 @@
 // Undo, redo and transactions put back whole states and never come here. DOM-free, pure.
 import { hasZeroScale, inheritsScale, layersOf, localTransform, moveChild, parentedIds, parentOf, sameTransform, tidyTransform, withoutParent, wouldCycle } from './hierarchy';
 import { withTransform } from './modifiers/worldOffsets';
+import { objectIndex } from './objectIndex';
 import { convertTrack, movesObject, type Frame } from './parentKeys';
 import { own } from './state';
 import type { Animation, DocState, ObjectTrack, SceneObject, Transform } from './types';
@@ -15,7 +16,7 @@ export interface FollowOptions {
 }
 
 /** Whether any object of either state has (or claims to have) a parent. */
-const linked = (state: DocState) => Object.values(state.objects).some((obj) => obj.parentId !== undefined);
+const linked = (state: DocState) => objectIndex(state.objects).linked.length > 0;
 
 /**
  * `after` with the parented objects brought in line with what a command did to `before`:
@@ -29,10 +30,10 @@ export function followParents(before: DocState, after: DocState, options: Follow
   const orphans = adoptOrphans(before, after);
   let state = orphans.state;
 
-  const objects = { ...state.objects };
+  // Copied when the first child moves.
+  let objects: Record<string, SceneObject> = state.objects;
   const tracks = new Map<string, ObjectTrack>();
   const placed = new Set(options.placed);
-  let moved = false;
   for (const id of parentedIds(state.objects)) {
     const child = objects[id];
     const parent = objects[child.parentId!];
@@ -51,10 +52,10 @@ export function followParents(before: DocState, after: DocState, options: Follow
     }
     if (child.transform !== old.transform || placed.has(id)) continue;
     const local = localTransform(from, old.transform, inheritsScale(child));
+    if (objects === state.objects) objects = { ...objects };
     objects[id] = withTransform(child, tidyTransform(moveChild(old.transform, from, local, to, local, inheritsScale(child)), old.transform));
-    moved = true;
   }
-  if (moved) state = { ...state, objects };
+  if (objects !== state.objects) state = { ...state, objects };
   return { state: tracks.size > 0 ? withConverted(state, tracks) : state, warnings: orphans.warnings };
 }
 
@@ -66,7 +67,7 @@ const withConverted = (state: DocState, tracks: ReadonlyMap<string, ObjectTrack>
 /** Attaches objects whose parent is gone to the nearest ancestor that is left (`adopted`), or to nothing. */
 function adoptOrphans(before: DocState, after: DocState): { state: DocState; adopted: ReadonlySet<string>; warnings: string[] } {
   const adopted = new Set<string>();
-  const orphans = Object.values(after.objects).filter((obj) => obj.parentId !== undefined && !own(after.objects, obj.parentId));
+  const orphans = objectIndex(after.objects).linked.map((id) => after.objects[id]).filter((obj) => !own(after.objects, obj.parentId!));
   if (orphans.length === 0) return { state: after, adopted, warnings: [] };
   const objects: Record<string, SceneObject> = { ...after.objects };
   const tracks = new Map<string, ObjectTrack>();
@@ -91,15 +92,14 @@ function adoptOrphans(before: DocState, after: DocState): { state: DocState; ado
     tracks.set(obj.id, convertTrack(track, rest, frame(gone.transform), heir ? frame(heir.transform) : null));
   }
   const state = { ...after, objects };
-  const list = lostMotion.slice(0, 3).map((name) => JSON.stringify(name)).join(', ') + (lostMotion.length > 3 ? ` and ${lostMotion.length - 3} more` : '');
-  return {
-    state: tracks.size > 0 ? withConverted(state, tracks) : state,
-    adopted,
-    warnings:
-      lostMotion.length > 0
-        ? [`${list}: the deleted parent was animated, and its motion is lost for ${lostMotion.length === 1 ? 'this child' : 'these children'}. They stay at their static place and keep their own keys.`]
-        : [],
-  };
+  return { state: tracks.size > 0 ? withConverted(state, tracks) : state, adopted, warnings: lostMotionWarning(lostMotion) };
+}
+
+/** The warning about children (by name) whose deleted parent was animated; none for an empty list. */
+export function lostMotionWarning(names: readonly string[]): string[] {
+  if (names.length === 0) return [];
+  const list = names.slice(0, 3).map((name) => JSON.stringify(name)).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+  return [`${list}: the deleted parent was animated, and its motion is lost for ${names.length === 1 ? 'this child' : 'these children'}. They stay at their static place and keep their own keys.`];
 }
 
 /**
