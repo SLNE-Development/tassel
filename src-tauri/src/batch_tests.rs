@@ -1014,20 +1014,64 @@ fn a_transaction_commits_or_rolls_back_everything() {
 #[test]
 fn a_transaction_labels_its_commands_so_the_editor_can_tell_them_from_other_edits() {
   let mock = Mock::new();
-  let done = batch(&mock, json!({ "transaction": true, "jobId": "tx-1", "commands": [add("a"), { "tool": "scene_transform" }] }));
+  let done = batch(&mock, json!({ "transaction": true, "jobId": "build", "commands": [add("a"), { "tool": "scene_transform" }] }));
   assert!(!done.is_error, "{}", done.value);
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  // Unique per batch, not the job id the caller chose (two batches may share that).
+  assert!(tag.as_str().is_some_and(|tag| !tag.is_empty() && tag != "build"), "{tag}");
   for command in ["history.begin_transaction", "scene.add_primitive", "scene.transform", "history.commit_transaction"] {
     let calls = mock.calls_of(command);
     assert_eq!(calls.len(), 1, "{command}");
-    assert_eq!(calls[0]["transactionLabel"], "tx-1", "{command}");
+    assert_eq!(calls[0]["transactionLabel"], tag, "{command}");
   }
-  // The label of begin / commit / rollback is the transaction's name, as before.
-  assert_eq!(mock.calls_of("history.begin_transaction")[0]["label"], "tx-1");
+  // The label of begin / commit / rollback is still the transaction's name (it names the undo step).
+  assert_eq!(mock.calls_of("history.begin_transaction")[0]["label"], "build");
+
+  // Another batch with the same job id gets another tag.
+  let again = Mock::new();
+  batch(&again, json!({ "transaction": true, "jobId": "build", "commands": [add("a")] }));
+  assert_ne!(again.calls_of("history.begin_transaction")[0]["transactionLabel"], tag);
 
   // A batch without a transaction sends no label.
   let mock = Mock::new();
   batch(&mock, json!({ "commands": [add("a")] }));
   assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+}
+
+#[test]
+fn a_native_tool_in_a_transaction_labels_every_call_it_makes() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-tx-native");
+  let path = dir.path("Chair.tessel");
+  let done = batch(&mock, json!({ "transaction": true, "commands": [{ "tool": "file_save", "params": { "path": path } }] }));
+  assert!(!done.is_error, "{}", done.value);
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  // Between begin and commit: what the batch ran (checks before and after are not part of the transaction).
+  let all = mock.calls();
+  let begin = all.iter().position(|(name, _)| name == "history.begin_transaction").unwrap();
+  let end = all.iter().position(|(name, _)| name == "history.commit_transaction").unwrap();
+  let frontend_calls: Vec<_> = all[begin..end].iter().filter(|(name, _)| !name.starts_with("history.")).cloned().collect();
+  assert!(frontend_calls.len() >= 2, "{frontend_calls:?}");
+  for (name, params) in frontend_calls {
+    assert_eq!(params["transactionLabel"], tag, "{name}");
+  }
+}
+
+#[test]
+fn a_label_a_client_sends_itself_is_dropped() {
+  // Direct call.
+  let mock = Mock::new();
+  call(&mock, "scene_add_primitive", json!({ "type": "cube", "transactionLabel": "fake" }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+  // Command of a batch without a transaction, and of one with: only the batch's own tag arrives.
+  let mock = Mock::new();
+  batch(&mock, json!({ "commands": [{ "tool": "scene_add_primitive", "params": { "type": "cube", "transactionLabel": "fake" } }] }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+  let mock = Mock::new();
+  batch(&mock, json!({ "transaction": true, "commands": [{ "tool": "scene_add_primitive", "params": { "type": "cube", "transactionLabel": "fake" } }] }));
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  assert_ne!(tag, "fake");
+  assert_eq!(mock.calls_of("scene.add_primitive")[0]["transactionLabel"], tag);
 }
 
 #[test]

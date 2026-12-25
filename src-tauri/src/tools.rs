@@ -422,7 +422,11 @@ pub fn native_tools() -> Vec<NativeTool> {
 }
 
 /// Runs any tool by its MCP name.
-pub async fn call<F: Frontend>(frontend: &F, tool: &str, args: Value) -> ToolOutput {
+pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> ToolOutput {
+  // Only a transaction batch labels its commands as its own (batch::TRANSACTION_FIELD): never take a client's value.
+  if let Value::Object(map) = &mut args {
+    map.remove(batch::TRANSACTION_FIELD);
+  }
   if tool == "batch" {
     return batch::run(frontend, args).await;
   }

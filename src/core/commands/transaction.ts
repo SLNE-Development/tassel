@@ -48,7 +48,21 @@ const open = new Map<string, Open>();
 /** The queue entry that is running now (null when idle): the begin call reads its label to switch tracking on. */
 let running: { tag: string | undefined } | null = null;
 
-const labelParam = z.string().min(1).max(200).default('transaction').describe('Name of the transaction (the batch job id).');
+/**
+ * The key a transaction is stored under: the label of the queue entry that runs the call (the backend's unique
+ * tag of a transaction batch, see ExecuteOptions.transaction), else the `label` param. The param may collide
+ * (two batches with the same job id), the tag does not.
+ */
+/** Tags and labels live in separate key spaces: a label can never be mistaken for a tag. */
+function tagKey(tag: string): string {
+  return `\u0000${tag}`;
+}
+
+function keyOf(label: string): string {
+  return running?.tag === undefined ? label : tagKey(running.tag);
+}
+
+const labelParam =z.string().min(1).max(200).default('transaction').describe('Name of the transaction (the batch job id).');
 
 /** Attributes what differs from what the tracker has seen to the batch (`own`) or to somebody else. */
 function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolean): void {
@@ -74,7 +88,7 @@ export function startEntry(app: AppState, tag?: string): (app: AppState) => void
   running = entry;
   return (after) => {
     if (running === entry) running = null;
-    for (const [label, tx] of open) if (tx.tracker.tracking) note(tx.tracker, after.docs, tag === label);
+    for (const [label, tx] of open) if (tx.tracker.tracking) note(tx.tracker, after.docs, tag !== undefined && tagKey(tag) === label);
   };
 }
 
@@ -149,9 +163,11 @@ export const transactionCommands = [
       const app = ctx.get();
       const doc = activeDoc(app);
       // The backend labels the begin call too: only then are the later entries told apart.
-      const tracking = running?.tag === p.label;
+      const key = keyOf(p.label);
+      if (open.has(key)) throw new Error(`A transaction "${key}" is already open`);
+      const tracking = running?.tag !== undefined && tagKey(running.tag) === key;
       const tracker: Tracker = { tracking, seen: app.docs, agentCreated: new Set(), agentChanged: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
-      open.set(p.label, { docId: doc.id, docs: app.docs, activeDocId: app.activeDocId, tracker });
+      open.set(key, { docId: doc.id, docs: app.docs, activeDocId: app.activeDocId, tracker });
       return { label: p.label, documentId: doc.id };
     },
   }),
@@ -164,7 +180,7 @@ export const transactionCommands = [
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
-      const snapshot = take(p.label);
+      const snapshot = take(keyOf(p.label));
       const { docs: earlier, tracker } = snapshot;
       // Documents somebody else edited meanwhile keep their steps as they are (not folded, so their edits do not join the batch's undo step).
       const others: ReadonlySet<string> = tracker.tracking ? tracker.foreignChanged : new Set();
@@ -196,11 +212,11 @@ export const transactionCommands = [
     description:
       'End a transaction started with history_begin_transaction by undoing what the batch\'s own commands did: documents they changed are exactly as before (including their undo history), documents they opened are closed. ' +
       'Everything else is left alone, including its undo history: documents the user opened or edited in the editor meanwhile, and the calls of another MCP client (only commands labelled with the transaction by the backend count as the batch). ' +
-      'A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
+      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
-      const snapshot = take(p.label);
+      const snapshot = take(keyOf(p.label));
       const { tracker } = snapshot;
       let summary: Restored = { restored: 0, closed: 0 };
       ctx.set((app) => {

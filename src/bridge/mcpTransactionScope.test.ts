@@ -154,3 +154,28 @@ describe('rollback only touches what the batch changed', () => {
     expect(Object.keys(app().docs)).toEqual([first]);
   });
 });
+
+describe('transactions are keyed by the unique tag, not the label', () => {
+  const tagged = (tag: string, params: Record<string, unknown> = {}) => ({ ...params, transactionLabel: tag });
+
+  it('keeps two batches with the same label (job id) apart', async () => {
+    const first = app().activeDocId;
+    expect((await call('history.begin_transaction', tagged('a', { label: 'build' }))).ok).toBe(true);
+    expect((await call('history.begin_transaction', tagged('b', { label: 'build' }))).ok).toBe(true);
+    await call('scene.add_primitive', tagged('a', { type: 'cube' }));
+    // Rolling back batch b leaves batch a's work alone.
+    await call('history.rollback_transaction', tagged('b', { label: 'build' }));
+    expect(objects(first)).toBe(1);
+    await call('history.rollback_transaction', tagged('a', { label: 'build' }));
+    expect(objects(first)).toBe(0);
+  });
+
+  it('refuses a second begin for a transaction that is still open', async () => {
+    expect((await call('history.begin_transaction', tagged('a', { label: 'x' }))).ok).toBe(true);
+    const again = await call('history.begin_transaction', tagged('a', { label: 'y' }));
+    expect(again).toMatchObject({ ok: false });
+    expect(again.error).toMatch(/already open/);
+    // A manual begin with the default label does not collide with a batch's tag.
+    expect((await call('history.begin_transaction', { label: 'a' })).ok).toBe(true);
+  });
+});

@@ -92,6 +92,8 @@ struct Options {
   job_id: String,
   /// Whether the caller chose the job id (async batches): then the result names it.
   job_id_given: bool,
+  /// Names this batch's transaction in the editor (`transactionLabel`). Unique per batch, unlike the job id the caller may choose.
+  transaction_tag: String,
 }
 
 enum Source {
@@ -238,6 +240,7 @@ fn parse_args(args: Value) -> Result<(Options, Source), String> {
     resume_from,
     job_id,
     job_id_given,
+    transaction_tag: jobs::new_id(),
   };
   Ok((options, source))
 }
@@ -729,7 +732,11 @@ pub async fn prepare<F: Frontend>(frontend: &F, args: Value) -> Result<Plan, Too
     let known = tools::is_native(tool) || frontend.command_id(tool).is_some();
     (!known).then(|| tools::unknown_tool(frontend, tool))
   };
-  let checked = check_commands(raw, &tool_problem);
+  let mut checked = check_commands(raw, &tool_problem);
+  // Only the batch itself may label commands as its own (see TRANSACTION_FIELD): a client's own value is dropped.
+  for command in checked.commands.iter_mut().flatten() {
+    command.params.remove(TRANSACTION_FIELD);
+  }
 
   if options.validate_only {
     return Err(validate(frontend, total, checked, options.document_id.as_deref()).await);
@@ -861,7 +868,7 @@ async fn write_checkpoint(path: &str, total: usize, next: usize, reached: usize,
 /// Reserved field the frontend takes out of the params of a command (src/bridge/mcp.ts): it names the
 /// transaction the command belongs to, so the editor tells the batch's own commands from the user's edits
 /// and from the calls of another MCP client while the transaction is open.
-const TRANSACTION_FIELD: &str = "transactionLabel";
+pub const TRANSACTION_FIELD: &str = "transactionLabel";
 
 /// The editor as seen by the commands of a transaction batch: every command it forwards carries the label.
 /// Native tools that make several frontend calls (file_open, ...) tag all of them.
@@ -898,7 +905,7 @@ async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Op
     params.insert("documentId".into(), json!(id));
   }
   params.insert("label".into(), json!(options.job_id));
-  params.insert(TRANSACTION_FIELD.into(), json!(options.job_id));
+  params.insert(TRANSACTION_FIELD.into(), json!(options.transaction_tag));
   frontend.call(command, Value::Object(params), tools::FILE_TIMEOUT).await
 }
 
@@ -1010,7 +1017,7 @@ async fn execute<F: Frontend>(
           add_document_id(&command.tool, &mut params, id);
         }
         if options.transaction {
-          tools::call_single(&Tagged { inner: frontend, label: job_id }, &command.tool, params).await
+          tools::call_single(&Tagged { inner: frontend, label: &options.transaction_tag }, &command.tool, params).await
         } else {
           tools::call_single(frontend, &command.tool, params).await
         }
