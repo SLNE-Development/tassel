@@ -152,7 +152,7 @@ export const de = {
     keep: 'Diese Version behalten',
     rollback: (version: string) => `Version ${version} wiederherstellen`,
     saveAndRollback: (version: string) => `Speichern und Version ${version} wiederherstellen`,
-    busyJobs: 'Es läuft noch ein Rendering oder Batch. Warte, bis er fertig ist, oder brich ihn ab und versuche es erneut.',
+    busyJobs: 'Es läuft noch ein Rendering oder Batch. Warte, bis alles fertig ist, oder brich es ab und versuche es erneut.',
     busyLocked: 'Ein Agent hat ein Dokument gesperrt. Versuche es erneut, sobald er fertig ist.',
     stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}. Es wurde nichts gestartet.`,
   },
