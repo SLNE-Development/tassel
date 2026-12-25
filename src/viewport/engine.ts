@@ -56,7 +56,8 @@ import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
 import { rotateAbout, scaleAbout } from './groupTransform';
 import { SurfaceMaterials } from './surfaces';
-import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
+import { setSelectionTint } from './instancing';
+import { paletteOf, type ViewportPalette } from './theme';
 
 type Drag =
   | { kind: 'object'; start: Map<string, Vector3>; origin: Vector3 }
@@ -559,8 +560,12 @@ export class ViewportEngine {
 
   /** Colours everything for the current theme and accent. Only material properties and uniforms change. */
   private readonly applyAppearance = (): void => {
-    const { theme, accent, accentActive } = getAppearance();
-    const palette = VIEWPORT_PALETTES[theme];
+    const appearance = getAppearance();
+    const { accentActive } = appearance;
+    const { accent } = appearance.colors;
+    const palette = paletteOf(appearance);
+    setSelectionTint(appearance.highlight);
+    this.docScene.retintInstances();
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
     this.preview.setPalette(palette);
@@ -1231,7 +1236,7 @@ export class ViewportEngine {
   /** The surroundings for a picture of a document in the background, in the current theme and preferences. */
   private backgroundStage(): Stage {
     const stage = (this.backStage ??= new Stage());
-    stage.setPalette(VIEWPORT_PALETTES[getAppearance().theme]);
+    stage.setPalette(paletteOf(getAppearance()));
     const { showGrid, showAxes } = useApp.getState().preferences;
     stage.grid.setVisible(showGrid, showAxes);
     return stage;
@@ -1370,7 +1375,7 @@ export class ViewportEngine {
       // An empty scene or a single point still needs some room around it.
       if (bounds.getSize(new Vector3()).length() < 1e-6) corners = boxCorners(bounds.expandByScalar(corners.length > 1 ? 0.5 : DEFAULT_SPHERE.radius));
       const frame = { points: corners.map((c) => c.toArray()), centre: bounds.getCenter(new Vector3()) };
-      const palette = VIEWPORT_PALETTES[getAppearance().theme];
+      const palette = paletteOf(getAppearance());
       if (sheet) {
         context.fillStyle = palette.gridMajor;
         context.fillRect(0, 0, width, height);

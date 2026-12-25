@@ -4,6 +4,7 @@
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { studioDe } from './studio.de';
+import { workbenchDe } from './workbench.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1823,6 +1824,8 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Themes and appearance (workbench.de.ts). */
+  workbench: workbenchDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',

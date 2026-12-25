@@ -244,6 +244,14 @@ export class DocScene {
     updateInstances(solid, set);
   }
 
+  /** Writes the instance colours again, after the selection tint changed. */
+  retintInstances(): void {
+    for (const entry of this.entries.values()) {
+      const set = this.instanceSets.get(entry);
+      if (set) updateInstances(entry.solid as InstancedMesh, set);
+    }
+  }
+
   /** What each instance set's instanced mesh shows. */
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 

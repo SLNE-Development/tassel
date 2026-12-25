@@ -18,7 +18,6 @@ export interface Row {
   messages?: readonly string[];
 }
 
-export const ROW_HEIGHT = 22;
 export const RULER_HEIGHT = 24;
 /** Room left and right of the first and last frame, so that their keys are not cut off. */
 export const PAD = 14;
@@ -199,9 +198,9 @@ function spanX(scale: Scale, frame: number, frameCount: number): number {
 }
 
 /** The visibility bar and warning underlines of a row, behind its keys. */
-function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, top: number, frameCount: number, palette: Palette): void {
+function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, top: number, rowHeight: number, frameCount: number, palette: Palette): void {
   if (row.visibility) {
-    const y = top + ROW_HEIGHT - 6;
+    const y = top + rowHeight - 6;
     for (const span of row.visibility) {
       const x0 = spanX(scale, span.from, frameCount);
       const x1 = spanX(scale, span.to, frameCount);
@@ -234,6 +233,8 @@ function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, t
 
 export interface RowsView {
   rows: readonly Row[];
+  /** CSS pixels per row (src/ui/density.ts). */
+  rowHeight: number;
   /** Vertical scroll offset and height of the visible part, CSS pixels. */
   scrollTop: number;
   height: number;
@@ -249,18 +250,18 @@ export function drawRows(canvas: HTMLCanvasElement, scale: Scale, view: RowsView
   if (!context) return;
   const width = Math.max(1, Math.round(scale.width));
   if (marks.length !== width) marks = new Uint8Array(width);
-  const first = Math.max(0, Math.floor(view.scrollTop / ROW_HEIGHT));
-  const last = Math.min(view.rows.length - 1, Math.floor((view.scrollTop + view.height) / ROW_HEIGHT));
+  const first = Math.max(0, Math.floor(view.scrollTop / view.rowHeight));
+  const last = Math.min(view.rows.length - 1, Math.floor((view.scrollTop + view.height) / view.rowHeight));
   const radius = 4;
 
   for (let r = first; r <= last; r++) {
     const row = view.rows[r];
-    const top = r * ROW_HEIGHT - view.scrollTop;
-    const y = top + ROW_HEIGHT / 2;
+    const top = r * view.rowHeight - view.scrollTop;
+    const y = top + view.rowHeight / 2;
     context.fillStyle = palette.line;
-    context.fillRect(0, Math.round(top + ROW_HEIGHT) - 1, scale.width, 1);
+    context.fillRect(0, Math.round(top + view.rowHeight) - 1, scale.width, 1);
 
-    drawExtras(context, scale, row, top, view.frameCount, palette);
+    drawExtras(context, scale, row, top, view.rowHeight, view.frameCount, palette);
 
     marks.fill(0);
     for (const keys of row.lists) mark(keys, scale);

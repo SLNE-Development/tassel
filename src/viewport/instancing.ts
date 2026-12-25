@@ -5,8 +5,9 @@ import { Color, InstancedMesh, MathUtils, Matrix4, Object3D, Quaternion, Vector3
 import type { AssetDef, InstanceSet } from '../core/types';
 import type { MeshGeometry } from './geometry';
 
-/** Colour of selected instances (multiplied with the surface). */
+/** Colour of selected instances (multiplied with the surface); follows the theme. */
 const SELECTED = new Color('#ffb84d');
+export const setSelectionTint = (color: string) => void SELECTED.set(color);
 const WHITE = new Color('#ffffff');
 
 /**
