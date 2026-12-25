@@ -24,11 +24,11 @@ export function exportKeymap(): string {
   return JSON.stringify({ format: 'lowpo-keymap', version: 1, preset, keymap: overrides }, null, 2);
 }
 
-/** Replaces the keymap. The keys of the own commands here stay; the file cannot set any. */
-export function importKeymap(text: string): { skipped: string[] } {
+/** What a keymap file would set: the shortcuts per action (own commands and refused triggers left out), and what was left out. */
+export function readKeymap(text: string): { preset: PresetIdOf; keymap: Record<string, readonly string[]>; skipped: string[] } {
   const file = read(keymapFile, text);
   const skipped: string[] = [];
-  const next: Record<string, readonly string[]> = {};
+  const keymap: Record<string, readonly string[]> = {};
   for (const [id, keys] of Object.entries(sanitize(file.keymap))) {
     if (id.startsWith('own:')) {
       skipped.push(id);
@@ -36,12 +36,28 @@ export function importKeymap(text: string): { skipped: string[] } {
     }
     const allowed = keys.filter((k) => !refusedTrigger(k));
     if (allowed.length < keys.length) skipped.push(`${id}: ${keys.filter((k) => refusedTrigger(k)).join(', ')}`);
-    next[id] = allowed;
+    keymap[id] = allowed;
   }
+  return { preset: file.preset, keymap, skipped };
+}
+
+type PresetIdOf = z.infer<typeof keymapFile>['preset'];
+
+/** Replaces the keymap. The keys of the own commands here stay; the file cannot set any. */
+export function importKeymap(text: string): { skipped: string[] } {
+  const { preset, keymap, skipped } = readKeymap(text);
   const own: KeymapOverrides = Object.fromEntries(Object.entries(useKeymap.getState().overrides).filter(([id]) => id.startsWith('own:')));
-  setOverrides({ ...next, ...own });
-  setPreset(file.preset);
+  setOverrides({ ...keymap, ...own });
+  setPreset(preset);
   return { skipped };
+}
+
+/** Own commands as they go into a file: without those that run code or name a file, which no import would take back. */
+export function ownCommandsForFile(): { title: string; command: string; params: Record<string, unknown> }[] {
+  return useOwnCommands
+    .getState()
+    .commands.filter((c) => !takesFilePath(c.command))
+    .map(({ title, command, params }) => ({ title, command, params }));
 }
 
 export function exportOwnCommands(): string {
@@ -51,8 +67,8 @@ export function exportOwnCommands(): string {
 
 export type SkipReason = 'invalid' | 'unknown' | 'files';
 
-/** Adds the commands of a file, each under a new id and disabled until confirmed. */
-export function importOwnCommands(text: string): { added: OwnCommand[]; skipped: { title: string; reason: SkipReason }[] } {
+/** The commands of a file that can be taken (each under a new id, disabled until confirmed) and those that cannot. */
+export function readOwnCommands(text: string): { added: OwnCommand[]; skipped: { title: string; reason: SkipReason }[] } {
   const file = read(commandsFile, text);
   const added: OwnCommand[] = [];
   const skipped: { title: string; reason: SkipReason }[] = [];
@@ -65,6 +81,12 @@ export function importOwnCommands(text: string): { added: OwnCommand[]; skipped:
     else if (!validateParams(parsed.data.command, parsed.data.params).ok) skip('invalid');
     else added.push({ ...parsed.data, id: newOwnId(), disabled: true });
   }
-  if (added.length > 0) setOwnCommands([...useOwnCommands.getState().commands, ...added]);
   return { added, skipped };
+}
+
+/** Adds the commands of a file, each under a new id and disabled until confirmed. */
+export function importOwnCommands(text: string): { added: OwnCommand[]; skipped: { title: string; reason: SkipReason }[] } {
+  const result = readOwnCommands(text);
+  if (result.added.length > 0) setOwnCommands([...useOwnCommands.getState().commands, ...result.added]);
+  return result;
 }

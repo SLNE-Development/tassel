@@ -60,12 +60,29 @@ export const preferencesCommands = [
   defineCommand({
     id: 'preferences.reset',
     title: 'Einstellungen zurücksetzen',
-    description: 'Reset all preferences to their defaults. Own themes, saved camera angles and display presets are kept.',
-    params: z.object({}),
-    run(ctx) {
+    description:
+      'Reset preferences to their defaults: all of them, or only those named in "fields". Own themes, saved camera angles and display presets are kept.',
+    params: z.object({
+      fields: z
+        .array(z.string())
+        .max(100)
+        .optional()
+        .describe('Names of the preferences to reset; omit to reset all. Own themes, camera angles and display presets cannot be named: they are kept.'),
+    }),
+    run(ctx, p) {
+      const kept = keptOnReset as readonly string[];
+      const known = Object.keys(defaultPreferences);
+      for (const field of p.fields ?? []) {
+        if (!known.includes(field)) throw new Error(`There is no preference "${field}"`);
+        if (kept.includes(field)) throw new Error(`"${field}" is kept by a reset`);
+      }
       ctx.set((app) => {
-        const kept = Object.fromEntries(keptOnReset.map((key) => [key, app.preferences[key]]));
-        return { ...app, preferences: { ...defaultPreferences, ...kept } };
+        if (p.fields) {
+          const reset = Object.fromEntries(p.fields.map((field) => [field, defaultPreferences[field as keyof Preferences]]));
+          return { ...app, preferences: { ...app.preferences, ...reset } };
+        }
+        const keep = Object.fromEntries(keptOnReset.map((key) => [key, app.preferences[key]]));
+        return { ...app, preferences: { ...defaultPreferences, ...keep } };
       });
       return ctx.get().preferences;
     },

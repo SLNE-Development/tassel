@@ -1,6 +1,7 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { settingsEn } from './settings.en';
 import { shortcutsEn } from './shortcuts.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { workbenchCommandTitles, workbenchEn } from './workbench.en';
@@ -1743,6 +1744,8 @@ export const en: Dictionary = {
   shortcuts: shortcutsEn,
   /** Themes and appearance (workbench.en.ts). */
   workbench: workbenchEn,
+  /** The settings window (settings.en.ts). */
+  settings: settingsEn,
   prefabs: {
     menu: 'Assets & Instances',
     browser: 'Assets',

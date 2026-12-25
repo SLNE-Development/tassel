@@ -5,6 +5,7 @@ import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
+import { settingsDe } from './settings.de';
 import { workbenchDe } from './workbench.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 
@@ -1825,6 +1826,8 @@ export const de = {
   shortcuts: shortcutsDe,
   /** Themes and appearance (workbench.de.ts). */
   workbench: workbenchDe,
+  /** The settings window (settings.de.ts). */
+  settings: settingsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',

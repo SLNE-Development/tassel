@@ -1,0 +1,476 @@
+import { densities, densityLimits, densityPresets, densityValues, fontFamilies, motions, type DensityValues } from '../../core/appearance';
+import { defaultLocal, parentModes, type LocalField, type LocalSettings } from '../../app/localSettings';
+import { defaultPreferences, languages, toolRailPositions, type Preferences } from '../../core/preferences';
+import type { Dictionary } from '../../i18n';
+import { de } from '../../i18n/de';
+import { en } from '../../i18n/en';
+
+// What the settings window shows: one declarative list. The window, its search and the tests are built from it;
+// nothing here is React, so the list can be checked without a DOM.
+
+export const categories = ['appearance', 'layout', 'viewport', 'navigation', 'editing', 'files', 'textures', 'rendering', 'minecraft', 'ai', 'shortcuts', 'updates'] as const;
+export type CategoryId = (typeof categories)[number];
+
+/** Components that stand in for a row: a block of controls that is more than one setting. */
+export const pageIds = ['themes', 'layouts', 'minecraftAssets', 'mcp', 'shortcuts', 'updates'] as const;
+export type PageId = (typeof pageIds)[number];
+
+/** Where the value lives. `external`: a page whose data has a store of its own (keymap, layouts, updates, the MCP token in the backend). */
+export type StoreId = 'preferences' | 'local' | 'external';
+
+type Text = (t: Dictionary) => string;
+
+interface Choice {
+  value: string | number;
+  title: Text;
+  /** Spoken name when the title is only a number. */
+  ariaLabel?: (value: string | number) => string;
+}
+
+export type Control =
+  | { type: 'switch' }
+  | { type: 'segmented'; options: readonly Choice[]; /** Moves below the label when it does not fit beside it. */ wrap?: boolean }
+  | { type: 'slider'; min: number; max: number; step: number; unit: 'px' | 'percent' | 'degrees' | 'times'; /** Writes on every move; else once on release. */ live?: boolean }
+  | { type: 'integer'; min: number; max: number; /** The small label inside the field. */ unit: Text }
+  | { type: 'accent' }
+  | { type: 'fontName' }
+  | { type: 'folder' }
+  | { type: 'page'; page: PageId };
+
+export interface Values {
+  preferences: Preferences;
+  local: LocalSettings;
+}
+
+export interface SettingDef {
+  id: string;
+  category: CategoryId;
+  label: Text;
+  hint?: Text;
+  /** More words that find the setting, in both languages; the labels are searched anyway. */
+  keywords?: string;
+  store: StoreId;
+  /** The field in `store`; absent for `external`. */
+  field?: string;
+  /** Further fields of the same store that belong to it: reset together, counted as covered by the test. */
+  fields?: readonly string[];
+  control: Control;
+  /** Hidden (and not found) while this is false. */
+  when?: (values: Values) => boolean;
+  /** The value shown, where it is not the stored field (the density sizes in effect). */
+  read?: (values: Values) => unknown;
+  /** Whether it differs from the default, where "stored value != default" is wrong. */
+  changed?: (values: Values) => boolean;
+  /** Has no reset (a path that is chosen, not set). */
+  noReset?: boolean;
+}
+
+const uiScaleSteps = [0.75, 0.9, 1, 1.1, 1.25, 1.5];
+
+const percent = (value: string | number) => `${Math.round(Number(value) * 100)} %`;
+
+const densitySlider = (id: keyof DensityValues, label: Text, hint?: Text): SettingDef => ({
+  id,
+  category: 'appearance',
+  label,
+  hint,
+  store: 'preferences',
+  field: id,
+  control: { type: 'slider', min: densityLimits[id][0], max: densityLimits[id][1], step: 1, unit: 'px' },
+  read: (v) => densityValues(v.preferences)[id],
+  // A preset's sizes are the preset, not a change of the setting.
+  changed: (v) => v.preferences.density === 'custom' && v.preferences[id] !== densityPresets.normal[id],
+});
+
+export const settings: readonly SettingDef[] = [
+  // ---- appearance
+  {
+    id: 'themes',
+    category: 'appearance',
+    label: (t) => t.workbench.theme,
+    hint: (t) => t.settings.themesHint,
+    keywords: 'theme themes colour color dark light hell dunkel farbe farben system schema own eigene',
+    store: 'preferences',
+    field: 'theme',
+    fields: ['systemDarkTheme', 'systemLightTheme'],
+    control: { type: 'page', page: 'themes' },
+  },
+  {
+    id: 'accentColor',
+    category: 'appearance',
+    label: (t) => t.preferences.accent,
+    keywords: 'accent colour color highlight akzent farbe',
+    store: 'preferences',
+    field: 'accentColor',
+    control: { type: 'accent' },
+  },
+  {
+    id: 'uiScale',
+    category: 'appearance',
+    label: (t) => t.preferences.uiScale,
+    hint: (t) => t.settings.uiScaleHint,
+    keywords: 'scale zoom size gui interface skalierung grösse groesse',
+    store: 'preferences',
+    field: 'uiScale',
+    control: {
+      type: 'segmented',
+      wrap: true,
+      options: uiScaleSteps.map((value) => ({ value, title: () => String(Math.round(value * 100)), ariaLabel: percent })),
+    },
+  },
+  {
+    id: 'fontScale',
+    category: 'appearance',
+    label: (t) => t.preferences.fontScale,
+    hint: (t) => t.settings.fontScaleHint,
+    keywords: 'font text size schrift grösse groesse',
+    store: 'preferences',
+    field: 'fontScale',
+    control: { type: 'slider', min: 0.85, max: 1.3, step: 0.05, unit: 'percent' },
+  },
+  {
+    id: 'density',
+    category: 'appearance',
+    label: (t) => t.workbench.density,
+    hint: (t) => t.settings.densityHint,
+    keywords: 'density compact roomy spacing padding dichte kompakt luftig abstand',
+    store: 'preferences',
+    field: 'density',
+    control: { type: 'segmented', wrap: true, options: densities.map((value) => ({ value, title: (t: Dictionary) => t.workbench.densities[value] })) },
+  },
+  densitySlider('densityPadding', (t) => t.workbench.densityPadding),
+  densitySlider('panelGap', (t) => t.settings.panelGap, (t) => t.settings.panelGapHint),
+  densitySlider('rowHeight', (t) => t.workbench.rowHeight),
+  densitySlider('cornerRadius', (t) => t.workbench.cornerRadius),
+  {
+    id: 'fontFamily',
+    category: 'appearance',
+    label: (t) => t.workbench.font,
+    keywords: 'font typeface family schrift schriftart plex',
+    store: 'preferences',
+    field: 'fontFamily',
+    control: { type: 'segmented', wrap: true, options: fontFamilies.map((value) => ({ value, title: (t: Dictionary) => t.workbench.fonts[value] })) },
+  },
+  {
+    id: 'fontName',
+    category: 'appearance',
+    label: (t) => t.workbench.installedFont,
+    keywords: 'font typeface installed schrift installiert',
+    store: 'preferences',
+    field: 'fontName',
+    control: { type: 'fontName' },
+    when: (v) => v.preferences.fontFamily === 'custom',
+  },
+  {
+    id: 'motion',
+    category: 'appearance',
+    label: (t) => t.workbench.motion,
+    hint: (t) => t.settings.motionHint,
+    keywords: 'animation animations transitions reduce motion bewegung animationen',
+    store: 'preferences',
+    field: 'motion',
+    control: { type: 'segmented', wrap: true, options: motions.map((value) => ({ value, title: (t: Dictionary) => t.workbench.motions[value] })) },
+  },
+  {
+    id: 'language',
+    category: 'appearance',
+    label: (t) => t.preferences.languageLabel,
+    keywords: 'language locale german english deutsch sprache',
+    store: 'preferences',
+    field: 'language',
+    // The names of the languages stay in their own language.
+    control: { type: 'segmented', wrap: true, options: languages.map((value) => ({ value, title: () => (value === 'de' ? 'Deutsch' : 'English') })) },
+  },
+
+  // ---- layout
+  {
+    id: 'toolRail',
+    category: 'layout',
+    label: (t) => t.workbench.shell.toolRail,
+    keywords: 'tool rail toolbar position werkzeugleiste leiste',
+    store: 'preferences',
+    field: 'toolRail',
+    control: { type: 'segmented', options: toolRailPositions.map((value) => ({ value, title: (t: Dictionary) => t.workbench.shell.toolRailPositions[value] })) },
+  },
+  {
+    id: 'toolLabels',
+    category: 'layout',
+    label: (t) => t.workbench.shell.toolLabels,
+    keywords: 'tool names labels werkzeugnamen beschriften',
+    store: 'preferences',
+    field: 'toolLabels',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'statusBar',
+    category: 'layout',
+    label: (t) => t.workbench.shell.statusBar,
+    keywords: 'status bar statusleiste',
+    store: 'preferences',
+    field: 'statusBar',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'colouredAxes',
+    category: 'layout',
+    label: (t) => t.workbench.shell.colouredAxes,
+    keywords: 'coloured colored axes axis xyz number fields farbige achsenfelder zahlenfelder',
+    store: 'preferences',
+    field: 'colouredAxes',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'layouts',
+    category: 'layout',
+    label: (t) => t.layout.layouts,
+    hint: (t) => t.settings.layoutsHint,
+    keywords: 'layouts saved panels arrangement workspace gespeichert anordnung paneele',
+    store: 'external',
+    control: { type: 'page', page: 'layouts' },
+  },
+
+  // ---- viewport
+  {
+    id: 'showGrid',
+    category: 'viewport',
+    label: (t) => t.preferences.showGrid,
+    keywords: 'grid floor ground raster boden',
+    store: 'preferences',
+    field: 'showGrid',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'showAxes',
+    category: 'viewport',
+    label: (t) => t.preferences.showAxes,
+    keywords: 'axes axis lines achsen linien',
+    store: 'preferences',
+    field: 'showAxes',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'fieldOfView',
+    category: 'viewport',
+    label: (t) => t.preferences.fieldOfView,
+    keywords: 'fov field of view camera lens sichtfeld kamera',
+    store: 'preferences',
+    field: 'fieldOfView',
+    control: { type: 'slider', min: 20, max: 100, step: 1, unit: 'degrees', live: true },
+  },
+
+  // ---- navigation
+  {
+    id: 'orbitSpeed',
+    category: 'navigation',
+    label: (t) => t.preferences.orbitSpeed,
+    keywords: 'orbit rotate camera sensitivity speed drehen kamera empfindlichkeit',
+    store: 'preferences',
+    field: 'orbitSpeed',
+    control: { type: 'slider', min: 0.25, max: 3, step: 0.05, unit: 'times', live: true },
+  },
+  {
+    id: 'zoomSpeed',
+    category: 'navigation',
+    label: (t) => t.preferences.zoomSpeed,
+    keywords: 'zoom wheel sensitivity speed mausrad empfindlichkeit',
+    store: 'preferences',
+    field: 'zoomSpeed',
+    control: { type: 'slider', min: 0.25, max: 3, step: 0.05, unit: 'times', live: true },
+  },
+  {
+    id: 'invertZoom',
+    category: 'navigation',
+    label: (t) => t.preferences.invertZoom,
+    keywords: 'invert reverse zoom wheel direction umkehren mausrad richtung',
+    store: 'preferences',
+    field: 'invertZoom',
+    control: { type: 'switch' },
+  },
+
+  // ---- editing
+  {
+    id: 'undoSteps',
+    category: 'editing',
+    label: (t) => t.preferences.undoSteps,
+    hint: (t) => t.preferences.undoStepsHint,
+    keywords: 'undo redo history steps rückgängig rueckgaengig verlauf schritte',
+    store: 'preferences',
+    field: 'undoSteps',
+    control: { type: 'integer', min: 10, max: 1000, unit: (t) => t.preferences.undoStepsField },
+  },
+
+  // ---- files
+  {
+    id: 'cloneFolder',
+    category: 'files',
+    label: (t) => t.settings.cloneFolder,
+    hint: (t) => t.settings.cloneFolderHint,
+    keywords: 'github clone folder directory projects ordner verzeichnis projekte klonen',
+    store: 'local',
+    field: 'cloneFolder',
+    control: { type: 'folder' },
+  },
+
+  // ---- minecraft
+  {
+    id: 'parentMode',
+    category: 'minecraft',
+    label: (t) => t.settings.parentMode,
+    hint: (t) => t.settings.parentModeHint,
+    keywords: 'parent java model import open merge reference elternmodell importieren öffnen oeffnen zusammenführen verweis',
+    store: 'local',
+    field: 'parentMode',
+    control: { type: 'segmented', wrap: true, options: parentModes.map((value) => ({ value, title: (t: Dictionary) => t.settings.parentModes[value] })) },
+  },
+  {
+    id: 'minecraftAssets',
+    category: 'minecraft',
+    label: (t) => t.preview.assets.source,
+    hint: (t) => t.preview.assets.hint,
+    keywords: 'minecraft assets jar resource pack textures vanilla installation texturen quelle',
+    store: 'preferences',
+    field: 'minecraftAssets',
+    control: { type: 'page', page: 'minecraftAssets' },
+    // Set by choosing a source (assets.set_minecraft), which also loads it.
+    noReset: true,
+  },
+
+  // ---- ai and mcp
+  {
+    id: 'mcp',
+    category: 'ai',
+    label: (t) => t.agentTools.mcp.title,
+    keywords: 'mcp ai agent claude server token address url client ki schnittstelle adresse zugriffstoken',
+    store: 'external',
+    control: { type: 'page', page: 'mcp' },
+  },
+
+  // ---- shortcuts and updates
+  {
+    id: 'shortcuts',
+    category: 'shortcuts',
+    label: (t) => t.keymap.title,
+    keywords: 'shortcuts keys keyboard keymap hotkeys bindings preset tastenkürzel tastenkuerzel tasten kürzel',
+    store: 'external',
+    control: { type: 'page', page: 'shortcuts' },
+  },
+  {
+    id: 'updates',
+    category: 'updates',
+    label: (t) => t.updates.title,
+    keywords: 'updates update version channel beta stable check aktualisierung kanal stabil',
+    store: 'external',
+    control: { type: 'page', page: 'updates' },
+  },
+];
+
+export const settingById = (id: string): SettingDef | undefined => settings.find((s) => s.id === id);
+
+/** Every field of the preferences a setting covers. */
+export function fieldsOf(def: SettingDef): string[] {
+  return def.field ? [def.field, ...(def.fields ?? [])] : [];
+}
+
+/** The categories that have settings, in order. */
+export const visibleCategories: readonly CategoryId[] = categories.filter((category) => settings.some((s) => s.category === category));
+
+export const settingsOf = (category: CategoryId): SettingDef[] => settings.filter((s) => s.category === category);
+
+export const isShown = (def: SettingDef, values: Values): boolean => def.when?.(values) ?? true;
+
+type Fields = Record<string, unknown>;
+const stores = (values: Values): Record<StoreId, Fields> => ({ preferences: values.preferences, local: values.local, external: {} });
+const defaults: Record<StoreId, Fields> = { preferences: defaultPreferences, local: defaultLocal, external: {} };
+
+export function valueOf(def: SettingDef, values: Values): unknown {
+  if (def.read) return def.read(values);
+  return def.field ? stores(values)[def.store][def.field] : undefined;
+}
+
+/** Whether a setting differs from its default. Pages with a store of their own say so in `pages.ts`. */
+export function isChanged(def: SettingDef, values: Values): boolean {
+  if (def.noReset || def.store === 'external') return false;
+  if (def.changed) return def.changed(values);
+  return fieldsOf(def).some((field) => stores(values)[def.store][field] !== defaults[def.store][field]);
+}
+
+export interface ResetPlan {
+  preferences: string[];
+  local: LocalField[];
+}
+
+/** The fields to put back to their defaults for these settings. */
+export function resetPlan(defs: readonly SettingDef[]): ResetPlan {
+  const plan: ResetPlan = { preferences: [], local: [] };
+  for (const def of defs) {
+    if (def.noReset || def.store === 'external') continue;
+    const target = def.store === 'preferences' ? plan.preferences : (plan.local as string[]);
+    for (const field of fieldsOf(def)) if (!target.includes(field)) target.push(field);
+  }
+  return plan;
+}
+
+// ---- search
+
+/** Lower case, without accents and with ß as ss, so "grosse" finds "Größe". */
+export function fold(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+/** Everything that can find a setting, in both languages. */
+export function searchText(def: SettingDef): string {
+  const parts: string[] = [];
+  for (const t of [de, en]) parts.push(def.label(t), def.hint?.(t) ?? '', t.settings.categories[def.category]);
+  parts.push(def.keywords ?? '');
+  return fold(parts.join(' '));
+}
+
+const cache = new Map<string, string>();
+
+/** The settings that match every word of the query, in registry order. */
+export function search(query: string, values: Values): SettingDef[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  return settings.filter((def) => {
+    if (!isShown(def, values)) return false;
+    let text = cache.get(def.id);
+    if (text === undefined) cache.set(def.id, (text = searchText(def)));
+    return words.every((word) => text.includes(word));
+  });
+}
+
+// ---- what the schema fields are for (checked by the test)
+
+/**
+ * Preference fields that have no entry yet, with the reason. Every other field of the schema is covered by an
+ * entry above (`field` or `fields`).
+ */
+export const exemptFields: Readonly<Record<string, string>> = {
+  customThemes: 'content, made and edited on the themes page; kept by every reset',
+  cameraAngles: 'content, saved from the viewport; kept by every reset',
+  displayPresets: 'content, saved in the display work area; kept by every reset',
+  viewportProjection: 'later PR: viewport',
+  previewBackground: 'later PR: viewport',
+  previewBackgroundColor: 'later PR: viewport',
+  previewScene: 'later PR: viewport',
+  previewGround: 'later PR: viewport',
+  previewPixelGrid: 'later PR: viewport',
+  previewPlayer: 'later PR: minecraft',
+  previewCraftingTable: 'later PR: minecraft',
+  previewSkin: 'later PR: minecraft (a path, never exported)',
+  displaySlot: 'later PR: minecraft (view state of the display work area)',
+  displayThirdPerson: 'later PR: minecraft (display view options)',
+  displayHandAngle: 'later PR: minecraft (display view options)',
+  displayHeadAngle: 'later PR: minecraft (display view options)',
+  displayFirstPerson: 'later PR: minecraft (display view options)',
+  displayGround: 'later PR: minecraft (display view options)',
+  displayGroundAnimation: 'later PR: minecraft (display view options)',
+  displayFrame: 'later PR: minecraft (display view options)',
+  displayShelf: 'later PR: minecraft (display view options)',
+  displayShelfAlign: 'later PR: minecraft (display view options)',
+  displayGui: 'later PR: minecraft (display view options)',
+};

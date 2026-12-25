@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  getItem = (key: string) => this.data.get(key) ?? null;
+  setItem = (key: string, value: string) => void this.data.set(key, String(value));
+  removeItem = (key: string) => void this.data.delete(key);
+}
+
+let storage: MemoryStorage;
+
+beforeEach(() => {
+  vi.resetModules();
+  storage = new MemoryStorage();
+  vi.stubGlobal('localStorage', storage);
+});
+
+const load = () => import('./localSettings');
+
+describe('the local settings', () => {
+  it('start with the defaults', async () => {
+    const { getLocal, defaultLocal } = await load();
+    expect(getLocal()).toEqual(defaultLocal);
+  });
+
+  it('read what earlier versions stored under the keys they used', async () => {
+    storage.setItem('tessel.parentMode', 'merge');
+    storage.setItem('tessel.projects.cloneFolder', 'D:/clones');
+    const { getLocal } = await load();
+    expect(getLocal()).toEqual({ parentMode: 'merge', cloneFolder: 'D:/clones' });
+  });
+
+  it('ignore a stored value that does not fit', async () => {
+    storage.setItem('tessel.parentMode', 'sideways');
+    const { getLocal } = await load();
+    expect(getLocal().parentMode).toBe('ask');
+  });
+
+  it('keep those keys when written: the old key holds the value, and no entry means the default', async () => {
+    const { setLocal } = await load();
+    setLocal({ parentMode: 'reference', cloneFolder: 'D:/x' });
+    expect(storage.getItem('tessel.parentMode')).toBe('reference');
+    expect(storage.getItem('tessel.projects.cloneFolder')).toBe('D:/x');
+    setLocal({ parentMode: 'ask' });
+    expect(storage.getItem('tessel.parentMode')).toBeNull();
+    expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({});
+  });
+
+  it('refuse values that do not fit and reset to the defaults', async () => {
+    const { getLocal, setLocal, resetLocal } = await load();
+    setLocal({ parentMode: 'nonsense' as never, cloneFolder: 'D:/y' });
+    expect(getLocal()).toEqual({ parentMode: 'ask', cloneFolder: 'D:/y' });
+    resetLocal(['cloneFolder']);
+    expect(getLocal().cloneFolder).toBe('');
+  });
+
+  it('are not reachable by any command', async () => {
+    const { commands } = await import('../core/commands');
+    const text = commands.map((c) => `${c.id} ${c.description}`).join(' ');
+    expect(text).not.toContain('tessel.local');
+    // No module of core reads the store.
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const files = readdirSync('src/core', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
+    for (const file of files) expect(readFileSync(`src/core/${file}`, 'utf8'), file).not.toMatch(/localSettings|tessel\.local/);
+  });
+});

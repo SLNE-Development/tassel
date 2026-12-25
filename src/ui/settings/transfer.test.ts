@@ -1,0 +1,206 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { themeColorKeys } from '../../core/themes';
+import { memoryStorage } from '../shortcuts/testKit';
+
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+vi.stubGlobal('localStorage', memoryStorage());
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => undefined }));
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.0.0' }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+
+let transfer: typeof import('./transfer');
+let store: typeof import('../../app/store');
+let local: typeof import('../../app/localSettings');
+let updater: typeof import('../../app/updater');
+let keymap: typeof import('../keymap');
+let own: typeof import('../shortcuts/ownCommands');
+let layouts: typeof import('../layout/layoutStore');
+let state: typeof import('../../core/state');
+
+beforeAll(async () => {
+  transfer = await import('./transfer');
+  store = await import('../../app/store');
+  local = await import('../../app/localSettings');
+  updater = await import('../../app/updater');
+  keymap = await import('../keymap');
+  own = await import('../shortcuts/ownCommands');
+  layouts = await import('../layout/layoutStore');
+  state = await import('../../core/state');
+  await import('../shortcuts/bindables');
+}, 60_000);
+
+beforeEach(() => {
+  store.useApp.setState(state.createAppState(), true);
+  local.resetLocal();
+  updater.setUpdateSettings({ channel: 'stable', checkOnStart: true, skipped: null, deferred: null });
+  keymap.resetKeymap();
+  keymap.setPreset('lowpo');
+  own.setOwnCommands([]);
+  layouts.useLayout.setState({ saved: {}, areas: {}, current: null });
+});
+
+const file = (parts: Record<string, unknown>) => JSON.stringify({ format: 'lowpo-settings', version: 1, ...parts });
+const part = (plan: ReturnType<typeof transfer.planImport>, id: string) => plan.parts.find((p) => p.id === id)!;
+const setPrefs = (changes: Partial<import('../../core/preferences').Preferences>) => store.useApp.setState((app) => ({ ...app, preferences: { ...app.preferences, ...changes } }));
+
+describe('exporting settings', () => {
+  it('writes every part, and no path, folder or token', () => {
+    setPrefs({ minecraftAssets: 'C:/Users/someone/client.jar', previewSkin: 'C:/Users/someone/skin.png', showGrid: false });
+    local.setLocal({ cloneFolder: 'D:/clones', parentMode: 'merge' });
+    updater.setUpdateSettings({ channel: 'beta', skipped: '9.9.9' });
+    own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
+    keymap.setActionKeys('edit.undo', ['Ctrl+Alt+Z']);
+    const text = transfer.exportSettings();
+    const data = JSON.parse(text);
+    expect(data).toMatchObject({ format: 'lowpo-settings', version: 1 });
+    expect(Object.keys(data).sort()).toEqual(['format', 'keymap', 'layouts', 'local', 'ownCommands', 'preferences', 'updates', 'version']);
+    expect(data.preferences.showGrid).toBe(false);
+    expect(data.preferences).not.toHaveProperty('minecraftAssets');
+    expect(data.preferences).not.toHaveProperty('previewSkin');
+    expect(data.local).toEqual({ parentMode: 'merge' });
+    expect(data.updates).toEqual({ channel: 'beta', checkOnStart: true });
+    expect(data.keymap.keymap['edit.undo']).toEqual(['Ctrl+Alt+Z']);
+    expect(data.ownCommands.commands).toEqual([{ title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } }]);
+    expect(text).not.toMatch(/someone|D:\/clones|token|9\.9\.9/i);
+  });
+
+  it('leaves out own commands that run code or take a path, and the keys of own commands', () => {
+    const cube = own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
+    own.setOwnCommands([...own.useOwnCommands.getState().commands, { id: 'own:code', title: 'Code', command: 'script.run', params: { code: '1' } }]);
+    keymap.setActionKeys(cube.id, ['Ctrl+Alt+Q']);
+    const data = JSON.parse(transfer.exportSettings());
+    expect(data.ownCommands.commands.map((c: { title: string }) => c.title)).toEqual(['Cube']);
+    expect(JSON.stringify(data.keymap)).not.toContain('own:');
+  });
+
+  it('is read by the import as the same settings', () => {
+    setPrefs({ showGrid: false, fontScale: 1.2 });
+    local.setLocal({ parentMode: 'show' });
+    const text = transfer.exportSettings();
+    const plan = transfer.planImport(text);
+    expect(plan.parts.map((p) => p.status)).toEqual(['valid', 'valid', 'valid', 'valid', 'valid', 'valid']);
+    expect(part(plan, 'preferences').changes).toEqual([]);
+    expect(part(plan, 'local').changes).toEqual([]);
+  });
+});
+
+describe('importing settings', () => {
+  it('refuses what is not a settings file', () => {
+    expect(() => transfer.planImport('nope')).toThrow('not JSON');
+    expect(() => transfer.planImport(JSON.stringify({ format: 'lowpo-theme', version: 1 }))).toThrow('not a settings file');
+    expect(() => transfer.planImport(JSON.stringify({ format: 'lowpo-settings', version: 2 }))).toThrow('version');
+    expect(() => transfer.planImport(' '.repeat(transfer.MAX_SETTINGS_BYTES + 1))).toThrow('larger');
+  });
+
+  it('changes nothing until the plan is applied, and then only the valid parts', () => {
+    const plan = transfer.planImport(
+      file({
+        preferences: { showGrid: false, language: 'en', toolRail: 'sideways' },
+        local: { parentMode: 'reference' },
+        updates: { channel: 'beta', checkOnStart: false },
+      }),
+    );
+    expect(part(plan, 'preferences')).toMatchObject({ status: 'invalid', problem: expect.stringContaining('toolRail') });
+    expect(part(plan, 'local')).toMatchObject({ status: 'valid', changes: [{ field: 'parentMode', from: 'ask', to: 'reference' }] });
+    expect(part(plan, 'keymap').status).toBe('absent');
+    expect(store.useApp.getState().preferences.showGrid).toBe(true);
+    expect(local.getLocal().parentMode).toBe('ask');
+    expect(transfer.applyImport(plan)).toEqual(['local', 'updates']);
+    // The invalid part is skipped as a whole, even its valid fields.
+    expect(store.useApp.getState().preferences.showGrid).toBe(true);
+    expect(store.useApp.getState().preferences.language).toBe('de');
+    expect(local.getLocal().parentMode).toBe('reference');
+    expect(updater.useUpdater.getState().settings).toMatchObject({ channel: 'beta', checkOnStart: false });
+  });
+
+  it('applies preferences with the density sizes as they are, without making density custom', () => {
+    const plan = transfer.planImport(file({ preferences: { density: 'roomy', rowHeight: 28, densityPadding: 6, language: 'en' } }));
+    expect(part(plan, 'preferences').changes.map((c) => c.field).sort()).toEqual(['density', 'language']);
+    transfer.applyImport(plan);
+    expect(store.useApp.getState().preferences).toMatchObject({ density: 'roomy', language: 'en' });
+  });
+
+  it('does not take paths, unknown fields or the folder of a file', () => {
+    const plan = transfer.planImport(file({ preferences: { minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png', future: 1 }, local: { cloneFolder: 'D:/x' } }));
+    const preferences = part(plan, 'preferences');
+    expect(preferences.changes).toEqual([]);
+    expect(preferences.notes).toEqual([
+      { kind: 'ignored', names: ['future'] },
+      { kind: 'paths', names: ['minecraftAssets', 'previewSkin'] },
+    ]);
+    expect(part(plan, 'local').notes).toEqual([{ kind: 'paths', names: ['cloneFolder'] }]);
+    transfer.applyImport(plan);
+    expect(store.useApp.getState().preferences.minecraftAssets).toBe('');
+    expect(local.getLocal().cloneFolder).toBe('');
+  });
+
+  it('takes only the channel and the start check of the updates', () => {
+    const plan = transfer.planImport(file({ updates: { channel: 'beta', skipped: '1.0.0', deferred: '2.0.0' } }));
+    expect(part(plan, 'updates').notes).toEqual([{ kind: 'ignored', names: ['skipped', 'deferred'] }]);
+    transfer.applyImport(plan);
+    expect(updater.useUpdater.getState().settings).toMatchObject({ channel: 'beta', skipped: null, deferred: null });
+    expect(part(transfer.planImport(file({ updates: { channel: 'nightly' } })), 'updates').status).toBe('invalid');
+  });
+
+  it('adds own themes and camera angles, never replaces them', () => {
+    const own1 = { id: 'mine', name: 'Mine', base: 'dark', colors: Object.fromEntries(themeColorKeys.map((key) => [key, '#123456'])) };
+    setPrefs({ customThemes: [{ ...own1, id: 'have', name: 'Have' } as never] });
+    const plan = transfer.planImport(file({ preferences: { customThemes: [own1, { ...own1, id: 'have' }], theme: 'custom:mine' } }));
+    expect(part(plan, 'preferences').notes).toContainEqual({ kind: 'added', field: 'customThemes', count: 1 });
+    transfer.applyImport(plan);
+    const after = store.useApp.getState().preferences;
+    expect(after.customThemes.map((t) => t.id)).toEqual(['have', 'mine']);
+    expect(after.customThemes[0].name).toBe('Have');
+    expect(after.theme).toBe('custom:mine');
+  });
+
+  it('skips a theme choice that names an own theme this installation does not have', () => {
+    const plan = transfer.planImport(file({ preferences: { theme: 'custom:gone', language: 'en' } }));
+    expect(part(plan, 'preferences').changes.map((c) => c.field)).toEqual(['language']);
+    transfer.applyImport(plan);
+    expect(store.useApp.getState().preferences.theme).toBe('workbench');
+  });
+
+  it('brings in own commands disabled and without keys, and names those that are skipped', () => {
+    const commands = [
+      { title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } },
+      { title: 'Code', command: 'script.run', params: { code: '1' } },
+      { title: 'Nothing', command: 'no.such_command', params: {} },
+    ];
+    const plan = transfer.planImport(file({ ownCommands: { format: 'lowpo-commands', version: 1, commands } }));
+    expect(part(plan, 'ownCommands').notes).toEqual([
+      { kind: 'commands', count: 1 },
+      {
+        kind: 'skippedCommands',
+        skipped: [
+          { title: 'Code', reason: 'files' },
+          { title: 'Nothing', reason: 'unknown' },
+        ],
+      },
+    ]);
+    expect(own.useOwnCommands.getState().commands).toEqual([]);
+    transfer.applyImport(plan);
+    expect(own.useOwnCommands.getState().commands).toEqual([expect.objectContaining({ title: 'Cube', disabled: true })]);
+  });
+
+  it('names a keymap that is no keymap, and does not set keys of own commands', () => {
+    expect(part(transfer.planImport(file({ keymap: { nonsense: true } })), 'keymap').status).toBe('invalid');
+    const plan = transfer.planImport(file({ keymap: { format: 'lowpo-keymap', version: 1, preset: 'lowpo', keymap: { 'edit.undo': ['Ctrl+Alt+Z'], 'own:x': ['Q'] } } }));
+    expect(part(plan, 'keymap').notes).toEqual([
+      { kind: 'keys', count: 1, preset: null },
+      { kind: 'skippedKeys', names: ['own:x'] },
+    ]);
+    transfer.applyImport(plan);
+    expect(keymap.useKeymap.getState().overrides).toEqual({ 'edit.undo': ['Ctrl+Alt+Z'] });
+  });
+
+  it('adds saved layouts to the ones there are and names broken entries', () => {
+    layouts.useLayout.setState({ saved: { Mine: layouts.useLayout.getState().layout } });
+    const layout = JSON.parse(layouts.serializeLayouts({ ...layouts.useLayout.getState(), saved: { Theirs: layouts.useLayout.getState().layout, Broken: {} as never }, current: null }));
+    const plan = transfer.planImport(file({ layouts: layout }));
+    expect(part(plan, 'layouts')).toMatchObject({ status: 'valid', notes: expect.arrayContaining([{ kind: 'lost', count: 1 }, expect.objectContaining({ kind: 'layouts', saved: ['Theirs'] })]) });
+    transfer.applyImport(plan);
+    expect(Object.keys(layouts.useLayout.getState().saved).sort()).toEqual(['Mine', 'Theirs']);
+    expect(part(transfer.planImport(file({ layouts: { version: 7 } })), 'layouts').status).toBe('invalid');
+  });
+});
