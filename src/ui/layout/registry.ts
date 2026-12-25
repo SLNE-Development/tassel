@@ -8,7 +8,6 @@ import type { PanelDefaults } from './model';
 /** What decides whether a panel has something to show. */
 export interface PanelContext {
   format: DocFormat;
-  /** The workspace the centre shows (item definitions always show `modeling`). */
   workspace: Workspace;
 }
 

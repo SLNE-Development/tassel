@@ -27,7 +27,7 @@ const defs: PanelDefaults[] = [
   { id: 'projects', side: 'left', column: 'projects', group: 'projects', order: 10, width: 248, open: false },
   { id: 'library', side: 'left', column: 'library', group: 'library', order: 20, width: 272, open: false },
   { id: 'outliner', side: 'right', column: 'sidebar', group: 'top', order: 30, width: 272, weight: 2 },
-  { id: 'item-inputs', side: 'right', column: 'sidebar', group: 'top', order: 31, width: 272, weight: 2 },
+  { id: 'inspector', side: 'right', column: 'sidebar', group: 'top', order: 31, width: 272, weight: 2 },
   { id: 'properties', side: 'right', column: 'sidebar', group: 'bottom', order: 40, width: 272, weight: 3 },
   { id: 'paint', side: 'right', column: 'sidebar', group: 'bottom', order: 41, width: 272, weight: 3 },
 ];
@@ -40,7 +40,7 @@ describe('default layout', () => {
   it('reproduces the fixed editor layout', () => {
     const layout = defaultLayout(defs);
     expect(shape(layout, 'left')).toEqual([]);
-    expect(shape(layout, 'right')).toEqual([[['outliner', 'item-inputs'], ['properties', 'paint']]]);
+    expect(shape(layout, 'right')).toEqual([[['outliner', 'inspector'], ['properties', 'paint']]]);
     expect(layout.right[0].width).toBe(272);
     expect(layout.right[0].groups.map((g) => g.weight)).toEqual([2, 3]);
     expect(Object.keys(layout.closed).sort()).toEqual(['library', 'projects']);
@@ -62,16 +62,16 @@ describe('open and close', () => {
     let layout = defaultLayout(defs);
     layout = closePanel(layout, 'outliner');
     expect(isPanelOpen(layout, 'outliner')).toBe(false);
-    expect(shape(layout, 'right')).toEqual([[['item-inputs'], ['properties', 'paint']]]);
+    expect(shape(layout, 'right')).toEqual([[['inspector'], ['properties', 'paint']]]);
     layout = openPanel(layout, 'outliner');
-    expect(shape(layout, 'right')).toEqual([[['item-inputs', 'outliner'], ['properties', 'paint']]]);
+    expect(shape(layout, 'right')).toEqual([[['inspector', 'outliner'], ['properties', 'paint']]]);
     expect(locatePanel(layout, 'outliner')!.group.active).toBe('outliner');
   });
 
   it('recreates the group and column of a closed panel when they are gone', () => {
     let layout = defaultLayout(defs);
     layout = closePanel(layout, 'outliner');
-    layout = closePanel(layout, 'item-inputs');
+    layout = closePanel(layout, 'inspector');
     expect(shape(layout, 'right')).toEqual([[['properties', 'paint']]]);
     layout = openPanel(layout, 'outliner');
     expect(shape(layout, 'right')).toEqual([[['outliner'], ['properties', 'paint']]]);
@@ -122,7 +122,7 @@ describe('docking', () => {
     let layout = defaultLayout(defs);
     const top = locatePanel(layout, 'outliner')!.group.id;
     layout = movePanel(layout, 'properties', { kind: 'tab', groupId: top });
-    expect(shape(layout, 'right')).toEqual([[['outliner', 'item-inputs', 'properties'], ['paint']]]);
+    expect(shape(layout, 'right')).toEqual([[['outliner', 'inspector', 'properties'], ['paint']]]);
     expect(locatePanel(layout, 'properties')!.group.active).toBe('properties');
   });
 
@@ -130,17 +130,17 @@ describe('docking', () => {
     let layout = defaultLayout(defs);
     const top = locatePanel(layout, 'outliner')!.group.id;
     layout = movePanel(layout, 'paint', { kind: 'tab', groupId: top, index: 0 });
-    expect(shape(layout, 'right')[0][0]).toEqual(['paint', 'outliner', 'item-inputs']);
+    expect(shape(layout, 'right')[0][0]).toEqual(['paint', 'outliner', 'inspector']);
   });
 
   it('splits a group, sharing its height', () => {
     let layout = defaultLayout(defs);
     const bottom = locatePanel(layout, 'properties')!.group.id;
     layout = movePanel(layout, 'outliner', { kind: 'split', groupId: bottom, edge: 'bottom' });
-    expect(shape(layout, 'right')).toEqual([[['item-inputs'], ['properties', 'paint'], ['outliner']]]);
+    expect(shape(layout, 'right')).toEqual([[['inspector'], ['properties', 'paint'], ['outliner']]]);
     expect(layout.right[0].groups.map((g) => g.weight)).toEqual([2, 1.5, 1.5]);
-    layout = movePanel(layout, 'item-inputs', { kind: 'split', groupId: bottom, edge: 'top' });
-    expect(shape(layout, 'right')).toEqual([[['item-inputs'], ['properties', 'paint'], ['outliner']]]);
+    layout = movePanel(layout, 'inspector', { kind: 'split', groupId: bottom, edge: 'top' });
+    expect(shape(layout, 'right')).toEqual([[['inspector'], ['properties', 'paint'], ['outliner']]]);
   });
 
   it('moves a panel to a new column on the other side', () => {
@@ -148,7 +148,7 @@ describe('docking', () => {
     layout = movePanel(layout, 'outliner', { kind: 'column', side: 'left', index: 0 });
     expect(shape(layout, 'left')).toEqual([[['outliner']]]);
     expect(layout.left[0].width).toBe(272);
-    expect(shape(layout, 'right')).toEqual([[['item-inputs'], ['properties', 'paint']]]);
+    expect(shape(layout, 'right')).toEqual([[['inspector'], ['properties', 'paint']]]);
   });
 
   it('keeps column positions when the moved panel leaves its own column empty', () => {
@@ -166,7 +166,7 @@ describe('docking', () => {
   it('docks a closed panel directly and forgets its old place', () => {
     let layout = defaultLayout(defs);
     layout = movePanel(layout, 'projects', { kind: 'column', side: 'right', index: 1 }, def('projects'));
-    expect(shape(layout, 'right')).toEqual([[['outliner', 'item-inputs'], ['properties', 'paint']], [['projects']]]);
+    expect(shape(layout, 'right')).toEqual([[['outliner', 'inspector'], ['properties', 'paint']], [['projects']]]);
     expect(layout.closed.projects).toBeUndefined();
     expect(layout.right[1].width).toBe(248);
   });
@@ -192,8 +192,8 @@ describe('docking', () => {
       () => movePanel(layout, 'properties', { kind: 'tab', groupId: top() }),
       () => movePanel(layout, 'paint', { kind: 'column', side: 'left', index: 0 }),
       () => movePanel(layout, 'outliner', { kind: 'split', groupId: locatePanel(layout, 'paint')!.group.id, edge: 'top' }),
-      () => closePanel(layout, 'item-inputs'),
-      () => movePanel(layout, 'item-inputs', { kind: 'column', side: 'right', index: 0 }),
+      () => closePanel(layout, 'inspector'),
+      () => movePanel(layout, 'inspector', { kind: 'column', side: 'right', index: 0 }),
       () => openPanel(layout, 'library', def('library')),
     ];
     for (const step of steps) {
@@ -283,7 +283,7 @@ describe('persistence', () => {
     const old = defaultLayout(defs.filter((d) => d.id !== 'paint' && d.id !== 'library'));
     const history: PanelDefaults = { id: 'history', side: 'right', column: 'sidebar', group: 'history', order: 50, weight: 2 };
     let layout = reconcile(old, [...defs, history]);
-    expect(shape(layout, 'right')).toEqual([[['outliner', 'item-inputs'], ['properties', 'paint'], ['history']]]);
+    expect(shape(layout, 'right')).toEqual([[['outliner', 'inspector'], ['properties', 'paint'], ['history']]]);
     expect(layout.closed.library).toBeDefined();
     // Once known, closing it sticks across reconciles.
     layout = reconcile(closePanel(layout, 'history'), [...defs, history]);
@@ -296,7 +296,7 @@ describe('persistence', () => {
     damaged.right[0].groups[1].panels.push('outliner', 'from-a-plugin');
     damaged.closed.outliner = damaged.closed.projects;
     const fixed = reconcile(damaged, defs);
-    expect(shape(fixed, 'right')).toEqual([[['outliner', 'item-inputs'], ['properties', 'paint', 'from-a-plugin']]]);
+    expect(shape(fixed, 'right')).toEqual([[['outliner', 'inspector'], ['properties', 'paint', 'from-a-plugin']]]);
     expect(fixed.closed.outliner).toBeUndefined();
   });
 });

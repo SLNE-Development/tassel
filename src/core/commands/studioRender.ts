@@ -1,6 +1,5 @@
 // The studio renderer: its per-document settings (render.set_studio) and the viewport's renderer switch
-// (view.set_renderer). Pictures and videos in studio quality are render.image / render.video { quality: "studio" }.
-// (Not to be confused with commands/studio.ts: the video production documents.)
+// (view.set_renderer). Pictures in studio quality are render.image { quality: "studio" }.
 import { z } from 'zod';
 import { mergeRenderSettings, renderSettingsOf, renderSettingsSchema, toneMappings, type RenderSettingsPatch } from '../render';
 import { STUDIO_HINT, studioSettingsSchema, viewportRenderers } from '../studio';
@@ -14,7 +13,7 @@ export const studioRenderCommands = [
     id: 'render.set_studio',
     title: 'Studio-Einstellungen ändern',
     description:
-      'Change the studio look of the document: the settings render_video / render_image with quality "studio" and the viewport in studio mode (view_set_renderer) draw with. Saved with the project, one undo step; give only what should change. ' +
+      'Change the studio look of the document: the settings render_image with quality "studio" and the viewport in studio mode (view_set_renderer) draw with. Saved with the project, one undo step; give only what should change. ' +
       'The studio renderer is a real-time rasterizer between the viewport look and the path tracer: sun with cascaded soft shadows, light and reflections from the sky, ambient occlusion, distance fog fading into a hazy horizon, a cloud layer high in the sky, bloom, tone mapping, optional depth of field and motion blur, and anti-aliasing so that thin lines (fences, rails, window frames) do not flicker. ' +
       'Presets: draft (viewport look plus shadows, fog and sky; fastest), standard (adds AO, bloom, 4x MSAA), high (bigger shadow maps, screen-space reflections, temporal anti-aliasing). ' +
       'sunAzimuth / sunElevation / sunIntensity / shadowSoftness, exposure and toneMapping are shared with the path tracer (render_set_settings groups sun and output). ' +
@@ -48,7 +47,7 @@ export const studioRenderCommands = [
     id: 'view.set_renderer',
     title: 'Renderer der Ansicht wechseln',
     description:
-      'Switch what the viewport draws with: "viewport" = the fast editor look (studio light, grid, the chosen shading), "studio" = the studio renderer with the studio settings of the visible document (render_set_studio), exactly as render_video / render_image with quality "studio" draw it (WYSIWYG preview; materials are always shown). A setting of the app, not of a document; the path tracer has its own window (render_image). Returns { renderer }.',
+      'Switch what the viewport draws with: "viewport" = the fast editor look (studio light, grid, the chosen shading), "studio" = the studio renderer with the studio settings of the visible document (render_set_studio), exactly as render_image with quality "studio" draws it (WYSIWYG preview; materials are always shown). A setting of the app, not of a document; the path tracer has its own window (render_image). Returns { renderer }.',
     params: z.object({ renderer: z.enum(viewportRenderers) }),
     run(ctx, p) {
       if ((ctx.get().renderer ?? 'viewport') !== p.renderer) ctx.set((app) => ({ ...app, renderer: p.renderer }));

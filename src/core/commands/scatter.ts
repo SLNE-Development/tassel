@@ -18,7 +18,7 @@ const num = z.number().finite();
 const point2 = z.tuple([num, num]);
 const polygonParam = z.array(point2).min(3);
 
-/** Kind words that mean object tags (meta.kind) written by the world tools, plural and singular. */
+/** Words that stand for object tags (meta.kind), plural and singular. */
 const KIND_ALIASES: Record<string, string[]> = {
   water: ['water', 'river', 'lake'],
   roads: ['road', 'bridge'],
@@ -156,7 +156,7 @@ export const areaCommands = [
       '`assets`: [{ asset, weight }] (asset id/name, or an object of the document; weights pick the mix). `area`: polygon [[x, z], ...] or the name of an area (area.define). ' +
       '`count` = number of instances, or `density` = instances per m² (count = density x area). `minDistance` keeps instances apart (Poisson-disk; default from the density). The area may end up with fewer when it is full. ' +
       '`scale` [min, max] random uniform scale, `randomRotation` random turn about Y (true) or not. ' +
-      '`exclude`: polygons and words: "water", "roads", "buildings", "bridges", "terrain" or any other meta.kind tag (objects tagged meta.kind by the world tools: the faces of their meshes seen from above are excluded), area kinds or names (e.g. "sport"), "@meta:..." selectors, group ids/names or object names. `excludeMargin` keeps that distance from them. ' +
+      '`exclude`: polygons and words: "water", "roads", "buildings", "bridges", "terrain" or any other meta.kind tag (for objects with that tag in meta.kind, the faces of their meshes seen from above are excluded), area kinds or names (e.g. "sport"), "@meta:..." selectors, group ids/names or object names. `excludeMargin` keeps that distance from them. ' +
       'Heights: instances stand on the objects in `ground` (default: every object tagged meta.kind "terrain"), else at y = 0. ' +
       'Deterministic: the same `seed` gives the same result. dryRun: true returns the points only (preview) and changes nothing. ' +
       'Returns { sets: [{ id, name, asset, count }], count, area (m²), excluded (what each exclude entry matched), warnings? }. One set per asset, in one group (`name`) when there are several. One undo step.',

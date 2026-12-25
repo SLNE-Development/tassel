@@ -100,7 +100,7 @@ describe('copy and paste between documents', () => {
 describe('jobs over MCP', () => {
   it('lists, reports and cancels jobs', async () => {
     let cancelled = false;
-    const job = jobService.start({ kind: 'render', title: 'render_video', total: 10, origin: 'agent', cancel: () => (cancelled = true) });
+    const job = jobService.start({ kind: 'render', title: 'render_image', total: 10, origin: 'agent', cancel: () => (cancelled = true) });
     job.progress(5);
     const list = await run('jobs.list', { status: ['running'] });
     expect(list.jobs).toHaveLength(1);

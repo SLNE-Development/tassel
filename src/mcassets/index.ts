@@ -7,8 +7,8 @@ import { MinecraftAssets, type AssetSource } from './loader';
 // side (which reads the jar or folder, read-only and only below `assets/`) and hands out a cached
 // `MinecraftAssets` loader for it. See `getMinecraftAssets` and `onMinecraftAssetsChange`.
 
-export { MinecraftAssets, resolveTextureVariable } from './loader';
-export type { AssetSource, DecodedImage, McDisplay, McElement, McFace, McModelJson, McTexture, ResolvedModel, TextureAnimation } from './loader';
+export { MinecraftAssets } from './loader';
+export type { AssetSource, DecodedImage, McDisplay, McModelJson, McTexture, TextureAnimation } from './loader';
 
 /** Reads from the source currently opened on the Rust side (`mc_assets_open`). */
 export const tauriAssetSource: AssetSource = {

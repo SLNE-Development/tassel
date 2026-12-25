@@ -91,6 +91,13 @@ describe('changing shortcuts', () => {
     expect(matchShortcut(key({ key: 'j', code: 'KeyJ', ctrlKey: true }))?.id).toBe('activity.toggle');
   });
 
+  it('ignores a stored shortcut of an action that no longer exists', () => {
+    keymap.setActionKeys('studio.new_episode', ['Ctrl+J']);
+    expect(matchShortcut(key({ key: 'j', code: 'KeyJ', ctrlKey: true }))?.id).toBe('activity.toggle');
+    expect(keymap.findConflicts(actions, keymap.useKeymap.getState().overrides).has('activity.toggle')).toBe(false);
+    keymap.setActionKeys('studio.new_episode', null);
+  });
+
   it('reports actions that share a key in the same mode', () => {
     const list = [
       { id: 'a', keys: ['Ctrl+B'] },

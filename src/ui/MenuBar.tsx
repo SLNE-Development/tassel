@@ -17,7 +17,6 @@ import { UvMenuItems } from './uv/UvMenu';
 import { useProjects } from './projects/projectsStore';
 import { LayoutMenuItems } from './layout/LayoutMenu';
 import { ActionItem, MenuLabel, MenuPopup, MenuSeparator, RadioActionItem, Submenu } from './menu';
-import { SetAddItems, SetMenu } from './sets/SetMenu';
 import { SceneAddItems } from './scene/SceneMenu';
 
 function TopMenu({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
@@ -201,8 +200,6 @@ export function AddItems() {
       ))}
       <MenuSeparator />
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
-      <MenuSeparator />
-      <SetAddItems />
       {/* Assets, instances, areas and scatter (ui/scene). */}
       <SceneAddItems />
     </>
@@ -277,8 +274,6 @@ export function MenuBar() {
     <Menubar className="flex items-center gap-0.5">
       <TopMenu title={t.menu.file}>
         <ActionItem id="file.new" />
-        <ActionItem id="file.new_item" />
-        <ActionItem id="mc.create_item" />
         <ActionItem id="file.open" />
         <ActionItem id="file.open_java" />
         <ActionItem id="file.import_folder" />
@@ -295,9 +290,7 @@ export function MenuBar() {
           ))}
           <ActionItem id="file.export_json" title={t.files.menu.json} />
         </Submenu>
-        <ActionItem id="item.check" />
         <ActionItem id="render.open" />
-        <ActionItem id="video.export" />
         <MenuSeparator />
         <ActionItem id="preferences.open" />
         <MenuSeparator />
@@ -311,7 +304,6 @@ export function MenuBar() {
       </TopMenu>
       <MeshMenu />
       <ElementMenu />
-      <SetMenu />
       <TopMenu title={t.uv.menu}>
         <UvMenuSwitch />
       </TopMenu>

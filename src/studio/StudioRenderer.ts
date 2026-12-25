@@ -117,7 +117,7 @@ interface SunRig {
 export class StudioRenderer {
   readonly scene = new Scene();
   /** The camera every studio picture is drawn through (posed from the caller's camera). */
-  readonly camera = new PerspectiveCamera(40, 1, 0.1, 1000);
+  private readonly camera = new PerspectiveCamera(40, 1, 0.1, 1000);
   private readonly ground: Mesh<CircleGeometry, MeshStandardNodeMaterial>;
   private readonly sky: DataTexture;
   private skyKeyValue = '';
@@ -448,9 +448,9 @@ export class StudioRenderer {
 
   /**
    * Draws `content` (moved into the studio scene for the duration) as seen by `source`, which looks at
-   * `target`, into the renderer's canvas at its current size. Returns the clip planes it used.
+   * `target`, into the renderer's canvas at its current size.
    */
-  draw(content: Object3D, source: PerspectiveCamera, target: Vector3, options: StudioDrawOptions): ClipPlanes {
+  draw(content: Object3D, source: PerspectiveCamera, target: Vector3, options: StudioDrawOptions): void {
     const { settings } = options;
     const effects = studioEffects(settings.studio, settings.depthOfField);
     const camera = this.camera;
@@ -497,7 +497,6 @@ export class StudioRenderer {
         else this.scene.remove(object);
       }
     }
-    return planes;
   }
 
   /** How many times a still picture is rendered to settle temporal anti-aliasing with these settings. */

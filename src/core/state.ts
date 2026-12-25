@@ -3,7 +3,11 @@ import { defaultPreferences } from './preferences';
 import type { AppState, Doc, DocState } from './types';
 
 export function newId(): string {
-  return crypto.randomUUID().slice(0, 8);
+  // Never digits only: objects list integer-like keys first, so records keyed by id would lose insertion order.
+  let id: string;
+  do id = crypto.randomUUID().slice(0, 8);
+  while (/^\d+$/.test(id));
+  return id;
 }
 
 export const emptyDocState: DocState = {

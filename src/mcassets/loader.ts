@@ -1,7 +1,7 @@
 import { assetPath, formatResourceLocation, parseResourceLocation } from '../core/minecraftAssets';
 import { decodePng } from '../imaging/png';
 
-// Reads vanilla Minecraft assets (textures, block/item models, item definitions, blockstates) by
+// Reads vanilla Minecraft assets (textures, block/item models, blockstates) by
 // resource location from an `AssetSource`: the user's client .jar or resource pack folder through the
 // Rust side (tauriSource.ts), or anything else that can read files (tests use an in-memory map).
 // Every file is read at most once; concurrent requests for the same file share one read.
@@ -82,29 +82,6 @@ export interface McModelJson {
   [key: string]: unknown;
 }
 
-/** A model with its parents applied (see `MinecraftAssets.resolveModel`). */
-export interface ResolvedModel {
-  id: string;
-  /** The model and its ancestors, child first, as normalised ids. Built-in parents (`builtin/generated`) are included. */
-  chain: string[];
-  /**
-   * Texture variables of the whole chain, children overriding parents, with `#var` references followed:
-   * a value is a texture id (`minecraft:block/stone`) or, if the reference leads nowhere, the `#var` that is missing.
-   */
-  textures: Record<string, string>;
-  /** The elements of the nearest model in the chain that has any; null if none has (e.g. item/generated models). */
-  elements: McElement[] | null;
-  /** Display transforms per context, children overriding parents key by key. */
-  display: Record<string, McDisplay>;
-  ambientocclusion: boolean;
-  guiLight: 'front' | 'side';
-  textureSize: [number, number] | null;
-  /** `builtin/generated` (items drawn from their layer textures) or `builtin/entity` ancestry; null for plain models. */
-  builtin: 'generated' | 'entity' | null;
-}
-
-const MAX_PARENT_DEPTH = 32;
-
 /** Browser fallback for PNGs the built-in codec does not read (palette images, which Mojang uses a lot). */
 async function browserDecode(bytes: Uint8Array): Promise<DecodedImage | null> {
   if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return null;
@@ -128,7 +105,6 @@ export const defaultDecoder: ImageDecoder = async (bytes) => {
 };
 
 const normalise = (id: string) => formatResourceLocation(parseResourceLocation(id));
-const isBuiltin = (id: string) => /^(minecraft:)?builtin\//.test(id.trim().toLowerCase());
 
 /**
  * Typed, cached access to the files of a Minecraft resource pack or client jar.
@@ -219,11 +195,6 @@ export class MinecraftAssets {
     return this.json<McModelJson>(assetPath('model', id));
   }
 
-  /** An item model definition (`assets/<ns>/items/<id>.json`, Minecraft 1.21.4+), e.g. `diamond_sword`. */
-  itemDefinition(id: string): Promise<Record<string, unknown> | null> {
-    return this.json(assetPath('itemDefinition', id));
-  }
-
   /** A blockstate file, e.g. `oak_log`. */
   blockstate(id: string): Promise<Record<string, unknown> | null> {
     return this.json(assetPath('blockstate', id));
@@ -234,81 +205,10 @@ export class MinecraftAssets {
     return this.source.list ? this.source.list(prefix) : [];
   }
 
-  /**
-   * A model with its parent chain applied, the way the game does: texture variables merged (children
-   * win) and `#var` references followed, elements from the nearest model that has them, display
-   * transforms merged per context. Null if the model itself is missing; a missing ancestor, a parent
-   * cycle or a chain deeper than 32 rejects with the chain so far.
-   */
-  async resolveModel(id: string): Promise<ResolvedModel | null> {
-    const chain: string[] = [];
-    const models: McModelJson[] = [];
-    let builtin: ResolvedModel['builtin'] = null;
-    let current: string | undefined = id;
-    while (current !== undefined) {
-      if (isBuiltin(current)) {
-        const name = normalise(current);
-        chain.push(name);
-        builtin = name.endsWith('/generated') ? 'generated' : name.endsWith('/entity') ? 'entity' : null;
-        break;
-      }
-      const key = normalise(current);
-      if (chain.includes(key)) throw new Error(`Model parent cycle: ${[...chain, key].join(' → ')}`);
-      if (chain.length >= MAX_PARENT_DEPTH) throw new Error(`Model parent chain deeper than ${MAX_PARENT_DEPTH}: ${chain.join(' → ')}`);
-      const model = await this.model(key);
-      if (!model) {
-        if (chain.length === 0) return null;
-        throw new Error(`Missing parent model ${key} of ${chain.join(' → ')}`);
-      }
-      chain.push(key);
-      models.push(model);
-      current = typeof model.parent === 'string' ? model.parent : undefined;
-    }
-
-    const rawTextures: Record<string, string> = {};
-    const display: Record<string, McDisplay> = {};
-    let elements: McElement[] | null = null;
-    let ambientocclusion = true;
-    let guiLight: ResolvedModel['guiLight'] = 'side';
-    let textureSize: [number, number] | null = null;
-    // Root first, so that children override.
-    for (const model of [...models].reverse()) {
-      Object.assign(rawTextures, model.textures ?? {});
-      for (const [context, transform] of Object.entries(model.display ?? {})) display[context] = { ...transform };
-      if (Array.isArray(model.elements)) elements = model.elements;
-      if (typeof model.ambientocclusion === 'boolean') ambientocclusion = model.ambientocclusion;
-      if (model.gui_light === 'front' || model.gui_light === 'side') guiLight = model.gui_light;
-      if (Array.isArray(model.texture_size)) textureSize = model.texture_size;
-    }
-    const textures: Record<string, string> = {};
-    for (const name of Object.keys(rawTextures)) textures[name] = resolveTextureVariable(rawTextures, `#${name}`);
-    return { id: chain[0], chain, textures, elements, display, ambientocclusion, guiLight, textureSize, builtin };
-  }
-
   /** Forgets every cached file, e.g. after the source changed on disk. */
   clear(): void {
     this.files.clear();
     this.jsons.clear();
     this.textures.clear();
-  }
-}
-
-/**
- * Follows `#var` references through a model's texture variables until a texture id. A reference that
- * leads nowhere (or in a circle) comes back as the last `#var`. Ids are normalised (`minecraft:` added).
- */
-export function resolveTextureVariable(textures: Readonly<Record<string, string>>, value: string): string {
-  let current = value;
-  const seen = new Set<string>();
-  while (current.startsWith('#')) {
-    const name = current.slice(1);
-    if (seen.has(name) || !Object.hasOwn(textures, name)) return current;
-    seen.add(name);
-    current = textures[name];
-  }
-  try {
-    return normalise(current);
-  } catch {
-    return current;
   }
 }
