@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layerRowKey, tabStop, treeRowKey, type KeyInput } from './rowKeys';
+import { layerRowKey, layerRowKeyDown, tabStop, treeRowKey, type KeyInput } from './rowKeys';
 
 const press = (key: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...mods });
 
@@ -37,6 +37,31 @@ describe('layer row keys', () => {
     expect(at(press('ArrowUp', { metaKey: true }))).toBeNull();
     expect(at(press('Home', { shiftKey: true }))).toBeNull();
     expect(at(press('Home', { altKey: true }))).toBeNull();
+  });
+});
+
+describe('deleting a layer with its row focused', () => {
+  /** Three rows, the key sent to the one at `index`. */
+  function send(key: string, { index = 1, enabled = true, repeat = false } = {}) {
+    const focused: number[] = [];
+    const removed: number[] = [];
+    let claimed = false;
+    const children: object[] = [];
+    for (let i = 0; i < 3; i++) children.push({ parentElement: { children }, focus: () => focused.push(i) });
+    const e = { ...press(key), repeat, target: children[index], currentTarget: children[index], preventDefault: () => (claimed = true) };
+    layerRowKeyDown(e as unknown as Parameters<typeof layerRowKeyDown>[0], { select: () => {}, remove: { enabled, run: () => removed.push(index) } });
+    return { claimed, focused, removed };
+  }
+
+  it('takes Delete and X from the object, and hands the focus to a neighbour', () => {
+    for (const key of ['Delete', 'x', 'X']) expect(send(key)).toEqual({ claimed: true, focused: [2], removed: [1] });
+    // The bottom row has no row below: the one above takes the focus.
+    expect(send('Delete', { index: 2 })).toEqual({ claimed: true, focused: [1], removed: [2] });
+  });
+
+  it('only claims the key where the delete button is disabled, or while it is held', () => {
+    expect(send('Delete', { enabled: false })).toEqual({ claimed: true, focused: [], removed: [] });
+    expect(send('x', { repeat: true })).toEqual({ claimed: true, focused: [], removed: [] });
   });
 });
 
