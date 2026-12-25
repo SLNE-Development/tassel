@@ -67,6 +67,6 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   Voraussetzung: GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` mit dem privaten Update-Schlüssel.
 
 ## Bekannte Grenzen
-- Set-Wechsel in Zoom-Kette/Set-Shots ist ein harter Schnitt; im schnellen Viewport-Video ohne eigenes Set-Licht.
+- Set-Wechsel in Zoom-Kette/Set-Shots ist ein harter Schnitt; der schnelle Viewport zeigt kein eigenes Set-Licht.
 - Straßenknoten werden im Panel bearbeitet, nicht im Viewport gezogen; Fenster der Blöcke sind ein Objekt pro Block.
 - Rollback greift nur, wenn die neue Version noch bis zum Fenster startet.

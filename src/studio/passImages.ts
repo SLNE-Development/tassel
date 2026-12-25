@@ -1,23 +1,7 @@
-// A small PNG encoder for the extra outputs of a video: 16-bit greyscale depth images and 8-bit RGB
-// object-id masks, which a canvas cannot write (it has 8 bits and premultiplies). The compression is
-// the platform's own (CompressionStream "deflate" is the zlib format PNG wants).
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-/** CRC-32 as PNG chunks use it. */
-export function crc32(bytes: Uint8Array, start = 0, end = bytes.length): number {
-  let c = 0xffffffff;
-  for (let i = start; i < end; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
+// What the extra images of a picture (passes.ts) need besides the renderer: a PNG encoder for 16-bit
+// greyscale depth images and 8-bit RGB object-id masks, which a canvas cannot write (it has 8 bits and
+// premultiplies), and the colours of the mask. DOM-free.
+import { crc32 } from '../imaging/png';
 
 function chunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
@@ -80,9 +64,16 @@ export async function encodePng(width: number, height: number, kind: PngKind, sa
   return out;
 }
 
-/** Base64 of bytes (no data: prefix). */
-export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
+/**
+ * The colour of the n-th object (0-based) in the id mask, as [r, g, b] bytes: hues that are far apart for
+ * neighbouring indices, never black (the background) and distinct for the first 4096 objects.
+ */
+export function idColor(index: number): [number, number, number] {
+  // 16 x 16 x 16 levels from 31 to 255, walked with large co-prime strides so neighbours differ strongly.
+  const n = index % 4096;
+  const a = (n * 7) % 16;
+  const b = (Math.floor(n / 16) * 11 + n * 3) % 16;
+  const c = (Math.floor(n / 256) * 5 + n * 13) % 16;
+  const level = (k: number) => 31 + k * 15 - (k > 0 ? 1 : 0);
+  return [level(a), level(b), level(c)];
 }

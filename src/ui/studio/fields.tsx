@@ -29,8 +29,8 @@ export function Vec3Row({ label, value, step = 0.1, onCommit }: { label: string;
 }
 
 /** Colour with optional alpha (#rrggbb or #rrggbbaa); the alpha part is kept when the colour is picked. */
-export function ColorRow({ label, value, nullable, onCommit }: { label: string; value: string | null; nullable?: boolean; onCommit(value: string | null): void }) {
-  const alpha = value && value.length === 9 ? value.slice(7) : '';
+export function ColorRow({ label, value, onCommit }: { label: string; value: string; onCommit(value: string): void }) {
+  const alpha = value.length === 9 ? value.slice(7) : '';
   return (
     <FieldRow title={label}>
       <div className="flex items-center gap-1.5">
@@ -41,7 +41,7 @@ export function ColorRow({ label, value, nullable, onCommit }: { label: string; 
           value={value ? value.slice(0, 7) : '#000000'}
           onChange={(e) => onCommit(`${e.currentTarget.value}${alpha}`)}
         />
-        <TextField label={label} value={value ?? ''} mono onCommit={(next) => onCommit(next === '' && nullable ? null : next)} />
+        <TextField label={label} value={value} mono onCommit={onCommit} />
       </div>
     </FieldRow>
   );

@@ -97,7 +97,7 @@ export const renderCommands = [
       ') or lower the size. Other calls are not blocked while a render runs; a second render waits for the first. ' +
       'ANIMATION: ' +
       FRAME_HINT +
-      ' The result then also has frame, time (seconds) and animationCamera. For a whole animation as a video use render_video. ' +
+      ' The result then also has frame, time (seconds) and animationCamera. ' +
       'Returns the image and { width, height, samples, seconds, converged, camera: { position, target, fov, direction, imageRight, imageUp } } (samples actually computed; converged = the asked-for sample count was reached). The native render_image tool additionally takes "path" to write the image to a file.',
     params: z
       .object({

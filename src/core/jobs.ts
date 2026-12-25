@@ -21,7 +21,7 @@ export interface JobError {
 export interface Job {
   readonly id: string;
   readonly kind: JobKind;
-  /** What it is, e.g. the tool name or "Video rendern". */
+  /** What it is, e.g. the tool name. */
   readonly title: string;
   /** More about it, e.g. the output file or batch file. */
   readonly detail?: string;
@@ -38,17 +38,15 @@ export interface Job {
   readonly createdAt: number;
   readonly startedAt?: number;
   readonly endedAt?: number;
-  /** Units per second while running (frames per second for renders). */
+  /** Units per second while running (samples per second for renders). */
   readonly rate?: number | null;
   /** Estimated seconds left. */
   readonly eta?: number | null;
-  /** A small JPEG data URL of the last finished frame (renders). */
-  readonly preview?: string;
   /** Renders: renderer / quality, size. */
   readonly renderer?: string;
   readonly width?: number;
   readonly height?: number;
-  /** A file the job wrote (video, image, saved document). */
+  /** A file the job wrote (image, saved document). */
   readonly outputPath?: string;
   /** What the job returned when it finished (kept small). */
   readonly result?: unknown;
@@ -134,7 +132,6 @@ export function reorder<T>(items: readonly T[], id: string, delta: number, idOf:
 
 /** A compact view of a job for MCP clients. */
 export function jobSummary(job: Job): Record<string, unknown> {
-  const { preview: _preview, ...rest } = job;
   const percent = job.total ? Math.round((job.done / job.total) * 1000) / 10 : null;
-  return { ...rest, percent };
+  return { ...job, percent };
 }

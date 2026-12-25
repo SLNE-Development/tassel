@@ -1,10 +1,10 @@
-// Extra images of a picture for render.video: linear depth (16-bit PNG) and an object-id mask (8-bit RGB
+// Extra images of a picture: linear depth (16-bit PNG) and an object-id mask (8-bit RGB
 // PNG), drawn with exactly the camera of the picture into float render targets, without anti-aliasing.
 import { Color, DoubleSide, FloatType, MeshBasicNodeMaterial, NearestFilter, RenderTarget, Scene, type Camera, type Material, type Mesh, type Object3D, type WebGPURenderer } from 'three/webgpu';
 import { float, positionView, uniform, vec4 } from 'three/tsl';
-import { idColor } from '../core/tracking';
 import type { ShotPassImages, ShotPasses } from '../core/types';
-import { bytesToBase64, encodePng } from '../video/png';
+import { toBase64 } from '../io/bytes';
+import { encodePng, idColor } from './passImages';
 
 /** What the passes need of a scene: its root and, per object, the mesh that shows its surface. */
 export interface PassScene {
@@ -110,7 +110,7 @@ export class ShotPassRenderer {
             samples[y * width + x] = d > 0 ? Math.round(Math.min(1, Math.max(0, (d - range.near) / span)) * 65535) : 65535;
           }
         }
-        out.depth = { base64: bytesToBase64(await encodePng(width, height, { channels: 1, bitDepth: 16 }, samples)), near: range.near, far: range.far };
+        out.depth = { base64: toBase64(await encodePng(width, height, { channels: 1, bitDepth: 16 }, samples)), near: range.near, far: range.far };
       }
       if (idPixels) {
         const pixels = idPixels as Float32Array;
@@ -124,7 +124,7 @@ export class ShotPassRenderer {
             rgb.set(c, (y * width + x) * 3);
           }
         }
-        out.ids = { base64: bytesToBase64(await encodePng(width, height, { channels: 3, bitDepth: 8 }, rgb)) };
+        out.ids = { base64: toBase64(await encodePng(width, height, { channels: 3, bitDepth: 8 }, rgb)) };
       }
       return out;
     });

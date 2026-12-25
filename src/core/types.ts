@@ -14,7 +14,6 @@ import type { RenderService, RenderSettings } from './render';
 import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
-import type { VideoService } from './video';
 import type { WorldState } from './world/types';
 import type { FigureRig } from './studio/types';
 
@@ -370,25 +369,6 @@ export interface ObjectTrack {
   readonly holdBefore?: Readonly<Partial<Record<'position' | 'rotation' | 'scale' | 'visible', boolean>>>;
 }
 
-/** How the camera moves during a shot of a shot list (core/cameraShots.ts). */
-export const shotMoves = ['static', 'push', 'pan', 'crane', 'orbit'] as const;
-export type ShotMove = (typeof shotMoves)[number];
-
-/** One shot of the camera shot list: the frames `from` .. `to - 1`, cut hard to the next shot. */
-export interface CameraShot {
-  readonly name: string;
-  readonly from: number;
-  /** Exclusive: the shot shows the frames from .. to - 1. */
-  readonly to: number;
-  readonly position: Vec3;
-  readonly target: Vec3;
-  readonly fov: number;
-  readonly move: ShotMove;
-  readonly ease: 'linear' | 'smooth';
-  /** Strength of the move: push = meters towards the target, pan / orbit = degrees, crane = meters up. Absent: the move's default. */
-  readonly amount?: number;
-}
-
 /** A frame range of one channel that a motion command wrote (for warnings about two motions on the same frames). */
 export interface AnimWrite {
   /** Object id, or '' for the camera. */
@@ -419,8 +399,6 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
-  /** The camera shot list the camera keys were made from (camera.shots_set); absent = none. */
-  readonly shots?: readonly CameraShot[];
   /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
   readonly writes?: readonly AnimWrite[];
 }
@@ -728,7 +706,7 @@ export interface ScreenshotOptions {
 export interface ShotPasses {
   /**
    * 16-bit greyscale PNG of the distance along the viewing direction, from `near` (0) to `far` (65535):
-   * true = the clip planes of the picture, or a fixed range (the same for every frame of a sequence).
+   * true = the clip planes of the picture, or a fixed range, so that several pictures can be compared.
    */
   depth?: boolean | { near: number; far: number };
   /** 8-bit RGB PNG with every object in its own colour (`idColor` of its index in this list); black = nothing. */
@@ -739,20 +717,6 @@ export interface ShotPasses {
 export interface ShotPassImages {
   depth?: { base64: string; near: number; far: number };
   ids?: { base64: string };
-}
-
-/**
- * A run of pictures of one document, e.g. the frames of a video. The scene is kept between the pictures,
- * so only what moved is updated; the scene on screen is never touched. `end` must be called when done.
- */
-export interface ShotSequence {
-  /**
-   * Draws `state` (the document at one moment) into `target`, an HTMLCanvasElement or OffscreenCanvas
-   * (opaque here, as core is DOM-free) that is resized to the picture. Selection highlights and
-   * edit-mode overlays are drawn as `state` has them.
-   */
-  shot(opts: ScreenshotOptions, state: DocState, target: unknown): Promise<Omit<ScreenshotResult, 'base64'>>;
-  end(): void;
 }
 
 /** What one view of a screenshot shows. */
@@ -800,8 +764,6 @@ export interface ViewDocument {
  */
 export interface ViewportService {
   screenshot(opts: ScreenshotOptions, doc?: ViewDocument): Promise<ScreenshotResult>;
-  /** Starts a run of pictures of a document (see `ShotSequence`). Optional: not every viewport can. */
-  sequence?(doc: ViewDocument): ShotSequence;
   getCamera(doc?: ViewDocument): CameraPose;
   setCamera(pose: Partial<CameraPose>, doc?: ViewDocument): void;
   setView(preset: ViewPreset, doc?: ViewDocument): void;
@@ -1013,7 +975,6 @@ export interface Services {
   baker?: BakeService | null;
   fonts?: FontService | null;
   renderer?: RenderService | null;
-  video?: VideoService | null;
   /** Vanilla Minecraft assets from the user's install (src/mcassets). */
   minecraftAssets?: MinecraftAssetsService | null;
   /** Model files on disk and parent model lookup (src/bridge/javaModels.ts). */
@@ -1028,14 +989,6 @@ export interface Services {
   agent?: AgentToolsService | null;
   /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
-  /** Writes extra render outputs (depth / id image sequences) to disk; only in the desktop app. */
-  outputFiles?: OutputFileService | null;
-}
-
-/** Writes files the editor produces besides its documents, e.g. the frames of a depth sequence. */
-export interface OutputFileService {
-  /** Writes base64 bytes to an absolute path, creating missing folders; replaces an existing file. */
-  write(path: string, base64: string): Promise<void>;
 }
 
 /** Disk access for linked assets (core/assets). */

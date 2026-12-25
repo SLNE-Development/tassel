@@ -7,7 +7,7 @@ import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cub
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures } from './removedFeatures';
+import { assertNoRemovedFeatures, removedDataWarnings } from './removedFeatures';
 import { figuresFromProject, figuresToProject } from './studio/figureFile';
 import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
 import { repairGroups } from './groups';
@@ -281,8 +281,11 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
   return JSON.stringify(project);
 }
 
-/** Parses and validates a project file. Throws with a readable message if it is not valid. */
-export function parseProject(json: string): { name: string; state: DocState } {
+/**
+ * Parses and validates a project file. Throws with a readable message if it is not valid. `warnings` names
+ * removed data of the file that the state no longer has (core/removedFeatures.ts).
+ */
+export function parseProject(json: string): { name: string; state: DocState; warnings: string[] } {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -291,6 +294,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   }
   // Before anything reads the content, so a removed document type is named instead of failing validation.
   assertNoRemovedFeatures(raw);
+  const warnings = removedDataWarnings(raw);
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
     raw = expandCompact(raw);
@@ -357,6 +361,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   const world = parseWorld(parsed.data.world);
   return {
     name: parsed.data.name,
+    warnings,
     state: {
       objects: repaired.objects,
       order,

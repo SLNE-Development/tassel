@@ -1,6 +1,8 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { bytesToBase64, crc32, encodePng } from './png';
+import { crc32 } from '../imaging/png';
+import { toBase64 } from '../io/bytes';
+import { encodePng, idColor } from './passImages';
 
 /** Splits a PNG into its chunks and undoes the "up" filter of its rows. */
 function decode(png: Uint8Array) {
@@ -31,7 +33,7 @@ function decode(png: Uint8Array) {
 
 describe('encodePng', () => {
   it('computes the CRC of PNG chunks', () => {
-    expect(crc32(new TextEncoder().encode('IEND'))).toBe(0xae426082);
+    expect(crc32(new TextEncoder().encode('IEND'), 0, 4)).toBe(0xae426082);
   });
 
   it('writes 16-bit greyscale samples big-endian', async () => {
@@ -51,6 +53,18 @@ describe('encodePng', () => {
   });
 
   it('turns bytes into base64', () => {
-    expect(bytesToBase64(new Uint8Array([1, 2, 3, 4, 5]))).toBe('AQIDBAU=');
+    expect(toBase64(new Uint8Array([1, 2, 3, 4, 5]))).toBe('AQIDBAU=');
+  });
+});
+
+describe('idColor', () => {
+  it('are distinct, never black, for thousands of objects', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 4096; i++) {
+      const c = idColor(i);
+      expect(c.every((v) => v >= 31 && v <= 255)).toBe(true);
+      seen.add(c.join(','));
+    }
+    expect(seen.size).toBe(4096);
   });
 });

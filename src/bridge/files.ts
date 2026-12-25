@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, services, useApp } from '../app/store';
+import { loadDocument } from '../ui/loadDocument';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 
@@ -39,7 +40,7 @@ export async function openProject(): Promise<void> {
   const path = await open({ multiple: false, directory: false, filters: [projectFilter()] });
   if (!path) return;
   const json = await invoke<string>('read_text_file', { path });
-  await execute('document.load', { json, filePath: path, name: fileStem(path) });
+  await loadDocument({ json, filePath: path, name: fileStem(path) });
 }
 
 /** Shows an open dialog and opens the chosen Minecraft Java model (.json) as a new Minecraft document. */
@@ -170,37 +171,5 @@ export async function saveImage(image: { mimeType: keyof typeof imageExtensions;
   if (!chosen) return false;
   const path = extension === 'jpg' && chosen.toLowerCase().endsWith('.jpeg') ? chosen : withExtension(chosen, extension);
   await invoke('write_binary_file', { path, base64: image.base64 });
-  return true;
-}
-
-/** A file from base64 data as a download (plain browser). Large files go through a Blob: data URLs have length limits. */
-async function download(mimeType: string, base64: string, fileName: string): Promise<void> {
-  const blob = await (await fetch(`data:${mimeType};base64,${base64}`)).blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-const videoExtensions = { 'video/mp4': 'mp4', 'video/webm': 'webm' } as const;
-
-/**
- * Saves an exported video: in the desktop app through a save dialog, in a plain browser as a download.
- * `name` is the suggested file name without extension. Resolves false if the dialog was cancelled.
- */
-export async function saveVideo(video: { mimeType: keyof typeof videoExtensions; base64: string }, name: string): Promise<boolean> {
-  const extension = videoExtensions[video.mimeType];
-  if (!isTauri()) {
-    await download(video.mimeType, video.base64, suggestedFileName(name, extension));
-    return true;
-  }
-  const chosen = await save({
-    defaultPath: suggestedFileName(name, extension),
-    filters: [{ name: getT().video.file(extension.toUpperCase()), extensions: [extension] }],
-  });
-  if (!chosen) return false;
-  await invoke('write_binary_file', { path: withExtension(chosen, extension), base64: video.base64 });
   return true;
 }

@@ -3,7 +3,7 @@
 // their particles, and - inside a set shot - the whole picture by the shot's set with its own sky and light.
 //
 // RENDER SERVICE: `sceneAt(state, frame)` is the one function to call before handing a document's state to the
-// viewport (`ViewportService.screenshot` / `sequence`) or to the path tracer (`RenderService`): it returns a plain
+// viewport (`ViewportService.screenshot`) or to the path tracer (`RenderService`): it returns a plain
 // DocState of the picture at that frame, with the `render` settings (environment, sun, ground) of whatever set is
 // on screen. `setFrameState(path, frame, params)` gives one set on its own, and `renderSetFrame`
 // (core/sets/render.ts, MCP `set_render_frame`) renders it through a camera.

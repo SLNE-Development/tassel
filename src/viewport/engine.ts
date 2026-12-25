@@ -43,7 +43,6 @@ import type {
   ScreenshotView,
   ScreenshotViewInfo,
   ShotPassImages,
-  ShotSequence,
   Tool,
   Transform,
   Vec3,
@@ -350,7 +349,6 @@ export class ViewportEngine {
 
     this.service = {
       screenshot: (opts, doc) => this.screenshot(opts, doc),
-      sequence: (doc) => this.sequence(doc),
       getCamera: (doc) => this.getCamera(doc),
       setCamera: (pose, doc) => this.setCamera(pose, doc),
       setView: (preset, doc) => this.setView(preset, doc),
@@ -450,7 +448,7 @@ export class ViewportEngine {
   // ---------------------------------------------------------------- studio renderer
 
   private studio: StudioRenderer | null = null;
-  /** A second studio renderer for pictures and videos: its temporal history never mixes with the screen's. */
+  /** A second studio renderer for pictures: its temporal history never mixes with the screen's. */
   private pictureStudio: StudioRenderer | null = null;
   private shotPasses: ShotPassRenderer | null = null;
   /** Pictures drawn of the current studio view since it last changed (temporal anti-aliasing refines it). */
@@ -1371,44 +1369,6 @@ export class ViewportEngine {
     };
   }
 
-  /**
-   * A run of single-view pictures of one document (the frames of a video), each drawn into the canvas
-   * that comes with the call. The scene is built once and kept between the pictures, so a picture only
-   * updates what changed since the last one; the scene on screen is never touched (it is drawn again
-   * after every picture, because pictures go through the same canvas).
-   */
-  private sequence(doc: ViewDocument): ShotSequence {
-    const scene = new DocScene(this.looks);
-    let ended = false;
-    let count = 0;
-    return {
-      shot: async (opts, state, target) => {
-        await this.ready;
-        if (ended) throw new Error('This run of pictures has ended');
-        const output = target as HTMLCanvasElement;
-        const width = Math.max(1, Math.round(opts.width));
-        const height = Math.max(1, Math.round(opts.height));
-        if (output.width !== width) output.width = width;
-        if (output.height !== height) output.height = height;
-        const context = output.getContext('2d');
-        if (!context) throw new Error('Could not draw on the canvas of the video');
-        const stage = this.backgroundStage();
-        stage.scene.add(scene.content);
-        try {
-          const single = { ...opts, views: undefined };
-          return await this.renderShot(single, output, context, null, screenshotViews(single), [{ x: 0, y: 0, width, height }], this.shotLook(opts, true), scene, stage, { id: doc.id, state }, count++ === 0);
-        } finally {
-          stage.scene.remove(scene.content);
-        }
-      },
-      end: () => {
-        if (ended) return;
-        ended = true;
-        scene.dispose();
-      },
-    };
-  }
-
   /** The rendering of `screenshot`: `scene` on `stage` is the scene on screen, or for `background` one made for this picture. */
   private async renderShot(
     opts: ScreenshotOptions,
@@ -1421,7 +1381,6 @@ export class ViewportEngine {
     scene: DocScene,
     stage: Stage,
     background: ViewDocument | null,
-    firstInRun = true,
   ): Promise<Omit<ScreenshotResult, 'base64'>> {
     const { width, height } = output;
     /** Brings `scene` to the look of `app`. */
@@ -1491,8 +1450,7 @@ export class ViewportEngine {
       this.renderer.setPixelRatio(1);
       const studio = opts.studio ? (this.pictureStudio ??= new StudioRenderer(this.renderer)) : null;
       if (import.meta.env.DEV && studio) (window as unknown as { __tesselPictureStudio: unknown }).__tesselPictureStudio = studio;
-      // A frame of a video continues the temporal history of the one before; anything else settles on its own.
-      const accumulate = studio && opts.studio ? (opts.studio.sequence && !firstInRun ? 1 : studio.accumulationOf(opts.studio.settings)) : 1;
+      const accumulate = studio && opts.studio ? studio.accumulationOf(opts.studio.settings) : 1;
       views.forEach(({ name, view }, i) => {
         const rect = rects[i];
         const camera = new PerspectiveCamera(this.camera.fov, rect.width / rect.height);
@@ -1536,7 +1494,7 @@ export class ViewportEngine {
       restorePreview();
       this.renderer.setPixelRatio(pixelRatio);
       // Draws what the user sees again, in this same task: the picture went through the visible canvas.
-      // (The studio look on screen is too slow to draw after every picture of a video: it follows on the next frame.)
+      // (The studio look on screen is too slow to draw after every picture: it follows on the next frame.)
       if (this.studioOnScreen()) {
         this.resize(false);
         this.invalidate();

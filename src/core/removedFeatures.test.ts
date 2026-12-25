@@ -54,3 +54,54 @@ describe('files that are not of a removed type', () => {
     }
   });
 });
+
+describe('a free document with a camera shot list', () => {
+  const camera = [
+    { frame: 0, position: [0, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'step' },
+    { frame: 24, position: [3, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'smooth' },
+  ];
+  const shot = (name: string, from: number, to: number) => ({ name, from, to, position: [0, 1, 5], target: [0, 0, 0], fov: 40, move: 'static', ease: 'smooth' });
+  const withShots = (shots: unknown) => file('free', { animation: { version: 2, fps: 24, frameCount: 48, tracks: {}, camera, shots } });
+  const dropped = (count: string) => `The camera shot list (${count}) was dropped: Tessel no longer supports shot lists.`;
+  const three = withShots([shot('a', 0, 12), shot('b', 12, 24), shot('c', 24, 48)]);
+  const cube = () => file('free', { objects: [{ id: 'a', name: 'A', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] } }], animation: { camera, shots: [shot('a', 0, 24)] } });
+
+  it('opens with a warning and keeps the camera keys', () => {
+    const parsed = parseProject(three);
+    expect(parsed.warnings).toEqual([dropped('3 shots')]);
+    expect(parsed.state.animation!.camera).toEqual(camera);
+    expect(parsed.state.animation).not.toHaveProperty('shots');
+    expect(parseProject(withShots([shot('a', 0, 24)])).warnings).toEqual([dropped('1 shot')]);
+  });
+
+  it('loses the shot list when it is saved again', async () => {
+    const t = testApp();
+    const loaded = await t.run('document.load', { json: three });
+    expect(loaded.warnings).toEqual([dropped('3 shots')]);
+    const saved = serializeProject(t.app().docs[loaded.id]);
+    expect(JSON.parse(saved).animation).not.toHaveProperty('shots');
+    expect(JSON.parse(saved).animation.camera).toEqual(camera);
+    expect(parseProject(saved).warnings).toEqual([]);
+  });
+
+  it('warns when it is imported into another document', async () => {
+    const t = testApp();
+    const result = await t.run('import.file', { format: 'tessel', name: 'x.tessel', text: cube() });
+    expect(result.warnings).toEqual([dropped('1 shot')]);
+  });
+
+  it('says nothing about a clean file', async () => {
+    const clean = file('free', { animation: { camera } });
+    expect(parseProject(clean).warnings).toEqual([]);
+    expect(await testApp().run('document.load', { json: clean })).not.toHaveProperty('warnings');
+  });
+
+  it('opens whatever stands where the shot list was', () => {
+    for (const shots of [null, {}, 'x', 5, []]) {
+      const parsed = parseProject(withShots(shots));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state.animation!.camera).toEqual(camera);
+    }
+    expect(parseProject(withShots([null, 'x', { from: 'y' }])).warnings).toEqual([dropped('3 shots')]);
+  });
+});

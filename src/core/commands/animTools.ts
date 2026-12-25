@@ -6,8 +6,7 @@ import { MAX_KEY_FRAME, animationChannels, holdsBefore, withTracks, type Animati
 import { presetChannels, presetNames, PRESET_HINT, applyPreset, resolvePreset } from '../animPresets';
 import { cameraRanges, animationTimeline } from '../animTimeline';
 import { visibilitySpans, writeVisibility } from '../animVisibility';
-import { animationIssues } from '../animIssues';
-import { collisionWarnings, withWrites, withoutWrites } from '../animWrites';
+import { checkAnimation, collisionWarnings, withWrites, withoutWrites } from '../animWrites';
 import { own } from '../state';
 import type { AnimWrite, Animation, ObjectTrack } from '../types';
 import { animationOf, commit, rangeWarning, seconds, targets } from './anim';
@@ -19,11 +18,11 @@ const groupParam = z.string().optional().describe('Group id or group name: all o
 const secondsParam = z.number().finite().min(0).max(100_000);
 const frameParam = z.number().int().min(0).max(MAX_KEY_FRAME);
 
-export const TIME_PARAMS_HINT =
+const TIME_PARAMS_HINT =
   'Times are given EITHER in seconds (`from`, `to`, `duration`) OR in frames (`fromFrame`, `toFrame`, `durationFrames`; integers from 0, as in the other anim tools); seconds are rounded to the nearest frame (frame = seconds * fps).';
 
 /** A frame from either a time in seconds or a frame number (whichever is given), or undefined. */
-export function frameFrom(animation: Animation, secondsValue: number | undefined, frame: number | undefined, what: string): number | undefined {
+function frameFrom(animation: Animation, secondsValue: number | undefined, frame: number | undefined, what: string): number | undefined {
   if (secondsValue !== undefined && frame !== undefined) throw new Error(`Give ${what} either in seconds or as a frame, not both`);
   if (frame !== undefined) return frame;
   if (secondsValue !== undefined) return Math.min(MAX_KEY_FRAME, Math.round(secondsValue * animation.fps));
@@ -97,7 +96,6 @@ function visibilityCommand(value: boolean) {
 const spansOut = (track: ObjectTrack | undefined, staticVisible: boolean) =>
   visibilitySpans(track, staticVisible).map((s) => ({ from: s.from, to: s.to === Infinity ? null : s.to, visible: s.visible }));
 
-const allIssues = animationIssues;
 
 function presetRun(ctx: CommandContext, p: z.infer<typeof presetParams>) {
   const state = docState(ctx);
@@ -212,7 +210,7 @@ export const animToolCommands = [
     description:
       `A compact overview of what is animated when, between \`from\` / \`fromFrame\` and \`to\` / \`toFrame\` (default: the whole animation). ${TIME_PARAMS_HINT} ` +
       "Returns `fps`, `fromFrame`, `toFrame` and `objects`: per animated object with changes in the range `{ id, name, channels: { position | rotation | scale: { keys, firstFrame, lastFrame, moving: [{ from, to }] } }, visibility?: [{ from, to (exclusive), visible }], hiddenThroughout? }` " +
-      '- `moving` lists the frame ranges in which the value changes (a jump has from === to). `camera`: the frame ranges in which the animated camera moves or cuts, and `shots` (the shot list, if any). ' +
+      '- `moving` lists the frame ranges in which the value changes (a jump has from === to). `camera`: the frame ranges in which the animated camera moves or cuts. ' +
       '`issues`: what anim.check finds in the range. `ids` / `groupId` limit the objects; `includeStill: true` also lists animated objects without changes in the range. Changes nothing.',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default: all animated objects.`),
@@ -235,7 +233,7 @@ export const animToolCommands = [
         ...o,
         ...(o.visibility ? { visibility: o.visibility.map((s) => ({ ...s, to: s.to === Infinity ? null : s.to })) } : {}),
       }));
-      const issues = allIssues(state, ids).filter((i) => i.to >= from && i.from <= to);
+      const issues = checkAnimation(state, ids).filter((i) => i.to >= from && i.from <= to);
       return {
         fps: animation.fps,
         frameCount: animation.frameCount,
@@ -243,7 +241,6 @@ export const animToolCommands = [
         toFrame: to,
         objects,
         camera: cameraRanges(animation, from, to),
-        ...(animation.shots ? { shots: animation.shots.filter((s) => s.to > from && s.from <= to).map((s) => ({ name: s.name, from: s.from, to: s.to, move: s.move })) } : {}),
         issues: issues.map((i) => ({ kind: i.kind, id: i.id, name: i.name, ...(i.channel ? { channel: i.channel } : {}), from: i.from, to: i.to, message: i.message })),
       };
     },
@@ -254,10 +251,10 @@ export const animToolCommands = [
     title: 'Animation prüfen',
     description:
       'Check the animation for mistakes and list every finding. Kinds: ' +
-      "'overlap' = two motion commands (anim.add_motion, anim.follow_path, anim.preset, anim.camera_orbit, camera.shots_set) wrote the same frames of the same channel of an object (or of the camera) - " +
+      "'overlap' = two motion commands (anim.add_motion, anim.follow_path, anim.preset, anim.camera_orbit) wrote the same frames of the same channel of an object (or of the camera) - " +
       'the later one decides those frames, which is how "first shrink, then pop up" ends up 20 times too large when both land on the same frames; ' +
       "'single_visibility_key' = an object has exactly one visibility key (it says from when it is shown / hidden; before it the static visibility applies unless holdBefore is set); " +
-      "'keys_beyond_end' = keys after the last frame of the animation (not played); 'shots_out_of_sync' = the camera keys were edited after camera.shots_set made them. " +
+      "'keys_beyond_end' = keys after the last frame of the animation (not played). " +
       'Returns `issues: [{ kind, id, name, channel?, from, to, message }]` and `count`. `ids` / `groupId` limit the objects (camera findings are always included). ' +
       'Overlap findings stay until the motions are removed (anim.clear) or acknowledged with anim.clear_warnings. Changes nothing.',
     params: z.object({
@@ -268,7 +265,7 @@ export const animToolCommands = [
     run(ctx, p) {
       const state = docState(ctx);
       const ids = p.ids === undefined && p.groupId === undefined ? undefined : targets(state, p.ids, p.groupId);
-      const issues = allIssues(state, ids);
+      const issues = checkAnimation(state, ids);
       return { count: issues.length, issues };
     },
   }),

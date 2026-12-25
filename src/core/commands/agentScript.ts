@@ -123,7 +123,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
       title: 'Fähigkeiten abfragen',
       description:
         'What this Tessel can do, to check before a task that the tools it needs exist: { version, tools (every MCP tool name: editor commands and native tools), toolCount, features: { feature: true/false }, documentFormats }. ' +
-        'Features: viewport, contactSheets, saveTo, survey, scriptJs, scriptPython (a python executable was found), pythonVersion, renderer (path tracer), video, fonts, bake, meta, groupSync, sceneCheck, visibleObjects, validateReferences. Changes nothing.',
+        'Features: viewport, contactSheets, saveTo, survey, scriptJs, scriptPython (a python executable was found), pythonVersion, renderer (path tracer), fonts, bake, meta, groupSync, sceneCheck, visibleObjects, validateReferences. Changes nothing.',
       params: z.object({}),
       history: false,
       async run(ctx) {
@@ -148,7 +148,6 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
             scriptPython: python.available,
             ...('version' in python && python.version ? { pythonVersion: python.version } : {}),
             renderer: ctx.services.renderer != null,
-            video: ctx.services.video != null,
             fonts: ctx.services.fonts != null,
             bake: ctx.services.baker != null,
             meta: true,

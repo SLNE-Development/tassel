@@ -3,7 +3,7 @@
 // DETERMINISM: nothing is simulated step by step. Particle i is born at the moment the emitted count
 // (the rate integrated over the frames since `startFrame`, one rate value per frame) reaches i + 1, and its
 // random start values come from a hash of (seed, i). Its position at an age is a formula of those values,
-// so a frame can be evaluated on its own - scrubbing, screenshots and video export all show the same
+// so a frame can be evaluated on its own - scrubbing and screenshots all show the same
 // particles at the same frame, whatever was shown before.
 import { ease } from '../animation';
 import type { PolyMesh, Vec3 } from '../types';
@@ -205,8 +205,8 @@ const crossed = (system: ParticleSystem) => system.kind === 'funken' || system.k
 
 /**
  * The particles at a frame as one mesh in the object's local space: a double-sided quad per particle (two
- * crossed ones for sparks and smoke). This is what the viewport, screenshots, the path tracer and video
- * export draw in place of the object's own mesh.
+ * crossed ones for sparks and smoke). This is what the viewport, screenshots and the path tracer
+ * draw in place of the object's own mesh.
  */
 export function particleMesh(system: ParticleSystem, frame: number, fps: number): PolyMesh {
   const positions: number[] = [];

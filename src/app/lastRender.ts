@@ -1,6 +1,5 @@
-/** The last render the user or an agent started, for "repeat last render" (Ctrl+Shift+R). */
+/** The last render.image the user or an agent started, for "repeat last render" (Ctrl+Shift+R). */
 export interface LastRender {
-  command: 'render.video' | 'render.image';
   params: unknown;
   documentId?: string;
 }

@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { gitApi, githubApi, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
+import { loadDocument } from '../loadDocument';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, stemOf, withExtension } from './projectModel';
 
@@ -243,7 +244,7 @@ export async function openEntry(path: string): Promise<void> {
           return;
         }
         const json = await projectsApi.readText(project.id, path);
-        await execute('document.load', { json, filePath: file, name: stemOf(name) });
+        await loadDocument({ json, filePath: file, name: stemOf(name) });
         return;
       }
       case 'image': {
@@ -416,7 +417,7 @@ async function reloadOpenProjectDocs(): Promise<void> {
     try {
       const json = await projectsApi.readText(project.id, relative);
       const wasActive = useApp.getState().activeDocId === doc.id;
-      await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive });
+      await loadDocument({ json, filePath: doc.filePath ?? undefined, name: doc.name, activate: wasActive });
       await execute('document.close', { id: doc.id });
     } catch {
       // The file is gone on this branch: leave the document open as it is.

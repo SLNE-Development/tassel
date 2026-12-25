@@ -116,7 +116,7 @@ export const viewCommands = [
       PRESET_DIRECTIONS_HINT +
       ' ANIMATION: ' +
       FRAME_HINT +
-      ' The result then also has frame, time (seconds) and animationCamera (whether the animated camera was used). Use it to check the timing of an animation before render_video.' +
+      ' The result then also has frame, time (seconds) and animationCamera (whether the animated camera was used). Use it to check the timing of an animation.' +
       ' Selected objects keep their highlight (accent-coloured outline and edges), in every tile, and an object in edit mode shows its edit-mode display with the selected elements; the transform gizmo is never drawn. ' +
       SCREENSHOT_EXTENSIONS_HINT +
       ' ' +

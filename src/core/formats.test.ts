@@ -30,7 +30,6 @@ const FREE_ONLY = [
   'material.assign',
   'bake.ao',
   'anim.set_key',
-  'render.video',
 ];
 
 /** Minecraft cuboid tools that must never be offered in a free document. */
