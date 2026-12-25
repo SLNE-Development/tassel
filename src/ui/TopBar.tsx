@@ -48,7 +48,7 @@ function WorkspaceSwitch() {
 
 export function TopBar() {
   return (
-    <header className="flex h-10 items-center gap-2 border-b border-line bg-panel pl-3" onMouseDown={dragWindow}>
+    <header className="flex h-[max(40px,calc(var(--row-h)+12px))] items-center gap-2 border-b border-line bg-panel pl-3" onMouseDown={dragWindow}>
       <div className="flex shrink-0 items-center gap-2 pr-1">
         <Mark />
         <span className="font-display text-[calc(14px*var(--font-scale))] font-semibold tracking-[0.01em]">Tessel</span>

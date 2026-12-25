@@ -39,7 +39,7 @@ export function App() {
       <Tooltip.Provider delay={450} closeDelay={0}>
         <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
           <TopBar />
-          <div className="grid min-h-0 grid-cols-[44px_auto_minmax(0,1fr)_auto]">
+          <div className="grid min-h-0 grid-cols-[max(44px,calc(var(--row-h)+12px))_auto_minmax(0,1fr)_auto]">
             <ToolRail />
             <DockSide side="left" />
             <Centre />

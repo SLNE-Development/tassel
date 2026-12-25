@@ -325,7 +325,7 @@ function PreferenceSlider({
           </Slider.Track>
         </Slider.Control>
       </Slider.Root>
-      <span className="tnum w-12 shrink-0 text-right text-[calc(12.5px*var(--font-scale))] text-text">{format(shown)}</span>
+      <span className="tnum min-w-12 shrink-0 text-right whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-text">{format(shown)}</span>
     </>
   );
 }
@@ -353,7 +353,7 @@ function PreferencesBody() {
                 onChange={(uiScale) => set({ uiScale })}
               />
             </div>
-            <span className="w-12 shrink-0 text-right text-[calc(12.5px*var(--font-scale))] text-text tnum">{percent(preferences.uiScale)}</span>
+            <span className="min-w-12 shrink-0 text-right whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-text tnum">{percent(preferences.uiScale)}</span>
           </Row>
           <Row label={t.fontScale}>
             <PreferenceSlider label={t.fontScale} value={preferences.fontScale} min={0.85} max={1.3} step={0.05} format={percent} onChange={(fontScale) => set({ fontScale })} />
