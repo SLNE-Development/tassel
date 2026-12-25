@@ -1,0 +1,374 @@
+// Every command that writes the mesh of an existing object, on a mesh with vertex, edge and corner data.
+// A command that is added has to get a row here, or a place in the list of those that cannot lose data.
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MeshSources } from '../mesh/attributes';
+import { initModifiers } from '../modifiers/evaluate';
+import { modifierParams } from '../modifiers/schema';
+import { parseProject, serializeProject } from '../project';
+import { activeDoc, createAppState, withDoc } from '../state';
+import type { AppState, DocState, Edge, PolyMesh } from '../types';
+import { commandsById } from '.';
+import { runCommand, type CommandContext } from './registry';
+
+/** Every call of `carry` on a mesh with data: what the operation reported, and the weights that follow when every old vertex has some. */
+const calls = vi.hoisted(() => [] as { before: PolyMesh; after: PolyMesh; sources: MeshSources; weights: number[][] }[]);
+
+vi.mock('../mesh/attributes', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../mesh/attributes')>();
+  return {
+    ...original,
+    carry: (...[before, result, sources, overrides]: Parameters<typeof original.carry>) => {
+      const after = original.carry(before, result, sources, overrides);
+      if (before.uvs || before.seams || before.sharp) {
+        const built = sources();
+        // Vertex v follows bone v, so a mix shows where the weights came from.
+        const old = { bones: [], vertices: Array.from({ length: before.positions.length / 3 }, (_, v) => [v, 1]) };
+        calls.push({ before, after, sources: built, weights: built.vertices.map((v) => original.mixWeights(old, v.from)) });
+      }
+      return after;
+    },
+  };
+});
+
+let app: AppState;
+const ctx: CommandContext = {
+  get: () => app,
+  set: (update) => {
+    app = update(app);
+  },
+  services: { viewport: null, exporter: null },
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function run(id: string, params?: unknown): Promise<any> {
+  const def = commandsById.get(id);
+  if (!def) throw new Error(`Unknown command ${id}`);
+  return runCommand(def, ctx, params);
+}
+
+const state = (): DocState => activeDoc(app).state;
+
+/** A cube next to the YZ plane: seams on top (front and right), sharp edges at the front (bottom and left). */
+function markedCube(): PolyMesh {
+  return {
+    positions: [1, -1, -1, 3, -1, -1, 3, 1, -1, 1, 1, -1, 1, -1, 1, 3, -1, 1, 3, 1, 1, 1, 1, 1],
+    faces: [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]],
+    // Every face has its own sixth of the texture.
+    uvs: [0, 1, 2, 3, 4, 5].map((f) => [f / 6, 0, (f + 1) / 6, 0, (f + 1) / 6, 1, f / 6, 1]),
+    seams: [[2, 6], [6, 7]],
+    sharp: [[4, 5], [4, 7]],
+  };
+}
+
+function setMesh(id: string, mesh: PolyMesh): void {
+  const doc = activeDoc(app);
+  app = withDoc(app, { ...doc, state: { ...doc.state, objects: { ...doc.state.objects, [id]: { ...doc.state.objects[id], mesh } } } });
+}
+
+/** A new object with the marked cube. */
+async function add(name = 'Block'): Promise<string> {
+  const { id } = await run('scene.add_primitive', { type: 'cube', name });
+  setMesh(id, markedCube());
+  return id;
+}
+
+/** A marked cube 10 m above, as the second object of an operation. */
+async function otherCube(): Promise<string> {
+  const id = await add('Deckel');
+  await run('scene.set_transform', { items: [{ id, position: [0, 10, 0] }] });
+  return id;
+}
+
+/** An edit mode operation on the given selection. */
+const edit = (mode: 'vertex' | 'edge' | 'face', elements: number[] | Edge[], command: string, params?: unknown) => async (id: string) => {
+  await run('edit.enter', { id });
+  await run('edit.set_element_mode', { mode });
+  await run('mesh.select', mode === 'edge' ? { edges: elements } : { indices: elements });
+  await run(command, params);
+  return id;
+};
+
+const modifier = (params: Record<string, unknown>) => async (id: string) => {
+  const added = await run('modifier.add', { objectId: id, ...params });
+  expect(added.error).toBeUndefined();
+  await run('modifier.apply', { objectId: id, modifierId: added.id });
+  return id;
+};
+
+/** Runs a command that reports nothing about the object. */
+const on = (command: string, params: (id: string) => unknown) => async (id: string) => {
+  await run(command, params(id));
+  return id;
+};
+
+interface Row {
+  /** The command, and what distinguishes the case. */
+  command: string;
+  note?: string;
+  /** Runs it on the marked cube `id`; returns the object to look at. */
+  apply: (id: string) => Promise<string>;
+  /** Marked edges afterwards. */
+  seams: number;
+  sharp: number;
+  /** The position of every vertex that is `on` is the mix of the old positions. */
+  linear?: boolean;
+  /** UVs are gone or changed by design. */
+  uvs?: 'removed' | 'rewritten';
+  /** The last face of the result is new, so it has UVs of its own. */
+  newLastFace?: boolean;
+  /** Undo steps the row takes after adding the cube (default 1; 0: the result is in another document). */
+  steps?: number;
+}
+
+const rows: Row[] = [
+  { command: 'mesh.extrude', apply: edit('face', [4], 'mesh.extrude'), seams: 4, sharp: 2 },
+  { command: 'mesh.inset', apply: edit('face', [4], 'mesh.inset'), seams: 2, sharp: 2 },
+  { command: 'mesh.inset', note: 'two faces as a region', apply: edit('face', [0, 4], 'mesh.inset'), seams: 2, sharp: 2 },
+  // The seam along the bevelled edge goes to one rail; the seam that met it goes on across the strip to that rail.
+  { command: 'mesh.bevel', apply: edit('edge', [[6, 7]], 'mesh.bevel'), seams: 3, sharp: 2, linear: true },
+  { command: 'mesh.loop_cut', apply: edit('edge', [[6, 7]], 'mesh.loop_cut'), seams: 3, sharp: 3, linear: true },
+  { command: 'mesh.subdivide', apply: edit('face', [0, 1, 2, 3, 4, 5], 'mesh.subdivide'), seams: 4, sharp: 4, linear: true },
+  { command: 'mesh.merge', apply: edit('vertex', [6, 7], 'mesh.merge'), seams: 1, sharp: 2, linear: true },
+  { command: 'mesh.merge_by_distance', apply: edit('vertex', [6, 7], 'mesh.merge_by_distance', { distance: 2.5 }), seams: 1, sharp: 2, linear: true },
+  { command: 'mesh.delete', apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
+  { command: 'mesh.transform', apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
+  { command: 'mesh.flip_normals', apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
+  {
+    command: 'mesh.fill',
+    apply: async (id) => {
+      await edit('face', [4], 'mesh.delete')(id);
+      return edit('vertex', [2, 3, 6, 7], 'mesh.fill')(id);
+    },
+    seams: 2,
+    sharp: 2,
+    linear: true,
+    // The filled face is where the deleted one was, but it is a new face.
+    newLastFace: true,
+    steps: 2,
+  },
+  { command: 'modifier.apply', note: 'mirror', apply: modifier({ type: 'mirror', x: true }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', note: 'array', apply: modifier({ type: 'array', count: 3, offset: [0, 5, 0] }), seams: 6, sharp: 6, steps: 2 },
+  { command: 'modifier.apply', note: 'subdivision', apply: modifier({ type: 'subdivision', levels: 1 }), seams: 4, sharp: 4, steps: 2 },
+  {
+    command: 'modifier.apply',
+    note: 'boolean',
+    apply: async (id) => modifier({ type: 'boolean', operation: 'union', targetId: await otherCube() })(id),
+    seams: 4,
+    sharp: 4,
+    linear: true,
+    // The second cube is two steps of its own.
+    steps: 4,
+  },
+  {
+    command: 'scene.boolean',
+    apply: async (id) => {
+      const targetId = await otherCube();
+      return on('scene.boolean', () => ({ objectId: id, targetId, operation: 'union' }))(id);
+    },
+    seams: 4,
+    sharp: 4,
+    linear: true,
+    steps: 3,
+  },
+  {
+    command: 'scene.apply_transform',
+    note: 'mirroring',
+    apply: async (id) => {
+      await run('scene.set_transform', { items: [{ id, scale: [-1, 2, 1] }] });
+      return on('scene.apply_transform', () => ({ ids: [id] }))(id);
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 2,
+  },
+  { command: 'scene.mirror_objects', apply: on('scene.mirror_objects', (id) => ({ ids: [id], axis: 'x', duplicate: false })), seams: 2, sharp: 2 },
+  { command: 'scene.duplicate_objects', apply: async (id) => (await run('scene.duplicate_objects', { ids: [id] }), state().order.at(-1)!), seams: 2, sharp: 2 },
+  {
+    command: 'scene.paste_from',
+    apply: async (id) => {
+      const from = app.activeDocId;
+      await run('document.new', {});
+      await run('scene.paste_from', { fromDocumentId: from, ids: [id] });
+      return state().order.at(-1)!;
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 0,
+  },
+  {
+    command: 'scene.upsert_mesh',
+    apply: on('scene.upsert_mesh', () => ({ name: 'Block', positions: markedCube().positions, faces: markedCube().faces, position: [0, 1, 0] })),
+    seams: 2,
+    sharp: 2,
+  },
+  {
+    command: 'group.sync',
+    apply: async (id) => {
+      await run('group.create', { ids: [id], name: 'Teile' });
+      const { positions, faces } = markedCube();
+      return on('group.sync', () => ({ groupId: 'Teile', objects: [{ name: 'Block', positions, faces, smooth: true }] }))(id);
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 2,
+  },
+  { command: 'uv.unwrap', apply: on('uv.unwrap', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.pack', apply: on('uv.pack', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },
+  {
+    command: 'asset.define',
+    note: 'two objects become one asset',
+    apply: async (id) => {
+      await run('asset.define', { name: 'Haus', fromIds: [id, await otherCube()], replace: true });
+      return state().order.at(-1)!;
+    },
+    seams: 4,
+    sharp: 4,
+    steps: 3,
+  },
+  {
+    command: 'asset.unlink',
+    note: 'parts of different materials',
+    apply: async (id) => {
+      const other = await otherCube();
+      const { id: materialId } = await run('material.create', { name: 'Rot' });
+      await run('material.assign', { materialId, ids: [other] });
+      await run('asset.define', { name: 'Haus', fromIds: [id, other], replace: true });
+      return (await run('asset.unlink', { ids: [state().order.at(-1)!] })).objects[0];
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 6,
+  },
+  {
+    command: 'asset.open',
+    apply: async (id) => {
+      const { id: asset } = await run('asset.define', { name: 'Haus', fromIds: [id] });
+      await run('asset.open', { asset });
+      return state().order[0];
+    },
+    seams: 2,
+    sharp: 2,
+    steps: 0,
+  },
+];
+
+/**
+ * Commands that cannot lose data of a mesh: they read, select, set other properties, create new meshes from
+ * parameters, place or swap whole meshes, or work on cuboid elements (whose mesh comes from the cuboid).
+ */
+const others = `
+  app.* view.* assets.* document.* history.* export.* import.* material.* texture.* paint.* library.* minecraft.*
+  display.* font.* preferences.* bake.* render.* anim.* jobs.* job.* area.* instances.* cuboid.* scatter script.run
+  edit.enter edit.exit edit.toggle edit.set_element_mode
+  mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
+  mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements uv.get
+  modifier.add modifier.update modifier.remove modifier.move
+  group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list
+  scene.list_objects scene.get_object scene.query scene.check scene.raycast scene.get_bounds
+  scene.check_overlaps scene.add_primitive scene.add_mesh scene.add_meshes scene.add_tube scene.add_text
+  scene.delete_objects scene.set_transform scene.transform_objects scene.rename_object scene.set_visible
+  scene.set_smooth scene.select scene.select_by scene.select_all scene.set_meta scene.list_meta
+  asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
+  asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
+`
+  .split(/\s+/)
+  .filter(Boolean);
+
+const round = (v: number) => Math.round(v * 1e5) / 1e5;
+const corner = (mesh: PolyMesh, v: number) => [0, 1, 2].map((k) => round(mesh.positions[v * 3 + k])).join();
+const faceKey = (mesh: PolyMesh, f: number) => mesh.faces[f].map((v) => corner(mesh, v)).sort().join('|');
+const faceUvs = (mesh: PolyMesh, f: number) =>
+  new Map(mesh.faces[f].map((v, i) => [corner(mesh, v), [round(mesh.uvs![f][i * 2]), round(mesh.uvs![f][i * 2 + 1])]]));
+
+beforeAll(() => initModifiers());
+beforeEach(() => {
+  app = createAppState();
+  calls.length = 0;
+});
+
+describe.each(rows.map((row) => [`${row.command}${row.note ? ` (${row.note})` : ''}`, row] as const))('%s', (_, row) => {
+  it('keeps the data', async () => {
+    const id = await add();
+    const before = markedCube();
+    const at = await row.apply(id);
+    const mesh = state().objects[at].mesh;
+
+    expect(mesh.seams?.length ?? 0).toBe(row.seams);
+    expect(mesh.sharp?.length ?? 0).toBe(row.sharp);
+
+    if (row.uvs === 'removed') expect(mesh.uvs).toBeUndefined();
+    else {
+      expect(mesh.uvs).toHaveLength(mesh.faces.length);
+      mesh.uvs!.forEach((uv, f) => {
+        expect(uv).toHaveLength(mesh.faces[f].length * 2);
+        expect(uv.every(Number.isFinite)).toBe(true);
+      });
+    }
+    if (!row.uvs) {
+      // Faces that are where they were still show the same part of the texture.
+      const old = new Map(before.faces.map((_, f) => [faceKey(before, f), faceUvs(before, f)]));
+      mesh.faces.forEach((_, f) => {
+        const same = row.newLastFace && f === mesh.faces.length - 1 ? undefined : old.get(faceKey(mesh, f));
+        if (same) expect(faceUvs(mesh, f)).toEqual(same);
+      });
+    }
+
+    for (const call of calls) {
+      expect(call.sources.vertices).toHaveLength(call.after.positions.length / 3);
+      expect(call.sources.faces).toHaveLength(call.after.faces.length);
+      for (const weights of call.weights) {
+        expect(weights.length).toBeGreaterThan(0);
+        expect(weights.filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+      }
+      if (!row.linear) continue;
+      call.sources.vertices.forEach(({ from, on }, v) => {
+        expect(from.reduce((sum, [, factor]) => sum + factor, 0)).toBeCloseTo(1, 9);
+        if (!on) return;
+        for (let k = 0; k < 3; k++) {
+          const mixed = from.reduce((sum, [w, factor]) => sum + call.before.positions[w * 3 + k] * factor, 0);
+          expect(mixed).toBeCloseTo(call.after.positions[v * 3 + k], 5);
+        }
+      });
+    }
+
+    for (const compact of [false, true]) {
+      const loaded = parseProject(serializeProject(activeDoc(app), { compact })).state.objects[at].mesh;
+      expect(loaded.seams).toEqual(mesh.seams);
+      expect(loaded.sharp).toEqual(mesh.sharp);
+    }
+
+    const steps = row.steps ?? 1;
+    if (steps === 0) return;
+    for (let i = 0; i < steps; i++) await run('history.undo');
+    expect(state().objects[id].mesh).toEqual(before);
+  });
+});
+
+describe('syncing', () => {
+  it('a repeated upsert of a marked object with UVs changes nothing', async () => {
+    const id = await add();
+    const before = state().objects[id].mesh;
+    const { positions, faces } = markedCube();
+    const result = await run('scene.upsert_mesh', { name: 'Block', positions, faces });
+    expect(JSON.stringify(result)).toContain('unchanged');
+    expect(state().objects[id].mesh).toBe(before);
+  });
+});
+
+describe('the table', () => {
+  it('has a row for every command that can write a mesh', () => {
+    const covered = new Set([...rows.map((row) => row.command), ...others.filter((name) => !name.endsWith('.*'))]);
+    const families = others.filter((name) => name.endsWith('.*')).map((name) => name.slice(0, -1));
+    const missing = [...commandsById.keys()].filter((id) => !covered.has(id) && !families.some((family) => id.startsWith(family)));
+    expect(missing).toEqual([]);
+    // In these families every command is named one by one.
+    expect(families.filter((family) => ['mesh.', 'modifier.', 'uv.', 'scene.', 'group.', 'asset.', 'edit.'].includes(family))).toEqual([]);
+  });
+
+  it('has a row for every modifier type', () => {
+    const covered = rows.filter((row) => row.command === 'modifier.apply').map((row) => row.note);
+    expect(covered.sort()).toEqual(Object.keys(modifierParams).sort());
+  });
+});
