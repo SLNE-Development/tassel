@@ -22,6 +22,11 @@ const PROGRESS_EVENT: &str = "update://progress";
 /// going back to the previous version is offered.
 const FAILED_STARTS: u32 = 2;
 
+/// Whether the previous version can be put back on `os`: only the Windows installer can be run from here.
+fn rollback_supported(os: &str) -> bool {
+  os == "windows"
+}
+
 #[derive(Default)]
 pub struct UpdaterState {
   update: Mutex<Option<Update>>,
@@ -179,7 +184,7 @@ pub fn update_install(app: AppHandle, state: State<'_, UpdaterState>) -> Result<
 pub fn update_health(app: AppHandle) -> Value {
   let current = app.package_info().version.to_string();
   let health = health_path(&app).map(|path| read_health(&path)).unwrap_or_default();
-  json!({ "current": current, "previous": health.from, "starts": health.starts, "rollbackSuggested": health.rollback_suggested(&current) })
+  json!({ "current": current, "previous": health.from, "starts": health.starts, "rollbackSuggested": rollback_supported(std::env::consts::OS) && health.rollback_suggested(&current) })
 }
 
 /// The editor is up: the running version works, nothing to roll back.
@@ -193,6 +198,9 @@ pub fn update_confirm_started(app: AppHandle) {
 /// Puts the previous version back: downloads its Windows installer from the GitHub release and runs it.
 #[tauri::command]
 pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), String> {
+  if !rollback_supported(std::env::consts::OS) {
+    return Err("Restoring the previous version is only possible on Windows".into());
+  }
   if !version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
     return Err("Invalid version".into());
   }
@@ -222,10 +230,11 @@ pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), Stri
     .map_err(|e| format!("The download failed: {e}"))?;
   let target = std::env::temp_dir().join(format!("Tessel_{version}_setup.exe"));
   tokio::fs::write(&target, &bytes).await.map_err(|e| format!("Could not save the installer: {e}"))?;
+  std::process::Command::new(&target).spawn().map_err(|e| format!("Could not start the installer: {e}"))?;
+  // Only now: if the installer did not start, the offer has to come back.
   if let Some(path) = health_path(&app) {
     let _ = std::fs::remove_file(path);
   }
-  std::process::Command::new(&target).spawn().map_err(|e| format!("Could not start the installer: {e}"))?;
   app.exit(0);
   Ok(())
 }
@@ -325,6 +334,13 @@ mod tests {
     assert!(health.rollback_suggested("0.3.0"));
     assert!(!health.rollback_suggested("0.2.1"));
     assert_eq!(on_start(Health::default(), "0.3.0"), Health::default());
+  }
+
+  #[test]
+  fn offers_the_previous_version_on_windows_only() {
+    assert!(rollback_supported("windows"));
+    assert!(!rollback_supported("macos"));
+    assert!(!rollback_supported("linux"));
   }
 
   #[test]
