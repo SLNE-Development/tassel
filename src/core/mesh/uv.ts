@@ -3,6 +3,7 @@
 import type { PolyMesh, Vec3 } from '../types';
 import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
+import { triangleGrid } from './uvGrid';
 
 export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
 export type UnwrapMethod = (typeof unwrapMethods)[number];
@@ -179,52 +180,14 @@ function withoutOverlaps(
   if (!(extent > 0)) return [...chart]; // nothing has an area
 
   const eps = extent * 1e-6;
-  // A grid of square cells sized by how many triangles there are, not by how long they are: a long face
-  // then reaches into many small cells rather than a few crowded ones. At most 1,000 cells along the longer side.
-  const cell = Math.max(1.5 * Math.sqrt(((maxU - minU) * (maxV - minV)) / triangleCount), extent / 1000);
-  const rows = Math.floor((maxV - minV) / cell) + 1;
-  const grid = new Map<number, number[][]>();
-  /** The grid cells a triangle reaches into: column by column, the rows between its lowest and highest point there. */
-  const cells = (t: readonly number[]): number[] => {
-    const out: number[] = [];
-    const first = Math.floor((t[6] - minU) / cell);
-    const last = Math.floor((t[7] - minU) / cell);
-    for (let x = first; x <= last; x++) {
-      if (first === last) {
-        // Within one column the triangle reaches from its lowest to its highest corner.
-        const top = Math.floor((t[9] - minV) / cell);
-        for (let y = Math.floor((t[8] - minV) / cell); y <= top; y++) out.push(x * rows + y);
-        break;
-      }
-      const left = minU + x * cell;
-      let [low, high] = [Infinity, -Infinity];
-      for (let i = 0; i < 6; i += 2) {
-        const j = (i + 2) % 6;
-        const du = t[j] - t[i];
-        // The part of this side inside the column, as fractions of the way from its start to its end.
-        let [from, to] = [0, 1];
-        if (du !== 0) {
-          const [a, b] = [(left - t[i]) / du, (left + cell - t[i]) / du];
-          from = Math.max(0, Math.min(a, b));
-          to = Math.min(1, Math.max(a, b));
-        } else if (t[i] < left || t[i] > left + cell) continue;
-        if (from > to) continue;
-        const dv = t[j + 1] - t[i + 1];
-        low = Math.min(low, t[i + 1] + dv * from, t[i + 1] + dv * to);
-        high = Math.max(high, t[i + 1] + dv * from, t[i + 1] + dv * to);
-      }
-      const top = Math.floor((high - minV) / cell);
-      for (let y = Math.floor((low - minV) / cell); y <= top; y++) out.push(x * rows + y);
-    }
-    return out;
-  };
+  const grid = triangleGrid(minU, maxU, minV, maxV, triangleCount);
 
   // Numbers the triangles that are looked up, so that a kept one found in several cells is compared once.
   let lookup = 0;
   const covers = ({ t, keys }: { t: number[]; keys: number[] }): boolean => {
     lookup++;
     for (const key of keys) {
-      const list = grid.get(key);
+      const list = grid.at(key);
       if (!list) continue;
       for (const other of list) {
         if (other[10] === lookup) continue;
@@ -253,16 +216,10 @@ function withoutOverlaps(
       const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
       if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
       t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0); // the 0: the latest lookup that compared this triangle
-      triangles.push({ t, keys: cells(t) });
+      triangles.push({ t, keys: grid.cells(t) });
     }
     if (triangles.some(covers)) continue;
-    for (const { t, keys } of triangles) {
-      for (const key of keys) {
-        const list = grid.get(key);
-        if (list) list.push(t);
-        else grid.set(key, [t]);
-      }
-    }
+    for (const { t, keys } of triangles) grid.add(t, keys);
     kept.push(f);
     for (const other of adjacent.get(f)!) {
       if (!free.has(other)) continue;
