@@ -7,23 +7,15 @@ const at = (level: TopBarLevel, w = widths) => topBarWidth(w, level);
 
 describe('top bar collapse', () => {
   it('shows everything in full while it fits', () => {
-    // The work areas are centred: both sides take the room of the wider one (the menus side).
-    expect(at(0)).toBe(330 + 2 * (90 + 8 + 380) + 70);
+    // The three parts side by side; centring the areas is cosmetic and costs no room.
+    expect(at(0)).toBe(90 + 8 + 380 + 330 + 190 + 70);
     expect(topBarLevel(widths, at(0))).toBe(0);
     expect(topBarLevel(widths, 2000)).toBe(0);
   });
 
   it('collapses the search first, then the work areas, then the menus', () => {
-    // The search side is the wider one here, so turning it into an icon is what gives room first.
-    const balanced: TopBarWidths = { ...widths, menus: 60 };
-    expect(topBarLevel(balanced, at(0, balanced) - 1)).toBe(1);
-    expect(topBarLevel(balanced, at(1, balanced) - 1)).toBe(2);
-    expect(topBarLevel(balanced, at(2, balanced) - 1)).toBe(3);
-  });
-
-  it('skips a step that would give no room: with the menus wider than the search, a search icon changes nothing', () => {
-    expect(at(1)).toBe(at(0));
-    expect(topBarLevel(widths, at(0) - 1)).toBe(2);
+    expect(topBarLevel(widths, at(0) - 1)).toBe(1);
+    expect(topBarLevel(widths, at(1) - 1)).toBe(2);
     expect(topBarLevel(widths, at(2) - 1)).toBe(3);
   });
 
@@ -34,16 +26,9 @@ describe('top bar collapse', () => {
     expect(at(2)).toBeLessThan(at(1));
   });
 
-  it('does not let the work areas leave the centre: the narrower side counts as wide as the wider', () => {
-    // A bar the sum of the parts fits (left + areas + right) but the centred areas would be pushed aside.
+  it('collapses only when the parts do not fit side by side, not for the sake of centring', () => {
     const sum = widths.brand + widths.leftGap + widths.menus + widths.areas + widths.search + widths.spacing;
-    expect(sum).toBeLessThan(at(0));
-    expect(topBarLevel(widths, sum)).toBeGreaterThan(0);
-  });
-
-  it('lets the search side set the width when it is the wider one', () => {
-    const wide: TopBarWidths = { ...widths, menus: 40, search: 400 };
-    expect(at(0, wide)).toBe(330 + 2 * 400 + 70);
+    expect(topBarLevel(widths, sum)).toBe(0);
   });
 
   it('stays at the last level when even that does not fit', () => {

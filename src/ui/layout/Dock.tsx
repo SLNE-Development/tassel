@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { useApp } from '../../app/store';
 import { useT } from '../../i18n';
 import { shortcutLabel } from '../actions';
+import { useKeymap } from '../keymap';
 import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
@@ -411,6 +412,9 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
     event.preventDefault();
   };
   const activeTitle = active.title(t);
+  // The close tooltips name the panels' shortcuts: render again when the keys or the preset change.
+  useKeymap((s) => s.overrides);
+  useKeymap((s) => s.preset);
   const slot = useRef<HTMLElement | null>(null);
   // Controls in the slot are not React children of the strip, so their right click is caught on the element: it opens the panel menu, as the old header did.
   useEffect(() => {

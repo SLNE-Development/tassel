@@ -29,14 +29,15 @@ export interface TopBarWidths {
 export type TopBarLevel = 0 | 1 | 2 | 3;
 
 /**
- * The width the bar needs at a level. The work areas are centred, so the left and the right cell are
- * both as wide as the wider of the two: the bar has to fit `areas + 2 * max(left, right)`.
+ * The width the bar needs at a level: the three parts side by side. Centring the work areas is cosmetic:
+ * the grid centres them when both sides leave room, otherwise they drift towards the wider side. It is
+ * not a reason to collapse anything.
  */
 export function topBarWidth(w: TopBarWidths, level: TopBarLevel): number {
   const left = w.brand + w.leftGap + (level >= 3 ? w.menuButton : w.menus);
   const right = level >= 1 ? w.searchIcon : w.search;
   const centre = level >= 2 ? w.areaIcons : w.areas;
-  return centre + 2 * Math.max(left, right) + w.spacing;
+  return left + centre + right + w.spacing;
 }
 
 /** The first level, in the order search, work areas, menus, at which the bar fits `available`; the last one when none does. */
