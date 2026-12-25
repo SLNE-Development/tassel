@@ -1523,8 +1523,23 @@ describe('saving textures that have nothing to write', () => {
     lib.files.delete(location);
     lib.sources = async () => [{ id: 'folder:f', kind: 'folder' as const, name: 'F', readOnly: false, available: false }];
     const saved = await t.run('document.mark_saved', {});
-    expect(saved.library).toBeUndefined();
+    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/source is unavailable/), file: '' }]);
+    expect(saved.unsavedChanges).toBe(true);
     expect(lib.files.has(location)).toBe(false);
+  });
+
+  // Before any read of the file (restored tabs, a save during the first rescan) nothing says what the file holds: an image that is
+  // unchanged since the document was loaded or saved has nothing to write.
+  it('does not write or fail on a read-only or unreadable file for an unchanged texture before the file was read', async () => {
+    const t = await mcApp();
+    await t.run('texture.add_from_library', { location: 'minecraft:block/stone' });
+    await t.run('texture.add_from_library', { location });
+    await t.run('document.mark_saved', {});
+    lib.memory = new LibraryMemory();
+    lib.broken.add(location);
+    const saved = await t.run('document.mark_saved', {});
+    expect(saved.library).toBeUndefined();
+    expect(saved.unsavedChanges).toBeUndefined();
   });
 
   it('still writes painting back into a file that was deleted', async () => {

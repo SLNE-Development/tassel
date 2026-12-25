@@ -381,9 +381,15 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
   const failed: LibraryWrites['failed'] = [];
   const skipped: NonNullable<LibraryWrites['skipped']> = [];
   const unsaved: string[] = [];
+  /** Nothing to write: the image is what the file was last seen to hold, or, before any read, what the document loaded, saved or knows. */
+  const unchanged = (t: Texture): boolean => {
+    const location = linkLocation(t.link!);
+    const latest = memory.latest(location);
+    return latest !== undefined ? latest === t.data : doc.savedState?.textures[t.id]?.data === t.data || memory.knows(doc.id, location, t.data);
+  };
   const candidates = only
     ? [own(snapshot.textures, only)].filter((t): t is Texture => t !== undefined)
-    : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && t.data !== memory.latest(linkLocation(t.link)));
+    : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && !unchanged(t));
   /** Not written: it stays unsaved only if the image is the document's own painting. */
   const skip = (texture: Texture, location: string, reason: string, file: string) => {
     skipped.push({ textureId: texture.id, location, reason, file });
@@ -439,7 +445,11 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
             continue;
           }
           // A file that is gone is only written again if the document knew it, and not while a source is unavailable (the write would go to the project).
-        } else if (!mayOverwrite(memory, doc.id, location, undefined, null) || !(await allSourcesUp())) continue;
+        } else if (!mayOverwrite(memory, doc.id, location, undefined, null)) continue;
+        else if (!(await allSourcesUp())) {
+          skip(texture, location, 'A library source is unavailable, so the file was not written', '');
+          continue;
+        }
       }
       const entry = await lib.write(link, texture.data);
       memory.wrote(doc.id, location, texture.data);
