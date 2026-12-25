@@ -275,3 +275,21 @@ describe('screenshot during a gizmo drag', () => {
     await release();
   });
 });
+
+describe('group gizmo drag', () => {
+  it.each(['rotate', 'scale'])('changes nothing when the gizmo is pressed for %s and not moved', async (tool) => {
+    const { id: a } = await run('scene.add_primitive', { type: 'cube' });
+    const { id: b } = await run('scene.add_primitive', { type: 'cube' });
+    await run('scene.set_transform', { items: [{ id: a, rotation: [0, 120, 0] }] });
+    await run('scene.select', { ids: [a, b] });
+    await run('view.set_tool', { tool });
+    const before = state();
+    const steps = activeDoc(useApp.getState()).past.length;
+
+    startDrag();
+    await release();
+
+    expect(state()).toBe(before);
+    expect(activeDoc(useApp.getState()).past).toHaveLength(steps);
+  });
+});

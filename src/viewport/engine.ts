@@ -55,7 +55,7 @@ import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
-import { rotateAbout, scaleAbout } from './groupTransform';
+import { isUnmoved, rotateAbout, scaleAbout } from './groupTransform';
 import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
 import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
@@ -748,6 +748,7 @@ export class ViewportEngine {
 
   /** Commits a group drag as one `scene.set_transform` with every object that changed. */
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
+    if (isUnmoved(this.gizmo.mode, this.groupPivot.quaternion, this.groupPivot.scale)) return this.resetTransforms();
     const state = this.stateOf(drag.docId);
     const { items, gone } = groupDragItems(state?.objects, this.groupDragTransforms(drag), drag.start);
     if (gone) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
