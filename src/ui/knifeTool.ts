@@ -48,7 +48,10 @@ export function addKnifePoint(point: KnifePoint, anchor: Vec3): boolean {
   const knife = useUi.getState().knife;
   if (!knife) return false;
   const last = knife.points[knife.points.length - 1];
-  if (last && samePoint(last, point)) return false;
+  if (last && samePoint(last, point)) {
+    notifyInfo(getT().knife.samePoint, undefined, 2500);
+    return false;
+  }
   const points = [...knife.points, point];
   const error = knifeCheck(knife.mesh, points);
   if (error) {

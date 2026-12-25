@@ -968,8 +968,9 @@ export const en: Dictionary = {
   },
 
   knife: {
-    hint: 'Knife: click vertices, edges or faces. Enter cuts, Esc cancels.',
+    hint: 'Knife: click vertices, edges or faces. Enter cuts, Backspace removes the last point, Esc or right click cancels.',
     needTwoPoints: 'A cut needs at least two points.',
+    samePoint: 'This is already the last point of the cut.',
     refused: 'This point does not work',
     startOnOutline: 'A cut starts on a vertex or an edge, not inside a face.',
   },

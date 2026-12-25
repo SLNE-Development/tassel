@@ -1,10 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getT } from '../i18n';
+import { notifyInfo } from './toast';
 import { execute, selectDocState, useApp } from '../app/store';
 import type { KnifePoint } from '../core/mesh/ops/knife';
 import { createAppState } from '../core/state';
 import type { PolyMesh } from '../core/types';
 import { addKnifePoint, cancelKnife, confirmKnife, knifeActive, removeLastKnifePoint, samePoint, startKnife } from './knifeTool';
 import { useUi } from './uiStore';
+
+vi.mock('./toast', async (importOriginal) => ({ ...(await importOriginal<typeof import('./toast')>()), notifyInfo: vi.fn() }));
 
 const state = () => selectDocState(useApp.getState());
 const mesh = (): PolyMesh => state().objects[state().edit!.objectId].mesh;
@@ -65,12 +69,14 @@ describe('knife tool state', () => {
     expect(knife()!.points).toEqual([first]);
   });
 
-  it('drops a click that repeats the last point', () => {
+  it('drops a click that repeats the last point and says so', () => {
     startKnife();
     const [first] = across();
     addKnifePoint(first, origin);
+    vi.mocked(notifyInfo).mockClear();
     expect(addKnifePoint({ ...first } as KnifePoint, origin)).toBe(false);
     expect(knife()!.points).toHaveLength(1);
+    expect(notifyInfo).toHaveBeenCalledWith(getT().knife.samePoint, undefined, expect.any(Number));
   });
 
   it('recognises the same place however it was picked', () => {
