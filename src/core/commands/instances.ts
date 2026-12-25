@@ -352,7 +352,7 @@ export const instanceCommands = [
     title: 'Instanzen animieren',
     description:
       'Animate instances of a set, EACH ABOUT ITS OWN ORIGIN, optionally as a wave: e.g. "all trees in the polygon fall, starting at point P" is one call: { set, inside: { polygon }, fromFrame: 0, toFrame: 20, rotate: [90, 0, 0], hide: true, stagger: { from: [x, z], secondsPerMeter: 0.05 } }. ' +
-      'Each instance moves from its pose at its start frame by `translate` (world offset, meters; an animated set counts as it is at the instance\'s start frame, and a set that itself moves during the motion carries its instances along), `rotate` (Euler XYZ degrees about its origin) and `scale` (factor, about its origin; > 0). ' +
+      'Each instance moves from its pose at its start frame by `translate` (world offset, meters; an animated set counts as it is at the instance\'s start frame, and a set that itself moves during the motion carries its instances along), `rotate` (Euler XYZ degrees about its origin, around the axes of the SET, not the world axes) and `scale` (factor, about its origin; > 0). ' +
       '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame, hidden before (where it already has visibility keys before the frame in front of the start, they stay and it is hidden from that frame). ' +
       '`stagger` delays each instance by its distance to `from` [x, z] times `secondsPerMeter` (converted with the animation fps) - a wave travelling outwards. Without stagger all move together. ' +
       'Which instances: `ids`, `inside` + `where`, or `selected: true`; with none, all. Existing keys of the written channels in each instance\'s motion range are replaced. ' +
