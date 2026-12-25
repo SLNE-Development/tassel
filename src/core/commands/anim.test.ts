@@ -61,7 +61,7 @@ function invariantErrors(s: DocState): string[] {
   };
   for (const [id, t] of Object.entries(animation.tracks)) {
     if (!Object.hasOwn(s.objects, id)) errors.push(`track for missing object ${id}`);
-    const channels = Object.entries(t);
+    const channels = Object.entries(t).filter(([channel]) => channel !== 'holdBefore');
     if (channels.length === 0) errors.push(`empty track ${id}`);
     for (const [channel, keys] of channels) check(keys, `${id}.${channel}`);
   }
@@ -481,6 +481,16 @@ describe('anim.shift_keys', () => {
     expect(anim()).not.toHaveProperty('shots');
     expect(anim()).not.toHaveProperty('writes');
     expect(reopened().camera).toHaveLength(1);
+  });
+
+  it('keeps holdBefore', async () => {
+    const a = await cube();
+    await run('anim.set_key', { ids: [a], frame: 20, visible: false });
+    await run('anim.set_hold_before', { ids: [a], channels: ['visible'], holdBefore: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: 10 });
+    expect(track(a).holdBefore).toEqual({ visible: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
   });
 });
 

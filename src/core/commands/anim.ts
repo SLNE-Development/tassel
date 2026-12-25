@@ -355,7 +355,7 @@ export const animCommands = [
       for (const id of wanted) {
         const track = own(animation.tracks, id);
         if (!track) continue;
-        const draft: TrackDraft = {};
+        const draft: TrackDraft = { ...track };
         const before = moved;
         for (const channel of animationChannels) {
           const keys = track[channel];
