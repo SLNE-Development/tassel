@@ -26,5 +26,6 @@ export function scaleAbout(t: Transform, pivot: Vector3, scale: Vector3): Transf
  */
 export function isUnmoved(mode: 'translate' | 'rotate' | 'scale', rotation: Quaternion, scale: Vector3): boolean {
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-  return mode === 'rotate' ? near(Math.abs(rotation.w), 1) : near(scale.x, 1) && near(scale.y, 1) && near(scale.z, 1);
+  // The vector part grows with the angle itself; w = cos(angle / 2) hardly changes for small ones.
+  return mode === 'rotate' ? Math.hypot(rotation.x, rotation.y, rotation.z) < 1e-8 : near(scale.x, 1) && near(scale.y, 1) && near(scale.z, 1);
 }

@@ -265,17 +265,21 @@ describe('screenshot during a gizmo drag', () => {
 
   it('keeps the dragged objects of an animated document where they are while the camera is moved', async () => {
     const id = await cube();
-      await run('anim.set_key', { ids: [id], frame: 0, position: [0, 0, 0] });
+      // Keyed away from the static pose, so every sync of the screen would put it back there.
+    await run('anim.set_key', { ids: [id], frame: 0, position: [2, 0, 0] });
     startDrag();
     moveGizmo(1);
+    // An agent's change, after which a sync would pose the object anew.
+    await run('anim.set_key', { ids: [id], frame: 10, position: [4, 0, 0] });
     const doc = { id: useApp.getState().activeDocId, state: state() };
     engine.service.getCamera(doc);
     engine.service.setCamera({ position: [3, 3, 3] }, doc);
     engine.service.setView('top', doc);
     engine.service.frame([], doc);
-    await shot();
+    // A look of its own: the picture that used to sync the scene on screen.
+    await shot('wireframe');
 
-    expect(positionOf(id)).toBe(1);
+    expect(positionOf(id)).toBe(3);
     await release();
   });
 });
