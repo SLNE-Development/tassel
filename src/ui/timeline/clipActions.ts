@@ -1,7 +1,7 @@
 // What the clip bar does, and the UI actions of the clips (menus, palette, shortcuts): every change goes through the
 // `clip.*` commands, so it is one undo step and the same as an agent would do. The bar itself is ClipBar.tsx.
 import { create } from 'zustand';
-import { setTimelineOpen, usePlayback, stopBlendPreview } from '../../app/playback';
+import { setTimelineOpen, stopBlendPreview, usePlayback } from '../../app/playback';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
@@ -19,14 +19,12 @@ export const activateClip = (clip: string) => run('clip.activate', { clip });
 
 /** A new, empty clip after the last one, which becomes the active one. */
 export async function addClip(): Promise<void> {
-  const created = (await run('clip.create', { name: newClipName(rows(), getT().clips.newName) })) as { id?: string } | undefined;
-  if (created?.id) await activateClip(created.id);
+  await run('clip.create', { name: newClipName(rows(), getT().clips.newName), activate: true });
 }
 
-/** A copy of the active clip (named by the command) right after it, which becomes the active one. */
+/** A copy of the active clip (named by the command) right after it, which becomes the active one. One undo step. */
 export async function duplicateClip(): Promise<void> {
-  const copy = (await run('clip.duplicate', {})) as { id?: string } | undefined;
-  if (copy?.id) await activateClip(copy.id);
+  await run('clip.duplicate', { activate: true });
 }
 
 export async function deleteClip(clip?: string): Promise<void> {

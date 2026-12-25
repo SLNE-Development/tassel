@@ -102,7 +102,8 @@ export const clipCommands: AnyCommand[] = [
           frameCount: c.frameCount,
           duration: c.frameCount / c.fps,
           keyCount: countKeys(c),
-          loop: c.clip!.loop ?? false,
+          // null = no setting: the clip follows the loop button of the timeline. Writing back what was read changes nothing.
+          loop: c.clip!.loop ?? null,
           rootMotion: c.clip!.rootMotion ?? 'keep',
         })),
       };
@@ -128,6 +129,7 @@ export const clipCommands: AnyCommand[] = [
         .tuple([z.number().int().min(0).max(MAX_KEY_FRAME), z.number().int().min(0).max(MAX_KEY_FRAME)])
         .optional()
         .describe('[from, to]: copy the keys of these frames (both included) of the active clip into the new clip, starting at its frame 0. Example: [24, 47].'),
+      activate: z.boolean().optional().describe('true = the new clip becomes the active one in the same undo step. Default false.'),
     }),
     formats: FREE_ONLY,
     run(ctx, p) {
@@ -143,8 +145,9 @@ export const clipCommands: AnyCommand[] = [
         if (length > MAX_FRAME_COUNT) throw new Error(`fromFrames [${from}, ${to}] is ${to - from + 1} frames long, more than the ${MAX_FRAME_COUNT} a clip may have; give a smaller range or a frameCount`);
       }
       const made: Animation = { fps: p.fps ?? active.fps, frameCount: length, ...cut, clip: { id: newId(), name } };
-      updateDocState(ctx, (s) => write(s, [...clips, made], active));
-      return { id: idOf(made), name, fps: made.fps, frameCount: made.frameCount, keyCount: countKeys(made), ...listing([...clips, made], active) };
+      const now = p.activate ? made : active;
+      updateDocState(ctx, (s) => write(s, [...clips, made], now));
+      return { id: idOf(made), name, fps: made.fps, frameCount: made.frameCount, keyCount: countKeys(made), ...listing([...clips, made], now) };
     },
   }),
 
@@ -158,6 +161,7 @@ export const clipCommands: AnyCommand[] = [
     params: z.object({
       clip: refParam('Default: the active clip.').optional(),
       name: z.string().min(1).optional().describe('Name of the copy.'),
+      activate: z.boolean().optional().describe('true = the copy becomes the active one in the same undo step. Default false.'),
     }),
     formats: FREE_ONLY,
     run(ctx, p) {
@@ -166,8 +170,9 @@ export const clipCommands: AnyCommand[] = [
       const name = p.name !== undefined ? checkName(clips, p.name) : uniqueName(clips.map(nameOf), nameOf(source));
       const copy: Animation = { ...source, clip: { ...source.clip!, id: newId(), name } };
       const list = [...clips.slice(0, clips.indexOf(source) + 1), copy, ...clips.slice(clips.indexOf(source) + 1)];
-      updateDocState(ctx, (s) => write(s, list, active));
-      return { id: idOf(copy), name, ...listing(list, active) };
+      const now = p.activate ? copy : active;
+      updateDocState(ctx, (s) => write(s, list, now));
+      return { id: idOf(copy), name, ...listing(list, now) };
     },
   }),
 
@@ -257,7 +262,7 @@ export const clipCommands: AnyCommand[] = [
     title: 'Clip-Überblendung ansehen',
     description:
       'PREVIEW only: cross-fade two clips in the viewport of the visible document, to see how a game engine would blend them (a transition from one animation into the next). ' +
-      'Both clips play from their first frame at their own fps and loop; the weight goes from 0 (all `from`) to 1 (all `to`) over `duration` seconds, then `to` plays on until clip.stop_preview, any change of the document, edit mode, another document or normal playback. ' +
+      'Both clips play from their first frame at their own fps (a clip whose `loop` is false holds its last frame, any other loops); the weight goes from 0 (all `from`) to 1 (all `to`) over `duration` seconds, then `to` plays on until clip.stop_preview, any change of the document, edit mode, another document or normal playback. ' +
       'Positions and scales are mixed linearly, rotations by slerp (shortest way), per object. Nothing is stored, nothing is exported, the document and its undo history are not changed. ' +
       'Example: { from: "Idle", to: "Walk", duration: 0.5 }. Returns `from`, `to` and `duration`. Needs the editor window.',
     params: z.object({
@@ -270,11 +275,25 @@ export const clipCommands: AnyCommand[] = [
     run(ctx, p) {
       const preview = ctx.services.clipPreview;
       if (!preview) throw new Error('The blend preview needs the editor window; it is not available here');
+      if (docState(ctx).edit) throw new Error('The blend preview shows the animated pose: leave edit mode first (edit.toggle)');
       const { clips } = read(docState(ctx));
       const from = findClip(clips, p.from);
       const to = findClip(clips, p.to);
       preview.start(from, to, p.duration);
       return { from: nameOf(from), to: nameOf(to), duration: p.duration };
+    },
+  }),
+
+  defineCommand({
+    id: 'clip.stop_preview',
+    title: 'Clip-Überblendung beenden',
+    description: 'Stop the blend preview of clip.preview_blend and show the document at the playhead again. Changes nothing in the document. Returns `stopped` (whether a preview was running is not reported).',
+    params: z.object({}),
+    formats: FREE_ONLY,
+    history: false,
+    run(ctx) {
+      ctx.services.clipPreview?.stop();
+      return { stopped: true };
     },
   }),
 
@@ -302,23 +321,10 @@ export const clipCommands: AnyCommand[] = [
   }),
 
   defineCommand({
-    id: 'clip.stop_preview',
-    title: 'Clip-Überblendung beenden',
-    description: 'Stop the blend preview of clip.preview_blend and show the document at the playhead again. Changes nothing in the document. Returns `stopped` (whether a preview was running is not reported).',
-    params: z.object({}),
-    formats: FREE_ONLY,
-    history: false,
-    run(ctx) {
-      ctx.services.clipPreview?.stop();
-      return { stopped: true };
-    },
-  }),
-
-  defineCommand({
     id: 'clip.update',
     title: 'Clip-Einstellungen ändern',
     description:
-      'Change the settings of a clip. `loop` true = the clip plays in a loop (the timeline loop button writes this too), false = it plays once; a clip that was never given a setting follows the loop button of the timeline and is listed as loop false. ' +
+      'Change the settings of a clip. `loop` true = the clip plays in a loop (the timeline loop button writes this too), false = it plays once; a clip that was never given a setting (clip.list shows loop null) follows the loop button of the timeline. ' +
       "`rootMotion`: 'keep' (default) writes the movement of the root as it is; 'remove' takes the horizontal movement (X and Z in world, since frame 0) of the ROOT OBJECT (scene.set_root) out of the glTF export, so the character stays in place; height and rotation stay, and the removed movement is written into the glTF animation as extras.tessel.rootMotion. Without a root object the export warns and writes the movement as animated. " +
       'Example: { clip: "Walk", loop: true, rootMotion: "remove" }. Give at least one of loop and rootMotion. Returns `name`, `loop`, `rootMotion`. One undo step.',
     params: z.object({
@@ -334,9 +340,9 @@ export const clipCommands: AnyCommand[] = [
       const changed = withInfo(target, { ...(p.loop !== undefined ? { loop: p.loop } : {}), ...(p.rootMotion !== undefined ? { rootMotion: p.rootMotion } : {}) });
       const list = clips.map((c) => (c === target ? changed : c));
       // `loop: false` on a clip without a setting is a change: the timeline's loop button decides for clips without one.
-      const same = changed.clip!.loop === target.clip!.loop &&(changed.clip!.rootMotion ?? 'keep') === (target.clip!.rootMotion ?? 'keep');
+      const same = changed.clip!.loop === target.clip!.loop && (changed.clip!.rootMotion ?? 'keep') === (target.clip!.rootMotion ?? 'keep');
       if (!same) updateDocState(ctx, (s) => write(s, list, target === active ? changed : active));
-      return { name: nameOf(changed), loop: changed.clip!.loop ?? false, rootMotion: changed.clip!.rootMotion ?? 'keep' };
+      return { name: nameOf(changed), loop: changed.clip!.loop ?? null, rootMotion: changed.clip!.rootMotion ?? 'keep' };
     },
   }),
 ];

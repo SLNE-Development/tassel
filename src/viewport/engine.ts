@@ -20,7 +20,7 @@ import {
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { blendPreviewState, frameOf, pause, usePlayback } from '../app/playback';
+import { blendPreviewState, frameOf, pause, stopBlendPreview, usePlayback } from '../app/playback';
 import { getT } from '../i18n';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
@@ -384,6 +384,7 @@ export class ViewportEngine {
 
   dispose(): void {
     if (this.disposed) return;
+    stopBlendPreview();
     // A lost device or a rebuild can end the engine in the middle of a drag: commit what the user sees.
     // (The paint views do the same for a stroke when they are disposed below.)
     try {
@@ -1045,8 +1046,9 @@ export class ViewportEngine {
   };
 
   private beginDrag(): void {
-    // The pose is edited at the frame the playhead stands on.
+    // The pose is edited at the frame the playhead stands on, not on a blend preview.
     pause();
+    stopBlendPreview();
     const state = this.docState();
     if (this.gizmo.object === this.pivot) {
       const view = state?.edit ? this.entries.get(state.edit.objectId)?.edit : undefined;

@@ -51,6 +51,8 @@ export function isLooping(docId: string, playback: PlaybackState = usePlayback.g
 }
 
 export function setTimelineOpen(open: boolean): void {
+  // The preview is controlled from the clip bar: it ends with it.
+  if (!open) stopBlendPreview();
   usePlayback.setState({ timelineOpen: open });
   try {
     globalThis.localStorage?.setItem(OPEN_KEY, open ? '1' : '0');
@@ -117,7 +119,7 @@ export function togglePlay(): void {
 /** Moves the playhead of a document (default: the visible one); playback goes on from there. */
 export function setFrame(frame: number, docId: string = useApp.getState().activeDocId): void {
   const next = clampFrame(frame, animationRange(docId).frameCount);
-  stopBlendPreview();
+  if (usePlayback.getState().blend?.docId === docId) stopBlendPreview();
   const state = usePlayback.getState();
   if (state.playing === docId) origin = { frame: next, time: performance.now() };
   if (state.frames[docId] === next) return;
@@ -148,29 +150,41 @@ function blendTick(now: number): void {
 export function startBlendPreview(from: Animation, to: Animation, duration: number): void {
   pause();
   const docId = useApp.getState().activeDocId;
+  // Like playback, the preview shows the animated pose, not the static one of edit mode.
+  if (useApp.getState().docs[docId]?.state.edit) return stopBlendPreview();
   if (blendRequest) cancelAnimationFrame(blendRequest);
   blendBases = null;
+  blendShown = null;
   blendScene = pickScene(useApp.getState().docs[docId]?.state);
   blendStart = performance.now();
   usePlayback.setState({ blend: { docId, from, to, duration, elapsed: 0 } });
   blendRequest = requestAnimationFrame(blendTick);
 }
 
-export function stopBlendPreview(): void {  if (blendRequest) cancelAnimationFrame(blendRequest);
+export function stopBlendPreview(): void {
+  if (blendRequest) cancelAnimationFrame(blendRequest);
   blendRequest = 0;
   blendBases = null;
+  blendShown = null;
   if (usePlayback.getState().blend) usePlayback.setState({ blend: null });
 }
+
+/** The last state shown, so that asking again in the same frame gives the same object. */
+let blendShown: { state: DocState; elapsed: number; result: DocState } | null = null;
 
 /** The document as the running blend preview shows it, or null when there is none for this document (or it is in edit mode). */
 export function blendPreviewState(docId: string, state: DocState): DocState | null {
   const blend = usePlayback.getState().blend;
   if (!blend || blend.docId !== docId || state.edit) return null;
+  if (blendShown?.state === state && blendShown.elapsed === blend.elapsed) return blendShown.result;
   if (blendBases?.state !== state) blendBases = { state, from: { ...state, animation: blend.from }, to: { ...state, animation: blend.to } };
-  const at = (clip: Animation) => loopFrame(blend.elapsed, clip.fps, clip.frameCount);
+  // A clip that does not loop holds its last frame, as an engine plays it.
+  const at = (clip: Animation) => loopFrame(blend.elapsed, clip.fps, clip.frameCount, clip.clip?.loop ?? true);
   const from = animatedState(blendBases.from, at(blend.from));
   const to = animatedState(blendBases.to, at(blend.to));
-  return blendStates(from, to, blendWeight(blend.elapsed, blend.duration), state.objects);
+  const result = blendStates(from, to, blendWeight(blend.elapsed, blend.duration), state.objects);
+  blendShown = { state, elapsed: blend.elapsed, result };
+  return result;
 }
 
 services.clipPreview = { start: startBlendPreview, stop: stopBlendPreview };

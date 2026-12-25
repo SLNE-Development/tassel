@@ -3,6 +3,7 @@
 // exported (engines blend clips themselves). `blendTransform` is the one hook: bones add their own `blendPose` next to it
 // and call it from `blendStates`. DOM-free, pure.
 import { eulerQuaternion, quaternionEuler, turned } from './animation';
+import { composeTransform, hasZeroScale, inheritsScale, localTransform, parentedIds } from './hierarchy';
 import type { DocState, SceneObject, Transform, Vec3 } from './types';
 
 const mix3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -40,11 +41,16 @@ export function blendWeight(elapsed: number, duration: number): number {
   return Math.min(1, Math.max(0, elapsed / duration));
 }
 
-/** The frame a looping clip of `frameCount` frames at `fps` shows `elapsed` seconds after its start (fractional, so that the blend is smooth). */
-export function loopFrame(elapsed: number, fps: number, frameCount: number): number {
+/**
+ * The frame a clip of `frameCount` frames at `fps` shows `elapsed` seconds after its start (fractional, so that the blend
+ * is smooth): it wraps round when it `loops`, else it holds its last frame, as an engine does with a clip that does not loop.
+ */
+export function loopFrame(elapsed: number, fps: number, frameCount: number, loops = true): number {
   const count = Math.max(1, Math.floor(frameCount));
   const frame = Math.max(0, elapsed) * fps;
-  return count === 1 ? 0 : frame % count > count - 1 ? count - 1 : frame % count;
+  if (count === 1) return 0;
+  if (!loops) return Math.min(frame, count - 1);
+  return frame % count > count - 1 ? count - 1 : frame % count;
 }
 
 /** `a` at weight 0 and `b` at weight 1 (clamped); the same object for a weight of 0 (or of 1 when they are equal). */
@@ -62,16 +68,41 @@ export function blendTransform(a: Transform, b: Transform, weight: number): Tran
 export function blendStates(from: DocState, to: DocState, weight: number, statics: DocState['objects'] = from.objects): DocState {
   const t = Math.min(1, Math.max(0, Number.isNaN(weight) ? 0 : weight));
   if (t === 0) return from;
+  // Fully faded: `to` itself, whose objects keep their identity (and are already turned against the statics).
+  if (t === 1) return to;
   let objects: Record<string, SceneObject> | null = null;
+  const put = (id: string, a: SceneObject, transform: Transform, visible: boolean) => {
+    objects ??= { ...from.objects };
+    // `statics` holds the resting object, so that modifiers with world offsets follow the new transform (as in animatedState).
+    const made = turned(Object.hasOwn(statics, id) ? statics[id] : a, transform, visible);
+    // Instance sets keep the instances evaluated for the frame.
+    objects[id] = a.instances ? { ...made, instances: a.instances } : made;
+  };
+  const parented = new Set(parentedIds(from.objects));
   for (const [id, a] of Object.entries(from.objects)) {
+    if (parented.has(id)) continue;
     const b = Object.hasOwn(to.objects, id) ? to.objects[id] : undefined;
     if (!b || b === a) continue;
     const transform = blendTransform(a.transform, b.transform, t);
     const visible = t < 0.5 ? a.visible : b.visible;
-    if (transform === a.transform && visible === a.visible) continue;
-    objects ??= { ...from.objects };
-    // `statics` holds the resting object, so that modifiers with world offsets follow the new transform (as in animatedState).
-    objects[id] = turned(Object.hasOwn(statics, id) ? statics[id] : a, transform, visible);
+    if (transform !== a.transform || visible !== a.visible) put(id, a, transform, visible);
+  }
+  // Children (the scene is flat: their transforms are WORLD transforms) are mixed in the space of their parent and then
+  // placed on the blended parent, parents first, so that they stay attached as in an engine.
+  for (const id of parentedIds(from.objects)) {
+    const a = from.objects[id];
+    const b = Object.hasOwn(to.objects, id) ? to.objects[id] : undefined;
+    const parentId = a.parentId;
+    if (!b || parentId === undefined || !Object.hasOwn(from.objects, parentId) || !Object.hasOwn(to.objects, parentId)) continue;
+    const parentA = from.objects[parentId].transform;
+    const parentB = to.objects[parentId].transform;
+    const parentNow = (objects ?? from.objects)[parentId].transform;
+    const visible = t < 0.5 ? a.visible : b.visible;
+    if (b === a && parentNow === parentA && visible === a.visible) continue;
+    if (hasZeroScale(parentA) || hasZeroScale(parentB) || hasZeroScale(parentNow)) continue;
+    const inherit = inheritsScale(a);
+    const local = blendTransform(localTransform(parentA, a.transform, inherit), localTransform(parentB, b.transform, inherit), t);
+    put(id, a, composeTransform(parentNow, local, inherit), visible);
   }
   return objects ? { ...from, objects } : from;
 }

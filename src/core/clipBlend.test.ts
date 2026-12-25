@@ -1,5 +1,6 @@
 // The mixing of two evaluated states for the blend preview: position and scale linear, rotation by slerp, identity at the ends.
 import { describe, expect, it } from 'vitest';
+import { animatedState } from './animation';
 import { blendStates, blendTransform, blendWeight, loopFrame, slerpEuler } from './clipBlend';
 import { createAppState, activeDoc } from './state';
 import { commandsById } from './commands';
@@ -65,6 +66,9 @@ describe('weights and frames', () => {
     expect(loopFrame(0.5, 24, 1)).toBe(0);
     // Between the last frame and the wrap it holds the last frame.
     expect(loopFrame(47.5 / 24, 24, 48)).toBe(47);
+    // A clip that does not loop holds its last frame.
+    expect(loopFrame(3, 24, 48, false)).toBe(47);
+    expect(loopFrame(1, 24, 48, false)).toBe(24);
   });
 });
 
@@ -88,6 +92,35 @@ describe('blendStates', () => {
     near(half.objects[id].transform.rotation, [0, 45, 0]);
     // The inputs are not changed.
     expect(from.objects[id].transform.position[0]).toBe(0);
-    near(blendStates(from, to, 1).objects[id].transform.position, [10, 0, 0]);
+    // Fully faded it is the second state itself, with the identity of its objects.
+    expect(blendStates(from, to, 1)).toBe(to);
+  });
+
+  it('keeps a child attached to its blended parent (mixed in the space of the parent, not in the world)', async () => {
+    const { ctx: c, get } = ctx();
+    const run = (id: string, params?: unknown) => runCommand(commandsById.get(id)!, c, params) as Promise<{ id: string }>;
+    const parent = (await run('scene.add_primitive', { type: 'cube', name: 'P' })).id;
+    const child = (await run('scene.add_primitive', { type: 'cube', name: 'C', position: [2, 0, 0] })).id;
+    await run('scene.set_parent', { ids: [child], parentObjectId: parent });
+    await run('anim.set_key', { ids: [parent], frame: 0, rotation: [0, 0, 0] });
+    await run('anim.set_key', { ids: [parent], frame: 10, rotation: [0, 90, 0] });
+    const state = activeDoc(get()).state;
+    const from = animatedState(state, 0);
+    const to = animatedState(state, 10);
+    const half = blendStates(from, to, 0.5, state.objects);
+    const p = half.objects[parent].transform.position;
+    const q = half.objects[child].transform.position;
+    near(half.objects[parent].transform.rotation, [0, 45, 0]);
+    // The child stays 2 units from its parent (a world mix would put it 1.414 away).
+    expect(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])).toBeCloseTo(2, 4);
+    near(half.objects[child].transform.rotation, [0, 45, 0]);
+  });
+
+  it('keeps the objects of resting inputs (no copies) and the identity of the same state', async () => {
+    const { ctx: c, get } = ctx();
+    const run = (id: string, params?: unknown) => runCommand(commandsById.get(id)!, c, params) as Promise<{ id: string }>;
+    await run('scene.add_primitive', { type: 'cube', name: 'A' });
+    const state = activeDoc(get()).state;
+    expect(blendStates(state, state, 0.5)).toBe(state);
   });
 });

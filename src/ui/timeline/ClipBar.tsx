@@ -107,7 +107,7 @@ function BlendControl({ ids }: { ids: readonly ClipRow[] }) {
       <div className="w-28">
         <PickMenu label={t.blendTo} value={target?.id ?? null} options={others.map((r) => ({ value: r.id, title: r.name }))} placeholder={t.blendNone} onChange={(id) => useClipBar.setState({ blendTo: id })} />
       </div>
-      <div className="w-[6.25rem]">
+      <div className="w-[8.5rem]">
         <ScrubField wide label={t.blendSeconds} ariaLabel={t.blendSeconds} color="var(--dim)" value={blendSeconds} step={0.01} min={0} max={MAX_BLEND_SECONDS} onCommit={(value) => useClipBar.setState({ blendSeconds: value })} />
       </div>
       {running ? (

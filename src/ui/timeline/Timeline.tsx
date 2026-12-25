@@ -5,6 +5,7 @@ import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback 
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
+import { clipLoops } from '../../core/clips';
 import { docFormat, isMinecraftFormat } from '../../core/formats';
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
@@ -19,7 +20,6 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { clipLoops } from '../../core/clips';
 import { ClipBar } from './ClipBar';
 import { toggleLoop } from './clipActions';
 import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';

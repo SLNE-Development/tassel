@@ -552,7 +552,7 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     if (Object.keys(tracks).length > 0) warnings.push('The animation has keys, but nothing in it moves a visible object, so no animation was written.');
     return null;
   }
-  const extras = removed ? { extras: { tessel: { rootMotion: { object: source.objects[removeRootOf!].name, axes: 'xz', times: rootTimes, offsets: rootOffsets } } } } : {};
+  const extras = removed ? { extras: { tessel: { rootMotion: { object: source.objects[removeRootOf!].name, node: removed.node, axes: 'xz', interpolation: removed.channel.interpolation, times: rootTimes, offsets: rootOffsets } } } } : {};
   return { name, samplers, channels, ...extras };
 }
 
@@ -561,17 +561,22 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
  * that does not move writes nothing). Warns for a root that is not written or has a parent (not supported: its movement
  * in the world is not its own translation). Returns the changed channel and what was removed.
  */
-function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written: Written[], warnings: string[]): { channel: Written; motion: RemovedMotion } | null {
+function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written: Written[], warnings: string[]): { channel: Written; motion: RemovedMotion; node: number } | null {
   const on = plan.objects.get(id);
   const obj = own(source.objects, id);
-  if (!on || !obj) {
-    warnings.push('rootMotion "remove": the root object is not part of the export, so the movement is written as animated.');
+  if (!obj) {
+    warnings.push('rootMotion "remove": the root object does not exist, so the movement is written as animated.');
     return null;
   }
   if (parentOf(source, id)) {
     warnings.push(`rootMotion "remove": the root object "${obj.name}" has a parent; only a root without a parent is supported, so its movement is written as animated.`);
     return null;
   }
+  if (!on) {
+    // An object without a node of its own does not move; a hidden one is not exported at all.
+    if (!obj.visible) warnings.push(`rootMotion "remove": the root object "${obj.name}" is not part of the export, so the movement is written as animated.`);
+    return null;
+  }
   const channel = written.find((w) => w.node === on.node && w.path === 'translation');
-  return channel ? { channel, motion: removeHorizontalMotion(channel) } : null;
+  return channel ? { channel, motion: removeHorizontalMotion(channel), node: on.node } : null;
 }

@@ -64,6 +64,15 @@ describe('clip.preview_blend', () => {
     await expect(runCommand(commandsById.get('clip.preview_blend')!, bare, { from: 'Animation', to: 'Walk' })).rejects.toThrow(/editor window/);
   });
 
+  it('refuses to start in edit mode, which shows the static pose', async () => {
+    await cube('A');
+    await run('clip.create', { name: 'Walk' });
+    await run('edit.toggle');
+    expect(state().edit).not.toBeNull();
+    await expect(run('clip.preview_blend', { from: 'Animation', to: 'Walk' })).rejects.toThrow(/edit mode/);
+    expect(started).toHaveLength(0);
+  });
+
   it('is not offered in Minecraft documents', async () => {
     await run('document.new', { format: 'minecraft_java' });
     await expect(run('clip.preview_blend', { from: 'a', to: 'b' })).rejects.toThrow();
