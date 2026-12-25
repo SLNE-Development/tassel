@@ -31,7 +31,7 @@ static GLOBAL: OnceLock<Arc<Libraries>> = OnceLock::new();
 
 impl Libraries {
   pub fn load(config_dir: &Path) -> Self {
-    Self { folders: Registry::load(config_dir.join("texture_libraries.json")) }
+    Self { folders: Registry::load(config_dir.join("texture_libraries.json")).labeled("texture library list") }
   }
 }
 

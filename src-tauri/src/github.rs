@@ -238,8 +238,10 @@ impl GitHub {
       return Err("That does not look like a GitHub client id (letters, digits, '.', '_' and '-' only)".into());
     }
     let mut settings = self.settings.lock().unwrap();
-    settings.client_id = client_id.map(str::to_string);
-    self.save(&settings)
+    let next = Settings { client_id: client_id.map(str::to_string), account: settings.account.clone() };
+    self.save(&next)?;
+    *settings = next;
+    Ok(())
   }
 
   fn save(&self, settings: &Settings) -> Result<(), String> {
@@ -825,6 +827,9 @@ mod tests {
     let error = github(&dir).set_client_id(Some("Ov23liNew")).unwrap_err();
     assert!(error.contains("not overwritten"), "{error}");
     assert!(file.is_dir());
+    let github = github(&dir);
+    assert!(github.set_client_id(Some("Ov23liNew")).is_err());
+    assert_eq!(github.settings_client_id(), None);
   }
 
   #[test]

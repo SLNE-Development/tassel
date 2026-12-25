@@ -138,8 +138,11 @@ fn load_json_with<T: serde::de::DeserializeOwned + Default>(
     Ok(bytes) => match serde_json::from_slice(&bytes) {
       Ok(value) => LoadedJson { value, unreadable: None },
       Err(error) => {
-        keep_damaged(file, &error);
-        LoadedJson { value: T::default(), unreadable: None }
+        // If it cannot be moved aside either, a save would destroy it: refuse like for an unreadable file.
+        let unreadable = keep_damaged(file, &error)
+          .err()
+          .map(|e| format!("it is damaged and could not be kept aside: {e}"));
+        LoadedJson { value: T::default(), unreadable }
       }
     },
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => LoadedJson { value: T::default(), unreadable: None },
@@ -162,14 +165,12 @@ fn read_with_retry(mut read: impl FnMut() -> std::io::Result<Vec<u8>>, delays_ms
 }
 
 /// Renames a file whose content cannot be understood to `<name>.damaged`, so that the next save does
-/// not overwrite it.
-pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) {
+/// not overwrite it. An error means the file is still there.
+pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) -> std::io::Result<()> {
   let mut aside = file.as_os_str().to_owned();
   aside.push(".damaged");
   log::warn!("\"{}\" is damaged: {error}", file.display());
-  if let Err(error) = std::fs::rename(file, &aside) {
-    log::warn!("It could not be kept aside: {error}");
-  }
+  std::fs::rename(file, &aside).inspect_err(|error| log::warn!("It could not be kept aside: {error}"))
 }
 
 /// Whether `name` is that of a temporary file of `write_bytes`.
@@ -638,6 +639,18 @@ mod tests {
     assert!(refuse_if_unreadable(&loaded.unreadable, "settings file").unwrap_err().contains("not overwritten"));
     assert!(refuse_if_unreadable(&None, "settings file").is_ok());
     assert!(file.is_dir(), "the unreadable file is left alone");
+  }
+
+  #[test]
+  fn a_damaged_file_that_cannot_be_kept_aside_is_not_overwritten() {
+    let dir = TempDir::new("load-json-damaged-stuck");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, b"{ not json").unwrap();
+    // A folder in the way: the rename to `.damaged` fails.
+    std::fs::create_dir(dir.0.join("s.json.damaged")).unwrap();
+    let loaded = load_json::<Sample>(&file);
+    assert!(loaded.unreadable.is_some_and(|reason| reason.contains("could not be kept aside")));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
   }
 
   #[test]

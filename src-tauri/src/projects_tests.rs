@@ -23,6 +23,11 @@ fn an_unreadable_project_list_is_not_empty_and_never_overwritten() {
   let error = registry.add(&dir.0.to_string_lossy(), None, None).unwrap_err();
   assert!(error.contains("not overwritten"), "{error}");
   assert!(file.is_dir());
+  // The refused change did not reach the list in memory either.
+  assert!(registry.list().is_empty());
+  assert!(error.contains("project list"));
+  let other = Registry::load(file).labeled("texture library list");
+  assert!(other.add(&dir.0.to_string_lossy(), None, None).unwrap_err().contains("texture library list"));
 }
 
 #[test]
