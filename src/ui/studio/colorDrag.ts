@@ -16,19 +16,23 @@ export interface ColorDragHandlers {
  * `input` takes each colour of a drag, `end` closes it. Without `onScrub`, only the final colour is committed,
  * so a drag runs one command instead of one per colour.
  */
-export function colorDrag(current: () => ColorDragHandlers): { input(value: string): void; end(): void } {
+export function colorDrag(current: () => ColorDragHandlers): { input(value: string): void; end(fallback?: string): void } {
   let latest: string | null = null;
   return {
     input(value) {
       latest = value;
       current().onScrub?.(value);
     },
-    end() {
-      const value = latest;
+    /** `fallback` is the picker's value, used when `change` came without any `input` before it. */
+    end(fallback) {
+      const sawInput = latest !== null;
+      const value = latest ?? fallback ?? null;
       latest = null;
       const handlers = current();
-      if (handlers.onScrub) handlers.onScrubEnd?.();
-      else if (value !== null) handlers.onCommit(value);
+      if (handlers.onScrub) {
+        if (!sawInput && value !== null) handlers.onScrub(value);
+        handlers.onScrubEnd?.();
+      } else if (value !== null) handlers.onCommit(value);
     },
   };
 }

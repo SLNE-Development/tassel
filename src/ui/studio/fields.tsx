@@ -17,12 +17,14 @@ export function ColorRow({ label, value, onCommit, onScrub, onScrubEnd }: { labe
   const handlers = useRef<ColorDragHandlers>({ onCommit, onScrub, onScrubEnd });
   handlers.current = { onCommit, onScrub, onScrubEnd };
   const drag = useRef(colorDrag(() => handlers.current));
+  const alphaRef = useRef(alpha);
+  alphaRef.current = alpha;
 
   useEffect(() => {
     const input = picker.current;
     if (!input) return;
     const onChange = () => {
-      drag.current.end();
+      drag.current.end(`${input.value}${alphaRef.current}`);
       setDraft(null);
     };
     input.addEventListener('change', onChange);

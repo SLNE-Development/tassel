@@ -49,12 +49,18 @@ export function createSunRig(effects: StudioEffects, blur: number, camera: Persp
   const csm = new CSMShadowNode(light, { cascades: effects.cascades, maxFar: effects.maxShadowDistance, mode: 'practical', lightMargin: 400 });
   csm.fade = true;
   (light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm;
-  // The renderer flips a camera to reversed depth only inside `render()`. CSMFrustum is built for the
-  // renderer's depth direction, so initialising the cascades with a camera that has not been flipped yet
-  // would swap near and far on the first draw. In that case the cascades are left to three.js, which
-  // creates them during the first render; they are cloned from `light.shadow` and so inherit the blur.
+  // The renderer flips a camera to reversed depth and its coordinate system only inside `render()`
+  // (`Renderer._updateCamera`). CSMFrustum is built for the renderer's depth direction, so the camera is
+  // prepared here the same way before the cascades are created; the first render then finds nothing to
+  // change.
   const init = (csm as unknown as CascadeInternals)._init;
-  if (renderer.initialized && typeof init === 'function' && camera.reversedDepth === (renderer.reversedDepthBuffer === true)) {
+  if (renderer.initialized && typeof init === 'function') {
+    const flip = renderer.reversedDepthBuffer === true && !camera.reversedDepth;
+    if (flip || camera.coordinateSystem !== renderer.coordinateSystem) {
+      if (flip) (camera as unknown as { _reversedDepth: boolean })._reversedDepth = true;
+      camera.coordinateSystem = renderer.coordinateSystem;
+      camera.updateProjectionMatrix();
+    }
     init.call(csm, { camera, renderer });
     applyCascadeShadows(csm, blur, effects.shadowMapSize);
   }

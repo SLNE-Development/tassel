@@ -11,6 +11,7 @@ const renderer = { initialized: true, coordinateSystem: 2001, reversedDepthBuffe
 function camera(reversed = true): PerspectiveCamera {
   const c = new PerspectiveCamera(40, 1, 0.1, 1000);
   (c as unknown as { _reversedDepth: boolean })._reversedDepth = reversed;
+  if (reversed) c.coordinateSystem = renderer.coordinateSystem;
   c.updateMatrixWorld();
   c.updateProjectionMatrix();
   return c;
@@ -29,31 +30,35 @@ describe('studio sun rig', () => {
     }
   });
 
-  it('does not build the cascades with a camera the renderer has not flipped to reversed depth yet', () => {
-    const early = camera(false);
-    const rig = createSunRig(effects, 7, early, renderer);
-    expect(rig.csm.lights).toHaveLength(0);
-    expect(rig.csm.camera).toBeNull();
-    // Three.js creates the cascades during the first render, cloned from the light's shadow.
-    (early as unknown as { _reversedDepth: boolean })._reversedDepth = true;
-    (rig.csm as unknown as { _init(b: unknown): void })._init({ camera: early, renderer });
+  it('prepares a camera the renderer has not flipped yet the way render() does, then builds the cascades', () => {
+    const fresh = camera(false);
+    const rig = createSunRig(effects, 7, fresh, renderer);
+    expect(fresh.reversedDepth).toBe(true);
+    expect(fresh.coordinateSystem).toBe(renderer.coordinateSystem);
+    expect(rig.csm.lights).toHaveLength(effects.cascades);
     for (const light of rig.csm.lights) expect(light.shadow?.radius).toBe(7);
   });
 
-  it('gets the same cascades as a reversed camera once the renderer has rendered', () => {
-    const reference = createSunRig(effects, 4, camera(), renderer);
-    reference.csm.maxFar = 100;
-    applyCascadeShadows(reference.csm, 4, effects.shadowMapSize);
+  it('gives the first picture the cascade offsets of the later ones', () => {
+    // The order of StudioRenderer: ensureSun, then applyCascadeShadows, all before the first render.
+    const frame = (rig: ReturnType<typeof createSunRig>) => {
+      rig.csm.maxFar = 100;
+      applyCascadeShadows(rig.csm, 4, effects.shadowMapSize);
+      return rig.csm.lights.map((l) => l.shadow!.normalBias);
+    };
+    const fresh = camera(false);
+    const rig = createSunRig(effects, 4, fresh, renderer);
+    const first = frame(rig);
+    expect(first).toHaveLength(effects.cascades);
+    expect(first.every((bias) => bias === 0.02)).toBe(false);
 
-    const early = camera(false);
-    const rig = createSunRig(effects, 4, early, renderer);
-    (early as unknown as { _reversedDepth: boolean })._reversedDepth = true;
-    (rig.csm as unknown as { _init(b: unknown): void })._init({ camera: early, renderer });
-    rig.csm.maxFar = 100;
-    applyCascadeShadows(rig.csm, 4, effects.shadowMapSize);
-
-    expect(frustumsOf(rig)).toEqual(frustumsOf(reference));
-    expect(rig.csm.lights.map((l) => l.shadow!.normalBias)).toEqual(reference.csm.lights.map((l) => l.shadow!.normalBias));
+    // The renderer's first render finds the camera ready and changes nothing; frame 1 is the same.
+    const reference = camera();
+    expect(fresh.projectionMatrix.equals(reference.projectionMatrix)).toBe(true);
+    expect(frame(rig)).toEqual(first);
+    const later = createSunRig(effects, 4, reference, renderer);
+    expect(frame(later)).toEqual(first);
+    expect(frustumsOf(rig)).toEqual(frustumsOf(later));
   });
 
   it('frees the shadow maps of every cascade', () => {

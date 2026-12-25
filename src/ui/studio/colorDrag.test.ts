@@ -29,6 +29,26 @@ describe('colorDrag', () => {
   });
 });
 
+describe('colorDrag without an input event', () => {
+  it('commits the picker value when change comes alone', () => {
+    const onCommit = vi.fn();
+    colorDrag(() => ({ onCommit })).end('#abcdef');
+    expect(onCommit).toHaveBeenCalledWith('#abcdef');
+  });
+
+  it('scrubs the picker value once when change comes alone, but not after inputs', () => {
+    const onScrub = vi.fn();
+    const onScrubEnd = vi.fn();
+    const drag = colorDrag(() => ({ onCommit: vi.fn(), onScrub, onScrubEnd }));
+    drag.end('#abcdef');
+    expect(onScrub.mock.calls).toEqual([['#abcdef']]);
+    drag.input('#111111');
+    drag.end('#111111');
+    expect(onScrub.mock.calls).toEqual([['#abcdef'], ['#111111']]);
+    expect(onScrubEnd).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('colorCommand', () => {
   it('runs every colour of a drag through one LiveEdit and starts a new one for the next drag', () => {
     const edits: { apply: ReturnType<typeof vi.fn> }[] = [];
