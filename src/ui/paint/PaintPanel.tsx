@@ -12,7 +12,7 @@ import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
-import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, unwrapTarget, updateLayer } from './paintActions';
+import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
 import { createThumbnailCache } from './thumbnailCache';
 
@@ -287,11 +287,7 @@ function LayerRow({
         layerRowKeyDown(e, {
           select: () => selectLayer(texture.id, layer.id),
           rename: () => setRenaming(true),
-          move: (by) => {
-            const layers = texture.layers ?? [];
-            const index = layers.indexOf(layer) + by;
-            if (index >= 0 && index < layers.length) void moveLayer(texture.id, layer.id, index);
-          },
+          move: (by) => void stepLayer(texture.id, layer.id, by),
         })
       }
       onDragStart={(e) => {

@@ -69,6 +69,6 @@ export function layerRowKeyDown(e: KeyboardEvent<HTMLElement>, on: { select(): v
   if (action.kind === 'focus') focusRow(row, action.index);
   else if (action.kind === 'select') on.select();
   else if (action.kind === 'rename') on.rename?.();
-  // A held key would start the next move while the last one is still running.
+  // A held key would walk the layer through the whole stack.
   else if (!e.repeat) on.move?.(action.by);
 }
