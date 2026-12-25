@@ -50,7 +50,10 @@ function save(overrides: KeymapOverrides): void {
   try {
     if (typeof localStorage === 'undefined') return;
     if (unreadable !== null) {
-      localStorage.setItem(BROKEN_KEY, unreadable);
+      // An earlier backup stays: each unreadable value gets a key of its own.
+      let key = BROKEN_KEY;
+      for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${BROKEN_KEY}.${n}`;
+      localStorage.setItem(key, unreadable);
       unreadable = null;
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
