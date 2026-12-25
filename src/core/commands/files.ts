@@ -38,6 +38,8 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
     format,
     ids: selectionOnly ? flat.selection : undefined,
     name: name ?? activeDoc(ctx.get()).name,
+    source: state,
+    sourceIds: selectionOnly ? state.selection : undefined,
   });
   return { format, ...result };
 }
@@ -71,7 +73,7 @@ export const fileCommands = [
   defineCommand({
     id: 'export.file',
     title: 'Exportieren',
-    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf keep all names exactly and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
+    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf also keep parents (scene.set_parent) as child nodes with local transforms and empties as nodes without a mesh; a parent that is hidden or not selected becomes such a node too, so that its children keep their place. (A document whose only visible objects are empties without parent or children is not exported.) Node names in glb and gltf are the object names; where several would become equal in other applications, all but one get a number and the original name is noted in the extras. glb and gltf bring all names back exactly on import and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
     params: z.object({
       format: z.enum(exportFormats),
       selectionOnly: z.boolean().default(false),

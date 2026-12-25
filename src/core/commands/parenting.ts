@@ -91,7 +91,7 @@ export const parentingCommands = [
     title: 'Leerobjekt hinzufügen',
     description:
       'Add an empty and select it: an object without geometry that only marks a place - a handle to attach other objects to (scene.set_parent), so that they can be moved, turned, scaled or animated together about its origin. ' +
-      'It is drawn in the editor viewport only: not in screenshots, renderings or exports, and it has no bounds. `position`, `rotation` and `scale` are in WORLD space. Returns id, name, transform and `empty` { display, size }.',
+      'It is drawn in the editor viewport only, not in screenshots or renderings, and it has no bounds. glb and gltf exports write it as a node without a mesh, other formats leave it out. `position`, `rotation` and `scale` are in WORLD space. Returns id, name, transform and `empty` { display, size }.',
     params: z.object({
       name: z.string().min(1).optional(),
       display: z.enum(emptyDisplays).default('axes').describe('How the viewport draws it.'),

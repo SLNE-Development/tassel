@@ -725,8 +725,10 @@ export interface ExportService {
   /**
    * Writes the visible objects (limited to `ids` if given) in the given format. `name` is the file name
    * without extension, used where a format refers to its side files (OBJ: .mtl and image names).
+   * If `state` is a copy with its assets resolved (`flattenAssets`), `source` is the document itself and
+   * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one.
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string }): Promise<ExportResult>;
+  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[] }): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */

@@ -2,6 +2,7 @@
 import type { ExportService, ImportService, ImportedScene } from '../core/types';
 import { FileError, fromBase64, toBase64 } from './bytes';
 import { readGltf } from './gltfRead';
+import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
 import { browserImageOps, type ImageOps } from './imageOps';
 import { fileStem } from './names';
@@ -14,15 +15,17 @@ import { exportJavaModel } from '../core/minecraft/javaExport';
 
 export function createExporter(ops: ImageOps = browserImageOps): ExportService {
   return {
-    async export(state, { format, ids, name = 'model' }) {
+    async export(state, { format, ids, name = 'model', source = state, sourceIds = ids }) {
       const items = collectItems(state, ids);
+      const gltf = format === 'glb' || format === 'gltf';
       // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
-      if (items.length === 0 && format !== 'json') throw new Error('Nothing to export: none of the objects to export is visible and has a face');
+      // Only glTF has empties; alone, without a parent or children, they are no reason for a file.
+      if (items.length === 0 && format !== 'json' && !(gltf && hasLinkedEmpties(source, sourceIds))) throw new Error('Nothing to export: none of the objects to export is visible and has a face');
       switch (format) {
         case 'glb':
-          return { base64: toBase64(await writeGlb(state, items, ops)) };
+          return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds })) };
         case 'gltf':
-          return { text: await writeGltf(state, items, ops) };
+          return { text: await writeGltf(state, items, ops, { source, ids: sourceIds }) };
         case 'obj':
           return writeObj(state, items, name);
         case 'stl':
