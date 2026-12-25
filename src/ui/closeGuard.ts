@@ -75,7 +75,6 @@ export function mayQuitAfterSave(result: SaveAllResult, named: readonly string[]
  */
 export function openQuitDialog(): void {
   // Open already: a question now open comes from its own "Save All and Quit" and must stay.
-  // Open already: a question now open comes from its own "Save All and Quit" and must stay.
   if (useUi.getState().quitOpen) return;
   cancelDiskQuestion();
   useUi.setState({ quitOpen: true });

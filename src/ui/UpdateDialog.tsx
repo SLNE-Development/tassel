@@ -16,7 +16,6 @@ const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-
 export async function saveAll(): Promise<boolean> {
   // This dialog may have opened on top of a question about a changed file, which would cancel the save silently.
   cancelDiskQuestion();
-  // This dialog may have opened on top of a question about a changed file, which would cancel the save silently.
   const result = await saveAllDocuments();
   if (result.status !== 'saved' && result.failed.length + result.textures.length > 0) throw new Error(describeSaveResult(result, getT().crash));
   return result.status !== 'cancelled';
