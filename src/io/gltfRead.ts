@@ -62,6 +62,49 @@ function readContainer(bytes: Uint8Array<ArrayBuffer>): { json: Json; bin: Uint8
 
 const list = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 
+/** Whether a material's texture references carry a KHR_texture_transform. */
+const hasTextureTransform = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && Object.entries(value).some(([key, child]) => key === 'KHR_texture_transform' || (key !== 'extras' && hasTextureTransform(child)));
+
+/** One warning per feature of the file that the import leaves out, naming (the first few of) what it affects. */
+function ignoredFeatures(json: Json, fallbackName: string): string[] {
+  const warnings: string[] = [];
+  const warn = (names: string[], message: (count: number) => string) => {
+    if (names.length > 0) warnings.push(`${message(names.length)}: ${names.slice(0, 5).join(', ')}`);
+  };
+  const nameOf = (entry: Json | undefined, i: number) => (typeof entry?.name === 'string' && entry.name ? entry.name : `#${i}`);
+  const names = (entries: unknown) => list(entries).map(nameOf);
+  const meshes = list(json.meshes);
+  const meshesWith = (test: (primitive: Json) => boolean) => meshes.flatMap((mesh, i) => (list(mesh?.primitives).some(test) ? [nameOf(mesh, i)] : []));
+  const materials = list(json.materials);
+  const materialsWith = (test: (material: Json) => boolean) =>
+    materials.flatMap((material, i) => {
+      if (!material || material.extras?.tessel?.noMaterial === true || !test(material)) return [];
+      return [typeof material.name === 'string' && material.name ? material.name : `${fallbackName}_material${i}`];
+    });
+
+  warn(names(json.animations), (n) => `Skipped ${n} animation(s), which cannot be imported`);
+  const skinned = list(json.nodes).flatMap((node, i) => (node?.skin === undefined ? [] : [nameOf(node, i)]));
+  const skins = list(json.skins).length;
+  if (skins > 0) warn(skinned.length > 0 ? skinned : names(json.skins), () => `Skipped ${skins} skin(s): bones and weights cannot be imported, so meshes stay in their bind pose`);
+  warn(
+    meshesWith((primitive) => list(primitive?.targets).length > 0),
+    (n) => `Skipped the morph targets (shape keys) of ${n} mesh(es)`,
+  );
+  warn(names(json.cameras), (n) => `Skipped ${n} camera(s)`);
+  warn(names(json.extensions?.KHR_lights_punctual?.lights), (n) => `Skipped ${n} light(s)`);
+  warn(
+    meshesWith((primitive) => primitive?.attributes?.COLOR_0 !== undefined),
+    (n) => `Skipped the vertex colours of ${n} mesh(es)`,
+  );
+  warn(
+    materialsWith((m) => m.alphaMode === 'BLEND' || m.alphaMode === 'MASK' || m.pbrMetallicRoughness?.baseColorFactor?.[3] < 1),
+    (n) => `Transparency cannot be imported, so ${n} material(s) are opaque`,
+  );
+  warn(materialsWith(hasTextureTransform), (n) => `Ignored the texture offset, rotation and scale (KHR_texture_transform) of ${n} material(s)`);
+  return warnings;
+}
+
 /**
  * Reads a .glb or a self-contained .gltf. Conventions: glTF's v axis points down, ours up, so v becomes
  * 1 - v and images stay as they are. The metallicRoughness image (G = roughness, B = metallic) is split
@@ -74,6 +117,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   for (const extension of list(json.extensionsRequired) as unknown as string[]) {
     if (UNSUPPORTED[extension]) throw new FileError(`This glTF file uses ${UNSUPPORTED[extension]} (${extension}), which is not supported. Re-export it without compression.`);
   }
+
+  warnings.push(...ignoredFeatures(json, fallbackName));
 
   // --- Buffers: the GLB chunk and data URIs. External files cannot be reached from a single-file import. ---
   const missingBuffers: string[] = [];

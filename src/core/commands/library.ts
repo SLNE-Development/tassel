@@ -2,7 +2,7 @@ import { isMinecraft, MINECRAFT_ONLY } from '../formats';
 import { z } from 'zod';
 import { base64ImageSize } from '../imageInfo';
 import { defaultMaterial, textureDataProblem } from '../materials';
-import { withJavaRefs } from '../minecraft/cuboid';
+import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
 import { resolveMaterialId, resolveObjectIds } from '../refs';
@@ -548,7 +548,7 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         const cuboid = s.objects[objectId]?.cuboid;
         if (!cuboid) continue;
         const nextFaces = { ...cuboid.faces };
-        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = { ...nextFaces[face], texture: textureId };
+        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = withFaceTexture(nextFaces[face], textureId);
         nextObjects[objectId] = { ...s.objects[objectId], cuboid: { ...cuboid, faces: nextFaces } };
       }
       if (!s.java || s.java.particle !== null) return { ...s, objects: nextObjects };

@@ -45,7 +45,6 @@
 		{
 			"from": [6.75, 3.75, 6.75],
 			"to": [9.25, 14.25, 9.25],
-			"shade": false,
 			"light_emission": 12,
 			"shade_direction_override": "up",
 			"rotation": {

@@ -324,7 +324,8 @@ pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
   let mut images = serde_json::Map::new();
   let mut missing: Vec<String> = Vec::new();
   if let Some(textures) = model.get("textures").and_then(serde_json::Value::as_object) {
-    for location in textures.values().filter_map(serde_json::Value::as_str) {
+    // An entry is a location or an object with the location as "sprite".
+    for location in textures.values().filter_map(|entry| entry.get("sprite").unwrap_or(entry).as_str()) {
       if location.starts_with('#') || images.contains_key(location) || missing.iter().any(|m| m == location) {
         continue;
       }
@@ -667,6 +668,12 @@ mod tests {
       std::fs::write(textures.join("stone.png"), &png).unwrap();
       let model = models.join("thing.json");
       std::fs::write(&model, r##"{"textures": {"0": "block/stone", "1": "block/nope", "particle": "#0"}}"##).unwrap();
+      let objects = models.join("objects.json");
+      let entries = r##"{"textures": {"a": {"sprite": "block/stone", "force_translucent": true}, "b": {"sprite": "#a"}, "c": 5}}"##;
+      std::fs::write(&objects, entries).unwrap();
+      let read_objects = read_java_model(&objects.to_string_lossy()).await.unwrap();
+      assert_eq!(read_objects["images"]["block/stone"]["width"], 16);
+      assert_eq!(read_objects["missing"], serde_json::json!([]));
       let read = read_java_model(&model.to_string_lossy()).await.unwrap();
       assert_eq!(read["images"]["block/stone"]["width"], 16);
       assert_eq!(read["images"]["block/stone"]["height"], 32);

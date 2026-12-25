@@ -281,6 +281,8 @@ export interface CuboidFace {
   readonly enabled: boolean;
   /** Texture id (a key of `DocState.textures`), or null for none (exported as "#missing"). */
   readonly texture: string | null;
+  /** Texture variable (without "#") that the model does not define, e.g. in a template; only while `texture` is null. */
+  readonly variable?: string;
   /** [x1, y1, x2, y2] in UV pixels (the document's texture size; y down). x1 > x2 mirrors. */
   readonly uv: readonly [number, number, number, number];
   /** Clockwise texture rotation on the face. */
@@ -299,6 +301,8 @@ export interface Cuboid {
   readonly to: Vec3;
   /** Pixels added on every side (exported into from/to). */
   readonly inflate: number;
+  /** Axes on which the exported from/to are swapped (from > to shows the inner faces); absent = none. */
+  readonly swapped?: readonly [boolean, boolean, boolean];
   readonly rescale: boolean;
   readonly shade: boolean;
   /** 0..15 */
@@ -611,6 +615,8 @@ export interface JavaTextureRef {
   readonly folder: string;
   /** The texture variable in the model's "textures", e.g. '0', 'side', 'all'. Unique per document. */
   readonly key: string;
+  /** Other fields of a texture written as an object (`force_translucent`), written back on export; absent = plain string. */
+  readonly extra?: Readonly<Record<string, unknown>>;
 }
 
 /** What produced one undo snapshot of a document: the History panel's label for it (core/history.ts). */

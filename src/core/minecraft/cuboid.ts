@@ -3,6 +3,7 @@ import { isMinecraft } from '../formats';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, PolyMesh, SceneObject, Vec3 } from '../types';
 import { PX, addVec, tidy, worldToModel } from './space';
+import { followVariable } from './textures';
 
 export const DEFAULT_UV_SIZE: readonly [number, number] = [16, 16];
 
@@ -15,6 +16,15 @@ export function uvSize(state: Pick<DocState, 'java'>): readonly [number, number]
 
 export function blankFace(uv: Uv = [0, 0, 16, 16], texture: string | null = null): CuboidFace {
   return { enabled: true, texture, uv, rotation: 0, tintIndex: null, cullface: null };
+}
+
+/**
+ * The face with another texture. `variable` only means something while there is none, so it is dropped unless
+ * it comes along (copying a face).
+ */
+export function withFaceTexture(face: CuboidFace, texture: string | null, variable?: string): CuboidFace {
+  const { variable: _old, ...rest } = face;
+  return { ...rest, texture, ...(texture === null && variable !== undefined ? { variable } : {}) };
 }
 
 /** Width and height in px of a face of a box of the given size (as its texture sees it). */
@@ -186,16 +196,17 @@ export function syncCuboids(before: DocState, after: DocState): DocState {
   const texturesChanged = before.textures !== after.textures;
   if (before.objects === after.objects && before.java?.textureSize === after.java?.textureSize && !texturesChanged) return after;
   const size = uvSize(after);
+  const textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after.textures) : after.textures;
   const all = before.java?.textureSize !== after.java?.textureSize || texturesChanged;
   let objects: Record<string, SceneObject> | null = null;
   for (const [id, obj] of Object.entries(after.objects)) {
     if (!obj.cuboid || (!all && Object.hasOwn(before.objects, id) && before.objects[id] === obj)) continue;
     // A removed texture leaves the faces that showed it without one.
-    const synced = syncCuboidObject(texturesChanged ? withKnownFaceTextures(obj, after.textures) : obj, size);
+    const known = texturesChanged ? withKnownFaceTextures(obj, after.textures) : obj;
+    const synced = syncCuboidObject(bindFaceVariables(known, textures, after.java?.textureRefs), size);
     if (synced !== obj) (objects ??= { ...after.objects })[id] = synced;
   }
   const java = after.java && after.java.particle !== null && !Object.hasOwn(after.textures, after.java.particle) ? { ...after.java, particle: null } : after.java;
-  const textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after.textures) : after.textures;
   return objects || java !== after.java || textures !== after.textures
     ? { ...after, ...(objects ? { objects } : {}), ...(java ? { java } : {}), textures }
     : after;
@@ -223,6 +234,24 @@ export function withKnownFaceTextures(obj: SceneObject, textures: Readonly<Recor
   const stale = cuboidFaces.filter((f) => cuboid.faces[f].texture !== null && !Object.hasOwn(textures, cuboid.faces[f].texture!));
   if (stale.length === 0) return obj;
   const faces = { ...cuboid.faces };
-  for (const f of stale) faces[f] = { ...faces[f], texture: null };
+  for (const f of stale) faces[f] = withFaceTexture(faces[f], null);
   return { ...obj, cuboid: { ...cuboid, faces } };
+}
+
+/**
+ * A face that names a variable which a texture of the document now has (directly or through `refs`) shows that
+ * texture, as the game would with the exported file.
+ */
+function bindFaceVariables(obj: SceneObject, textures: DocState['textures'], refs: Readonly<Record<string, string>> = {}): SceneObject {
+  const cuboid = obj.cuboid;
+  if (!cuboid || !cuboidFaces.some((f) => cuboid.faces[f].variable !== undefined)) return obj;
+  const byKey = new Map(Object.values(textures).flatMap((t) => (t.java ? [[t.java.key, t.id] as const] : [])));
+  let faces: Record<CuboidFaceName, CuboidFace> | null = null;
+  for (const f of cuboidFaces) {
+    const variable = cuboid.faces[f].variable;
+    if (variable === undefined) continue;
+    const id = byKey.get(variable) ?? byKey.get(followVariable(refs, `#${variable}`).replace(/^#/, ''));
+    if (id !== undefined) (faces ??= { ...cuboid.faces })[f] = withFaceTexture(cuboid.faces[f], id);
+  }
+  return faces ? { ...obj, cuboid: { ...cuboid, faces } } : obj;
 }

@@ -13,6 +13,7 @@ export const uvRotation = z.union(uvRotations.map((r) => z.literal(r)) as unknow
 export const cuboidFaceSchema = z.object({
   enabled: z.boolean().default(true),
   texture: z.string().nullable().default(null),
+  variable: z.string().optional(),
   uv: uvRect,
   rotation: uvRotation.default(0),
   tintIndex: z.number().int().min(0).nullable().default(null),
@@ -23,6 +24,7 @@ export const cuboidSchema = z.object({
   from: pxVec3,
   to: pxVec3,
   inflate: finite.default(0),
+  swapped: z.tuple([z.boolean(), z.boolean(), z.boolean()]).optional(),
   rescale: z.boolean().default(false),
   shade: z.boolean().default(true),
   lightEmission: z.number().int().min(0).max(15).default(0),
@@ -66,6 +68,7 @@ export const javaTextureRefSchema = z.object({
   namespace: z.string().default('minecraft'),
   folder: z.string().default('block'),
   key: z.string().min(1),
+  extra: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Default settings of a new Minecraft Java document. */
