@@ -4,6 +4,7 @@
 // places the asset (`SceneObject.asset`) holds exactly that mesh object, so all instances share it in memory and
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
+import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { own } from '../state';
@@ -44,25 +45,7 @@ export function bakeTransform(mesh: PolyMesh, transform: Transform): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 0; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
-}
-
-/** Concatenates meshes (vertex indices shifted); UVs are kept when any mesh has them (others get zeros). */
-export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
-  if (meshes.length === 1) return meshes[0];
-  const positions: number[] = [];
-  const faces: number[][] = [];
-  const anyUvs = meshes.some((m) => m.uvs);
-  const uvs: number[][] = [];
-  for (const mesh of meshes) {
-    const base = positions.length / 3;
-    for (const v of mesh.positions) positions.push(v);
-    mesh.faces.forEach((face, f) => {
-      faces.push(face.map((i) => i + base));
-      if (anyUvs) uvs.push(mesh.uvs ? [...mesh.uvs[f]] : new Array<number>(face.length * 2).fill(0));
-    });
-  }
-  return anyUvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /** The faces `start .. start + count - 1` of a mesh as a mesh of their own (unused vertices dropped). */
@@ -80,7 +63,8 @@ export function subMesh(mesh: PolyMesh, start: number, count: number): PolyMesh 
       return n;
     }),
   );
-  return mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  const part = mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  return carry(mesh, part, () => copiedSources([...remap.keys()], faces.map((_, f) => start + f)));
 }
 
 /**

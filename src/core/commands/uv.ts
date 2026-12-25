@@ -37,9 +37,12 @@ function requireUvs(object: SceneObject, command: string): void {
   if (!object.mesh.uvs) throw new Error(`${command}: "${object.name}" has no UVs yet. Create them with uv.unwrap first.`);
 }
 
-function setMesh(ctx: CommandContext, id: string, mesh: PolyMesh): void {
+/** Stores the new UVs of a mesh (`next` has the same faces); everything else of the mesh stays. */
+function setUvs(ctx: CommandContext, id: string, next: PolyMesh): void {
   const state = docState(ctx);
   assertOwnMesh(state, state.objects[id]);
+  const { uvs: _old, ...rest } = state.objects[id].mesh;
+  const mesh: PolyMesh = next.uvs ? { ...rest, uvs: next.uvs } : rest;
   updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [id]: { ...s.objects[id], mesh } } }));
 }
 
@@ -58,7 +61,7 @@ export const uvCommands = [
       "'sphere' does the same with v as latitude. The seam of both is at the back; faces crossing it continue slightly past u = 0 or 1, which needs a repeating texture. " +
       '`axis` defaults to y and only applies to planar / cylinder / sphere, `angle` and `margin` only to smart / box. ' +
       `${scope} Faces left out keep their UVs (or get 0,0 if the object had none), and smart / box pack only the unwrapped faces, which may then overlap the others. ` +
-      'UVs belong to the base mesh; modifiers carry them along (boolean results have none), and mesh operations that change the topology remove them, so unwrap after modelling. ' +
+      'UVs belong to the base mesh; modifiers and mesh operations carry them along. Faces that are new (extrude, bevel, fill) only take over UVs from their neighbours, so unwrap after modelling. ' +
       'Returns { charts, coverage }: the number of UV islands and the share of the texture area they use; smart / box also return `margin`, ' +
       'the gap really used, which is smaller than the requested one for many charts. ' +
       ownMesh,
@@ -73,7 +76,7 @@ export const uvCommands = [
       const { object, faces } = target(docState(ctx), p.objectId);
       if (object.mesh.faces.length === 0) throw new Error(`uv.unwrap: "${object.name}" has no faces`);
       const result = unwrap(object.mesh, { method: p.method, angle: p.angle, margin: p.margin, axis: p.axis, faces });
-      setMesh(ctx, object.id, result.mesh);
+      setUvs(ctx, object.id, result.mesh);
       return { charts: result.charts, coverage: result.coverage, ...(result.margin !== undefined && { margin: result.margin }) };
     },
   }),
@@ -89,7 +92,7 @@ export const uvCommands = [
     run(ctx, p) {
       const { object } = target(docState(ctx), p.objectId);
       if (!object.mesh.uvs) return { hadUvs: false };
-      setMesh(ctx, object.id, clearUvs(object.mesh));
+      setUvs(ctx, object.id, clearUvs(object.mesh));
       return { hadUvs: true };
     },
   }),
@@ -114,7 +117,7 @@ export const uvCommands = [
       const { object, faces } = target(docState(ctx), p.objectId);
       if (!p.translate && p.rotate === undefined && p.scale === undefined) throw new Error('Give at least one of translate, rotate or scale');
       requireUvs(object, 'uv.transform');
-      setMesh(ctx, object.id, transformUvs(object.mesh, faces, p));
+      setUvs(ctx, object.id, transformUvs(object.mesh, faces, p));
       return { faces: faces ? faces.length : object.mesh.faces.length };
     },
   }),
@@ -132,7 +135,7 @@ export const uvCommands = [
       const { object, faces } = target(docState(ctx), p.objectId);
       requireUvs(object, 'uv.pack');
       const result = packUvs(object.mesh, p.margin, faces);
-      setMesh(ctx, object.id, result.mesh);
+      setUvs(ctx, object.id, result.mesh);
       return { charts: result.charts, coverage: result.coverage, margin: result.margin };
     },
   }),

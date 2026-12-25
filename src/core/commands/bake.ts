@@ -28,13 +28,7 @@ function requireTarget(state: DocState, id: string): SceneObject {
   const target = requireObject(state, id, 'Target');
   const mesh = evaluateObject(state, target.id).mesh;
   if (mesh.faces.length === 0) throw new Error(`The target object "${target.name}" has no faces`);
-  if (!mesh.uvs) {
-    throw new Error(
-      target.mesh.uvs
-        ? `The target object "${target.name}" loses its UVs in its modifiers (a boolean modifier does that). Apply the modifier and unwrap the object again (uv.unwrap) before baking.`
-        : `The target object "${target.name}" has no UVs. Unwrap it first (uv.unwrap), then bake.`,
-    );
-  }
+  if (!mesh.uvs) throw new Error(`The target object "${target.name}" has no UVs. Unwrap it first (uv.unwrap), then bake.`);
   return target;
 }
 

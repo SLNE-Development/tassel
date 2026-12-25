@@ -1,5 +1,6 @@
 import type { Edge, PolyMesh } from '../../types';
 import { edgeFaces, edgeKey, makeEdge } from '../topology';
+import { indices, type MeshSources, type VertexSource } from '../attributes';
 import type { MeshOpResult } from './types';
 
 function requireEdge(faces: Map<string, number[]>, edge: Edge): void {
@@ -96,7 +97,8 @@ export function loopCut(mesh: PolyMesh, edge: Edge, cuts: number): MeshOpResult 
   // `cuts` new vertices on every ring edge, stored from the lower to the higher vertex index.
   const positions = [...mesh.positions];
   const split = new Map<string, number[]>();
-  for (const [a, b] of edgeRing(mesh, edge).edges) {
+  const ring = edgeRing(mesh, edge).edges;
+  for (const [a, b] of ring) {
     const added: number[] = [];
     for (let j = 1; j <= cuts; j++) {
       const t = j / (cuts + 1);
@@ -115,6 +117,8 @@ export function loopCut(mesh: PolyMesh, edge: Edge, cuts: number): MeshOpResult 
 
   const outFaces: number[][] = mesh.faces.map((f) => [...f]);
   const newEdges: Edge[] = [];
+  /** The old face of every face added at the end. */
+  const addedTo: number[] = [];
   mesh.faces.forEach((face, fi) => {
     const n = face.length;
     const inRing = face.map((v, i) => split.has(edgeKey(v, face[(i + 1) % n])));
@@ -127,7 +131,10 @@ export function loopCut(mesh: PolyMesh, edge: Edge, cuts: number): MeshOpResult 
       for (let j = 0; j <= cuts; j++) {
         const quad = [pointOn(v0, v1, j), pointOn(v0, v1, j + 1), pointOn(v3, v2, j + 1), pointOn(v3, v2, j)];
         if (j === 0) outFaces[fi] = quad;
-        else outFaces.push(quad);
+        else {
+          outFaces.push(quad);
+          addedTo.push(fi);
+        }
         if (j > 0) newEdges.push(makeEdge(quad[0], quad[3]));
       }
       return;
@@ -139,5 +146,13 @@ export function loopCut(mesh: PolyMesh, edge: Edge, cuts: number): MeshOpResult 
       return [v, ...Array.from({ length: cuts }, (_, j) => pointOn(v, w, j + 1))];
     });
   });
-  return { mesh: { positions, faces: outFaces }, edges: newEdges };
+  const sources = (): MeshSources => {
+    const vertices: VertexSource[] = indices(mesh.positions.length / 3).map((v) => ({ from: [[v, 1]], on: true }));
+    // In the order the new vertices were added: edge by edge, from the lower to the higher index.
+    for (const [a, b] of ring) {
+      for (let j = 1; j <= cuts; j++) vertices.push({ from: [[a, 1 - j / (cuts + 1)], [b, j / (cuts + 1)]], on: true });
+    }
+    return { vertices, faces: [...indices(mesh.faces.length), ...addedTo] };
+  };
+  return { mesh: { positions, faces: outFaces }, sources, edges: newEdges };
 }

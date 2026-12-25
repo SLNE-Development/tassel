@@ -22,14 +22,25 @@ function linkedLocations(app: AppState): Map<string, { namespace: string; path: 
 let syncing = 0;
 let queue: Promise<void> = Promise.resolve();
 
+/** What a refresh changed, or could not change. */
+export function notifySync(report: SyncReport): void {
+  const t = getT().library;
+  // Sorted and kept open: the same conflicts, found again, are the same notice.
+  if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).sort().join(', ')), 0);
+  else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
+}
+
+/** Textures that were left as they are although their file differs. */
+export function notifyKept(locations: string[]): void {
+  const t = getT().library;
+  notifyInfo(t.outdatedTitle, t.outdatedKept([...locations].sort().join(', ')), 0);
+}
+
 /** Runs `library.refresh` and tells the user what changed. */
 async function refresh(params: { documentIds?: string[]; locations?: string[] }): Promise<void> {
   syncing++;
   try {
-    const report = (await execute('library.refresh', params)) as SyncReport;
-    const t = getT().library;
-    if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).join(', ')));
-    else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
+    notifySync((await execute('library.refresh', params)) as SyncReport);
   } catch (error) {
     notifyError(error);
   } finally {
@@ -96,12 +107,7 @@ export function outdatedNotifier(notify: (locations: string[]) => void): (docume
 
 /** Starts watching (desktop app only; call once). */
 export function startLibraryWatch(): void {
-  onOutdatedMark(
-    outdatedNotifier((locations) => {
-      const t = getT().library;
-      notifyInfo(t.outdatedTitle, t.outdatedKept(locations.join(', ')));
-    }),
-  );
+  onOutdatedMark(outdatedNotifier(notifyKept));
   const synced = new Set<string>();
   const syncNewDocs = (app: AppState) => {
     const fresh = Object.values(app.docs).filter((doc) => !synced.has(doc.id));

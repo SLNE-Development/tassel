@@ -7,6 +7,8 @@ export type KeyInput = Pick<globalThis.KeyboardEvent, 'key' | 'altKey' | 'ctrlKe
 
 type ListKey = { kind: 'focus'; index: number } | { kind: 'select' };
 export type LayerKey = ListKey | { kind: 'rename' } | { kind: 'move'; by: 1 | -1 };
+/** What a list of layers can do besides selecting. `remove` is absent where Delete and X mean something else. */
+type LayerHandlers = { select(): void; rename?(): void; move?(by: 1 | -1): void; remove?: { enabled: boolean; run(): void } };
 export type TreeKey = ListKey | { kind: 'expand'; open: boolean };
 
 function listKey(key: string, index: number, count: number): ListKey | null {
@@ -58,13 +60,36 @@ export const tabStop = (keys: readonly string[], preferred: readonly string[]): 
 /** Focuses a row among its siblings. */
 export const focusRow = (row: Element, index: number) => (row.parentElement?.children[index] as HTMLElement | undefined)?.focus();
 
+/**
+ * For a row about to be removed: if it holds the focus, a neighbour takes it. On the page, the next Delete
+ * would delete the object.
+ */
+export function handOverFocus(row: HTMLElement): void {
+  if (!row.contains(document.activeElement)) return;
+  const siblings = Array.from(row.parentElement!.children);
+  const index = siblings.indexOf(row);
+  ((siblings[index + 1] ?? siblings[index - 1]) as HTMLElement | undefined)?.focus();
+}
+
 /** `onKeyDown` of a layer row. Keys from its button or name field are theirs. */
-export function layerRowKeyDown(e: KeyboardEvent<HTMLElement>, on: { select(): void; rename?(): void; move?(by: 1 | -1): void }): void {
+export function layerRowKeyDown(e: KeyboardEvent<HTMLElement>, on: LayerHandlers): void {
   const row = e.currentTarget;
   if (e.target !== row) return;
   const siblings = Array.from(row.parentElement!.children);
-  const action = layerRowKey(e, siblings.indexOf(row), siblings.length, Boolean(on.rename));
-  if (!action) return;
+  const index = siblings.indexOf(row);
+  if (on.remove && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && (e.key === 'Delete' || e.key.toLowerCase() === 'x')) {
+    // Claimed even when nothing happens: otherwise the global shortcut deletes the object.
+    e.preventDefault();
+    // A held key would delete one layer after the other.
+    if (!on.remove.enabled || e.repeat) return;
+    // Before the row is gone, or the focus falls to the page.
+    ((siblings[index + 1] ?? siblings[index - 1]) as HTMLElement | undefined)?.focus();
+    on.remove.run();
+    return;
+  }
+  const action = layerRowKey(e, index, siblings.length, Boolean(on.rename));
+  // Alt+arrows stay unclaimed where layers cannot be reordered.
+  if (!action || (action.kind === 'move' && !on.move)) return;
   e.preventDefault();
   if (action.kind === 'focus') focusRow(row, action.index);
   else if (action.kind === 'select') on.select();
