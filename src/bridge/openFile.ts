@@ -30,6 +30,8 @@ export interface OpenOptions {
   activate?: boolean;
   locked?: boolean;
   agent?: boolean;
+  /** The label of the transaction batch this opening is part of (see ExecuteOptions.transaction). */
+  transaction?: string;
 }
 
 /**
@@ -39,20 +41,24 @@ export interface OpenOptions {
 export async function openOrActivate(path: string, read: () => Promise<string>, options: OpenOptions): Promise<OpenedProject> {
   const open = findOpenDoc(path);
   if (open) {
-    if (options.activate !== false) await execute('document.switch', { id: open.id });
+    if (options.activate !== false) await execute('document.switch', { id: open.id }, options.transaction === undefined ? undefined : { transaction: options.transaction });
     return { id: open.id, name: open.name, active: useApp.getState().activeDocId === open.id, activated: true };
   }
   const time = await diskTime(path);
   const json = await read();
   const params = { json, filePath: path, name: options.name, ...(options.activate === undefined ? {} : { activate: options.activate }), ...(options.locked ? { locked: true } : {}) };
-  const opened = (await execute('document.load', params, options.agent ? { origin: 'agent' } : undefined)) as OpenedProject;
+  const executeOptions = { ...(options.agent ? { origin: 'agent' as const } : {}), ...(options.transaction === undefined ? {} : { transaction: options.transaction }) };
+  const opened = (await execute('document.load', params, executeOptions)) as OpenedProject;
   rememberFileTime(opened.id, path, time);
   return opened;
 }
 
 /** The backend tool file_open: the text of the file is read there already. */
-export async function agentOpenProject({ json, path, name, activate }: { json: string; path: string; name: string; activate?: boolean }): Promise<OpenedProject> {
-  const opened = await openOrActivate(path, async () => json, { name, activate, agent: true });
+export async function agentOpenProject(
+  { json, path, name, activate }: { json: string; path: string; name: string; activate?: boolean },
+  { transaction }: { transaction?: string } = {},
+): Promise<OpenedProject> {
+  const opened = await openOrActivate(path, async () => json, { name, activate, agent: true, transaction });
   noteAgentActivity(opened.id);
   // A tab that was open already may hold an older version of the file than the one on disk.
   if (opened.activated && (await changedOnDisk(opened.id, path))) opened.changedOnDisk = true;

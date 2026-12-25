@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { commandAllowedIn, docFormat } from '../formats';
 import { activeDoc } from '../state';
-import type { DocState } from '../types';
+import type { AppState, DocState } from '../types';
 import type { AnyCommand, CommandContext } from '../commands/registry';
 import { updateDocState } from '../commands/registry';
 import { withRollback } from '../commands/rollback';
@@ -13,6 +13,9 @@ import { resolveObjectId } from '../refs';
 import { addMeshes, meshSpecSchema } from './meshes';
 import { emitAgentEvent } from './events';
 import type { ScriptHandler, ScriptRequest } from './service';
+
+/** The error of a write after the script has ended (see createScriptSession). */
+const SCRIPT_ENDED = 'The script has ended: it can no longer change the document';
 
 /** Commands a script may not run: no nesting, no undo/redo inside the one undo step a script is, no closing tabs. */
 export function scriptMayRun(commandId: string): boolean {
@@ -106,9 +109,10 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         } catch (error) {
           try {
             attempt.rollback();
-          } catch {
+          } catch (rollbackError) {
             // The script has ended (see createScriptSession): its own rollback put the documents back and nothing
             // may be written any more. The command's error is what the caller needs to see.
+            if (!(rollbackError instanceof Error) || rollbackError.message !== SCRIPT_ENDED) throw rollbackError;
           }
           throw error;
         }
@@ -158,17 +162,29 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
   let ended = false;
   const created = new Set<string>();
   let activatedCreated = false;
+  const tracked = (update: (app: AppState) => AppState) => (app: AppState) => {
+    const next = update(app);
+    for (const id of Object.keys(next.docs)) if (!Object.hasOwn(app.docs, id)) created.add(id);
+    if (created.has(next.activeDocId)) activatedCreated = true;
+    return next;
+  };
+  const endedError = () => new Error(SCRIPT_ENDED);
+  // The unscoped context, for what a command's rollback needs to see (which tab is visible): it is the script's too.
+  const real = base.root ?? base;
   const ctx: CommandContext = {
     services: bound.services,
+    root: {
+      services: real.services,
+      get: () => real.get(),
+      set(update) {
+        if (ended) throw endedError();
+        real.set(tracked(update));
+      },
+    },
     get: () => bound.get(),
     set(update) {
-      if (ended) throw new Error('The script has ended: it can no longer change the document');
-      bound.set((app) => {
-        const next = update(app);
-        for (const id of Object.keys(next.docs)) if (!Object.hasOwn(app.docs, id)) created.add(id);
-        if (created.has(next.activeDocId)) activatedCreated = true;
-        return next;
-      });
+      if (ended) throw endedError();
+      bound.set(tracked(update));
     },
   };
   const inner = createScriptHost(ctx, lookup, stats);

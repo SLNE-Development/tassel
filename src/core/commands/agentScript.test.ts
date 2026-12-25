@@ -28,6 +28,18 @@ const extra: AnyCommand[] = [
       return { id: doc.id };
     },
   }),
+  // Opens and activates another document, then fails: its rollback has to take the tab back too.
+  defineCommand({
+    id: 'test.open_then_fail',
+    title: 'x',
+    description: 'x',
+    params: z.object({}),
+    history: false,
+    run(ctx) {
+      ctx.set((app) => addDoc(app, createDoc('Half')));
+      throw new Error('half done');
+    },
+  }),
   // Somebody else (the user) works elsewhere while the script runs: edits another tab and opens a new one.
   defineCommand({
     id: 'test.user_activity',
@@ -199,6 +211,24 @@ describe('script.run for a document that is not the visible one', () => {
     await expect(
       runCommandOn(scriptRun, ctx, { code: `await tessel.execute('test_open_doc'); throw new Error('boom');` }, target.id),
     ).rejects.toThrow(/boom/);
+    expect(app.docOrder).toEqual([visible, target.id]);
+    expect(app.activeDocId).toBe(visible);
+  });
+});
+
+describe('script.run and a failed command the script caught', () => {
+  it('puts the visible tab back when the command opened and activated a document', async () => {
+    const start = doc().id;
+    await runScript({ code: `try { await tessel.execute('test_open_then_fail'); } catch {}` });
+    expect(app.docOrder).toEqual([start]);
+    expect(app.activeDocId).toBe(start);
+  });
+
+  it('does the same for a script working in a document that is not the visible one', async () => {
+    const visible = doc().id;
+    const target = createDoc('Target');
+    app = { ...addDoc(app, target), activeDocId: visible };
+    await runCommandOn(scriptRun, ctx, { code: `try { await tessel.execute('test_open_then_fail'); } catch {}` }, target.id);
     expect(app.docOrder).toEqual([visible, target.id]);
     expect(app.activeDocId).toBe(visible);
   });

@@ -143,7 +143,7 @@ function errorMessage(error: unknown): string {
  * Calls of the backend's own tools that need the editor. They are not commands, so no client can call them
  * by name; the backend builds their parameters.
  */
-const INTERNAL_CALLS = new Map<string, (params: never) => unknown>([
+const INTERNAL_CALLS = new Map<string, (params: never, options: { transaction?: string }) => unknown>([
   ['projects.agent_git', agentGit],
   ['projects.before_write', agentBeforeWrite],
   ['projects.files_replaced', agentFilesReplaced],
@@ -159,12 +159,14 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
   const withdrawable = !TRANSACTION_BRACKET.has(command);
   if (withdrawable) inflight.set(requestId, controller);
   try {
+    const tagged = splitTransactionLabel(params ?? {});
     const internal = INTERNAL_CALLS.get(command);
     if (internal) {
-      await reply({ requestId, ok: true, result: await internal(params as never), error: null }, command);
+      // What an internal call opens or changes through `execute` belongs to the batch it is part of (file_open in a transaction).
+      const options = tagged.transaction === undefined ? {} : { transaction: tagged.transaction };
+      await reply({ requestId, ok: true, result: await internal(tagged.params as never, options), error: null }, command);
       return;
     }
-    const tagged = splitTransactionLabel(params ?? {});
     const call = splitDocumentId(command, tagged.params);
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
