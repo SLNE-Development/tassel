@@ -104,6 +104,8 @@ function MeshItems() {
       <ActionItem id="mesh.inset" icon={meshToolIcons['mesh.inset']} />
       <ActionItem id="mesh.bevel" icon={meshToolIcons['mesh.bevel']} />
       <ActionItem id="mesh.loop_cut" icon={meshToolIcons['mesh.loop_cut']} />
+      <ActionItem id="mesh.knife" icon={meshToolIcons['mesh.knife']} />
+      <ActionItem id="mesh.slide" icon={meshToolIcons['mesh.slide']} />
       <ActionItem id="mesh.subdivide" icon={meshToolIcons['mesh.subdivide']} />
       <ActionItem id="mesh.connect" icon={meshToolIcons['mesh.connect']} />
       <ActionItem id="mesh.bridge" icon={meshToolIcons['mesh.bridge']} />
