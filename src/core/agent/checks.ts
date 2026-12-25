@@ -18,6 +18,8 @@ export interface CheckOptions {
   coplanarDistance: number;
   /** coplanar: smallest overlap (square meters) that counts. */
   coplanarMinArea: number;
+  /** coplanar: most face pairs compared per object pair; past it the pair is reported as truncated. */
+  coplanarMaxComparisons: number;
   /** floating: height of the ground plane, and the gap (meters) that still counts as resting on something. */
   groundY: number;
   floatTolerance: number;
@@ -35,6 +37,7 @@ export interface CheckOptions {
 export const defaultCheckOptions: CheckOptions = {
   coplanarDistance: 0.01,
   coplanarMinArea: 0.0004,
+  coplanarMaxComparisons: 2_000_000,
   groundY: 0,
   floatTolerance: 0.05,
   maxRoadDistance: 20,
@@ -138,27 +141,76 @@ function planeOverlapArea(a: Bounds, b: Bounds, n: Vec3, slack: number): number 
   return Math.max(0, size[axis[0]] - 2 * slack) * Math.max(0, size[axis[1]] - 2 * slack);
 }
 
-const MAX_FACES = 20000;
+/** Cells per axis of the spatial grid that coplanarPair puts the faces of one object into. */
+const GRID_CELLS = 48;
+/** A face whose box covers more cells than this is compared with every face instead of being put into the grid. */
+const MAX_CELLS_PER_FACE = 64;
 
-function coplanarPair(state: DocState, a: Entry, b: Entry, o: CheckOptions): { area: number; region: Bounds } | null {
-  const region = overlapBox(expand(a.box, o.coplanarDistance), expand(b.box, o.coplanarDistance));
+/**
+ * Face pairs of two objects that lie in one plane (z-fighting). Faces of `b` go into a uniform grid over the
+ * overlap region, so each face of `a` is only compared with faces nearby; at most `coplanarMaxComparisons`
+ * pairs are compared, after which `truncated` is set.
+ */
+function coplanarPair(state: DocState, a: Entry, b: Entry, o: CheckOptions): { best: { area: number; region: Bounds } | null; truncated: boolean } {
+  const slack = o.coplanarDistance;
+  const region = overlapBox(expand(a.box, slack), expand(b.box, slack));
   const inRegion = (f: Face) => boxesTouch(f.box, region);
-  const fa = worldFaces(state, a.id);
-  const fb = worldFaces(state, b.id);
-  if (fa.length > MAX_FACES || fb.length > MAX_FACES) return null;
-  const facesA = fa.filter(inRegion);
-  const facesB = fb.filter(inRegion);
+  const facesA = worldFaces(state, a.id).filter(inRegion);
+  const facesB = worldFaces(state, b.id).filter(inRegion);
+  const cell = [0, 1, 2].map((i) => Math.max((region.max[i] - region.min[i]) / GRID_CELLS, 1e-6));
+  const range = (box: Bounds, i: number): [number, number] => [
+    Math.max(0, Math.min(GRID_CELLS - 1, Math.floor((box.min[i] - slack - region.min[i]) / cell[i]))),
+    Math.max(0, Math.min(GRID_CELLS - 1, Math.floor((box.max[i] + slack - region.min[i]) / cell[i]))),
+  ];
+  const grid = new Map<number, Face[]>();
+  const large: Face[] = [];
+  for (const f of facesB) {
+    const [x0, x1] = range(f.box, 0);
+    const [y0, y1] = range(f.box, 1);
+    const [z0, z1] = range(f.box, 2);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > MAX_CELLS_PER_FACE) {
+      large.push(f);
+      continue;
+    }
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        for (let z = z0; z <= z1; z++) {
+          const key = (x * GRID_CELLS + y) * GRID_CELLS + z;
+          const list = grid.get(key);
+          if (list) list.push(f);
+          else grid.set(key, [f]);
+        }
+  }
+
   let best: { area: number; region: Bounds } | null = null;
+  let comparisons = 0;
+  const seen = new Set<Face>();
+  const compare = (x: Face, y: Face) => {
+    comparisons++;
+    const dot = x.n[0] * y.n[0] + x.n[1] * y.n[1] + x.n[2] * y.n[2];
+    if (Math.abs(dot) < 0.999) return;
+    if (Math.abs(x.d - Math.sign(dot) * y.d) > o.coplanarDistance) return;
+    const area = planeOverlapArea(x.box, y.box, x.n, o.coplanarDistance / 2);
+    if (area >= o.coplanarMinArea && (!best || area > best.area)) best = { area, region: overlapBox(x.box, y.box) };
+  };
   for (const x of facesA) {
-    for (const y of facesB) {
-      const dot = x.n[0] * y.n[0] + x.n[1] * y.n[1] + x.n[2] * y.n[2];
-      if (Math.abs(dot) < 0.999) continue;
-      if (Math.abs(x.d - Math.sign(dot) * y.d) > o.coplanarDistance) continue;
-      const area = planeOverlapArea(x.box, y.box, x.n, o.coplanarDistance / 2);
-      if (area >= o.coplanarMinArea && (!best || area > best.area)) best = { area, region: overlapBox(x.box, y.box) };
+    seen.clear();
+    const [x0, x1] = range(x.box, 0);
+    const [y0, y1] = range(x.box, 1);
+    const [z0, z1] = range(x.box, 2);
+    const candidates: Face[] = [...large];
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cy = y0; cy <= y1; cy++)
+        for (let cz = z0; cz <= z1; cz++) {
+          const list = grid.get((cx * GRID_CELLS + cy) * GRID_CELLS + cz);
+          if (list) for (const y of list) if (!seen.has(y)) (seen.add(y), candidates.push(y));
+        }
+    for (const y of candidates) {
+      if (comparisons >= o.coplanarMaxComparisons) return { best, truncated: true };
+      compare(x, y);
     }
   }
-  return best;
+  return { best, truncated: false };
 }
 
 /** Shortest distance on X/Z from a point to a triangle. */
@@ -273,7 +325,8 @@ export function runChecks(state: DocState, ids: readonly string[], rules: readon
       if (!targetSet.has(a.id) && !targetSet.has(b.id)) continue;
       const [first, second] = targetSet.has(a.id) ? [a, b] : [b, a];
       if (rules.includes('coplanar')) {
-        const hit = coplanarPair(state, first, second, o);
+        const { best: hit, truncated } = coplanarPair(state, first, second, o);
+        if (truncated) add('coplanar', first, center(overlapBox(first.box, second.box)), `The coplanar check of "${first.name}" and "${second.name}" was truncated after ${o.coplanarMaxComparisons} face comparisons (very dense meshes): further z-fighting between them may not be reported.`, second, overlapBox(first.box, second.box));
         if (hit) add('coplanar', first, center(hit.region), `Faces of "${first.name}" and "${second.name}" lie in the same plane (less than ${o.coplanarDistance} m apart, ${round(hit.area)} m² overlap): they will flicker (z-fighting). Move one of them apart or remove the hidden face.`, second, hit.region);
       }
       if (rules.includes('overlaps') && !ignore.has(a.kind) && !ignore.has(b.kind) && (o.sameGroup || a.groupId !== b.groupId)) {

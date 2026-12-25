@@ -86,3 +86,33 @@ describe('check geometry', () => {
     expect(rectTriangleDistance2([-1, -1], [1, 1], tri)).toBe(0);
   });
 });
+
+/** A flat n x n grid of quads at height y, `size` wide, shifted by `shift` on X / Z. */
+function gridObject(id: string, n: number, size: number, y: number, shift: number) {
+  const positions: number[] = [];
+  for (let i = 0; i <= n; i++) for (let k = 0; k <= n; k++) positions.push(shift + (i * size) / n, y, shift + (k * size) / n);
+  const faces: number[][] = [];
+  for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) faces.push([i * (n + 1) + k, i * (n + 1) + k + 1, (i + 1) * (n + 1) + k + 1, (i + 1) * (n + 1) + k]);
+  return { ...quadObject(id, 0, 1, 0, 1, y), mesh: { positions, faces } };
+}
+
+describe('coplanar check on dense meshes', () => {
+  const dense = stateOf([gridObject('a', 140, 70, 0, 0), gridObject('b', 140, 70, 0.005, 0.1)]);
+
+  it('stays fast and still finds the z-fighting', () => {
+    const start = performance.now();
+    const found = runChecks(dense, dense.order, ['coplanar']);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(found.some((f) => f.rule === 'coplanar' && !/truncated/.test(f.message))).toBe(true);
+  });
+
+  it('reports when the comparison budget ran out', () => {
+    const found = runChecks(dense, dense.order, ['coplanar'], { coplanarMaxComparisons: 1000 });
+    expect(found.some((f) => /truncated/.test(f.message))).toBe(true);
+  });
+
+  it('does not report truncation for small meshes', () => {
+    const s = town();
+    expect(runChecks(s, s.order, ['coplanar']).some((f) => /truncated/.test(f.message))).toBe(false);
+  });
+});
