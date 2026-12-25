@@ -18,6 +18,11 @@ export interface ExportItem {
   material: Material;
   /** Pixel art (the texture of cuboid faces): sampled nearest-neighbour, transparent pixels cut out. */
   pixelated?: boolean;
+  /**
+   * A face of a cuboid element: seen from its front only, as the game draws it (the opposite face, if
+   * enabled, is the back). Everything else is seen from both sides, as in the editor.
+   */
+  oneSided?: boolean;
   groupId: string | null;
 }
 
@@ -28,18 +33,19 @@ export const fallbackMaterial: Material = { id: '', name: 'Default', ...defaultM
 const faceMaterial = (texture: Texture): Material => ({ ...fallbackMaterial, name: texture.name, baseColor: '#ffffff', roughness: 1, maps: { baseColor: texture.id } });
 
 /**
- * A cuboid element's enabled faces, one mesh per texture (null: the faces without one). The UVs of an
- * animated texture are moved to its first frame, the top one of the image.
+ * A cuboid element's enabled faces, one mesh per texture (null: the faces without one). The edge faces of a
+ * flat element have no area, hence no normal, and are left out. The UVs of an animated texture are moved to its
+ * first frame, the top one of the image.
  */
 function cuboidParts(state: DocState, cuboid: Cuboid, mesh: PolyMesh): Map<Texture | null, PolyMesh> {
   const parts = new Map<Texture | null, { positions: number[]; faces: number[][]; uvs: number[][] }>();
   for (const name of cuboidFaces) {
     const face = cuboid.faces[name];
-    if (!face.enabled) continue;
+    const f = meshFaceIndex(name);
+    if (!face.enabled || Math.hypot(...newell(mesh.positions, mesh.faces[f])) < 1e-12) continue;
     const texture = (face.texture !== null && state.textures[face.texture]) || null;
     let part = parts.get(texture);
     if (!part) parts.set(texture, (part = { positions: [], faces: [], uvs: [] }));
-    const f = meshFaceIndex(name);
     const base = part.positions.length / 3;
     for (const v of mesh.faces[f]) part.positions.push(...mesh.positions.slice(v * 3, v * 3 + 3));
     part.faces.push(mesh.faces[f].map((_, i) => base + i));
@@ -73,12 +79,12 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     if (!own) parts.set(obj.cuboid, (own = cuboidParts(state, obj.cuboid, mesh)));
     for (const [texture, part] of own) {
       if (!texture) {
-        items.push({ ...item, mesh: part, material: fallbackMaterial });
+        items.push({ ...item, mesh: part, material: fallbackMaterial, oneSided: true });
         continue;
       }
       let material = faceMaterials.get(texture);
       if (!material) faceMaterials.set(texture, (material = faceMaterial(texture)));
-      items.push({ ...item, mesh: part, material, pixelated: true });
+      items.push({ ...item, mesh: part, material, pixelated: true, oneSided: true });
     }
   }
   return items;

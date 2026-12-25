@@ -120,8 +120,10 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const packed = new Map<string, Promise<PackedImage>>();
 
   // --- Materials -------------------------------------------------------------------------------
-  const materialIndex = new Map<Material, number>();
-  async function addMaterial(material: Material, pixelated = false): Promise<number> {
+  // By side count first: free meshes and elements share the stand-in material.
+  const materialIndices = [new Map<Material, number>(), new Map<Material, number>()];
+  async function addMaterial(material: Material, pixelated = false, oneSided = false): Promise<number> {
+    const materialIndex = materialIndices[oneSided ? 1 : 0];
     const known = materialIndex.get(material);
     if (known !== undefined) return known;
     const map = (slot: keyof Material['maps']) => {
@@ -133,8 +135,8 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       metallicFactor: material.metallic,
       roughnessFactor: material.roughness,
     };
-    // Double-sided, as the editor draws every surface.
-    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: true };
+    // Double-sided, as the editor draws surfaces; not the faces of elements, whose two sides would flicker.
+    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: !oneSided };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
     if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
     const baseColor = map('baseColor');
@@ -177,7 +179,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   /** One glTF mesh for the items of one object, a primitive per item. */
   async function addMesh(parts: readonly ExportItem[]): Promise<number> {
     const used: number[] = [];
-    for (const part of parts) used.push(await addMaterial(part.material, part.pixelated));
+    for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
     const key = parts.map((part, i) => `${idOf(part.mesh)}:${part.smooth ? 1 : 0}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;

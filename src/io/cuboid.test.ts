@@ -1,6 +1,7 @@
 // Export of Minecraft cuboid elements through the general (mesh) formats.
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { addTexture, minecraftApp } from '../core/minecraft/testing';
+import { addTexture, minecraftApp, testApp } from '../core/minecraft/testing';
 import { fromBase64 } from './bytes';
 import { createExporter } from './index';
 import { collectItems } from './scene';
@@ -89,5 +90,157 @@ describe('cuboid elements in general exports', () => {
     const vs = item.mesh.uvs!.flatMap((uv) => uv.filter((_, i) => i % 2 === 1));
     // Frame 0 of 4 is the top quarter of the image (v up).
     expect([Math.min(...vs), Math.max(...vs)]).toEqual([0.75, 1]);
+  });
+});
+
+/** The glTF of a document with the buffer, to look at the triangles themselves. */
+async function glbParts(state: Parameters<typeof collectItems>[0]) {
+  const result = await exporter.export(state, { format: 'glb' });
+  const bytes = fromBase64((result as { base64: string }).base64);
+  const length = new DataView(bytes.buffer).getUint32(12, true);
+  return { json: JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + length))), bin: bytes.subarray(20 + length + 8) };
+}
+
+/** Pairs of quads that cover each other, and whether each of the two is visible from both sides. */
+async function coplanarPairs(state: Parameters<typeof collectItems>[0]) {
+  const { json, bin } = await glbParts(state);
+  const seen = new Map<string, boolean>();
+  const pairs: boolean[][] = [];
+  for (const [n, node] of json.nodes.entries()) {
+    for (const primitive of json.meshes[node.mesh].primitives) {
+      const read = (index: number) => {
+        const accessor = json.accessors[index];
+        const view = json.bufferViews[accessor.bufferView];
+        const data = bin.slice(view.byteOffset, view.byteOffset + view.byteLength);
+        return accessor.componentType === 5126 ? new Float32Array(data.buffer) : new Uint16Array(data.buffer);
+      };
+      const positions = read(primitive.attributes.POSITION);
+      const indices = read(primitive.indices);
+      const twoSided = json.materials[primitive.material].doubleSided === true;
+      // Two triangles per quad; the two sides of a plane may be split along different diagonals.
+      for (let t = 0; t < indices.length; t += 6) {
+        const corners = new Set([...indices.slice(t, t + 6)].map((i) => positions.slice(i * 3, i * 3 + 3).join(',')));
+        const key = `${n}:${[...corners].sort().join(' ')}`;
+        const other = seen.get(key);
+        if (other === undefined) seen.set(key, twoSided);
+        else pairs.push([other, twoSided]);
+      }
+    }
+  }
+  return pairs;
+}
+
+const sides = (json: { materials: { name: string; doubleSided?: boolean }[] }) => json.materials.map((m) => [m.name, m.doubleSided === true]);
+
+/** A flat element standing in the middle of the block, with faces to the north and south only, like a cross model. */
+async function plane(t: Awaited<ReturnType<typeof minecraftApp>>, texture: string | null, rotation: [number, number, number] = [0, 0, 0]) {
+  const { id } = await t.run('cuboid.add', { from: [0.8, 0, 8], to: [15.2, 16, 8], rotation, ...(texture ? { texture } : {}) });
+  await t.run('cuboid.set_face', { ids: [id], faces: ['east', 'west', 'up', 'down'], enabled: false });
+  return id as string;
+}
+
+describe('sidedness of exported faces', () => {
+  it('writes element faces single-sided, so the two sides of a cross model do not flicker', async () => {
+    const t = await minecraftApp();
+    const grass = await addTexture(t, 'grass');
+    await plane(t, grass, [0, 45, 0]);
+    await plane(t, grass, [0, -45, 0]);
+    expect(sides(await glb(t.state()))).toEqual([['grass', false]]);
+    const pairs = await coplanarPairs(t.state());
+    // In each element the two quads lie back to back.
+    expect(pairs).toHaveLength(2);
+    expect(pairs.flat()).not.toContain(true);
+  });
+
+  it('winds element faces so that their front is outside', async () => {
+    const t = await minecraftApp();
+    await t.run('cuboid.add', {});
+    const { json, bin } = await glbParts(t.state());
+    const read = (index: number) => {
+      const accessor = json.accessors[index];
+      const view = json.bufferViews[accessor.bufferView];
+      const data = bin.slice(view.byteOffset, view.byteOffset + view.byteLength);
+      return accessor.componentType === 5126 ? new Float32Array(data.buffer) : new Uint16Array(data.buffer);
+    };
+    const [primitive] = json.meshes[0].primitives;
+    const { min, max } = json.accessors[primitive.attributes.POSITION];
+    const positions = read(primitive.attributes.POSITION);
+    const indices = read(primitive.indices);
+    expect(indices).toHaveLength(36);
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromArray(positions, indices[i + k] * 3));
+      const outwards = a.clone().add(b).add(c).divideScalar(3).sub(new Vector3().fromArray(min).add(new Vector3().fromArray(max)).divideScalar(2));
+      // Counter-clockwise seen from the front, as glTF wants it.
+      expect(b.clone().sub(a).cross(c.clone().sub(a)).dot(outwards)).toBeGreaterThan(0);
+    }
+  });
+
+  it('does the same for faces without a texture, which stay without a material', async () => {
+    const t = await minecraftApp();
+    await plane(t, null);
+    const json = await glb(t.state());
+    expect(sides(json)).toEqual([['Default', false]]);
+    expect(json.materials[0].extras).toEqual({ tessel: { noMaterial: true } });
+    expect(await coplanarPairs(t.state())).toEqual([[false, false]]);
+  });
+
+  it('keeps free meshes double-sided, also next to untextured elements', async () => {
+    const free = testApp();
+    await free.run('scene.add_primitive', { type: 'plane' });
+    expect(sides(await glb(free.state()))).toEqual([['Default', true]]);
+
+    const t = await minecraftApp();
+    const element = await plane(t, null);
+    // A Minecraft document takes no free meshes, so the two are put together here.
+    const [mesh] = free.state().order;
+    const state = t.state();
+    for (const order of [[element, mesh], [mesh, element]]) {
+      const mixed = { ...state, order, objects: { ...state.objects, ...free.state().objects } };
+      const json = await glb(mixed);
+      const used = json.nodes.map((n: { mesh: number }) => json.materials[json.meshes[n.mesh].primitives[0].material]);
+      expect(used.map((m: { doubleSided?: boolean }) => m.doubleSided === true)).toEqual(order.map((id) => id === mesh));
+      expect(used.map((m: { extras?: unknown }) => m.extras)).toEqual([{ tessel: { noMaterial: true } }, { tessel: { noMaterial: true } }]);
+    }
+  });
+});
+
+describe('flat elements', () => {
+  const flat = { from: [0, 0, 8], to: [16, 16, 8] };
+
+  it('leave out the edge faces, which have no area and no normal', async () => {
+    const t = await minecraftApp();
+    await t.run('cuboid.add', flat);
+    const [item] = collectItems(t.state());
+    expect(item.mesh.faces).toHaveLength(2);
+    expect(triangles(await glb(t.state()))).toBe(4);
+  });
+
+  it('are nothing to export with only an edge face enabled', async () => {
+    const t = await minecraftApp();
+    const { id } = await t.run('cuboid.add', flat);
+    await t.run('cuboid.set_face', { ids: [id], enabled: false });
+    await t.run('cuboid.set_face', { ids: [id], faces: ['up'], enabled: true });
+    expect(collectItems(t.state())).toEqual([]);
+    await expect(exporter.export(t.state(), { format: 'glb' })).rejects.toThrow('Nothing to export');
+  });
+});
+
+describe('exports without a single face', () => {
+  const formats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz'] as const;
+
+  it('are refused in every 3D format, but not as a Java model', async () => {
+    const t = await minecraftApp();
+    const { id } = await t.run('cuboid.add', {});
+    await t.run('cuboid.set_face', { ids: [id], faces: ['north', 'south', 'east', 'west', 'up', 'down'], enabled: false });
+    for (const format of formats) {
+      await expect(exporter.export(t.state(), { format }), format).rejects.toThrow('Nothing to export: none of the objects to export is visible and has a face');
+    }
+    const model = (await exporter.export(t.state(), { format: 'json' })) as { text: string };
+    // The element has no face left, so the model has no elements.
+    expect(JSON.parse(model.text)).not.toHaveProperty('elements');
+
+    const empty = await minecraftApp();
+    for (const format of formats) await expect(exporter.export(empty.state(), { format }), format).rejects.toThrow('Nothing to export');
+    await expect(exporter.export(empty.state(), { format: 'json' })).resolves.toHaveProperty('text');
   });
 });
