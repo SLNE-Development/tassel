@@ -32,6 +32,8 @@ interface Tracker {
   seen: Readonly<Record<string, Doc>>;
   /** Documents opened by the batch's own commands. */
   agentCreated: Set<string>;
+  /** Empty documents that opened when the batch closed the last tab: they stay unless the batch edited them. */
+  placeholders: Set<string>;
   /** Documents changed by the batch's own commands. */
   agentChanged: Set<string>;
   /** Documents closed by the batch's own commands. */
@@ -83,7 +85,10 @@ function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolea
     const closedNow = Object.keys(tracker.seen).filter((id) => !Object.hasOwn(docs, id));
     for (const id of closedNow) tracker.agentClosed.add(id);
     // Closing the last tab opens an empty document in its place: that one is not the batch's work and stays.
-    if (closedNow.length > 0 && Object.keys(docs).every((id) => !Object.hasOwn(tracker.seen, id))) for (const id of Object.keys(docs)) tracker.agentCreated.delete(id);
+    if (closedNow.length > 0 && Object.keys(docs).every((id) => !Object.hasOwn(tracker.seen, id))) for (const id of Object.keys(docs)) {
+      tracker.agentCreated.delete(id);
+      tracker.placeholders.add(id);
+    }
   }
   tracker.seen = docs;
 }
@@ -185,7 +190,7 @@ export const transactionCommands = [
       const key = keyOf(p.label, 'history.begin_transaction');
       if (open.has(key)) throw new Error(`A transaction "${shown(key)}" is already open`);
       const tracking = running?.tag !== undefined && tagKey(running.tag) === key;
-      const tracker: Tracker = { tracking, seen: app.docs, agentCreated: new Set(), agentChanged: new Set(), agentClosed: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
+      const tracker: Tracker = { tracking, seen: app.docs, agentCreated: new Set(), placeholders: new Set(), agentChanged: new Set(), agentClosed: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
       open.set(key, { docs: app.docs, activeDocId: app.activeDocId, tracker });
       return { label: p.label, documentId: doc.id };
     },
@@ -228,7 +233,7 @@ export const transactionCommands = [
     description:
       'End a transaction started with history_begin_transaction by undoing what the batch\'s own commands did: documents they changed are exactly as before (including their undo history), documents they opened are closed. ' +
       'Everything else is left alone, including its undo history: documents the user opened or edited in the editor meanwhile, and the calls of another MCP client (only commands labelled with the transaction by the backend count as the batch). ' +
-      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. A document counts as saved afterwards only if its file has the restored content (a save during the batch, a rename or a lost file leave it unsaved). Documents the batch changed or closed that are closed now are listed as notRestored with closedBy ("batch" or "other"): they cannot be brought back; if no document could be restored or closed because of that, rolledBack is false with a reason. Without labelled commands nothing is known about who closed what, so notRestored is not reported. The empty document that opens when the batch closes the last tab stays open. If the rollback closes the last open document, an empty one is opened. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
+      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. A document counts as saved afterwards only if its file has the restored content (a save during the batch, a rename or a lost file leave it unsaved). Documents the batch changed or closed that are closed now are listed as notRestored with closedBy ("batch" or "other"): they cannot be brought back; if no document could be restored or closed because of that, rolledBack is false with a reason. Without labelled commands nothing is known about who closed what, so notRestored is not reported. The empty document that opens when the batch closes the last tab stays open unless the batch edited it. If the rollback closes the last open document, an empty one is opened. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
@@ -242,7 +247,8 @@ export const transactionCommands = [
           return result.app;
         }
         // Known who did what: only the batch's own work is undone. A batch document somebody else edited stays open.
-        const close = new Set([...tracker.agentCreated].filter((id) => !tracker.foreignChanged.has(id)));
+        const edited = [...tracker.placeholders].filter((id) => tracker.agentChanged.has(id));
+        const close = new Set([...tracker.agentCreated, ...edited].filter((id) => !tracker.foreignChanged.has(id)));
         const result = restoreDocuments(app, snapshot, tracker.foreignChanged, close, tracker.agentChanged, tracker.agentClosed);
         summary = result.summary;
         return result.app;

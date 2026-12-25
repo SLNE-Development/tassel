@@ -342,6 +342,19 @@ describe('a rollback tells what it could not put back (#123)', () => {
     expect(app.docOrder).toEqual([placeholder]);
   });
 
+  it('closes that empty document again when the batch edited it', async () => {
+    const first = doc().id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: first });
+    const placeholder = doc().id;
+    await agent('scene.add_primitive', { type: 'cube' });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: true, closed: 1 });
+    expect(app.docs[placeholder]).toBeUndefined();
+    expect(app.docOrder).toHaveLength(1);
+    expect(doc().state.order).toHaveLength(0);
+  });
+
   it('is not a rollback when the batch only closed a document', async () => {
     const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
     await agent('history.begin_transaction', { label: 'tx' });
