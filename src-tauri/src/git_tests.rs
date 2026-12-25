@@ -339,18 +339,38 @@ fn files_that_belong_into_lfs_are_not_committed() {
   assert_eq!(committed(&dir.0), ["chair.tessel", "textures/.gitattributes"]);
 }
 
-#[test]
-fn an_lfs_pointer_staged_by_git_lfs_can_be_committed() {
-  let dir = lfs_repository("git-lfs-pointer");
-  // What `git add` with git-lfs does: the pointer in the index, the image on disk.
-  let repo = Repository::open(&dir.0).unwrap();
+/// What `git add` with git-lfs leaves behind: the pointer in the index, the image itself on disk.
+fn stage_pointer(path: &std::path::Path, file: &str, content: &str) {
+  write(path, file, content);
+  let repo = Repository::open(path).unwrap();
   let mut index = repo.index().unwrap();
   let mut entry = index.get_path(std::path::Path::new("textures/oak.png"), 0).unwrap();
-  entry.path = b"textures/birch.png".to_vec();
+  entry.path = file.as_bytes().to_vec();
   index.add_frombuffer(&entry, POINTER.as_bytes()).unwrap();
   index.write().unwrap();
+}
+
+#[test]
+fn a_pointer_staged_by_git_lfs_that_cannot_be_checked_is_refused() {
+  let dir = lfs_repository("git-lfs-staged");
+  let repo = Repository::open(&dir.0).unwrap();
+  let head = repo.head().unwrap().target();
+  stage_pointer(&dir.0, "textures/birch.png", "the real image");
+  let index = std::fs::read(repo.path().join("index")).unwrap();
+  for files in [Some(chosen(&["textures/birch.png"])), None] {
+    let error = commit(&dir.0, "Birch", files.as_deref(), Some(&identity())).unwrap_err();
+    assert!(error.contains("textures/birch.png") && error.contains("git-lfs has already staged"), "{error}");
+    assert_eq!(repo.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+  }
+}
+
+#[test]
+fn an_lfs_pointer_file_can_be_committed() {
+  let dir = lfs_repository("git-lfs-pointer");
+  // A clone without git-lfs has the pointers on disk; a copy of one is committed as it is.
   write(&dir.0, "textures/birch.png", POINTER);
-  commit(&dir.0, "Birch", None, Some(&identity())).unwrap();
+  commit(&dir.0, "Birch", Some(&chosen(&["textures/birch.png"])), Some(&identity())).unwrap();
   assert!(committed(&dir.0).contains(&"textures/birch.png".to_string()));
 }
 
@@ -396,4 +416,47 @@ fn nothing_is_committed_without_an_identity() {
   let error = pull(&team.bob, None, None).unwrap_err();
   assert!(error.contains("Sign in to GitHub"), "{error}");
   assert!(!team.bob.join("lamp.tessel").exists());
+}
+
+/// A repository with a committed `secret.txt` that was then taken out with `git rm --cached`.
+fn untracked_secret(name: &str) -> Team {
+  let team = team(name);
+  write(&team.alice, "secret.txt", "s");
+  commit(&team.alice, "Oops", None, Some(&identity())).unwrap();
+  let repo = Repository::open(&team.alice).unwrap();
+  let mut index = repo.index().unwrap();
+  index.remove_path(std::path::Path::new("secret.txt")).unwrap();
+  index.write().unwrap();
+  team
+}
+
+#[test]
+fn a_file_untracked_on_purpose_is_removed_by_the_commit() {
+  let team = untracked_secret("git-untracked");
+  write(&team.alice, ".gitignore", "secret.txt\n");
+  assert!(changes(&team.alice).contains(&("secret.txt".to_string(), "deleted", true)));
+  commit(&team.alice, "Untrack", Some(&chosen(&["secret.txt", ".gitignore"])), Some(&identity())).unwrap();
+  // As `git commit` does after `git rm --cached`: gone from commit and index, still on disk.
+  assert_eq!(committed(&team.alice), [".gitignore", "chair.tessel"]);
+  let repo = Repository::open(&team.alice).unwrap();
+  assert!(repo.index().unwrap().get_path(std::path::Path::new("secret.txt"), 0).is_none());
+  assert!(changes(&team.alice).is_empty());
+  assert!(team.alice.join("secret.txt").is_file());
+}
+
+#[test]
+fn a_file_taken_out_of_the_index_but_not_ignored_is_committed_from_disk() {
+  let team = untracked_secret("git-unstaged-removal");
+  write(&team.alice, "secret.txt", "changed");
+  commit(&team.alice, "Change", Some(&chosen(&["secret.txt"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["chair.tessel", "secret.txt"]);
+  assert!(changes(&team.alice).is_empty());
+}
+
+#[test]
+fn an_index_left_behind_is_explained() {
+  let message = index_behind("1a2b3c", "the index is locked");
+  for part in ["1a2b3c was made", "the index is locked", "`git reset`", "keeps your files"] {
+    assert!(message.contains(part), "{message}");
+  }
 }

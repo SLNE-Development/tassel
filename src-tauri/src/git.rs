@@ -10,7 +10,7 @@ use std::path::Path;
 use git2::build::{CheckoutBuilder, RepoBuilder};
 use git2::{
   AttrCheckFlags, BranchType, Cred, Delta, Diff, ErrorClass, ErrorCode, FetchOptions, FileMode, Index, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
-  RepositoryState, Signature, Status, StatusOptions,
+  RepositoryState, Signature, Status, StatusOptions, Tree,
 };
 use serde::Serialize;
 
@@ -297,10 +297,15 @@ fn in_lfs(repo: &Repository, path: &Path) -> bool {
   matches!(repo.get_attr(path, "filter", AttrCheckFlags::FILE_THEN_INDEX), Ok(Some("lfs")))
 }
 
+/// The small text file that stands for a file kept in Git LFS.
+fn is_lfs_pointer(blob: &git2::Blob) -> bool {
+  blob.content().starts_with(b"version https://git-lfs.github.com/spec/")
+}
+
 /// libgit2 has no LFS filter: a new or changed LFS file would go into the repository as it is. Only
 /// what git-lfs staged itself (a pointer) may be committed.
 fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
-  let files: Vec<String> = diff
+  let mut files: Vec<String> = diff
     .deltas()
     .filter(|delta| delta.status() != Delta::Deleted)
     .filter(|delta| matches!(delta.new_file().mode(), FileMode::Blob | FileMode::BlobExecutable))
@@ -308,13 +313,31 @@ fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
       let file = delta.new_file();
       let path = file.path().filter(|path| in_lfs(repo, path))?;
       let blob = repo.find_blob(file.id()).ok()?;
-      let pointer = blob.content().starts_with(b"version https://git-lfs.github.com/spec/");
-      (!pointer && blob.size() > 0).then(|| path.to_string_lossy().into_owned())
+      (!is_lfs_pointer(&blob) && blob.size() > 0).then(|| path.to_string_lossy().into_owned())
     })
     .collect();
   if files.is_empty() {
     return Ok(());
   }
+  // The index as it is on disk: what git-lfs staged there is still the pointer.
+  let on_disk = repo.index().ok().and_then(|index| index.path().and_then(|file| Index::open(file).ok()));
+  let staged: Vec<String> = files
+    .iter()
+    .filter(|file| {
+      let entry = on_disk.as_ref().and_then(|index| index.get_path(Path::new(file.as_str()), 0));
+      entry.is_some_and(|entry| repo.find_blob(entry.id).is_ok_and(|blob| is_lfs_pointer(&blob)))
+    })
+    .cloned()
+    .collect();
+  files.retain(|file| !staged.contains(file));
+  if files.is_empty() {
+    return Err(format!(
+      "Nothing was committed: git-lfs has already staged {}, but Tessel cannot check that the staged pointer still \
+       matches the file. Commit it with git.",
+      staged.join(", ")
+    ));
+  }
+  files.extend(staged);
   Err(format!(
     "Nothing was committed: {} must be stored with Git LFS, which Tessel cannot do. Commit these files with git and \
      git-lfs installed, or leave them out of the commit.",
@@ -323,8 +346,16 @@ fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
 }
 
 /// The index changes for the chosen files: every path, and whether it is added from disk or removed.
-/// A staged rename is listed under one of its two paths; choosing it takes both.
-fn chosen_changes(repo: &Repository, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
+/// A staged rename is listed under one of its two paths; choosing it takes both. A file that was taken
+/// out of the index and is ignored (`git rm --cached`) is removed although it is still on disk.
+fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
+  let index = repo.index().map_err(describe)?;
+  let untracked_on_purpose = |file: &str| {
+    head.is_some_and(|tree| tree.get_path(Path::new(file)).is_ok())
+      && index.get_path(Path::new(file), 0).is_none()
+      && repo.is_path_ignored(file).unwrap_or(false)
+  };
+  let on_disk = |file: &str| root.join(file).exists() && !untracked_on_purpose(file);
   let statuses = repo.statuses(Some(&mut status_options())).map_err(describe)?;
   let renames: Vec<(String, String)> = statuses
     .iter()
@@ -341,11 +372,12 @@ fn chosen_changes(repo: &Repository, root: &Path, files: &[String]) -> Result<Ve
     match renames.iter().find(|(old, new)| *old == relative || *new == relative) {
       Some((old, new)) => {
         // After a change of letter case only, Windows still finds a file under the old name.
-        changes.insert(old.clone(), root.join(old).exists() && old.to_lowercase() != new.to_lowercase());
-        changes.insert(new.clone(), root.join(new).exists());
+        changes.insert(old.clone(), on_disk(old) && old.to_lowercase() != new.to_lowercase());
+        changes.insert(new.clone(), on_disk(new));
       }
       None => {
-        changes.insert(relative.clone(), root.join(&relative).exists());
+        let add = on_disk(&relative);
+        changes.insert(relative, add);
       }
     }
   }
@@ -361,6 +393,14 @@ fn apply_changes(index: &mut Index, changes: &[(String, bool)]) -> Result<(), St
     index.add_path(Path::new(path)).map_err(describe)?;
   }
   Ok(())
+}
+
+/// The commit exists, but the index still shows the state before it.
+fn index_behind(commit: &str, error: &str) -> String {
+  format!(
+    "The commit {commit} was made, but the git index could not be updated: {error}. Run `git reset` in the project \
+     folder to repair the index; it keeps your files."
+  )
 }
 
 /// Commits the given files (relative to the repository, deletions included) or, without a list,
@@ -394,9 +434,10 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
       None
     }
     Some(files) => {
-      let changes = chosen_changes(&repo, path, files)?;
-      match &parent {
-        Some(parent) => index.read_tree(&parent.tree().map_err(describe)?).map_err(describe)?,
+      let head = parent.as_ref().map(git2::Commit::tree).transpose().map_err(describe)?;
+      let changes = chosen_changes(&repo, head.as_ref(), path, files)?;
+      match &head {
+        Some(tree) => index.read_tree(tree).map_err(describe)?,
         None => index.clear().map_err(describe)?,
       }
       apply_changes(&mut index, &changes)?;
@@ -427,7 +468,7 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
     }
     index.write().map_err(describe)
   };
-  update_index().map_err(|e| format!("The commit {id} was made, but the git index could not be updated: {e}"))?;
+  update_index().map_err(|e| index_behind(&id.to_string(), &e))?;
   let (branch, _) = current_branch(&repo);
   Ok(CommitResult { commit: id.to_string(), branch, files: changed })
 }
