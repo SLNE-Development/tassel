@@ -324,6 +324,10 @@ export const en: Dictionary = {
     tabs: 'Panels in this group',
     resizeColumn: 'Sidebar width',
     resizeGroups: 'Panel height',
+    moveBottom: 'Move to the Bottom',
+    bottomArea: 'Bottom area',
+    resizeBottom: 'Bottom area height',
+    resizeWidths: 'Panel width',
     resizeHint: 'Drag to resize, double-click to reset',
   },
 
