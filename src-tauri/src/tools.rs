@@ -69,7 +69,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
-        (its previous name).",
+        (its previous name). Other open tabs of the written file are detached from it, keeping their content as unsaved \
+        (listed in detached), and the user is told.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -132,7 +133,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
         created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
         files lists the absolute path of every file written (the main file first). This does not save the project \
-        - use file_save for that.",
+        - use file_save for that. Writing a .json over a file another open document belongs to detaches that \
+        document from it (listed in detached), and the user is told.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -844,8 +846,9 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   let bytes = files::encode_project(json);
   files::write_bytes(&path, &bytes).await?;
 
-  let name = file_stem(&path);
   let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
+  let replaced = files_replaced(frontend, &path, id).await;
+  let name = file_stem(&path);
   let mut mark = Map::new();
   if let Some(id) = id {
     mark.insert("id".into(), json!(id));
@@ -869,7 +872,31 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   if let Some(info) = document_info(frontend, id).await {
     result["objectCount"] = info.object_count;
   }
+  add_replaced(&mut result, replaced);
   Ok(result)
+}
+
+/// Tells the editor that `path` was just written: other open tabs of that file are detached from it, as
+/// after a save in the Projects panel. `writer` is the document that was written (None: the active one).
+async fn files_replaced<F: Frontend>(frontend: &F, path: &str, writer: Option<&str>) -> Result<Value, String> {
+  let mut params = json!({ "paths": [path] });
+  if let Some(writer) = writer {
+    params["writerId"] = json!(writer);
+  }
+  frontend.call("projects.files_replaced", params, CALL_TIMEOUT).await
+}
+
+/// Puts the documents `files_replaced` detached into a tool result. The file is written in any case, so a
+/// failure is a warning and not an error.
+fn add_replaced(result: &mut Value, replaced: Result<Value, String>) {
+  match replaced {
+    Ok(mut reply) => {
+      if reply["detached"].as_array().is_some_and(|detached| !detached.is_empty()) {
+        result["detached"] = reply["detached"].take();
+      }
+    }
+    Err(e) => result["warning"] = json!(format!("The file was written, but open tabs of it could not be checked: {e}")),
+  }
 }
 
 pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
@@ -953,14 +980,19 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     bytes.len()
   };
 
-  Ok(json!({
+  let mut result = json!({
     "exported": true,
     "path": path,
     "format": format,
     "bytes": bytes,
     "files": written,
     "selectionOnly": selection_only
-  }))
+  });
+  // A Minecraft model may be open as a document; without a documentId the active one was exported.
+  if format == "json" {
+    add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
+  }
+  Ok(result)
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {

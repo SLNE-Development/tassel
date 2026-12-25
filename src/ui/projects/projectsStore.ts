@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { own, withDoc } from '../../core/state';
 import type { Doc } from '../../core/types';
-import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
+import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type PullResult, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
@@ -17,6 +17,20 @@ export type NamePrompt =
 
 /** The git operations that rewrite project files. */
 type RewriteAction = { kind: 'pull' } | { kind: 'branch'; branch: string };
+
+/** A project as far as git and the open documents are concerned; it need not be the one the panel shows. */
+type ProjectRef = Pick<ProjectInfo, 'id' | 'path'>;
+
+interface DocRef {
+  id: string;
+  name: string;
+}
+
+/** What following the files did to the open documents: reloaded ones have a new id. */
+export interface OpenDocChanges {
+  reloaded: (DocRef & { previousId: string })[];
+  detached: DocRef[];
+}
 
 export interface ProjectsState {
   panelOpen: boolean;
@@ -390,6 +404,16 @@ export async function confirmReplace(): Promise<void> {
   if (request && project) await writeDocument(project, request.docId, request.path, true);
 }
 
+/** Other tabs of a file that was just written hold its old content: saving one of them must not undo the write. */
+function detachReplaced(filePaths: string[], writerId: string): DocRef[] {
+  const others = Object.values(useApp.getState().docs).filter(
+    ({ id, filePath }) => id !== writerId && filePath !== null && filePaths.some((written) => samePath(filePath, written)),
+  );
+  for (const other of others) detachDoc(other.id);
+  if (others.length > 0) notifyDetached(getT().projects.replacedText(others.map((o) => o.name)));
+  return others.map(({ id, name }) => ({ id, name }));
+}
+
 async function writeDocument(project: ProjectInfo, docId: string, path: string, overwrite: boolean): Promise<boolean> {
   try {
     const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string };
@@ -401,10 +425,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
       set({ replace: { projectId: project.id, docId, path } });
       return false;
     }
-    // Other tabs of this file hold its old content: saving one of them must not undo this write.
-    const others = Object.values(useApp.getState().docs).filter((o) => o.id !== doc.id && o.filePath !== null && samePath(o.filePath, filePath));
-    for (const other of others) detachDoc(other.id);
-    if (others.length > 0) notifyDetached(getT().projects.replacedText(others.map((o) => o.name)));
+    detachReplaced([filePath], doc.id);
     await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
@@ -420,27 +441,32 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
 
 // ---- git -----------------------------------------------------------------------------------------
 
-async function gitOperation<T>(busy: NonNullable<ProjectsState['busy']>, run: (project: ProjectInfo) => Promise<T>): Promise<T | null> {
-  const project = requireProject();
-  if (get().busy) return null;
+/** Marks git as busy while `run` works, shows its error and reloads the tree afterwards. */
+async function holdingGit<T>(busy: NonNullable<ProjectsState['busy']>, run: () => Promise<T>): Promise<T> {
   set({ busy });
   try {
-    return await run(project);
+    return await run();
   } catch (error) {
     notifyError(error);
-    return null;
+    throw error;
   } finally {
     set({ busy: null });
     await refreshTree();
   }
 }
 
+async function gitOperation<T>(busy: NonNullable<ProjectsState['busy']>, run: (project: ProjectInfo) => Promise<T>): Promise<T | null> {
+  const project = requireProject();
+  if (get().busy) return null;
+  return holdingGit(busy, () => run(project)).catch(() => null);
+}
+
 /** Open documents of the project with unsaved changes: committing or pulling would miss or clash with them. */
-export function dirtyProjectDocs(project: ProjectInfo | null = activeProject()): string[] {
+export function dirtyProjectDocs(project: Pick<ProjectInfo, 'path'> | null = activeProject()): string[] {
   if (!project) return [];
-  return Object.values(useApp.getState().docs)
-    .filter((doc) => doc.dirty && doc.filePath !== null && relativeTo(project.path, doc.filePath) !== null)
-    .map((doc) => doc.name);
+  return projectDocs(project)
+    .filter(({ doc }) => doc.dirty)
+    .map(({ doc }) => doc.name);
 }
 
 export async function pull(): Promise<void> {
@@ -469,19 +495,76 @@ export async function continueGit(): Promise<void> {
   else await runSwitchBranch(request.action.branch);
 }
 
+function pullFiles(project: ProjectRef, changes?: OpenDocChanges): Promise<PullResult> {
+  return rewritingFiles(project, () => gitApi.pull(project.id), (pulled) => pulled.result !== 'up-to-date', changes);
+}
+
+function switchFiles(project: ProjectRef, branch: string, changes?: OpenDocChanges): Promise<string> {
+  return rewritingFiles(project, () => gitApi.switchBranch(project.id, branch), () => true, changes);
+}
+
+const notifyPulled = (result: PullResult) => notifySuccess(getT().projects.pulled[result.result], result.branch);
+const notifySwitched = (branch: string) => notifySuccess(getT().projects.switched, branch);
+
 async function runPull(): Promise<void> {
-  const t = getT().projects;
-  const result = await gitOperation('pull', (project) =>
-    rewritingFiles(project, () => gitApi.pull(project.id), (pulled) => pulled.result !== 'up-to-date'),
-  );
-  if (result) notifySuccess(t.pulled[result.result], result.branch);
+  const result = await gitOperation('pull', (project) => pullFiles(project));
+  if (result) notifyPulled(result);
 }
 
 async function runSwitchBranch(branch: string): Promise<void> {
-  const switched = await gitOperation('branch', (project) =>
-    rewritingFiles(project, () => gitApi.switchBranch(project.id, branch), () => true),
-  );
-  if (switched) notifySuccess(getT().projects.switched, switched);
+  const switched = await gitOperation('branch', (project) => switchFiles(project, branch));
+  if (switched) notifySwitched(switched);
+}
+
+// ---- AI clients ------------------------------------------------------------------------------------
+// The backend's MCP tools come here (see bridge/mcp.ts), so that they treat open documents like the panel.
+
+const listed = (docs: DocRef[]) => docs.map((doc) => `${doc.name} (${doc.id})`).join(', ');
+
+/** git_pull and git_switch_branch. Without `continueWithUnsaved` unsaved documents stop the operation. */
+export async function agentGit({
+  project,
+  action,
+  branch = '',
+  continueWithUnsaved = false,
+}: {
+  project: ProjectRef & { name: string };
+  action: RewriteAction['kind'];
+  branch?: string;
+  continueWithUnsaved?: boolean;
+}): Promise<{ result: PullResult | string; documents: OpenDocChanges }> {
+  // Nothing is awaited between these checks and `busy`: no other operation gets in between.
+  if (get().busy) throw new Error('Nothing was changed: another git operation is running in Tessel. Try again when it has finished.');
+  const unsaved = projectDocs(project).flatMap(({ doc }) => (doc.dirty ? [doc] : []));
+  if (unsaved.length > 0 && !continueWithUnsaved) {
+    throw new Error(
+      `Nothing was changed: open documents of the project "${project.name}" have unsaved changes: ${listed(unsaved)}. ` +
+        'Save them first (file_save with documentId), or pass continueWithUnsaved: true. Then an unsaved document whose ' +
+        'file changes is detached from it and stays open with its changes.',
+    );
+  }
+  const documents: OpenDocChanges = { reloaded: [], detached: [] };
+  try {
+    if (action === 'pull') {
+      const result = await holdingGit('pull', () => pullFiles(project, documents));
+      notifyPulled(result);
+      return { result, documents };
+    }
+    const result = await holdingGit('branch', () => switchFiles(project, branch, documents));
+    notifySwitched(result);
+    return { result, documents };
+  } catch (error) {
+    // Files may have been written before the failure: the client has to hear about its documents.
+    const notes = [error instanceof Error ? error.message : String(error)];
+    if (documents.detached.length > 0) notes.push(`Detached from their files and kept open as unsaved: ${listed(documents.detached)}.`);
+    if (documents.reloaded.length > 0) notes.push(`Reloaded with new ids: ${listed(documents.reloaded)}.`);
+    throw new Error(notes.join(' '));
+  }
+}
+
+/** A file tool has written these files: other open tabs of them are detached, like after a save in the panel. */
+export function agentFilesReplaced({ paths, writerId }: { paths: string[]; writerId?: string }): { detached: DocRef[] } {
+  return { detached: detachReplaced(paths, writerId ?? useApp.getState().activeDocId) };
 }
 
 export async function push(): Promise<void> {
@@ -499,7 +582,7 @@ export async function commit(message: string, files: string[], andPush: boolean)
 }
 
 /** Open documents that have a file inside the project. */
-function projectDocs(project: ProjectInfo): { doc: Doc; relative: string }[] {
+function projectDocs(project: Pick<ProjectInfo, 'path'>): { doc: Doc; relative: string }[] {
   return Object.values(useApp.getState().docs).flatMap((doc) => {
     const relative = doc.filePath ? relativeTo(project.path, doc.filePath) : null;
     return relative === null ? [] : [{ doc, relative }];
@@ -507,7 +590,7 @@ function projectDocs(project: ProjectInfo): { doc: Doc; relative: string }[] {
 }
 
 /** What is on disk for each open document, by relative path; null where the file cannot be read. */
-async function readOpenFiles(project: ProjectInfo): Promise<Map<string, string | null>> {
+async function readOpenFiles(project: ProjectRef): Promise<Map<string, string | null>> {
   const read = async ({ relative }: { relative: string }) => [relative, await projectsApi.readText(project.id, relative).catch(() => null)] as const;
   return new Map(await Promise.all(projectDocs(project).map(read)));
 }
@@ -516,7 +599,12 @@ async function readOpenFiles(project: ProjectInfo): Promise<Map<string, string |
  * Runs a git operation that may rewrite project files and brings the open documents in line with the
  * disk afterwards, also after a failure: that can happen when files are already written.
  */
-async function rewritingFiles<T>(project: ProjectInfo, run: () => Promise<T>, rewrote: (result: T) => boolean): Promise<T> {
+async function rewritingFiles<T>(
+  project: ProjectRef,
+  run: () => Promise<T>,
+  rewrote: (result: T) => boolean,
+  changes: OpenDocChanges = { reloaded: [], detached: [] },
+): Promise<T> {
   const before = await readOpenFiles(project);
   let reloadAll = false;
   try {
@@ -524,7 +612,7 @@ async function rewritingFiles<T>(project: ProjectInfo, run: () => Promise<T>, re
     reloadAll = rewrote(result);
     return result;
   } finally {
-    await followFiles(project, before, reloadAll);
+    await followFiles(project, before, reloadAll, changes);
   }
 }
 
@@ -534,14 +622,13 @@ async function rewritingFiles<T>(project: ProjectInfo, run: () => Promise<T>, re
  * opened again from their file (all of them with `reloadAll`, otherwise those whose file changed);
  * one whose changed file cannot be opened that way is cut loose as well.
  */
-async function followFiles(project: ProjectInfo, before: Map<string, string | null>, reloadAll: boolean): Promise<void> {
+async function followFiles(project: ProjectRef, before: Map<string, string | null>, reloadAll: boolean, changes: OpenDocChanges): Promise<void> {
   const after = await readOpenFiles(project);
   // A file that could not be read before counts as changed.
   const changed = (relative: string) => typeof before.get(relative) !== 'string' || before.get(relative) !== after.get(relative);
-  const unlinked: string[] = [];
-  const unlink = (doc: Doc) => {
-    detachDoc(doc.id);
-    unlinked.push(doc.name);
+  const unlink = ({ id, name }: Doc) => {
+    detachDoc(id);
+    changes.detached.push({ id, name });
   };
   // Unsaved documents first and without waiting in between, so none of them can be saved meanwhile.
   for (const { doc, relative } of projectDocs(project)) if (doc.dirty && changed(relative)) unlink(doc);
@@ -566,8 +653,12 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
       const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
       // Edits may have arrived while loading: those are never closed away.
       const old = useApp.getState().docs[id];
-      if (old && !old.dirty) await execute('document.close', { id });
-      else if (old && changed(relative)) unlink(old);
+      if (old && !old.dirty) {
+        await execute('document.close', { id });
+        // An agent's lock stays with the document.
+        if (old.locked) useApp.setState((s) => (own(s.docs, fresh.id) ? withDoc(s, { ...s.docs[fresh.id]!, locked: old.locked }) : s));
+        changes.reloaded.push({ previousId: id, id: fresh.id, name: old.name });
+      } else if (old && changed(relative)) unlink(old);
       else {
         await execute('document.close', { id: fresh.id });
         if (old && wasActive) await execute('document.switch', { id });
@@ -579,7 +670,7 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
     }
   }
 
-  if (unlinked.length > 0) notifyDetached(getT().projects.unlinkedText(unlinked));
+  if (changes.detached.length > 0) notifyDetached(getT().projects.unlinkedText(changes.detached.map((doc) => doc.name)));
 }
 
 // ---- GitHub --------------------------------------------------------------------------------------

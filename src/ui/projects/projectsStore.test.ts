@@ -83,6 +83,8 @@ vi.mock('@tauri-apps/api/core', () => ({
         await onAccount();
         if (accountError) throw accountError;
         return { configured: true, clientId: 'id', clientIdFromSettings: false, tokenRejected: false, user: null };
+      case 'mcp_respond':
+        return undefined;
       case 'git_commit':
         return { commit: 'abc', branch: 'main', files: 2 };
       default:
@@ -93,6 +95,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }));
 
 const store = await import('./projectsStore');
+const { buildManifest, handleCall } = await import('../../bridge/mcp');
 const { services } = await import('../../app/store');
 const { createModelFileService } = await import('../../bridge/javaModels');
 const { registerModelFileOpeners } = await import('../modelImport/modelImportActions');
@@ -295,6 +298,94 @@ describe('git operations and open documents', () => {
     await store.pull();
     await store.continueGit();
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+  });
+});
+
+describe('git and file tools of AI clients', () => {
+  // The project as the backend names it: it need not be the one the panel shows.
+  const target = { id: 'p1', name: 'Survival', path: ROOT };
+  const CHAIR = `${ROOT}\\models\\chair.tessel`;
+  let notices: { title?: unknown; description?: unknown }[];
+  beforeEach(() => {
+    notices = [];
+    vi.spyOn(toastManager, 'add').mockImplementation((toast) => (notices.push(toast), ''));
+    // The panel was never opened: the handlers must not depend on what it has loaded.
+    useProjects.setState({ projects: [], activeId: null, entries: {}, status: null });
+  });
+  const openDocument = async (edit: boolean) => {
+    const json = files['models/chair.tessel']!;
+    const opened = (await execute('document.load', { json, filePath: CHAIR, name: 'chair' })) as { id: string };
+    if (edit) await execute('scene.add_primitive', { type: 'cube' });
+    return opened.id;
+  };
+
+  for (const action of ['pull', 'branch'] as const) {
+    it(`refuses a ${action} with unsaved documents and names them`, async () => {
+      const id = await openDocument(true);
+      await expect(store.agentGit({ project: target, action, branch: 'other' })).rejects.toThrow(new RegExp(`chair \\(${id}\\).*continueWithUnsaved`));
+      expect(gitCalls()).toEqual([]);
+      expect(useApp.getState().docs[id]).toMatchObject({ filePath: CHAIR, dirty: true });
+      expect(useProjects.getState()).toMatchObject({ busy: null, unsaved: null });
+    });
+  }
+
+  it('pulls on request with unsaved documents, keeping their content detached, with the notices of the panel', async () => {
+    const id = await openDocument(true);
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    const answer = await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
+    expect(answer).toMatchObject({ result: { result: 'fast-forward' }, documents: { reloaded: [], detached: [{ id, name: 'chair' }] } });
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+    expect(notices.map((n) => n.description)).toContain(getT().projects.unlinkedText(['chair']));
+    expect(notices.map((n) => n.title)).toContain(getT().projects.pulled['fast-forward']);
+  });
+
+  it('switches the branch and reports the new id of a reloaded document, which stays locked', async () => {
+    const id = await openDocument(false);
+    await execute('document.lock', { id });
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    const answer = await store.agentGit({ project: target, action: 'branch', branch: 'other' });
+    const fresh = useApp.getState().activeDocId;
+    expect(fresh).not.toBe(id);
+    expect(answer).toMatchObject({ result: 'other', documents: { reloaded: [{ previousId: id, id: fresh, name: 'chair' }], detached: [] } });
+    expect(useApp.getState().docs[fresh]!.locked).toBeTruthy();
+  });
+
+  it('names the detached documents when the pull fails after writing', async () => {
+    await openDocument(true);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      throw 'merge failed';
+    };
+    await expect(store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true })).rejects.toThrow(/merge failed.*chair/);
+    expect(useProjects.getState().busy).toBeNull();
+  });
+
+  it('is reached by the backend over the bridge, but is no tool of its own', async () => {
+    await handleCall({ requestId: 'r1', command: 'projects.agent_git', params: { project: target, action: 'pull' } });
+    expect(calls.find((c) => c.command === 'mcp_respond')?.args).toMatchObject({ requestId: 'r1', ok: true, result: { result: { result: 'fast-forward' } } });
+    expect(buildManifest().map((entry) => entry.id)).not.toContain('projects.agent_git');
+  });
+
+  it('refuses while another git operation runs', async () => {
+    useProjects.setState({ busy: 'push' });
+    await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/another git operation/);
+    expect(gitCalls()).toEqual([]);
+  });
+
+  it('detaches the other tabs of a file that a tool wrote, not the one that wrote it', async () => {
+    const other = await openDocument(true);
+    await execute('document.new', {});
+    const writer = useApp.getState().activeDocId;
+    useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[writer]!, filePath: CHAIR }));
+    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
+    expect(answer).toEqual({ detached: [{ id: other, name: 'chair' }] });
+    expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
+    expect(useApp.getState().docs[writer]!.filePath).toBe(CHAIR);
+    expect(notices.map((n) => n.description)).toContain(getT().projects.replacedText(['chair']));
   });
 });
 
