@@ -26,6 +26,8 @@ export interface UvResult {
   charts: number;
   /** Share of the 0..1 square covered by the affected faces. */
   coverage: number;
+  /** Where charts were packed: the margin really used, which is smaller than the requested one for many charts. */
+  margin?: number;
 }
 
 export interface UvTransform {
@@ -365,16 +367,20 @@ function skyline(widths: readonly number[], heights: readonly number[], order: r
   return { x: xs, y: ys };
 }
 
+/** The gap is at most this divided by the square root of the chart count, so that the gaps leave room for the charts. */
+const MAX_GAP_SHARE = 0.25;
+
 /**
  * Packs the charts into the 0..1 square: every chart is scaled to the same texel density (UV area
  * per surface area), turned to its smallest bounding rectangle where that saves space, and the
  * rectangles are packed without overlap with `margin` between them and to the border, as large as
- * they fit. If there are too many charts for the margin, the margin shrinks. Writes `uvs`.
+ * they fit. For many charts the margin shrinks. Writes `uvs` and returns the margin used.
  */
-function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly (readonly number[])[], margin: number): void {
-  if (charts.length === 0) return;
-  const p = mesh.positions;
+function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly (readonly number[])[], margin: number): number {
   const count = charts.length;
+  const gap = Math.min(Math.max(margin, 0), 0.25, MAX_GAP_SHARE / Math.sqrt(count));
+  if (count === 0) return gap;
+  const p = mesh.positions;
   const local: number[][][] = []; // per chart, per face: UVs relative to the chart's rectangle
   const widths: number[] = [];
   const heights: number[] = [];
@@ -436,9 +442,7 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
   // A loop: Math.max() with one argument per chart overflows the call stack.
   let largest = 0;
   for (let i = 0; i < count; i++) largest = Math.max(largest, widths[i], heights[i]);
-  let gap = Math.min(Math.max(margin, 0), 0.25);
   let scale = 0;
-  let layout: { x: number[]; y: number[] } | null = null;
   // Every rectangle is grown by the gap (half on each side) and packed into the square shrunk by the gap.
   const attempt = (s: number) => {
     const w = widths.map((x) => x * s + gap);
@@ -448,11 +452,8 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
     for (let i = 0; i < count; i++) area += w[i] * h[i];
     return area > size * size * (1 + 1e-9) ? null : skyline(w, h, order, size);
   };
-  for (;;) {
-    layout = attempt(0);
-    if (layout) break;
-    gap /= 2; // too many charts for this margin
-  }
+  // The gaps alone always fit, because the gap is limited by the number of charts.
+  let layout = attempt(0)!;
   if (largest > 0) {
     let high = (1 - 2 * gap) / largest;
     const atHigh = attempt(high);
@@ -483,9 +484,10 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
   const offsetY = gap + (1 - gap - usedY) / 2;
   charts.forEach((chart, i) => {
     chart.forEach((f, k) => {
-      uvs[f] = local[i][k].map((x, j) => round(x * scale + (j % 2 === 0 ? layout!.x[i] + offsetX : layout!.y[i] + offsetY)));
+      uvs[f] = local[i][k].map((x, j) => round(x * scale + (j % 2 === 0 ? layout.x[i] + offsetX : layout.y[i] + offsetY)));
     });
   });
+  return gap;
 }
 
 // ---- Projections -------------------------------------------------------------------------------
@@ -603,15 +605,16 @@ export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
   const faces = checkedFaces(mesh, options.faces);
   const uvs = editableUvs(mesh);
   let charts: number;
+  let margin: number | undefined;
   if (options.method === 'smart' || options.method === 'box') {
     const list = options.method === 'smart' ? smartCharts(mesh, uvs, faces, options.angle ?? 66) : boxCharts(mesh, uvs, faces);
-    packCharts(mesh, uvs, list, options.margin ?? 0.02);
+    margin = packCharts(mesh, uvs, list, options.margin ?? 0.02);
     charts = list.length;
   } else {
     project(mesh, uvs, faces, options.method, options.axis ?? 'y');
     charts = islands(mesh, uvs, faces).length;
   }
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces) };
+  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces), ...(margin !== undefined && { margin }) };
 }
 
 /** Re-packs the existing charts (connected UV islands) of the mesh, or of some of its faces, into 0..1. */
@@ -620,8 +623,8 @@ export function packUvs(mesh: PolyMesh, margin: number, faces?: readonly number[
   const list = checkedFaces(mesh, faces);
   const uvs = [...mesh.uvs];
   const charts = islands(mesh, uvs, list);
-  packCharts(mesh, uvs, charts, margin);
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts: charts.length, coverage: coverage(uvs, list) };
+  const used = packCharts(mesh, uvs, charts, margin);
+  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts: charts.length, coverage: coverage(uvs, list), margin: used };
 }
 
 /** Scales, then rotates (both about the pivot), then moves the UVs of the given faces (null = all). */

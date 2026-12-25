@@ -182,8 +182,9 @@ describe.each(solidList)('unwrap %s', (name, mesh) => {
 
   it('smart with a wide margin and a small angle', () => {
     const result = unwrap(mesh, { method: 'smart', angle: 20, margin: 0.05 });
-    // Many small charts may need a smaller margin than asked for; these meshes do not.
-    expectPacked(result.mesh, name === 'ico_sphere' ? 0 : 0.05);
+    // Many small charts get a smaller margin than asked for.
+    expect(result.margin).toBe(Math.min(0.05, 0.25 / Math.sqrt(result.charts)));
+    expectPacked(result.mesh, result.margin!);
   });
 
   it.each(['planar', 'cylinder', 'sphere'] as const)('%s: aligned UVs and no face smeared across the texture', (method) => {
@@ -306,6 +307,60 @@ describe('smart unwrap', () => {
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0, 1], faces: [[0, 1, 2], [0, 1, 3]] };
     for (const method of ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const) expectAligned(unwrap(mesh, { method }).mesh);
     expect(unwrap({ positions: [], faces: [] }, { method: 'smart' })).toMatchObject({ charts: 0, coverage: 0, mesh: { uvs: [] } });
+  });
+});
+
+describe('packing many charts', () => {
+  /** `count` cubes of edge length 1 in a row, as one mesh: six box charts each. */
+  function cubes(count: number): PolyMesh {
+    const one = createPrimitive('cube', { size: 1 });
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let c = 0; c < count; c++) {
+      one.positions.forEach((x, i) => positions.push(i % 3 === 0 ? x + 2 * c : x));
+      for (const face of one.faces) faces.push(face.map((v) => v + c * 8));
+    }
+    return { positions, faces };
+  }
+
+  it('400 cubes: the gap shrinks so that the charts keep a usable size', () => {
+    const mesh = cubes(400);
+    const result = unwrap(mesh, { method: 'box', margin: 0.02 });
+    expect(result.charts).toBe(2400);
+    expect(result.coverage).toBeGreaterThan(0.4);
+    const uvs = result.mesh.uvs!;
+    expect(uvs.filter((uv) => !(uvArea(uv) > 1e-4))).toEqual([]);
+    const margin = result.margin!;
+    expect(margin).toBeGreaterThan(0.003);
+    expect(margin).toBeLessThan(0.02);
+
+    // Every chart is one upright rectangle, so the distance between bounding boxes also rules out overlap.
+    const tolerance = 1e-5;
+    const boxes = uvs.map((_, f) => chartBox(result.mesh, [f]));
+    let outside = 0;
+    let close = 0;
+    boxes.forEach((a, i) => {
+      if (Math.min(...a.min) < margin - tolerance || Math.max(...a.max) > 1 - margin + tolerance) outside++;
+      for (let j = i + 1; j < boxes.length; j++) {
+        const b = boxes[j];
+        const gap = Math.max(a.min[0] - b.max[0], b.min[0] - a.max[0], a.min[1] - b.max[1], b.min[1] - a.max[1]);
+        if (gap < margin - tolerance) close++;
+      }
+    });
+    expect({ outside, close }).toEqual({ outside: 0, close: 0 });
+
+    const again = packUvs(result.mesh, 0.02);
+    expect(again.margin).toBe(margin);
+    expect(again.coverage).toBeGreaterThan(0.4);
+  });
+
+  it('few charts keep the requested margin', () => {
+    for (const margin of [0, 0.02, 0.1]) {
+      expect(unwrap(cube, { method: 'box', margin }).margin).toBe(margin);
+      expect(packUvs(unwrap(cube, { method: 'smart' }).mesh, margin).margin).toBe(margin);
+    }
+    expect(unwrap(createPrimitive('plane'), { method: 'smart', margin: 0.25 }).margin).toBe(0.25);
+    expect('margin' in unwrap(cube, { method: 'planar' })).toBe(false);
   });
 });
 
