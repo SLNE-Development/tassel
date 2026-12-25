@@ -179,7 +179,7 @@ export function blendPreviewState(docId: string, state: DocState): DocState | nu
   if (blendShown?.state === state && blendShown.elapsed === blend.elapsed) return blendShown.result;
   if (blendBases?.state !== state) blendBases = { state, from: { ...state, animation: blend.from }, to: { ...state, animation: blend.to } };
   // A clip that does not loop holds its last frame, as an engine plays it.
-  const at = (clip: Animation) => loopFrame(blend.elapsed, clip.fps, clip.frameCount, clip.clip?.loop ?? true);
+  const at = (clip: Animation) => loopFrame(blend.elapsed, clip.fps, clip.frameCount, clipLoops(clip, usePlayback.getState().loop));
   const from = animatedState(blendBases.from, at(blend.from));
   const to = animatedState(blendBases.to, at(blend.to));
   const result = blendStates(from, to, blendWeight(blend.elapsed, blend.duration), state.objects);

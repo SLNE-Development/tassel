@@ -681,8 +681,8 @@ export class ViewportEngine {
 
     // The gizmo: on the active object, or in edit mode on the selected elements.
     let target: Object3D | null = null;
-    if (app.tool === 'select' || app.workspace === 'paint') {
-      // No gizmo.
+    if (app.tool === 'select' || app.workspace === 'paint' || (!edit && usePlayback.getState().blend?.docId === doc.id)) {
+      // No gizmo (while a blend preview runs the objects show a pose that is not in the document: nothing to drag).
     } else if (edit) {
       const entry = this.entries.get(edit.objectId);
       const box = entry?.edit && entry.obj.visible ? selectionBox(entry.edit, edit) : null;
