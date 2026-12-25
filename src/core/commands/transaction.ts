@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { pushHistory } from '../historyMemory';
-import { activeDoc, withDoc } from '../state';
+import { revertedDoc } from '../savedState';
+import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, withDoc } from '../state';
 import type { AppState, Doc } from '../types';
 import { defineCommand } from './registry';
 
@@ -111,15 +112,19 @@ export interface Restored {
   restored: number;
   /** Documents that were opened since the snapshot and are closed again. */
   closed: number;
+  /** Documents of `only` that someone closed meanwhile: whatever was done to them is gone with them, not undone. */
+  notRestored: { id: string; name: string }[];
 }
 
 /**
  * Puts the open documents back as they were in `before`: changed documents get their earlier state (and undo
- * history) back, documents created since are closed. A document closed since stays closed. `keepRedo` keeps
- * what is discarded as the one redo step of a restored document, so edits made by someone else meanwhile are
- * not lost for good (a set names the documents that get one). `close` limits which new documents are closed
- * (default: all of them), `only` which documents are restored (default: all of them). A document keeps its
- * current name, file path and agent lock.
+ * history) back, documents created since are closed. A document closed since stays closed, and is listed
+ * in `notRestored` if it is one of `only`. `keepRedo` keeps what is discarded as the one redo step of a
+ * restored document, so edits made by someone else meanwhile are not lost for good (a set names the documents
+ * that get one). `close` limits which new documents are closed (default: all of them), `only` which documents
+ * are restored (default: all of them). A document keeps its current name, file path and agent lock, and
+ * counts as saved only if its file has the restored content (`revertedDoc`). If that closes the last open
+ * document, an empty one is opened as when a user closes the last tab.
  */
 export function restoreDocuments(
   app: AppState,
@@ -128,7 +133,8 @@ export function restoreDocuments(
   close?: ReadonlySet<string>,
   only?: ReadonlySet<string>,
 ): { app: AppState; summary: Restored } {
-  const summary: Restored = { restored: 0, closed: 0 };
+  const summary: Restored = { restored: 0, closed: 0, notRestored: [] };
+  for (const id of only ?? []) if (Object.hasOwn(before.docs, id) && !Object.hasOwn(app.docs, id)) summary.notRestored.push({ id, name: before.docs[id].name });
   const docs: Record<string, Doc> = {};
   for (const [id, current] of Object.entries(app.docs)) {
     if (!Object.hasOwn(before.docs, id)) {
@@ -136,22 +142,20 @@ export function restoreDocuments(
       else summary.closed++;
       continue;
     }
-    const { locked: _earlierLock, ...earlier } = before.docs[id];
+    const earlier = before.docs[id];
     if (current.state === earlier.state || (only && !only.has(id))) {
       docs[id] = current;
       continue;
     }
     summary.restored++;
     docs[id] = {
-      ...earlier,
-      name: current.name,
-      filePath: current.filePath,
-      ...(current.locked ? { locked: current.locked } : {}),
+      ...revertedDoc(earlier, current),
       ...(keepRedo === true || (keepRedo !== false && keepRedo.has(id)) ? { future: [current.state, ...earlier.future], futureSteps: [current.step, ...earlier.futureSteps] } : {}),
     };
   }
   if (summary.restored === 0 && summary.closed === 0) return { app, summary };
   const docOrder = app.docOrder.filter((id) => docs[id]);
+  if (docOrder.length === 0) return { app: addDoc({ ...app, docs, docOrder }, createDoc(DEFAULT_DOC_NAME)), summary };
   const activeDocId = docs[app.activeDocId] ? app.activeDocId : docs[before.activeDocId] ? before.activeDocId : docOrder[0];
   return { app: { ...app, docs, docOrder, activeDocId }, summary };
 }
@@ -215,13 +219,13 @@ export const transactionCommands = [
     description:
       'End a transaction started with history_begin_transaction by undoing what the batch\'s own commands did: documents they changed are exactly as before (including their undo history), documents they opened are closed. ' +
       'Everything else is left alone, including its undo history: documents the user opened or edited in the editor meanwhile, and the calls of another MCP client (only commands labelled with the transaction by the backend count as the batch). ' +
-      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
+      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. A document counts as saved afterwards only if its file has the restored content (a save during the batch, a rename or a lost file leave it unsaved). Documents the batch changed that were closed meanwhile are listed as notRestored; if that is all there was, rolledBack is false with a reason. If the rollback closes the last open document, an empty one is opened. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
       const snapshot = take(keyOf(p.label, 'history.rollback_transaction'));
       const { tracker } = snapshot;
-      let summary: Restored = { restored: 0, closed: 0 };
+      let summary: Restored = { restored: 0, closed: 0, notRestored: [] };
       ctx.set((app) => {
         if (!tracker.tracking) {
           const result = restoreDocuments(app, snapshot, true);
@@ -234,7 +238,12 @@ export const transactionCommands = [
         summary = result.summary;
         return result.app;
       });
-      return { rolledBack: true, ...summary };
+      const { notRestored, ...counts } = summary;
+      // Nothing of the batch was undone because everything it changed was closed meanwhile: not a rollback.
+      if (notRestored.length > 0 && summary.restored === 0 && summary.closed === 0) {
+        return { rolledBack: false, reason: `the documents the batch changed were closed meanwhile: ${notRestored.map(({ name }) => JSON.stringify(name)).join(', ')}`, ...counts, notRestored };
+      }
+      return { rolledBack: true, ...counts, ...(notRestored.length > 0 ? { notRestored } : {}) };
     },
   }),
 ];

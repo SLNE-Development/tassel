@@ -355,7 +355,8 @@ describe('documentTargeting', () => {
     expect(byKind['as-param']).toEqual(['app.get_state']);
     // An `as-param` command must really have the parameter the per-call documentId is handed to.
     for (const id of byKind['as-param']) expect(commands.find((c) => c.id === id)!.params.shape, id).toHaveProperty('documentId');
-    expect(byKind.ignored.every((id) => /^(document|preferences|app|jobs?)\./.test(id))).toBe(true);
+    expect(byKind.ignored.every((id) => /^(document|preferences|app|jobs?)\./.test(id) || /^history\.(begin|commit|rollback)_transaction$/.test(id))).toBe(true);
+    expect(byKind.ignored).toEqual(expect.arrayContaining(['history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']));
     expect(byKind.scoped).toEqual(
       expect.arrayContaining([
         'scene.add_primitive',

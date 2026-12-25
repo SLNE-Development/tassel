@@ -23,8 +23,13 @@ export type DocumentTargeting = 'scoped' | 'visible-only' | 'as-id' | 'as-param'
 /** document.* commands whose optional `id` names the document they act on. */
 const DOCUMENT_ID_COMMANDS = new Set(['document.close', 'document.rename', 'document.serialize', 'document.mark_saved', 'document.lock']);
 
+/** The undo brackets of a batch transaction (see transaction.ts). */
+const TRANSACTION_COMMAND = /^history\.(begin|commit|rollback)_transaction$/;
+
 export function documentTargeting(commandId: string): DocumentTargeting {
   if (DOCUMENT_ID_COMMANDS.has(commandId)) return 'as-id';
+  // A transaction spans whatever documents the batch writes to: ending it must not fail because the batch's own target was closed.
+  if (TRANSACTION_COMMAND.test(commandId)) return 'ignored';
   // The tool and the shading are settings of the whole app: what they change is what the user sees.
   if (commandId === 'view.set_tool' || commandId === 'view.set_shading') return 'visible-only';
   if (commandId === 'app.get_state') return 'as-param';
@@ -99,7 +104,8 @@ export function targetContext(ctx: CommandContext, documentId: string): CommandC
  * that is not visible.
  */
 export function runCommandOn(def: AnyCommand, ctx: CommandContext, rawParams: unknown, documentId?: string): Promise<unknown> {
-  if (documentId === undefined) return runCommand(def, ctx, rawParams);
+  // The backend names the batch's document on every call of its transaction; that document may be closed by the time the transaction ends.
+  if (documentId === undefined || TRANSACTION_COMMAND.test(def.id)) return runCommand(def, ctx, rawParams);
   let target = ctx;
   let params = rawParams;
   try {
