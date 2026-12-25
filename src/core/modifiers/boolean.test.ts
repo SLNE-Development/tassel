@@ -113,6 +113,7 @@ describe('boolean with an instance set as target', () => {
 
   it('leaves out instances scaled to nothing', () => {
     expect(cut(set([at(-3), at(3, { scale: [0, 0, 0] })]))).toBeCloseTo(19.5, 4);
+    expect(cut(set([at(-3), at(3, { scale: [1, 0, 1] })]))).toBeCloseTo(19.5, 4);
   });
 
   it('applies the transform of the set, mirrored or not', () => {
@@ -178,9 +179,9 @@ describe('boolean with an instance set as target', () => {
       const part = (name: string, x: number): AssetSource => ({ name, mesh: small, materialId: name, smooth: false, transform: { position: [x, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
       const asset = buildAsset({ id: 'two', name: 'two', path: null }, [part('left', -3), part('right', 3)]);
       const placed = object('b', asset.mesh, {}, { asset: { id: 'two' } });
-      // A chain: the wall is cut by an object that is cut by a set.
       const state = { ...scene(wallObject, placed), assets: { two: asset } };
       expect(volumeOf(state)).toBeCloseTo(19, 4);
+      // A chain: the wall is cut by an object that is cut by a set.
       const chained = { ...scene(wallObject, object('b', wall, {}, cutting('difference', 'c')), { ...set(four), id: 'c', name: 'c' }) };
       expect(volumeOf(chained)).toBeCloseTo(volume(evaluateObject(chained, 'a').mesh), 4);
     });
