@@ -2,7 +2,8 @@
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
-import { duplicateTracks, withTracks } from '../animation';
+import { duplicateTracks } from '../animation';
+import { allClips, mapClips, mapClipTracks } from '../clips';
 import { lostMotionWarning } from '../followParents';
 import { convertTrack, movesObject } from '../parentKeys';
 import { reportDropped } from '../droppedData';
@@ -128,7 +129,7 @@ const DETACHED = 'The replaced objects had no common parent that the instance co
  * all of them, if there is one. Objects attached to a replaced one move over to the instance (`children`, with their
  * keys converted) if the same parent is left above them; the others keep what is left (core/followParents.ts).
  */
-function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; tracks: [string, ObjectTrack][]; lostMotion: string[]; detached: boolean } {
+function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; keys: Map<string, (track: ObjectTrack) => ObjectTrack>; lostMotion: string[]; detached: boolean } {
   const removed = new Set(used);
   const left = (id: string) => ancestorsOf(state, id).find((ancestor) => !removed.has(ancestor.id));
   const above = left(used[0]);
@@ -136,7 +137,9 @@ function replacedFamily(state: DocState, used: readonly string[], instance: Scen
   const parent = shared && above && !hasZeroScale(above.transform) ? above : undefined;
   const placed: SceneObject = parent ? { ...instance, parentId: parent.id, ...(isUniformScale(parent.transform.scale) ? {} : { inheritScale: false as const }) } : instance;
   const children: SceneObject[] = [];
-  const tracks: [string, ObjectTrack][] = [];
+  const clips = allClips(state);
+  // How the keys of a child are converted, in every clip that has keys for it.
+  const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
   const lostMotion: string[] = [];
   for (const id of used) {
     for (const childId of childrenOf(state, id)) {
@@ -144,13 +147,12 @@ function replacedFamily(state: DocState, used: readonly string[], instance: Scen
       if (removed.has(childId) || left(childId)?.id !== parent?.id) continue;
       children.push({ ...child, parentId: placed.id });
       const inheritScale = inheritsScale(child);
-      const track = own(state.animation?.tracks ?? {}, childId);
-      if (track) tracks.push([childId, convertTrack(track, child.transform, { parent: state.objects[id].transform, inheritScale }, { parent: placed.transform, inheritScale })]);
+      keys.set(childId, (track) => convertTrack(track, child.transform, { parent: state.objects[id].transform, inheritScale }, { parent: placed.transform, inheritScale }));
       const gone = ancestorsOf(state, childId).filter((ancestor) => removed.has(ancestor.id));
-      if (gone.some((ancestor) => movesObject(own(state.animation?.tracks ?? {}, ancestor.id)))) lostMotion.push(child.name);
+      if (gone.some((ancestor) => clips.some((clip) => movesObject(own(clip.tracks, ancestor.id))))) lostMotion.push(child.name);
     }
   }
-  return { instance: placed, children, tracks, lostMotion, detached: !parent && used.some((id) => left(id) !== undefined) };
+  return { instance: placed, children, keys, lostMotion, detached: !parent && used.some((id) => left(id) !== undefined) };
 }
 
 export const assetCommands = [
@@ -207,7 +209,7 @@ export const assetCommands = [
         lost = family.lostMotion;
         detached = family.detached;
         const instance = family.instance;
-        if (family.tracks.length > 0) next = { ...next, animation: withTracks(next.animation!, family.tracks) };
+        if (family.keys.size > 0) next = mapClipTracks(next, (id, track) => family.keys.get(id)!(track), family.keys.keys());
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
@@ -478,16 +480,20 @@ export const assetCommands = [
         });
         objects[id] = { ...obj, modifiers };
       }
-      const animation = duplicateTracks(state.animation, [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const)));
-      updateDocState(ctx, (s) => ({
-        ...s,
-        objects: { ...s.objects, ...objects },
-        order: s.order.flatMap(all),
-        selection: s.selection.flatMap(all),
-        groups: { ...s.groups, ...groups },
-        groupOrder: [...s.groupOrder, ...Object.keys(groups)],
-        ...(animation ? { animation } : {}),
-      }));
+      const pairs = [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const));
+      updateDocState(ctx, (s) =>
+        mapClips(
+          {
+            ...s,
+            objects: { ...s.objects, ...objects },
+            order: s.order.flatMap(all),
+            selection: s.selection.flatMap(all),
+            groups: { ...s.groups, ...groups },
+            groupOrder: [...s.groupOrder, ...Object.keys(groups)],
+          },
+          (animation) => duplicateTracks(animation, pairs)!,
+        ),
+      );
       const quoted = (set: Set<string>) => [...set].map((name) => JSON.stringify(name)).join(', ');
       const warnings: string[] = [];
       if (intersecting.size) warnings.push(`The intersect modifiers of ${quoted(intersecting)} used an object that was split into parts: their target is now only its first part.`);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { MAX_KEY_FRAME, animationForFile, animationSchema, repairAnimation } from './animation';
+import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
+import { allClips, normalizeClips } from './clips';
 import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
@@ -214,6 +215,8 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
+  // The clips next to the active one (`animation`), see core/clips.ts. Absent with one clip.
+  clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string(), animationSchema).default({}) }).optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -254,6 +257,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
+    ...(doc.state.clips ? { clips: clipsForFile(doc.state.clips) } : {}),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -334,7 +338,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {
-    animation = parsed.data.animation ? repairAnimation(parsed.data.animation, repaired.objects) : undefined;
+    animation = readClips(parsed.data.animation, parsed.data.clips, repaired.objects, minecraft);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -351,13 +355,41 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       selection: [],
       activeId: null,
       edit: null,
-      ...(animation ? { animation } : {}),
+      ...animation,
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/** The `clips` entry of a file: the clips next to the active one, each written like `animation` (with its `version`). */
+function clipsForFile(clips: NonNullable<DocState['clips']>) {
+  return { order: clips.order, others: Object.fromEntries(Object.entries(clips.others).map(([id, clip]) => [id, animationForFile(clip)])) };
+}
+
+/**
+ * The animation and the other clips of a file as `animation` and `clips` of the state (every clip repaired like a single
+ * animation, the clip rules of core/clips.ts applied). Minecraft documents have one animation without clip data.
+ * Throws when all clips together hold more than MAX_KEYS keys.
+ */
+function readClips(active: z.infer<typeof animationSchema> | undefined, others: z.infer<typeof projectSchema>['clips'], objects: DocState['objects'], minecraft: boolean): Pick<DocState, 'animation' | 'clips'> {
+  const animation = active ? repairAnimation(active, objects) : undefined;
+  if (minecraft) {
+    if (!animation) return {};
+    const { clip: _clip, ...plain } = animation;
+    return { animation: plain };
+  }
+  const clips = others && {
+    order: others.order,
+    // A clip under an empty id is dropped, not the whole file.
+    others: Object.fromEntries(Object.entries(others.others).filter(([id]) => id !== '').map(([id, clip]) => [id, repairAnimation(clip, objects)])),
+  };
+  const state = normalizeClips({ ...(animation ? { animation } : {}), ...(clips ? { clips } : {}) });
+  const count = allClips(state).reduce((sum, clip) => sum + countKeys(clip), 0);
+  if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
+  return state;
 }
 
 /** The assets of a file by id (a duplicate id keeps the first). */

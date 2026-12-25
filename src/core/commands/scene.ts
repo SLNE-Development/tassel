@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { animationWarning, duplicateTracks } from '../animation';
+import { mapClips } from '../clips';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
@@ -305,16 +306,20 @@ export const sceneCommands = [
           ...(parentCopies ? { parentId: parentCopies[Math.min(nth, parentCopies.length - 1)] } : {}),
         };
       });
-      updateDocState(ctx, (s) => ({
-        ...s,
-        objects: { ...s.objects, ...Object.fromEntries(copies.map((c) => [c.id, c])) },
-        order: [...s.order, ...copies.map((c) => c.id)],
-        selection: copies.map((c) => c.id),
-        activeId: copies.at(-1)?.id ?? null,
-        edit: null,
-        // Animated originals give animated copies (position keys moved by the offset).
-        ...(s.animation ? { animation: duplicateTracks(s.animation, sources.map((id, i) => [id, copies[i].id, keyOffsets[i]] as const)) } : {}),
-      }));
+      updateDocState(ctx, (s) =>
+        // Animated originals give animated copies (position keys moved by the offset), in every clip.
+        mapClips(
+          {
+            ...s,
+            objects: { ...s.objects, ...Object.fromEntries(copies.map((c) => [c.id, c])) },
+            order: [...s.order, ...copies.map((c) => c.id)],
+            selection: copies.map((c) => c.id),
+            activeId: copies.at(-1)?.id ?? null,
+            edit: null,
+          },
+          (animation) => duplicateTracks(animation, sources.map((id, i) => [id, copies[i].id, keyOffsets[i]] as const))!,
+        ),
+      );
       return objectResults(
         ctx,
         copies.map((c) => c.id),

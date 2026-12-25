@@ -28,6 +28,7 @@
 // Objects with a parent (core/hierarchy.ts): their keys and the static value of a channel without keys are in the
 // space of the parent. At a frame the own channels are evaluated first, then composed with the parent as it is there.
 import { z } from 'zod';
+import { allClips, mapClips } from './clips';
 import { inheritsScale, localOf, moveChild, parentedIds, parentOf, same3 } from './hierarchy';
 import { withAnimatedInstanceSets } from './instances/animate';
 import { instanceKeyCount } from './instances/model';
@@ -408,15 +409,15 @@ export function countKeys(animation: Animation): number {
 // Per objects record (immutable): the keys of single instances in it.
 const instanceKeys = new WeakMap<object, number>();
 
-/** Number of keys in the document: those of `countKeys` plus the keys of single instances of instance sets. */
-export function countAllKeys(state: Pick<DocState, 'animation' | 'objects'>): number {
+/** Number of keys in the document: those of `countKeys` in every clip plus the keys of single instances of instance sets. */
+export function countAllKeys(state: Pick<DocState, 'animation' | 'clips' | 'objects'>): number {
   let inSets = instanceKeys.get(state.objects);
   if (inSets === undefined) {
     inSets = 0;
     for (const id of objectIndex(state.objects).animatedSets) inSets += instanceKeyCount(state.objects[id].instances);
     instanceKeys.set(state.objects, inSets);
   }
-  return inSets + (state.animation ? countKeys(state.animation) : 0);
+  return inSets + allClips(state).reduce((sum, clip) => sum + countKeys(clip), 0);
 }
 
 const tooManyKeys = (count: number, hint: string) => new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
@@ -426,7 +427,7 @@ const tooManyKeys = (count: number, hint: string) => new Error(`This would give 
  * command; a document that already has more may still be edited and lose some.
  */
 export function checkDocumentKeys(before: DocState, after: DocState): void {
-  if (before.animation === after.animation && before.objects === after.objects) return;
+  if (before.animation === after.animation && before.clips === after.clips && before.objects === after.objects) return;
   const count = countAllKeys(after);
   if (count > MAX_KEYS && count > countAllKeys(before)) throw tooManyKeys(count, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
 }
@@ -534,26 +535,28 @@ export function withTracks(animation: Animation, entries: Iterable<readonly [str
   return { ...animation, tracks };
 }
 
-/** The state without tracks of objects that no longer exist (the same state if there are none). */
+/** The state without tracks of objects that no longer exist, in every clip (the same state if there are none). */
 export function pruneAnimation(state: DocState): DocState {
-  const animation = state.animation;
-  if (!animation) return state;
+  return mapClips(state, (animation) => pruneClip(animation, state.objects));
+}
+
+function pruneClip(animation: Animation, objects: DocState['objects']): Animation {
   let tracks: Record<string, ObjectTrack> | null = null;
   for (const id of Object.keys(animation.tracks)) {
-    if (Object.hasOwn(state.objects, id)) continue;
+    if (Object.hasOwn(objects, id)) continue;
     tracks ??= { ...animation.tracks };
     delete tracks[id];
   }
   // The write log forgets deleted objects as well.
-  const writes = animation.writes?.filter((w) => w.id === '' || Object.hasOwn(state.objects, w.id));
+  const writes = animation.writes?.filter((w) => w.id === '' || Object.hasOwn(objects, w.id));
   const writesChanged = writes !== undefined && writes.length !== animation.writes!.length;
-  if (!tracks && !writesChanged) return state;
+  if (!tracks && !writesChanged) return animation;
   const next: Animation = { ...animation, ...(tracks ? { tracks } : {}) };
   if (writesChanged) {
     if (writes.length > 0) (next as { writes?: readonly AnimWrite[] }).writes = writes;
     else delete (next as { writes?: readonly AnimWrite[] }).writes;
   }
-  return { ...state, animation: next };
+  return next;
 }
 
 /**
@@ -645,6 +648,7 @@ export const animationSchema = z.object({
     .array(z.object({ frame, position: vec3, target: vec3, fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV), interpolation }))
     .default([]),
   writes: z.array(writeSchema).optional(),
+  clip: z.object({ id: z.string().min(1), name: z.string(), loop: z.boolean().optional(), rootMotion: z.enum(['keep', 'remove']).optional() }).optional(),
 });
 
 /** The animation as it is written into a project file: with the file version, so that loading knows its rules. */
@@ -701,5 +705,6 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
     tracks,
     camera: tidyKeys(parsed.camera),
     ...(writes && writes.length > 0 ? { writes } : {}),
+    ...(parsed.clip ? { clip: parsed.clip } : {}),
   };
 }

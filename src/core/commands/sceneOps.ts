@@ -2,7 +2,8 @@
 // transforms, raw meshes, one-shot booleans) and queries that tell a client that cannot see what is where
 // (ray casts, world bounds, overlaps).
 import { z } from 'zod';
-import { animationWarning, evaluateTrack, withTracks } from '../animation';
+import { animationWarning, evaluateTrack } from '../animation';
+import { mapClipTracks } from '../clips';
 import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
@@ -220,23 +221,21 @@ function mirrorInPlace(state: DocState, ids: readonly string[], axis: number, pi
   );
   const linked = new Set(parentedIds(state.objects).flatMap((id) => [id, state.objects[id].parentId!]));
   const converted = new Set(ids.filter((id) => linked.has(id)));
-  const tracks: [string, ObjectTrack][] = [];
+  // How the keys of an object are mirrored, in every clip that has keys for it.
+  const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
   for (const id of converted) {
-    const track = own(state.animation?.tracks ?? {}, id);
-    if (!track) continue;
     const obj = state.objects[id];
     const inherit = inheritsScale(obj);
     const [from, to] = [parentOf(state, id)?.transform, parentOf(mirrored, id)?.transform];
     const l = mirroredLocalAxis(obj.transform, axis);
-    tracks.push([
-      id,
+    keys.set(id, (track) =>
       mapTrack(track, localOf(state, obj), (t) => {
         const world = mirrorTransform(from ? composeTransform(from, t, inherit) : t, axis, pivot, l);
         return to ? localTransform(to, world, inherit) : tidyTransform(world);
       }),
-    ]);
+    );
   }
-  return { state: tracks.length > 0 ? { ...mirrored, animation: withTracks(state.animation!, tracks) } : mirrored, converted };
+  return { state: mapClipTracks(mirrored, (id, track) => keys.get(id)!(track), keys.keys()), converted };
 }
 
 /**
