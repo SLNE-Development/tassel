@@ -19,6 +19,8 @@ pub const PROJECT_EXTENSIONS: [&str; 15] =
   ["tessel", "json", "bbmodel", "mcmeta", "png", "jpg", "jpeg", "webp", "glb", "gltf", "obj", "mtl", "stl", "ply", "fbx"];
 /// Largest file read as text or bytes through the project commands.
 pub const MAX_PROJECT_FILE_BYTES: u64 = files::MAX_IMPORT_BYTES;
+/// Starts the error of `write_new_bytes` for an existing file; src/bridge/projects.ts matches it.
+pub const EXISTS_MARKER: &str = "file-exists:";
 /// Upper bound for a recursive listing, so a huge folder cannot stall the editor.
 pub const MAX_LISTED_ENTRIES: usize = 5000;
 
@@ -351,14 +353,46 @@ pub async fn read_text(root: &Path, relative: &str) -> Result<String, String> {
   files::decode_text(&read_bytes(root, relative).await?).map_err(|e| format!("\"{}\" cannot be read: {e}", short(relative)))
 }
 
-/// Writes a project file, creating missing folders.
-pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+/// Where `relative` may be written: a project kind inside the root that is not a folder.
+fn writable(root: &Path, relative: &str) -> Result<PathBuf, String> {
   require_project_extension(relative)?;
   let path = resolve(root, relative)?;
   if relative_components(relative)?.is_empty() || path.is_dir() {
     return Err(format!("\"{}\" is a folder", short(relative)));
   }
+  Ok(path)
+}
+
+/// Writes a project file, creating missing folders.
+pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+  let path = writable(root, relative)?;
   files::write_bytes(&path_text(&path), bytes).await?;
+  Ok(path)
+}
+
+/// Like `write_bytes`, but never replaces a file: an existing one is an error starting with `EXISTS_MARKER`.
+pub async fn write_new_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+  use tokio::io::AsyncWriteExt;
+  let path = writable(root, relative)?;
+  let failed = |e: std::io::Error| format!("Could not write \"{}\": {e}", path.display());
+  if let Some(parent) = path.parent() {
+    tokio::fs::create_dir_all(parent).await.map_err(failed)?;
+  }
+  // `create_new` checks and creates in one step, so nothing can slip in between.
+  let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await.map_err(|e| match e.kind() {
+    std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{}\" already exists", short(relative)),
+    _ => failed(e),
+  })?;
+  let written = match file.write_all(bytes).await {
+    // Tokio writes in the background: only flushing reports whether it worked.
+    Ok(()) => file.flush().await,
+    error => error,
+  };
+  if let Err(e) = written {
+    drop(file);
+    let _ = tokio::fs::remove_file(&path).await;
+    return Err(failed(e));
+  }
   Ok(path)
 }
 
@@ -385,8 +419,9 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   if source.is_file() {
     require_project_extension(to)?;
   }
-  // Only a change of letter case may point at the same entry (case-insensitive file systems).
-  if target.exists() && !from.eq_ignore_ascii_case(to) {
+  // An existing target is only fine if it is the source itself: a change of letter case on a
+  // file system that ignores it.
+  if target.exists() && !same_entry(&source, &target) {
     return Err(format!("\"{}\" already exists", short(to)));
   }
   if let Some(parent) = target.parent() {
@@ -394,6 +429,12 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   }
   std::fs::rename(&source, &target).map_err(|e| format!("Could not rename \"{}\": {e}", short(from)))?;
   Ok(target)
+}
+
+/// Whether two paths name one entry on disk. A link is never the same as anything: resolving it would
+/// compare what it points to, and two links to one target are two entries.
+fn same_entry(a: &Path, b: &Path) -> bool {
+  !a.is_symlink() && !b.is_symlink() && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Moves a file or folder of the project to the trash (the recycle bin on Windows).

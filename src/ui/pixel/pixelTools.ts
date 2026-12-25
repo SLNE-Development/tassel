@@ -3,10 +3,11 @@ import { selectDocState, useApp } from '../../app/store';
 import { pixelMirror } from '../../core/commands/pixelPaint';
 import { frameHeight } from '../../core/minecraft/paintRegions';
 import type { PixelOp, PixelPaint, PixelRect, Px, SelectionShape, SelectMode } from '../../core/pixelOps';
-import type { CuboidFaceName } from '../../core/types';
+import type { CuboidFaceName, Texture } from '../../core/types';
 import { maskToShape, rgbToHex, selectionMask } from '../../imaging/pixelArt';
+import { wrapStroke } from './editorMath';
 import { pixelSession } from './pixelSession';
-import { shownFrame, usePixel, type PixelSelection, type PixelUiState } from './pixelStore';
+import { shownFrame, usePixel, type PixelSelection, type PixelTool, type PixelUiState } from './pixelStore';
 
 // The pixel tools, shared by the 2D texture editor and the 3D view: both translate the pointer into texture
 // pixels and hand it to the one controller, which previews in the pixel session and commits one command
@@ -21,15 +22,28 @@ export interface PixelPointer {
   readonly shift: boolean;
   readonly ctrl: boolean;
   readonly alt: boolean;
+  /** The 2D editor's tiled view: a stroke's positions go on beyond the edges of the tile it began in. */
+  readonly tiled?: boolean;
   /** The 3D view: the element face under the pointer. */
   readonly face?: { readonly elementId: string; readonly face: CuboidFaceName };
 }
 
-type Drag =
-  | { kind: 'stroke'; tool: 'brush' | 'eraser' | 'copy'; points: Px[]; breaks: number[]; face: string | null; offset?: Px }
+/** The image a drag started on, taken once: playback, agents and undo can change what is shown before the release. */
+interface Target {
+  readonly docId: string;
+  readonly textureId: string;
+  readonly layerId: string | null;
+  readonly frame: number;
+  /** The frame's rectangle; undefined on a still texture, which has nothing to keep inside. */
+  readonly within?: PixelRect;
+}
+
+type Drag = { readonly on: Target } & (
+  | { kind: 'stroke'; tool: 'brush' | 'eraser' | 'copy'; points: Px[]; breaks: number[]; face: string | null; offset?: Px; tile?: PixelRect }
   | { kind: 'span'; tool: 'shape' | 'gradient'; from: Px; to: Px; shift: boolean }
   | { kind: 'select'; from: Px; to: Px; points: Px[]; mode: SelectMode; base: PixelSelection | null }
-  | { kind: 'move'; from: Px; dx: number; dy: number; copy: boolean; selection: SelectionShape[] };
+  | { kind: 'move'; from: Px; dx: number; dy: number; copy: boolean; selection: SelectionShape[] }
+);
 
 const pixelOf = (p: PixelPointer): Px => [Math.floor(p.x), Math.floor(p.y)];
 
@@ -37,12 +51,39 @@ function paintOf(ui: PixelUiState, erase: boolean, color = ui.primary): PixelPai
   return { color, opacity: ui.opacity, blend: ui.blend, lockAlpha: ui.lockAlpha, erase };
 }
 
+/** Which of the shared paint switches change what a tool does: the ones its options have to show. */
+export function toolOptions(tool: PixelTool): { lockAlpha: boolean; eraseMode: boolean } {
+  return {
+    lockAlpha: tool === 'brush' || tool === 'eraser' || tool === 'fill' || tool === 'shape' || tool === 'gradient' || tool === 'copy',
+    // The eraser always erases, so it has nothing to switch.
+    eraseMode: tool === 'brush' || tool === 'fill' || tool === 'shape',
+  };
+}
+
+/** Masks are replaced, never changed, so their shape is made once: a preview asks for it with every position. */
+const maskShapes = new WeakMap<Uint8Array, SelectionShape | null>();
+
 /** The selection as the commands take it (undefined: nothing selected = everywhere). */
-export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.getState()): SelectionShape[] | undefined {
+export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.getState(), texture: Pick<Texture, 'id' | 'width' | 'height'> | null | undefined = pixelSession.texture): SelectionShape[] | undefined {
   const sel = ui.selection;
-  if (!sel || sel.textureId !== pixelSession.texture?.id || sel.width !== pixelSession.width || sel.height !== pixelSession.height) return undefined;
-  const shape = maskToShape(sel.mask, sel.width, sel.height);
+  if (!sel || !texture || sel.textureId !== texture.id || sel.width !== texture.width || sel.height !== texture.height) return undefined;
+  let shape = maskShapes.get(sel.mask);
+  if (shape === undefined) maskShapes.set(sel.mask, (shape = maskToShape(sel.mask, sel.width, sel.height)));
   return shape ? [shape] : undefined;
+}
+
+/** The shown frame of an animated texture; undefined for a still one. */
+const shownWithin = (): PixelRect | undefined => (pixelSession.texture?.animation ? frameRect()! : undefined);
+
+function insideFrame(selection: SelectionShape[] | undefined, within: PixelRect | undefined): SelectionShape[] | undefined {
+  if (!within) return selection;
+  // Never an empty list, which would mean everywhere: a selection in another frame leaves nothing to change.
+  return [...(selection ?? []), { shape: 'rect', ...within, mode: selection ? 'intersect' : 'replace' }];
+}
+
+/** What the tools are limited to: the selection, and on an animated texture only ever the shown frame of it. */
+export function toolSelection(ui: Pick<PixelUiState, 'selection'> = usePixel.getState()): SelectionShape[] | undefined {
+  return insideFrame(selectionParam(ui), shownWithin());
 }
 
 /** The mirror parameter of the commands, from the store (undefined when off). */
@@ -69,10 +110,13 @@ const rectBetween = (a: Px, b: Px): PixelRect => ({
   height: Math.abs(a[1] - b[1]) + 1,
 });
 
+/** Counts the selections the user made or cleared: a wand still waiting for a fill gives way to a later one. */
+let selectionChoice = 0;
+
 class PixelToolController {
   private drag: Drag | null = null;
-  /** Where the last stroke ended: Shift+click draws a straight line from there. */
-  private lastPoint: Px | null = null;
+  /** Where the last stroke ended and on what: Shift+click draws a straight line from there, on the same target. */
+  private lastPoint: { at: Px; on: Target } | null = null;
 
   get active(): boolean {
     return this.drag !== null;
@@ -80,6 +124,29 @@ class PixelToolController {
 
   private frame(): number {
     return shownFrame(pixelSession.texture ?? undefined);
+  }
+
+  private target(): Target {
+    return { docId: useApp.getState().activeDocId, textureId: pixelSession.texture!.id, layerId: pixelSession.layerId, frame: this.frame(), within: shownWithin() };
+  }
+
+  /** What a stroke of the tiled view wraps into: the frame it began in. */
+  private tile(p: PixelPointer, on: Target): PixelRect | undefined {
+    if (!p.tiled) return undefined;
+    return { x: 0, y: on.within?.y ?? 0, width: pixelSession.width, height: on.within?.height ?? pixelSession.height };
+  }
+
+  /** False once the drag's image is not the one chosen and loaded any more. A repainted texture still is. */
+  private stillOn(on: Target): boolean {
+    // The document counts too: texture ids repeat across documents (a project opened twice).
+    return useApp.getState().activeDocId === on.docId && pixelSession.onTarget && pixelSession.texture?.id === on.textureId && pixelSession.layerId === on.layerId;
+  }
+
+  /** The pointer's pixel in the drag's frame: the views offset it by the frame shown now, which may be another one. */
+  private dragPixel(p: PixelPointer, on: Target): Px {
+    const [x, y] = pixelOf(p);
+    const now = shownWithin();
+    return on.within && now ? [x, y - now.y + on.within.y] : [x, y];
   }
 
   /** Alt+click (or the picker tool): takes the colour under the pointer. Right button: the secondary colour. */
@@ -91,7 +158,8 @@ class PixelToolController {
   }
 
   down(p: PixelPointer): void {
-    if (!pixelSession.texture || pixelSession.busy) return;
+    // Commits may still be under way; a preview (another drag, an adjustment dialog) may not.
+    if (!pixelSession.texture || pixelSession.previewing || !pixelSession.onTarget) return;
     const ui = usePixel.getState();
     const at = pixelOf(p);
     if (ui.tool === 'picker' || (p.alt && ui.tool !== 'select' && ui.tool !== 'move')) {
@@ -99,11 +167,16 @@ class PixelToolController {
       return;
     }
     if (p.button !== 0) return;
+    const on = this.target();
+    const last = this.lastPoint;
+    const sameImage = last?.on.docId === on.docId && last.on.textureId === on.textureId && last.on.frame === on.frame;
     switch (ui.tool) {
       case 'brush':
       case 'eraser': {
-        const points: Px[] = p.shift && this.lastPoint ? [this.lastPoint, at] : [at];
-        this.drag = { kind: 'stroke', tool: ui.tool, points, breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null };
+        const line = p.shift && last && sameImage;
+        const points: Px[] = line ? [last.at, at] : [at];
+        // A Shift+click line stays inside the texture: it is drawn between two of its pixels.
+        this.drag = { on, kind: 'stroke', tool: ui.tool, points, breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, tile: line ? undefined : this.tile(p, on) };
         break;
       }
       case 'copy': {
@@ -114,7 +187,7 @@ class PixelToolController {
         const source = ui.copySource;
         if (!source) return;
         const offset: Px | undefined = ui.copyMode === 'copy' ? [source.at[0] - at[0], source.at[1] - at[1]] : undefined;
-        this.drag = { kind: 'stroke', tool: 'copy', points: [at], breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, offset };
+        this.drag = { on, kind: 'stroke', tool: 'copy', points: [at], breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, offset, tile: this.tile(p, on) };
         break;
       }
       case 'fill':
@@ -122,31 +195,43 @@ class PixelToolController {
         return;
       case 'shape':
       case 'gradient':
-        this.drag = { kind: 'span', tool: ui.tool, from: at, to: at, shift: p.shift };
+        this.drag = { on, kind: 'span', tool: ui.tool, from: at, to: at, shift: p.shift };
         break;
       case 'select': {
         const mode: SelectMode = p.shift ? 'add' : p.ctrl || p.alt ? 'subtract' : ui.selectMode;
+        // Adding and subtracting build on what was chosen before, so those do not replace it.
+        if (mode === 'replace' || (ui.selectKind !== 'wand' && ui.selectKind !== 'color')) selectionChoice++;
         if (ui.selectKind === 'wand' || ui.selectKind === 'color') {
-          this.applySelection({ shape: ui.selectKind, x: at[0], y: at[1], tolerance: ui.tolerance }, mode, ui.selection);
+          const shape: SelectionShape = { shape: ui.selectKind, x: at[0], y: at[1], tolerance: ui.tolerance };
+          const known = pixelSession.known();
+          if (!known) this.applySelection(shape, mode, ui.selection);
+          // A fill on its way changes the pixels the colours are read from.
+          else {
+            const choice = selectionChoice;
+            void known.then(() => choice === selectionChoice && this.stillOn(on) && this.applySelection(shape, mode, usePixel.getState().selection));
+          }
           return;
         }
-        this.drag = { kind: 'select', from: at, to: at, points: [at], mode, base: ui.selection };
+        this.drag = { on, kind: 'select', from: at, to: at, points: [at], mode, base: ui.selection };
         this.updateSelection();
         return;
       }
       case 'move': {
-        const selection = selectionParam(ui) ?? [{ shape: 'rect', x: 0, y: 0, width: pixelSession.width, height: pixelSession.height }];
-        this.drag = { kind: 'move', from: at, dx: 0, dy: 0, copy: p.ctrl || p.alt, selection };
+        const selection = toolSelection(ui) ?? [{ shape: 'rect', x: 0, y: 0, width: pixelSession.width, height: pixelSession.height }];
+        this.drag = { on, kind: 'move', from: at, dx: 0, dy: 0, copy: p.ctrl || p.alt, selection };
         break;
       }
     }
+    // The frame under the pointer stays while it is painted on.
+    usePixel.setState({ playing: false });
     this.preview();
   }
 
   move(p: PixelPointer): void {
     const drag = this.drag;
     if (!drag) return;
-    const at = pixelOf(p);
+    if (!this.stillOn(drag.on)) return this.cancel();
+    const at = this.dragPixel(p, drag.on);
     if (drag.kind === 'stroke') {
       const last = drag.points[drag.points.length - 1];
       const face = p.face ? `${p.face.elementId}/${p.face.face}` : null;
@@ -180,15 +265,24 @@ class PixelToolController {
     if (!drag) return;
     this.drag = null;
     if (drag.kind === 'select') return;
+    if (!this.stillOn(drag.on)) {
+      pixelSession.show(null);
+      return;
+    }
     const ui = usePixel.getState();
     const commit = this.command(drag, ui);
+    const op = commit && this.op(commit);
     if (!commit) {
       pixelSession.show(null);
       return;
     }
-    if (drag.kind === 'stroke') this.lastPoint = drag.points[drag.points.length - 1];
-    if (drag.kind === 'move' && ui.selection) this.shiftSelection(drag.dx, drag.dy);
-    void pixelSession.commit(commit.id, commit.params);
+    if (drag.kind === 'stroke') {
+      const points = commit.params.points as Px[];
+      this.lastPoint = { at: points[points.length - 1], on: drag.on };
+    }
+    if (drag.kind === 'move' && ui.selection) this.shiftSelection(drag.dx, drag.dy, drag.on.within);
+    pixelSession.release();
+    void pixelSession.commit(commit.id, commit.params, op);
   }
 
   cancel(): void {
@@ -201,12 +295,14 @@ class PixelToolController {
 
   /** The command a drag ends with, and its parameters. */
   private command(drag: Drag, ui: PixelUiState): { id: string; params: Record<string, unknown> } | null {
-    const selection = selectionParam(ui);
-    const frame = this.frame();
+    const selection = insideFrame(selectionParam(ui), drag.on.within);
+    const { frame } = drag.on;
     const common = { ...(selection ? { selection } : {}) };
     switch (drag.kind) {
       case 'stroke': {
-        const lines = { points: drag.points, ...(drag.breaks.length ? { breaks: drag.breaks } : {}), size: ui.size, shape: ui.shape };
+        const perfect = drag.tool !== 'copy' && ui.pixelPerfect;
+        const path = drag.tile ? wrapStroke(drag.points, drag.breaks, drag.tile, perfect && ui.size === 1) : drag;
+        const lines = { points: path.points, ...(path.breaks.length ? { breaks: path.breaks } : {}), size: ui.size, shape: ui.shape };
         if (drag.tool === 'copy') {
           const source = ui.copySource!;
           return {
@@ -217,7 +313,7 @@ class PixelToolController {
         const mirror = mirrorParam(ui);
         return {
           id: 'paint.pixel_stroke',
-          params: { ...lines, pixelPerfect: ui.pixelPerfect, ...paintOf(ui, drag.tool === 'eraser' || ui.eraseMode), ...(mirror ? { mirror, frame } : {}), ...common },
+          params: { ...lines, pixelPerfect: perfect && !drag.tile, ...paintOf(ui, drag.tool === 'eraser' || ui.eraseMode), ...(mirror ? { mirror, frame } : {}), ...common },
         };
       }
       case 'span': {
@@ -232,54 +328,50 @@ class PixelToolController {
       }
       case 'move':
         if (drag.dx === 0 && drag.dy === 0) return null;
-        return { id: 'paint.move_pixels', params: { selection: drag.selection, dx: drag.dx, dy: drag.dy, copy: drag.copy } };
+        return { id: 'paint.move_pixels', params: { selection: drag.selection, dx: drag.dx, dy: drag.dy, copy: drag.copy, ...(drag.on.within ? { within: drag.on.within } : {}) } };
       default:
         return null;
     }
   }
 
-  /** The op the preview shows: the same the command will build. */
+  /** Shows the drag so far. Its op is made when the session draws it, not with every position. */
   private preview(): void {
     const drag = this.drag;
+    if (!drag) return;
+    pixelSession.show(() => {
+      const cmd = this.command(drag, usePixel.getState());
+      return cmd && this.op(cmd);
+    });
+  }
+
+  /** What the command will do to the layer, for the preview: the same op the command builds. */
+  private op(cmd: { id: string; params: Record<string, unknown> }): PixelOp | null {
     const texture = pixelSession.texture;
-    if (!drag || !texture) return;
-    const ui = usePixel.getState();
-    const cmd = this.command(drag, ui);
-    if (!cmd) {
-      pixelSession.show(null);
-      return;
-    }
+    if (!texture) return null;
     const p = cmd.params as Record<string, never>;
     const state = selectDocState(useApp.getState());
     const selection = p.selection as SelectionShape[] | undefined;
     const mirror = p.mirror ? pixelMirror(state, texture, p.mirror, p.frame) : undefined;
     const paint = { color: p.color, opacity: p.opacity, blend: p.blend, lockAlpha: p.lockAlpha, erase: p.erase } as PixelPaint;
-    let op: PixelOp;
     switch (cmd.id) {
       case 'paint.pixel_stroke':
-        op = { op: 'stroke', points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, pixelPerfect: p.pixelPerfect, paint, mirror, selection };
-        break;
+        return { op: 'stroke', points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, pixelPerfect: p.pixelPerfect, paint, mirror, selection };
       case 'paint.copy_brush':
-        op = { op: 'copy_brush', mode: p.mode, points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, offset: p.offset, source: p.source, paint, selection };
-        break;
+        return { op: 'copy_brush', mode: p.mode, points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, offset: p.offset, source: p.source, paint, selection };
       case 'paint.shape':
-        op = { op: 'shape', shape: p.shape, from: p.from, to: p.to, filled: p.filled, lineWidth: p.lineWidth, paint, mirror, selection };
-        break;
+        return { op: 'shape', shape: p.shape, from: p.from, to: p.to, filled: p.filled, lineWidth: p.lineWidth, paint, mirror, selection };
       case 'paint.gradient':
-        op = { op: 'gradient', from: p.from, to: p.to, colors: p.colors, paint, selection };
-        break;
+        return { op: 'gradient', from: p.from, to: p.to, colors: p.colors, paint, selection };
       case 'paint.move_pixels':
-        op = { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy };
-        break;
+        return { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy, within: p.within };
       default:
-        return;
+        return null;
     }
-    pixelSession.show(op);
   }
 
   private async fill(p: PixelPointer, at: Px): Promise<void> {
     const ui = usePixel.getState();
-    const selection = selectionParam(ui);
+    const selection = toolSelection(ui);
     const mirror = mirrorParam(ui);
     const texture = pixelSession.texture;
     if (!texture) return;
@@ -329,17 +421,23 @@ class PixelToolController {
     this.applySelection(shape, drag.mode, drag.base);
   }
 
-  /** After a move the selection follows the pixels. */
-  private shiftSelection(dx: number, dy: number): void {
+  /** After a move the selection follows the pixels; what was outside `within` did not move and stays. */
+  private shiftSelection(dx: number, dy: number, within?: PixelRect): void {
     const sel = usePixel.getState().selection;
     if (!sel) return;
+    selectionChoice++;
     const mask = new Uint8Array(sel.mask.length);
+    const inside = (x: number, y: number) => !within || (x >= within.x && x < within.x + within.width && y >= within.y && y < within.y + within.height);
     for (let y = 0; y < sel.height; y++) {
-      const ty = y + dy;
-      if (ty < 0 || ty >= sel.height) continue;
       for (let x = 0; x < sel.width; x++) {
+        if (!sel.mask[y * sel.width + x]) continue;
+        if (!inside(x, y)) {
+          mask[y * sel.width + x] = 1;
+          continue;
+        }
         const tx = x + dx;
-        if (tx >= 0 && tx < sel.width && sel.mask[y * sel.width + x]) mask[ty * sel.width + tx] = 1;
+        const ty = y + dy;
+        if (tx >= 0 && tx < sel.width && ty >= 0 && ty < sel.height && inside(tx, ty)) mask[ty * sel.width + tx] = 1;
       }
     }
     usePixel.setState({ selection: mask.some((v) => v) ? { ...sel, mask } : null });
@@ -362,10 +460,12 @@ export const pixelTools = new PixelToolController();
 export function selectAll(): void {
   const texture = pixelSession.texture;
   if (!texture) return;
+  selectionChoice++;
   usePixel.setState({ selection: { textureId: texture.id, width: texture.width, height: texture.height, mask: new Uint8Array(texture.width * texture.height).fill(1) } });
 }
 
 export function selectNone(): void {
+  selectionChoice++;
   usePixel.setState({ selection: null });
 }
 

@@ -182,9 +182,11 @@ export function TexturesPanel() {
   const drop = useTextureDrop((dragged) => addLibraryTexture(dragged));
   const unlinked = list.some((tex) => !tex.link);
   const add = async (files: FileList | null) => {
+    // All files go into the document they were chosen in, even if the tab changes between two.
+    const { activeDocId } = useApp.getState();
     for (const file of Array.from(files ?? [])) {
       try {
-        await addTextureFromFile(file);
+        await addTextureFromFile(file, activeDocId);
       } catch (error) {
         notifyError(error);
       }
