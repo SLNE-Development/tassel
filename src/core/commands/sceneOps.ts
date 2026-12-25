@@ -3,6 +3,7 @@
 // (ray casts, world bounds, overlaps).
 import { z } from 'zod';
 import { animationWarning } from '../animation';
+import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
 import { checkMesh } from '../mesh/check';
@@ -202,7 +203,7 @@ export const sceneOpsCommands = [
       '`scale` (default true) resets the scale to [1, 1, 1], `rotation` (default true) resets the rotation to [0, 0, 0], `position` (default false) moves the object origin to the world origin [0, 0, 0]. ' +
       'The mesh vertices are moved accordingly (world-space positions stay identical; faces are re-wound if a negative scale is baked, so normals keep pointing outwards). ' +
       'Typical use: after a non-uniform scale, so that mesh edits, bevel widths and array offsets are in real meters again. ' +
-      'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first) and if a part that is kept has a scale of 0. ' +
+      'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first), for a placed asset (its mesh belongs to the asset: asset.unlink first) and if a part that is kept has a scale of 0. ' +
       'Modifiers stay on the object unchanged; they work in LOCAL space, so a local array offset, an array pivot / per-copy rotation or a mirror plane now means something different (e.g. after baking scale 2 a local array offset of 1 is 1 m in the world instead of 2 m) - adjust them, or apply the modifiers first. ' +
       'Exception: an array offset with offsetSpace "world" is in world meters and stays exactly right, since the object does not move in the world. ' +
       'Returns the objects with their new transform, and the (unchanged) world bounds. One undo step.',
@@ -229,6 +230,7 @@ export const sceneOpsCommands = [
         if (kept.position.every((v, i) => v === t.position[i]) && kept.rotation.every((v, i) => v === t.rotation[i]) && kept.scale.every((v, i) => v === t.scale[i])) {
           continue; // already clean
         }
+        if (!obj.instances) assertOwnMesh(state, obj);
         const m = relativeMatrix(t, kept);
         if (!m) throw new Error(`Object "${obj.name}" has a scale of 0 on an axis, which cannot be kept while other parts are applied; apply the scale too`);
         const src = obj.mesh.positions;
@@ -437,7 +439,7 @@ export const sceneOpsCommands = [
       'Give exactly ONE of: `targetId` (an existing object) or `cutter` (a temporary primitive described inline: `type` plus the shape parameters of scene.add_primitive, ' +
       'and `position` / `rotation` (Euler XYZ degrees) / `scale` in WORLD space, meters) - e.g. a cylinder cutter to drill a hole without creating and deleting a helper object. ' +
       'With `apply` true (default) the result is baked into the base mesh of the object (as modifier.apply does: the boolean acts on the base mesh, before any other modifiers of the object) ' +
-      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated and has no UVs (`uvsDropped`). Not allowed while the object is in edit mode. ' +
+      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated and has no UVs (`uvsDropped`). Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
       'With `apply` false a non-destructive boolean modifier is added instead and the target (or the cutter, which then becomes a real object) is hidden; the result contains `modifierId` and `targetId`. ' +
       'Both meshes must be closed manifolds (watertight, no open edges). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
       'Afterwards the object is the selection and the active object. Returns objectId, name, mesh statistics of the result, world `bounds` and `removed` (ids of deleted objects). One undo step.',
@@ -470,6 +472,7 @@ export const sceneOpsCommands = [
       if (!id || !own(state.objects, id)) throw new Error('No objectId given and there is no active object');
       const object = state.objects[id];
       if (p.apply && state.edit?.objectId === id) throw new Error('Cannot bake a boolean while the object is in edit mode; call edit.exit first (or pass apply: false)');
+      if (p.apply) assertOwnMesh(state, object);
 
       let target: SceneObject;
       const isCutter = p.cutter !== undefined;

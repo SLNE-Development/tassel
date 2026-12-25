@@ -144,3 +144,76 @@ describe('asset.define with replace', () => {
     expect(obj(hidden)).toBeDefined();
   });
 });
+
+describe('mesh changes on placed assets', () => {
+  /** An asset of an unwrapped cube, one placed copy of it (turned and scaled) and an instance set of it. */
+  async function placedAndSet() {
+    const source = (await run('scene.add_primitive', { type: 'cube' })).id;
+    await run('uv.unwrap', { objectId: source });
+    const asset = (await run('asset.define', { fromIds: [source], name: 'Kiste' })).id;
+    await run('scene.delete_objects', { ids: [source] });
+    const placed = (await run('asset.place', { asset, name: 'P', position: [0, 1, 0], rotation: [0, 30, 0], scale: 2 })).id;
+    const set = (await run('instances.add', { asset, name: 'S', items: [{ position: [5, 0, 0] }] })).id;
+    const plain = (await run('scene.add_primitive', { type: 'cube', name: 'Frei', position: [0.5, 0, 0], scale: [2, 2, 2] })).id;
+    return { asset, placed, set, plain };
+  }
+
+  /** The command fails with a message about the asset and changes nothing. */
+  async function rejects(command: string, params: object, message = /places the asset "Kiste"/) {
+    const before = state();
+    await expect(run(command, params)).rejects.toThrow(message);
+    expect(state()).toBe(before);
+  }
+
+  it('rejects every command that would write into the asset mesh, without changing anything', async () => {
+    const { placed, set, plain } = await placedAndSet();
+    await rejects('scene.apply_transform', { ids: [plain, placed] });
+    await rejects('scene.apply_transform', { ids: [placed], position: true, rotation: false, scale: false });
+    await rejects('scene.boolean', { objectId: placed, targetId: plain });
+    await rejects('scene.boolean', { objectId: set, targetId: plain });
+    const modifier = (await run('modifier.add', { objectId: placed, type: 'array', count: 2 })).id;
+    await rejects('modifier.apply', { objectId: placed, modifierId: modifier });
+    await rejects('uv.unwrap', { objectId: placed });
+    await rejects('uv.transform', { objectId: placed, rotate: 90 });
+    await rejects('uv.pack', { objectId: placed });
+    await rejects('uv.clear', { objectId: placed });
+    await rejects('edit.enter', { id: placed }, /open the asset to edit it \(asset\.open\), or make the object independent first \(asset\.unlink\)/);
+    await rejects('uv.unwrap', { objectId: set }, /open the asset to edit it \(asset\.open\)$/);
+    await rejects('edit.enter', { id: set }, /open the asset to edit it \(asset\.open\)$/);
+  });
+
+  it('still reads UVs and cuts with a placed asset as the target', async () => {
+    const { placed, plain } = await placedAndSet();
+    expect((await run('uv.get', { objectId: placed })).hasUvs).toBe(true);
+    await run('scene.boolean', { objectId: plain, targetId: placed, keepTarget: true });
+    expect(obj(placed).asset).toBeDefined();
+  });
+
+  const tetra = {
+    name: 'P',
+    positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+    faces: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+  };
+
+  it('upsert_mesh and group.sync replace a placed asset by an object with its own mesh', async () => {
+    const { placed } = await placedAndSet();
+    await run('scene.upsert_mesh', tetra);
+    expect(obj(placed).asset).toBeUndefined();
+    const loaded = parseProject(serializeProject(activeDoc(app))).state;
+    expect(loaded.objects[placed].mesh.faces).toHaveLength(4);
+    expect(loaded.objects[placed].asset).toBeUndefined();
+
+    await run('history.undo');
+    const group = (await run('group.create', { ids: [placed], name: 'G' })).id;
+    await run('group.sync', { groupId: group, objects: [tetra] });
+    expect(obj(placed).asset).toBeUndefined();
+    expect(parseProject(serializeProject(activeDoc(app))).state.objects[placed].mesh.faces).toHaveLength(4);
+  });
+
+  it('upsert_mesh and group.sync refuse to replace an instance set', async () => {
+    const { set } = await placedAndSet();
+    await rejects('scene.upsert_mesh', { ...tetra, name: 'S' }, /instance set/);
+    const group = (await run('group.create', { ids: [set], name: 'G' })).id;
+    await rejects('group.sync', { groupId: group, objects: [{ ...tetra, name: 'neu' }, { ...tetra, name: 'S' }] }, /instance set/);
+  });
+});
