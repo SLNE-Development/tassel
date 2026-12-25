@@ -40,6 +40,7 @@ fn place_model_checks_the_path_and_params_before_reading() {
     ("groupId", json!(""), "\"groupId\" must be a group id or name"),
     ("name", json!(5), "\"name\" must be a non-empty string"),
     ("reuseMaterials", json!("yes"), "\"reuseMaterials\" must be true or false"),
+    ("hierarchy", json!("bones"), "\"hierarchy\" must be \"auto\", \"objects\" or \"groups\""),
     ("documentId", json!(1), "\"documentId\" must be a non-empty string"),
     ("postion", json!([0, 0, 0]), "Unknown parameter \"postion\" for scene_place_model"),
   ] {
@@ -80,14 +81,15 @@ fn place_model_forwards_the_file_and_the_placement() {
   let mock = Mock::new();
   let args = json!({
     "path": model, "position": [1, 0.5, -2], "rotation": [0, 90, 0], "scale": [1, 2, 1], "groupId": "Furniture",
-    "name": " Chair 1 ", "reuseMaterials": false, "documentId": "doc2"
+    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "documentId": "doc2"
   });
   assert!(!call(&mock, "scene_place_model", args).is_error);
   assert_eq!(
     params_of(&mock, "import.file"),
     json!({
       "format": "glb", "name": "Dining Chair.GLB", "base64": "AQID", "position": [1, 0.5, -2], "rotation": [0, 90, 0],
-      "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false, "documentId": "doc2"
+      "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false,
+      "hierarchy": "objects", "documentId": "doc2"
     })
   );
 
@@ -339,6 +341,19 @@ fn file_import_and_open_forward_the_document() {
   let output = call(&mock, "file_import", json!({ "path": image, "documentId": "doc2" }));
   assert_eq!(output.value["texture"]["id"], "t1");
   assert_eq!(params_of(&mock, "texture.add")["documentId"], "doc2");
+
+  // What the nodes of a glTF file become is passed on as given.
+  let nodes = dir.file("tank.glb", [9u8; 4]);
+  for hierarchy in ["auto", "objects", "groups"] {
+    let mock = Mock::new();
+    assert!(!call(&mock, "file_import", json!({ "path": nodes, "hierarchy": hierarchy })).is_error);
+    assert_eq!(
+      params_of(&mock, "import.file"),
+      json!({ "format": "glb", "name": "tank.glb", "base64": "CQkJCQ==", "hierarchy": hierarchy })
+    );
+  }
+  let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
+  assert!(message.contains("\"hierarchy\" must be"), "{message}");
 
   let message = error_of(&call(&mock, "file_import", json!({ "path": dir.path("a.tessel") })));
   assert!(message.contains("file_open") && message.contains("scene_place_model"), "{message}");

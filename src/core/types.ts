@@ -725,8 +725,10 @@ export interface ExportService {
   /**
    * Writes the visible objects (limited to `ids` if given) in the given format. `name` is the file name
    * without extension, used where a format refers to its side files (OBJ: .mtl and image names).
+   * If `state` is a copy with its assets resolved (`flattenAssets`), `source` is the document itself and
+   * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one.
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string }): Promise<ExportResult>;
+  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[] }): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */
@@ -766,10 +768,18 @@ export interface ImportedScene {
   warnings: string[];
 }
 
+/**
+ * What the nodes of a glTF file become. `objects`: objects with parents, a node without a mesh an empty. `groups`: nodes
+ * above others become groups. `auto`: objects if Tessel wrote the file with parents or empties or if it has skins or
+ * animations, else groups.
+ */
+export const importHierarchies = ['auto', 'objects', 'groups'] as const;
+export type ImportHierarchy = (typeof importHierarchies)[number];
+
 /** Implemented by src/io, registered at startup. */
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'tessel'>; name: string; base64?: string; text?: string }): Promise<ImportedScene>;
+  import(file: { format: Exclude<ImportFormat, 'tessel'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */

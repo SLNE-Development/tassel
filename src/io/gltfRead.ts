@@ -3,13 +3,14 @@
 import type { Object3D, Material as ThreeMaterial } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { defaultMaterial } from '../core/materials';
-import type { ImportedScene, Texture, TextureSlot } from '../core/types';
+import type { ImportHierarchy, ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, dataUriBytes, toBase64 } from './bytes';
+import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
 import { packGlb } from './gltfWrite';
 import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
 import { linearToSrgb, rgbToHex } from './scene';
-import { convertTree } from './threeImport';
+import { convertTree, type TreeOptions } from './threeImport';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -62,6 +63,16 @@ function readContainer(bytes: Uint8Array<ArrayBuffer>): { json: Json; bin: Uint8
 
 const list = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 
+/** The scene to read: the one the file names, else the first. A file without scenes shows every node that is nobody's child. */
+function chosenScene(json: Json): Json {
+  const scenes = list(json.scenes);
+  const scene = scenes[json.scene ?? 0] ?? scenes[0];
+  if (scene) return scene;
+  if (list(json.nodes).length === 0) throw new FileError('The glTF file contains no scene');
+  const children = new Set(list(json.nodes).flatMap((node) => list(node?.children) as unknown as number[]));
+  return { nodes: list(json.nodes).flatMap((_, i) => (children.has(i) ? [] : [i])) };
+}
+
 /** Whether a material's texture references carry a KHR_texture_transform. */
 const hasTextureTransform = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && Object.entries(value).some(([key, child]) => key === 'KHR_texture_transform' || (key !== 'extras' && hasTextureTransform(child)));
@@ -91,6 +102,10 @@ function ignoredFeatures(json: Json, fallbackName: string): string[] {
     meshesWith((primitive) => list(primitive?.targets).length > 0),
     (n) => `Skipped the morph targets (shape keys) of ${n} mesh(es)`,
   );
+  warn(
+    meshesWith((primitive) => [0, 1, 2, 3].includes(primitive?.mode)),
+    (n) => `Skipped the lines and points of ${n} mesh(es), only triangles can be imported`,
+  );
   warn(names(json.cameras), (n) => `Skipped ${n} camera(s)`);
   warn(names(json.extensions?.KHR_lights_punctual?.lights), (n) => `Skipped ${n} light(s)`);
   warn(
@@ -109,9 +124,9 @@ function ignoredFeatures(json: Json, fallbackName: string): string[] {
  * Reads a .glb or a self-contained .gltf. Conventions: glTF's v axis points down, ours up, so v becomes
  * 1 - v and images stay as they are. The metallicRoughness image (G = roughness, B = metallic) is split
  * into two greyscale images, because the document keeps scalar maps as separate images read by luminance;
- * an occlusion map that shares that image is split from R the same way.
+ * an occlusion map that shares that image is split from R the same way. `hierarchy`: what the nodes become.
  */
-export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps): Promise<ImportedScene> {
+export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps, hierarchy?: ImportHierarchy): Promise<ImportedScene> {
   const { json, bin } = readContainer(bytes);
   const warnings: string[] = [];
   for (const extension of list(json.extensionsRequired) as unknown as string[]) {
@@ -267,6 +282,9 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   if (merged.length === 0) delete stripped.buffers;
   stripped.nodes = list(json.nodes).map(({ skin: _skin, camera: _camera, extensions: _extensions, ...node }) => node);
   if (stripped.nodes.length === 0) delete stripped.nodes;
+  // Only the scene that is read: with several, the loader forgets which nodes the objects of the others came from.
+  stripped.scenes = [chosenScene(json)];
+  stripped.scene = 0;
 
   const glb = packGlb(stripped, merged);
   const gltf = await new Promise<any>((resolve, reject) => {
@@ -278,16 +296,17 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   const root = gltf.scene ?? gltf.scenes?.[0];
   if (!root) throw new FileError('The glTF file contains no scene');
   // GLTFLoader rewrites names for its animation system ("Rib -1.2 +1" becomes "Rib_-12_+1") and numbers
-  // duplicates, so names are taken from the JSON: the node's, else its mesh's, else (for the parts of a
-  // mesh with several materials) the name of the node above.
+  // duplicates, so names are taken from the JSON: the node's (that of the document if our own exporter had
+  // to change it), else its mesh's, else (for the parts of a mesh with several materials) the name of the node above.
   const nodes = list(json.nodes);
   const meshes = list(json.meshes);
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   const jsonName = (node: Object3D | null): string => {
     const found = node && gltf.parser.associations.get(node);
-    return (found && (text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
+    return (found && (notedName(nodes[found.nodes]) || text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
   };
-  const tree = convertTree(root, {
+  const walk = readsObjects(json, hierarchy) ? walkObjects(json, (node) => gltf.parser.associations.get(node)?.nodes) : undefined;
+  const options: TreeOptions = {
     flipV: true,
     fallbackName,
     material: (material: ThreeMaterial) => {
@@ -299,7 +318,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       const found = gltf.parser.associations.get(node);
       return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.polygons;
     },
-  });
+  };
+  const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };

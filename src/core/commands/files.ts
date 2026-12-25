@@ -7,7 +7,7 @@ import { parseProject } from '../project';
 import type { DroppedData } from '../removedFeatures';
 import { resolveGroupId } from '../refs';
 import { activeDoc } from '../state';
-import { exportFormats, importFormats } from '../types';
+import { exportFormats, importFormats, importHierarchies } from '../types';
 import type { ExportFormat, ImportedScene } from '../types';
 import { addImported, addMaterials, projectToScene } from './importScene';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -38,6 +38,8 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
     format,
     ids: selectionOnly ? flat.selection : undefined,
     name: name ?? activeDoc(ctx.get()).name,
+    source: state,
+    sourceIds: selectionOnly ? state.selection : undefined,
   });
   return { format, ...result };
 }
@@ -71,7 +73,7 @@ export const fileCommands = [
   defineCommand({
     id: 'export.file',
     title: 'Exportieren',
-    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf keep all names exactly and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
+    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf also keep parents (scene.set_parent) as child nodes with local transforms and empties as nodes without a mesh; a parent that is hidden or not selected becomes such a node too, so that its children keep their place (imported again, it is a visible empty). (A document whose only visible objects are empties without parent or children is not exported.) Node names in glb and gltf are the object names; where several would become equal in other applications, all but one get a number and the original name is noted in the extras. glb and gltf bring all names back exactly on import and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
     params: z.object({
       format: z.enum(exportFormats),
       selectionOnly: z.boolean().default(false),
@@ -105,7 +107,7 @@ Placement: the imported model is treated as one unit with its own origin (the or
 
 Materials: with reuseMaterials (default true) an imported material is not added when the document already has the same one, i.e. same name (a ".001" style suffix is ignored), same colours and values, and byte-identical texture images in the same slots; the existing material is assigned instead. Identical textures (same image file bytes, same size) are reused the same way. So importing ten machines that share "Steel" leaves one "Steel". A material that differs in any value is added under a unique name. reuseMaterials false always adds copies. OBJ files name their materials without values (the .mtl is a separate file), so an OBJ material reuses an existing material of the same name.
 
-Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Tessel come back with their polygons (quads, n-gons) and corner UVs, other glTF files as triangles), obj (polygons and UVs kept; materials by name only), stl and ply (one object, no materials), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), tessel (a Tessel project file: ALL its objects with their modifiers, visibility, groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects).
+Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Tessel come back with their polygons (quads, n-gons) and corner UVs, other glTF files as triangles), obj (polygons and UVs kept; materials by name only), stl and ply (one object, no materials), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), tessel (a Tessel project file: ALL its objects with their modifiers, visibility, groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects). In glb and gltf files that Tessel wrote with parents or empties, or that have skins or animations, nodes become objects with parents instead, and nodes without a mesh empties (hierarchy chooses); bones, animations, cameras and lights are not imported.
 
 Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them. A tessel file with data this version no longer supports is imported without it: the first droppedContent warnings say what was dropped (the file itself stays unchanged).`,
     params: z.object({
@@ -122,6 +124,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         .describe("Scale of the whole model about its origin: one factor, or [x, y, z] along the model's own axes. Default 1."),
       groupId: z.string().nullable().optional().describe('Existing group (id or name) to put the imported model into. Default: top level.'),
       groupName: z.string().min(1).optional().describe('Wrap everything imported in one new group with this name; its id is returned as groupId.'),
+      hierarchy: z
+        .enum(importHierarchies)
+        .default('auto')
+        .describe('glb and gltf: what the nodes become. objects = objects with parents (scene.set_parent), nodes without a mesh as empties; groups = parent nodes as groups; auto = objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. Bones, cameras and lights are left out. Minecraft documents always use groups.'),
       reuseMaterials: z.boolean().default(true).describe('Use identical existing materials and textures instead of adding copies.'),
     }),
     async run(ctx, p) {
@@ -142,8 +148,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         if (project.order.length === 0) throw new Error('The project contains no objects, so there is nothing to import (for its materials alone use material.import)');
         scene = projectToScene(project);
       } else {
+        // Minecraft documents have neither parents nor empties; there the structure can only survive as groups.
+        const hierarchy = isMinecraft(docState(ctx)) ? 'groups' : p.hierarchy;
         if (!ctx.services.importer) throw new Error('The importer is not ready yet');
-        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text });
+        scene = await ctx.services.importer.import({ format: p.format, name: p.name, base64: p.base64, text: p.text, hierarchy });
       }
       // Built against the state as it is now, after the (asynchronous) parsing.
       const current = docState(ctx);
