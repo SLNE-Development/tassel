@@ -59,7 +59,7 @@ describe('bake.normal', () => {
     const steps = doc().past.length;
     const result = await run('bake.normal', { targetId: low, sourceIds: [high, high], size: 256 });
     expect(requests).toEqual([{ type: 'normal', targetId: low, sourceIds: [high], size: 256, maxDistance: undefined }]);
-    expect(result).toEqual({ textureId: expect.any(String), name: 'Low Normal', materialId: expect.any(String), coverage: 0.75, maxDistance: 0.123 });
+    expect(result).toEqual({ textureId: expect.any(String), name: 'Low Normal', materialId: expect.any(String), materialIds: [result.materialId], coverage: 0.75, maxDistance: 0.123 });
     expect(state().textures[result.textureId]).toEqual({ id: result.textureId, name: 'Low Normal', mimeType: 'image/png', data: PNG, width: 256, height: 256 });
     const material = state().materials[result.materialId];
     expect(material).toMatchObject({ name: 'Low', baseColor: '#b9b5ae', roughness: 0.6, maps: { normal: result.textureId } });
@@ -146,11 +146,11 @@ describe('bake onto a placed asset', () => {
   const addMaterial = (id: string) => updateDocState(ctx, (s) => ({ ...s, materials: { [id]: material(id) } }));
   const material = (id: string): Material => ({ id, name: id, baseColor: '#ff0000', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
 
-  it('stores the material as the * override, so it survives a relink, as one undo step', async () => {
+  it('stores the material as the part override, so it survives a relink, as one undo step', async () => {
     placeLow(null);
     const steps = doc().past.length;
     const result = await run('bake.normal', { targetId: low, sourceIds: [high], size: 256 });
-    expect(state().objects[low].asset).toEqual({ id: 'a', overrides: { '*': result.materialId } });
+    expect(state().objects[low].asset).toEqual({ id: 'a', overrides: { p: result.materialId } });
     expect(state().objects[low].materialId).toBe(result.materialId);
     expect(doc().past.length).toBe(steps + 1);
     const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
@@ -167,7 +167,7 @@ describe('bake onto a placed asset', () => {
     expect(result.materialId).not.toBe(own);
     expect(state().materials[own].maps).toEqual({});
     expect(state().materials[result.materialId]).toMatchObject({ baseColor: '#ff0000', maps: { occlusion: result.textureId } });
-    expect(state().objects[low].asset?.overrides).toEqual({ '*': result.materialId });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
     expect(state().objects[low].materialId).toBe(result.materialId);
   });
 
@@ -177,7 +177,46 @@ describe('bake onto a placed asset', () => {
     const result = await run('bake.ao', { targetId: low, size: 256 });
     expect(result.materialId).toBe('mine');
     expect(state().materials.mine.maps).toEqual({ occlusion: result.textureId });
-    expect(state().objects[low].asset?.overrides).toEqual({ '*': 'mine' });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: 'mine' });
+  });
+
+  it('gives every part of a multi-part asset its own baked material', async () => {
+    const [m1, m2, m3] = ['a~one', 'mine', 'a~three'];
+    updateDocState(ctx, (s) => ({ ...s, materials: { [m1]: material(m1), [m2]: material(m2), [m3]: material(m3) } }));
+    updateDocState(ctx, (s) => {
+      const obj = s.objects[low];
+      const n = obj.mesh.faces.length;
+      // Parts p (m1) and q (m2) differ; r shares m1 with p; s shows nothing; t has an override to m3 (asset-owned).
+      const names = ['p', 'q', 'r', 's', 't'];
+      const mats = [m1, m2, m1, null, null];
+      const parts = names.map((name, i) => ({ name, faceStart: 0, faceCount: n, materialId: mats[i] }));
+      const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: obj.mesh, smooth: false, parts, revision: 1 };
+      return { ...s, assets: { a: asset }, objects: { ...s.objects, [low]: syncInstance({ ...obj, asset: { id: 'a', overrides: { t: m3, other: 'keep' } } }, asset) } };
+    });
+    const steps = doc().past.length;
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    const o = state().objects[low].asset!.overrides!;
+    const hasMap = (id: string) => state().materials[id].maps.occlusion === result.textureId;
+    // m1 is the asset's: copied once, shared by p and r. m2 is the user's: in place. s gets one new material. t's m3 is copied.
+    expect(o.p).toBe(o.r);
+    expect(o.p).not.toBe(m1);
+    expect(o.q).toBe(m2);
+    expect(new Set([o.p, o.q, o.s, o.t]).size).toBe(4);
+    expect(o.t).not.toBe(m3);
+    expect(o.other).toBe('keep');
+    for (const id of [o.p, o.q, o.s, o.t]) expect(hasMap(id)).toBe(true);
+    expect(state().materials[m1].maps).toEqual({});
+    expect(state().materials[m3].maps).toEqual({});
+    expect(result.materialId).toBe(o.p);
+    expect(result.materialIds).toEqual([o.p, o.q, o.s, o.t]);
+    expect(doc().past.length).toBe(steps + 1);
+    // The overrides outlive a relink.
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].asset?.overrides).toEqual(o);
+    expect(relinked.objects[low].materialId).toBe(o.p);
+    await run('history.undo');
+    expect(state().objects[low].asset?.overrides).toEqual({ t: m3, other: 'keep' });
+    expect(state().materials[o.p]).toBeUndefined();
   });
 });
 
@@ -186,7 +225,7 @@ describe('bake.ao', () => {
     const result = await run('bake.ao', { targetId: low, includeIds: [high, low, high] });
     // The target always occludes itself; listing it again changes nothing.
     expect(requests).toEqual([{ type: 'ao', targetId: low, includeIds: [high], size: 1024, samples: 64, distance: undefined }]);
-    expect(result).toEqual({ textureId: expect.any(String), name: 'Low AO', materialId: expect.any(String), distance: 0.456 });
+    expect(result).toEqual({ textureId: expect.any(String), name: 'Low AO', materialId: expect.any(String), materialIds: [result.materialId], distance: 0.456 });
     expect(state().materials[result.materialId].maps).toEqual({ occlusion: result.textureId });
     expect(state().textures[result.textureId]).toMatchObject({ width: 1024, height: 1024, mimeType: 'image/png' });
   });

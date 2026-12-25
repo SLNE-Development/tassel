@@ -6,6 +6,7 @@ import { selectInstances } from '../../core/instances/model';
 import { getT, useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { notifyError } from '../toast';
+import { NumberField } from './NumberField';
 import { activeInstanceSet, setTool, useSceneUi, viewportTools } from './sceneUi';
 
 type Point2 = [number, number];
@@ -35,7 +36,7 @@ function dab(center: Point2, radius: number, spacing: number): Point2[] {
   return out;
 }
 
-function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish(): void; onCancel(): void }) {
+export function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish(): void; onCancel(): void }) {
   const name = useSceneUi((s) => s.areaName);
   const kind = useSceneUi((s) => s.areaKind);
   const t = useT();
@@ -60,7 +61,7 @@ function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish():
   );
 }
 
-function BrushPanel() {
+export function BrushPanel() {
   const tool = useSceneUi((s) => s.tool);
   const radius = useSceneUi((s) => s.brushRadius);
   const spacing = useSceneUi((s) => s.brushSpacing);
@@ -73,12 +74,12 @@ function BrushPanel() {
         <>
           <label className="flex items-center gap-1 text-dim">
             {t.prefabs.radius}
-            <input type="number" min={0.5} step={0.5} className={`${inputClass} w-16`} value={radius} onChange={(e) => useSceneUi.setState({ brushRadius: Math.max(0.1, Number(e.currentTarget.value) || 1) })} />
+            <NumberField min={0.1} step={0.5} className={`${inputClass} w-16`} value={radius} onCommit={(brushRadius) => useSceneUi.setState({ brushRadius: brushRadius ?? 1 })} />
           </label>
           {tool === 'brush' && (
             <label className="flex items-center gap-1 text-dim">
               {t.prefabs.spacing}
-              <input type="number" min={0.1} step={0.5} className={`${inputClass} w-16`} value={spacing} onChange={(e) => useSceneUi.setState({ brushSpacing: Math.max(0.05, Number(e.currentTarget.value) || 1) })} />
+              <NumberField min={0.05} step={0.5} className={`${inputClass} w-16`} value={spacing} onCommit={(brushSpacing) => useSceneUi.setState({ brushSpacing: brushSpacing ?? 1 })} />
             </label>
           )}
         </>

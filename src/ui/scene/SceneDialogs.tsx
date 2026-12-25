@@ -69,7 +69,7 @@ interface ScatterForm {
 
 const newSeed = () => Math.floor(Math.random() * 1_000_000);
 
-function ScatterBody({ onDone }: { onDone(): void }) {
+export function ScatterBody({ onDone }: { onDone(): void }) {
   const t = useT();
   const assetDefs = useApp(useShallow((s) => Object.values(selectDocState(s).assets ?? {})));
   const areaDefs = useApp(useShallow((s) => Object.values(selectDocState(s).areas ?? {})));
@@ -227,7 +227,7 @@ function ScatterBody({ onDone }: { onDone(): void }) {
           <input aria-label={t.prefabs.excludeMore} placeholder={t.prefabs.excludeMore} className={inputClass} value={form.extraExclude} onChange={(e) => set({ extraExclude: e.currentTarget.value })} />
         </div>
         <Row label={t.prefabs.seed}>
-          <NumberField normalize={Math.round} aria-label={t.prefabs.seed}className={`${inputClass} w-28`} value={form.seed} onCommit={(seed) => set({ seed: seed ?? 0 })} />
+          <NumberField normalize={Math.round} aria-label={t.prefabs.seed} className={`${inputClass} w-28`} value={form.seed} onCommit={(seed) => set({ seed: seed ?? 0 })} />
           <button aria-label={t.prefabs.dice} title={t.prefabs.dice} className={iconButton} onClick={() => set({ seed: newSeed() })}>
             <Dices size={15} />
           </button>

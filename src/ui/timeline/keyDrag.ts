@@ -18,3 +18,20 @@ export function keyDragFrame(press: KeyPress, x: number, scale: Scale, started: 
   const moved = Math.round(xFrame(scale, x) - xFrame(scale, press.x));
   return Math.min(max, Math.max(0, press.from + moved));
 }
+
+/** A dragged key marker: its row, the frames it moved between, and the document it was pressed in. */
+export interface KeyMove {
+  row: string;
+  from: number;
+  to: number;
+  documentId: string;
+}
+
+/**
+ * The `anim.move_key` call for a finished drag. The document is the one the key was pressed in, not the
+ * one that is active at release, so the move cannot land in another document after a tab switch.
+ */
+export function moveKeyCall(moved: KeyMove, cameraRow: string): { params: Record<string, unknown>; options: { documentId: string } } {
+  const target = moved.row === cameraRow ? { camera: true } : { ids: [moved.row] };
+  return { params: { ...target, frame: moved.from, toFrame: moved.to }, options: { documentId: moved.documentId } };
+}

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { keyDragFrame } from './keyDrag';
+import { keyDragFrame, moveKeyCall } from './keyDrag';
+
+describe('key drag command', () => {
+  it('targets the document the key was pressed in', () => {
+    const call = moveKeyCall({ row: 'a', from: 3, to: 8, documentId: 'doc-1' }, '__camera__');
+    expect(call.options).toEqual({ documentId: 'doc-1' });
+    expect(call.params).toEqual({ ids: ['a'], frame: 3, toFrame: 8 });
+    expect(moveKeyCall({ row: '__camera__', from: 1, to: 2, documentId: 'd' }, '__camera__').params).toEqual({ camera: true, frame: 1, toFrame: 2 });
+  });
+});
 
 // 100 frames over 1000 px with 14 px padding: about 9.7 px per frame.
 const scale = { start: 0, end: 100, width: 1000 };

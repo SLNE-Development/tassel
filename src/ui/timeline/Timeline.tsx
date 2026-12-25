@@ -19,7 +19,7 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { keyDragFrame, type KeyPress } from './keyDrag';
+import { keyDragFrame, moveKeyCall, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
@@ -220,7 +220,7 @@ function Tracks() {
   useEffect(() => setZoom(null), [docId]);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
-  const [drag, setDrag] = useState<{ row: string; from: number; to: number } | null>(null);
+  const [drag, setDrag] = useState<KeyMove | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -309,12 +309,13 @@ function Tracks() {
     const key = row ? keyNear(row, scale, event.clientX - rect.left, 7) : null;
     if (row && key !== null) {
       // A key: pick it, show its frame, and let it be dragged to another one.
-      useTimeline.setState({ selectedKey: pickKey(row.id, key) });
+      const pressedIn = useApp.getState().activeDocId;
+      useTimeline.setState({ selectedKey: pickKey(row.id, key, pressedIn) });
       pause();
-      setFrame(key);
+      setFrame(key, pressedIn);
       press.current = { x: event.clientX - rect.left, from: key };
       pressStarted.current = false;
-      setDrag({ row: row.id, from: key, to: key });
+      setDrag({ row: row.id, from: key, to: key, documentId: pressedIn });
       return;
     }
     useTimeline.setState({ selectedKey: null });
@@ -337,10 +338,10 @@ function Tracks() {
     const moved = drag;
     setDrag(null);
     if (!moved || moved.to === moved.from) return;
-    const target = moved.row === CAMERA_ROW ? { camera: true } : { ids: [moved.row] };
-    const pressedIn = useApp.getState().activeDocId;
+    const { params, options } = moveKeyCall(moved, CAMERA_ROW);
+    const pressedIn = moved.documentId;
     // One command, so one undo step; the key stays picked on its new frame.
-    execute('anim.move_key', { ...target, frame: moved.from, toFrame: moved.to })
+    execute('anim.move_key', params, options)
       .then(() => {
         useTimeline.setState({ selectedKey: pickKey(moved.row, moved.to, pressedIn) });
         setFrame(moved.to, pressedIn);
