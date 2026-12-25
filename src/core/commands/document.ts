@@ -174,6 +174,7 @@ export const documentCommands = [
 
   defineCommand({
     id: 'document.serialize',
+    internal: true,
     title: 'Dokument serialisieren',
     description:
       'Return a document as Tessel project JSON text, with a revision token for exactly this state: pass it to document_mark_saved after writing the text to a file. Usually you want the file_save tool instead, which does all of this.',
@@ -206,6 +207,7 @@ export const documentCommands = [
 
   defineCommand({
     id: 'document.lock',
+    internal: true,
     title: 'Dokument sperren',
     description:
       'Lock (locked: true) or unlock a document for your work as an agent. A locked tab shows a lock and "wird vom Agenten bearbeitet"; closing it in the editor (button, middle click, Ctrl+W) asks the user first and names your running batch. Closing it with document_close still works. Lock documents you build in with long batches; unlock them when done. `note` is shown with the lock.',
@@ -224,6 +226,7 @@ export const documentCommands = [
 
   defineCommand({
     id: 'document.mark_saved',
+    internal: true,
     title: 'Als gespeichert markieren',
     description:
       'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason }, that were not written because the library file has newer pixels since the revision.',

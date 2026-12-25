@@ -3,6 +3,40 @@ import { useRef, type ReactNode } from 'react';
 const inputClass =
   'h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';
 
+/**
+ * Commits the input's text, then makes the input agree with the stored value again: a rejected
+ * commit (an empty name, say) leaves the value as it was, and the input would keep the rejected text.
+ * A commit that changes the value rebuilds the input (`key`), so only a still-mounted input is reset.
+ */
+export function commitText(
+  input: { value: string; isConnected: boolean; ownerDocument?: { activeElement: unknown } },
+  current: () => string,
+  onCommit: (value: string) => unknown,
+): void {
+  const typed = input.value;
+  const next = typed.trim();
+  const stored = current();
+  const sync = () => {
+    if (!input.isConnected || input.value === current()) return;
+    // The user may have focused the field again and started typing while the commit ran: keep that.
+    const editing = input.ownerDocument?.activeElement === input && input.value !== typed;
+    if (!editing) input.value = current();
+  };
+  if (next === stored) return sync();
+  let result: unknown;
+  try {
+    result = onCommit(next);
+  } catch (error) {
+    sync();
+    throw error;
+  }
+  // Wait a tick so that a synchronous store update has re-rendered the field before we compare.
+  void Promise.resolve(result).then(
+    () => setTimeout(sync, 0),
+    () => setTimeout(sync, 0),
+  );
+}
+
 /** Text field that commits on Enter or blur and reverts on Escape; it shows `value` again whenever that changes from outside. */
 export function TextField({
   label,
@@ -18,9 +52,12 @@ export function TextField({
   mono?: boolean;
   /** Id of a `<datalist>` with suggestions. */
   list?: string;
-  onCommit(value: string): void;
+  /** May be asynchronous. If the value does not change afterwards (the commit was rejected), the input shows it again. */
+  onCommit(value: string): unknown;
 }) {
   const reverting = useRef(false);
+  const latest = useRef(value);
+  latest.current = value;
   return (
     <input
       key={value}
@@ -32,9 +69,8 @@ export function TextField({
       autoComplete="off"
       className={`${inputClass} ${mono ? 'font-mono' : ''}`}
       onBlur={(e) => {
-        const next = e.currentTarget.value.trim();
         if (reverting.current) e.currentTarget.value = value;
-        else if (next !== value) onCommit(next);
+        else commitText(e.currentTarget, () => latest.current, onCommit);
         reverting.current = false;
       }}
       onKeyDown={(e) => {

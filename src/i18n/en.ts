@@ -886,6 +886,13 @@ export const en: Dictionary = {
     executed: 'Done',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Reset all preferences?',
+    resetPreferencesText:
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+    resetPreferencesConfirm: 'Reset preferences',
+  },
+
   dialogs: {
     cancel: 'Cancel',
     unsavedTitle: 'Save changes?',
@@ -900,6 +907,30 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+  },
+
+  /** Error boundaries: what is shown when part of the interface fails. */
+  crash: {
+    panelTitle: (panel: string) => `The “${panel}” panel failed`,
+    closePanel: 'Close Panel',
+    dialogTitle: 'A dialog failed',
+    retry: 'Try Again',
+    dismiss: 'Dismiss',
+    quitWithoutSaving: 'Quit Without Saving',
+    saveCancelled: 'Saving was cancelled.',
+    saveError: (message: string) => `Saving failed: ${message}`,
+    appTitle: 'Something went wrong',
+    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload.',
+    saveAll: 'Save All',
+    saved: 'All documents are saved.',
+    reload: 'Reload',
+    unknownError: 'Unknown error',
+    unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
+    closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
+    reloadConfirm: 'Reload and discard changes?',
+    quitConfirm: 'Quit and discard changes?',
+    reloadCancel: 'Cancel',
+    unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
   files: {

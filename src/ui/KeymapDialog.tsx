@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Plus, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useT } from '../i18n';
 import { docFormats } from '../core/types';
 import { actionAllowedIn, actions, formatCombo } from './actions';
@@ -11,9 +11,26 @@ const chip = 'tnum inline-flex h-5.5 items-center gap-1 rounded border border-li
 const smallButton = 'flex size-6 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text';
 
 /** One action: its shortcuts as chips, with recording of a new one. */
-function ActionRow({ id, title, keys, isDefault, conflicts }: { id: string; title: string; keys: readonly string[]; isDefault: boolean; conflicts: string[] }) {
+function ActionRow({
+  id,
+  title,
+  keys,
+  isDefault,
+  conflicts,
+  recording,
+  onRecording,
+}: {
+  id: string;
+  title: string;
+  keys: readonly string[];
+  isDefault: boolean;
+  conflicts: string[];
+  /** Whether this row is the one waiting for a key (only one row records at a time). */
+  recording: boolean;
+  onRecording: (id: string, recording: boolean) => void;
+}) {
   const t = useT().keymap;
-  const [recording, setRecording] = useState(false);
+  const setRecording = useCallback((on: boolean) => onRecording(id, on), [onRecording, id]);
 
   useEffect(() => {
     if (!recording) return;
@@ -29,7 +46,7 @@ function ActionRow({ id, title, keys, isDefault, conflicts }: { id: string; titl
     // Capture: the global shortcut handler must not run the key that is being recorded.
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [recording, id, keys]);
+  }, [recording, id, keys, setRecording]);
 
   return (
     <li className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 hover:bg-raised/50">
@@ -70,6 +87,9 @@ function KeymapBody() {
   const t = useT();
   const overrides = useKeymap((s) => s.overrides);
   const [query, setQuery] = useState('');
+  // The action waiting for a key: one id for the whole list, so starting another recording ends the first.
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const setRecording = useCallback((id: string, on: boolean) => setRecordingId((current) => (on ? id : current === id ? null : current)), []);
   // Actions that only appear in some contexts (a workspace, a selection) or in different document formats
   // can share a key: only those that can be offered at the same time count as a conflict.
   const conflicts = useMemo(
@@ -103,7 +123,10 @@ function KeymapBody() {
           placeholder={t.keymap.search}
           aria-label={t.keymap.search}
           className="h-full min-w-0 flex-1 bg-transparent text-[calc(13px*var(--font-scale))] text-text outline-none placeholder:text-faint"
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setRecordingId(null);
+          }}
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
@@ -112,7 +135,13 @@ function KeymapBody() {
             <h3 className="px-2 pt-1 pb-0.5 text-[calc(11px*var(--font-scale))] font-semibold tracking-wide text-faint uppercase">{group}</h3>
             <ul>
               {entries.map((entry) => (
-                <ActionRow key={entry.id} {...entry} conflicts={(conflicts.get(entry.id) ?? []).map((id) => titleOf.get(id) ?? id)} />
+                <ActionRow
+                  key={entry.id}
+                  {...entry}
+                  conflicts={(conflicts.get(entry.id) ?? []).map((id) => titleOf.get(id) ?? id)}
+                  recording={recordingId === entry.id}
+                  onRecording={setRecording}
+                />
               ))}
             </ul>
           </section>
