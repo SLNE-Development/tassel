@@ -1,4 +1,4 @@
-import { CanvasTexture } from 'three/webgpu';
+import { CanvasTexture, Mesh, PlaneGeometry, Raycaster, Vector3 } from 'three/webgpu';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { alphaTestFor } from '../core/materials';
 import type { AppState, DocState, Material, SceneObject, Texture } from '../core/types';
@@ -96,6 +96,19 @@ describe('SurfaceMaterials transparency', () => {
     expect((m as Shadowed).maskShadowNode).not.toBe(node);
     expect(m.version).toBeGreaterThan(version);
     expect(surfaceAlpha(m)!.image).toBeNull();
+  });
+
+  it('does not click through a point of an image that is being painted, whatever the decoded image says', async () => {
+    const { surfaces, show } = await shown();
+    // The decoded image is empty everywhere.
+    vi.stubGlobal('OffscreenCanvas', class { getContext = () => ({ clearRect() {}, drawImage() {}, getImageData: () => ({ data: [0, 0, 0, 0] }) }); });
+    const mesh = new Mesh(new PlaneGeometry(2, 2), show({ alphaMode: 'blend' }));
+    const hit = new Raycaster(new Vector3(0.5, 0.25, 10), new Vector3(0, 0, -1)).intersectObject(mesh, false);
+    expect(surfaces.firstShown(hit)).toBeUndefined();
+    surfaces.paint = { liveTexture: (t) => (t === texture ? new CanvasTexture() : null), standIn: () => null, heightPreview: () => null };
+    expect(surfaces.firstShown(hit)).toBe(hit[0]);
+    surfaces.paint = null;
+    vi.stubGlobal('OffscreenCanvas', undefined);
   });
 
   it('is opaque while a height texture is previewed on it, and comes back', async () => {

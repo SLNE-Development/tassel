@@ -132,7 +132,8 @@ export function orderBlended(root: Object3D, camera: Camera): boolean {
     const mesh = object as Mesh;
     if (!mesh.isMesh) return;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    if (!materials.some((m) => surfaceAlpha(m)?.mode === 'blend')) {
+    // In an x-ray picture every surface is see-through: blended ones get no special order then (applyXray flags them).
+    if (!materials.some((m) => surfaceAlpha(m)?.mode === 'blend' && !m.userData.xray)) {
       if (mesh.userData.ordered) {
         mesh.renderOrder = 0;
         delete mesh.userData.ordered;
@@ -451,7 +452,11 @@ export class DocScene {
       // A cutout's threshold goes down with its opacity, or nothing of it would be left.
       const test = alpha && opacity > 0 ? (alphaTest * faint) / opacity : alphaTest;
       Object.assign(material, { transparent: true, opacity: faint, depthWrite: false, alphaTest: test, needsUpdate: true });
-      undo.push(() => Object.assign(material, { transparent, opacity, depthWrite, alphaTest, needsUpdate: true }));
+      material.userData.xray = true;
+      undo.push(() => {
+        Object.assign(material, { transparent, opacity, depthWrite, alphaTest, needsUpdate: true });
+        delete material.userData.xray;
+      });
     }
   }
 }

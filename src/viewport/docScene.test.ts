@@ -93,6 +93,24 @@ describe('x-ray look', () => {
     expect(dense.opacity).toBe(0.6);
   });
 
+  it('gives blended surfaces no special draw order while it is applied, and again afterwards', () => {
+    const root = new Group();
+    const glass = box(0, surface('blend'));
+    root.add(glass);
+    const entry = { edit: null, solid: glass, geometry: { creases: null } } as unknown as Entry;
+    const undo: (() => void)[] = [];
+    new DocScene({} as never).applyXray([entry], undo);
+    expect(orderBlended(root, camera)).toBe(false);
+    expect(glass.renderOrder).toBe(0);
+    undo.forEach((restore) => restore());
+    expect(orderBlended(root, camera)).toBe(true);
+    expect(glass.renderOrder).toBeLessThan(0);
+    // Switching x-ray on for a mesh that was already ordered puts its order back.
+    new DocScene({} as never).applyXray([entry], []);
+    orderBlended(root, camera);
+    expect(glass.renderOrder).toBe(0);
+  });
+
   it('leaves the threshold of other surfaces (Minecraft faces) alone', () => {
     const face = surface();
     face.alphaTest = 0.1;

@@ -382,6 +382,8 @@ export class SurfaceMaterials {
   }
 
   private readonly alphaAt: AlphaReader = (texture, u, v) => {
+    // While the image is painted the live texture is shown, not the decoded image: take it as shown.
+    if (this.paint?.liveTexture(texture, true)) return null;
     const bitmap = this.textures.get(texture)?.bitmap;
     return bitmap ? texelAlpha(bitmap, u, v) : null;
   };
