@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { BookImage, Link2, LocateFixed, Save, TriangleAlert, Unlink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { execute } from '../../app/store';
+import { mcmetaText } from '../../core/commands/pixelPaint';
 import { linkLocation, textureLink } from '../../core/textureLibrary';
 import type { Texture } from '../../core/types';
 import { useT } from '../../i18n';
@@ -36,6 +37,15 @@ export function LinkBadge({ texture }: { texture: Texture }) {
   );
 }
 
+/** `library.import` parameters that save an embedded texture into the library and link it. */
+export function addToLibraryParams(texture: Texture) {
+  const link = textureLink(texture);
+  const target = link
+    ? { name: link.path.split('/').pop()!, namespace: link.namespace, folder: link.path.split('/').slice(0, -1).join('/') }
+    : { name: texture.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_.-]/g, '') || 'texture' };
+  return { ...target, data: texture.data, mcmeta: mcmetaText(texture) ?? undefined, link: texture.id };
+}
+
 /**
  * How a document texture stands with the texture library, with the actions that fit: linked (unlink,
  * relink, save to the library), missing (locate) or embedded (link, add to the library).
@@ -51,12 +61,8 @@ export function TextureLinkBar({ texture }: { texture: Texture }) {
     notifySuccess(t.savedToLibrary, result.file);
   };
   const addToLibrary = async () => {
-    const link = textureLink(texture);
-    const params = link
-      ? { name: link.path.split('/').pop()!, namespace: link.namespace, folder: link.path.split('/').slice(0, -1).join('/') }
-      : { name: texture.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_.-]/g, '') || 'texture' };
     if (texture.mimeType !== 'image/png') throw new Error(t.onlyPng);
-    const result = (await execute('library.import', { ...params, data: texture.data, link: texture.id })) as { entry: { location: string } };
+    const result = (await execute('library.import', addToLibraryParams(texture))) as { entry: { location: string } };
     notifySuccess(t.addedToLibrary, result.entry.location);
   };
   const tone = status === 'missing' ? 'text-danger' : status === 'embedded' ? 'text-faint' : 'text-accent';
