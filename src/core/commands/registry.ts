@@ -5,11 +5,14 @@ import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { syncCuboids } from '../minecraft/cuboid';
 import { activeDoc, own, withDoc } from '../state';
 import type { AppState, DocFormat, DocState, HistoryStep, Services } from '../types';
+import { withRollback } from './rollback';
 
 export interface CommandContext {
   get(): AppState;
   set(update: (app: AppState) => AppState): void;
   services: Services;
+  /** The context a document-targeted one was made from (targeting.ts). */
+  root?: CommandContext;
 }
 
 /**
@@ -74,13 +77,26 @@ export function docState(ctx: CommandContext): DocState {
 }
 
 
-/** Validates params, runs the command and records undo history for every document it changed. */
+/**
+ * Validates params, runs the command and records undo history for every document it changed. A command that
+ * throws leaves the documents as they were (rollback.ts).
+ */
 export async function runCommand(def: AnyCommand, ctx: CommandContext, rawParams: unknown): Promise<unknown> {
   const params = def.params.parse(rawParams ?? {});
   const doc = activeDoc(ctx.get());
   if (doc && !commandAllowedIn(def.id, def.formats, docFormat(doc.state))) throw formatError(def.id, def.formats, docFormat(doc.state), doc.name);
   const before = ctx.get().docs;
-  const result = await def.run(ctx, params);
+  const attempt = withRollback(def, ctx);
+  let result: unknown;
+  try {
+    result = await def.run(attempt.ctx, params);
+  } catch (error) {
+    attempt.rollback();
+    throw error;
+  }
+  // A concurrent command only reads: documents that appeared meanwhile are not its doing, and the one it
+  // worked on may be closed by now.
+  if (def.concurrent) return result ?? { ok: true };
   const time = Date.now();
   const created = Object.values(ctx.get().docs).filter((doc) => !before[doc.id]);
   if (created.length > 0) {
