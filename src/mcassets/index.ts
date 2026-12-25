@@ -29,6 +29,18 @@ let loader: MinecraftAssets | null = null;
 let generation = 0;
 let opening: Promise<MinecraftAssetsStatus> | null = null;
 const listeners = new Set<() => void>();
+/** The last open or close sent to the Rust side. */
+let sent: Promise<unknown> = Promise.resolve();
+
+/**
+ * Opening and closing run off the main thread there, so they could overtake each other: each is sent
+ * only when the one before has finished, and the source that stays open is the one asked for last.
+ */
+function inOrder<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const next = sent.then(() => invoke<T>(command, args));
+  sent = next.catch(() => undefined);
+  return next;
+}
 
 function publish(next: MinecraftAssetsStatus, nextLoader: MinecraftAssets | null): void {
   status = next;
@@ -60,11 +72,11 @@ function open(path: string): Promise<MinecraftAssetsStatus> {
   }
   if (!path) {
     publish({ state: 'none', path, info: null, error: null }, null);
-    opening = invoke('mc_assets_close').then(() => status, () => status);
+    opening = inOrder('mc_assets_close').then(() => status, () => status);
     return opening;
   }
   publish({ state: 'loading', path, info: null, error: null }, null);
-  opening = invoke<MinecraftAssetsInfo>('mc_assets_open', { path }).then(
+  opening = inOrder<MinecraftAssetsInfo>('mc_assets_open', { path }).then(
     (info) => {
       if (run === generation) publish({ state: 'ready', path, info, error: null }, new MinecraftAssets(tauriAssetSource));
       return status;

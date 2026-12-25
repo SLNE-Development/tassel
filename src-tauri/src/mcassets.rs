@@ -168,6 +168,14 @@ impl Source {
     Ok(Source { backing: Backing::Jar(zip), info })
   }
 
+  /// A copy of a folder source (only its path), None for an archive.
+  fn folder(&self) -> Option<Source> {
+    match &self.backing {
+      Backing::Folder(root) => Some(Source { backing: Backing::Folder(root.clone()), info: self.info.clone() }),
+      Backing::Jar(_) => None,
+    }
+  }
+
   pub fn info(&self) -> SourceInfo {
     self.info.clone()
   }
@@ -290,7 +298,9 @@ pub fn mc_assets_detect() -> Vec<Install> {
   detect_installs()
 }
 
-#[tauri::command]
+// Every command that takes the lock runs off the main thread (`async`): none of them may make the
+// window wait for another. The frontend sends open and close one after the other (src/mcassets).
+#[tauri::command(async)]
 pub fn mc_assets_open(state: tauri::State<'_, McAssetsState>, path: String) -> Result<SourceInfo, String> {
   let source = Source::open(Path::new(&path))?;
   let info = source.info();
@@ -298,19 +308,19 @@ pub fn mc_assets_open(state: tauri::State<'_, McAssetsState>, path: String) -> R
   Ok(info)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_assets_close(state: tauri::State<'_, McAssetsState>) {
   if let Ok(mut guard) = state.0.lock() {
     *guard = None;
   }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_assets_info(state: tauri::State<'_, McAssetsState>) -> Option<SourceInfo> {
   state.0.lock().ok()?.as_ref().map(Source::info)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_assets_read(state: tauri::State<'_, McAssetsState>, path: String) -> Result<tauri::ipc::Response, String> {
   let bytes = with_source(&state, |source| source.read(&path))?.ok_or_else(|| "not-found".to_string())?;
   Ok(tauri::ipc::Response::new(bytes))
@@ -318,7 +328,16 @@ pub fn mc_assets_read(state: tauri::State<'_, McAssetsState>, path: String) -> R
 
 #[tauri::command(async)]
 pub fn mc_assets_list(state: tauri::State<'_, McAssetsState>, prefix: String) -> Result<Vec<String>, String> {
-  with_source(&state, |source| source.list(&prefix))
+  list_unlocked(&state, &prefix)
+}
+
+/// `Source::list` without holding the lock while a folder is walked, which can take long.
+fn list_unlocked(state: &McAssetsState, prefix: &str) -> Result<Vec<String>, String> {
+  let folder = with_source(state, |source| Ok(source.folder()))?;
+  match folder {
+    Some(mut folder) => folder.list(prefix),
+    None => with_source(state, |source| source.list(prefix)),
+  }
 }
 
 /// The largest skin image that will be read.
