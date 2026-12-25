@@ -17,11 +17,15 @@ export const RailContext = createContext<RailLook>({ vertical: true, labels: fal
 export const useRailLook = () => useContext(RailContext);
 
 /** Class of a rail button: filled with the accent while its tool is active. */
-export function railButtonClass(active: boolean, { vertical, labels }: RailLook): string {
+export function railButtonClass(active: boolean, { vertical, labels }: RailLook, outlined = false): string {
   const layout = !labels ? 'justify-center' : vertical ? 'flex-col justify-center gap-0.5 px-1.5 py-1' : 'flex-row justify-center gap-1.5 px-2.5';
-  return `rail-button ${labels ? 'rail-labelled' : ''} relative flex shrink-0 items-center rounded-md ${layout} ${
-    active ? 'bg-accent text-accent-ink' : 'text-dim hover:bg-raised hover:text-text'
-  }`;
+  // An outlined button (the one that adds something) shows its edge instead of a fill, and takes the accent when hovered.
+  const look = active
+    ? 'bg-accent text-accent-ink'
+    : outlined
+      ? 'border border-line-strong text-text hover:border-accent hover:text-accent'
+      : 'text-dim hover:bg-raised hover:text-text';
+  return `rail-button ${labels ? 'rail-labelled' : ''} relative flex shrink-0 items-center rounded-md ${layout} ${look}`;
 }
 
 /** The icon of a rail button, with the tool's name when labels are on. */

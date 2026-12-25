@@ -100,13 +100,26 @@ describe('shell metrics in the width budget', () => {
 
   it('counts the gap a new column would add when a panel opens', () => {
     const base = openPanel(defaultLayout(defs), 'history', def('history'));
-    // 272 (outliner) + 300 (history) = 572 fits a budget of 580 ...
+    // 272 (outliner) + 300 (history) = 572; a third column of 300 makes 872.
     expect(usedWidth(base, {})).toBe(572);
-    const roomy = openPanel(base, 'activity', def('activity'), { max: 880 });
-    expect(roomy.right.find((c) => c.id === 'activity')).toBeDefined();
-    // ... but with a gap of 14 for the new column, 572 + 300 + 14 > 880 - 20, so it joins an existing column instead.
-    const squeezed = openPanel(base, 'activity', def('activity'), { max: 880 - 20, gap: 14 });
-    expect(squeezed.right.find((c) => c.id === 'activity')).toBeUndefined();
+    // Without a gap 872 fits a budget of 880: the panel gets a column of its own ...
+    const flush = openPanel(base, 'activity', def('activity'), { max: 880, gap: 0 });
+    expect(flush.right.find((c) => c.id === 'activity')).toBeDefined();
+    // ... with the gap of 14 the new column would make 886: it joins an existing column instead.
+    const gapped = openPanel(base, 'activity', def('activity'), { max: 880, gap: 14 });
+    expect(gapped.right.find((c) => c.id === 'activity')).toBeUndefined();
+    expect(gapped.right.flatMap((c) => c.groups.flatMap((g) => g.panels))).toContain('activity');
+  });
+
+  it('gives a column of its own the width that is left after the gap when there is nothing to join', () => {
+    const base = defaultLayout(defs);
+    // No column of the right side counts as shown, so there is nothing to join; a column of 300 plus the gap of 14
+    // does not fit 300, so it gets what is left: 300 minus the gap.
+    const own = openPanel(base, 'activity', def('activity'), { max: 300, gap: 14, shown: new Set(['elsewhere']) });
+    expect(own.right.find((c) => c.id === 'activity')!.width).toBe(286);
+    // Never narrower than a usable column.
+    const tiny = openPanel(base, 'activity', def('activity'), { max: 100, gap: 14, shown: new Set(['elsewhere']) });
+    expect(tiny.right.find((c) => c.id === 'activity')!.width).toBe(MIN_COLUMN_WIDTH);
   });
 });
 

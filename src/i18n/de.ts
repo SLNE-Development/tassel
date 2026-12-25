@@ -84,7 +84,6 @@ export const de = {
   activity: {
     title: 'Aktivität',
     toggle: 'Aktivität / Renders',
-    close: 'Aktivität schließen',
     empty: 'Nichts läuft. Renders, Batches, Prüfungen und Importe – auch die des Agenten – erscheinen hier mit Fortschritt.',
     clearFinished: 'Erledigte entfernen',
     kinds: { render: 'Render', batch: 'Batch', generator: 'Generator', check: 'Prüfung', import: 'Import', save: 'Speichern', update: 'Update', other: 'Vorgang' },
@@ -1193,7 +1192,6 @@ export const de = {
   projects: {
     title: 'Projekte',
     togglePanel: 'Projekte ein-/ausblenden',
-    close: 'Projekte ausblenden',
     github: 'GitHub…',
     githubTitle: 'GitHub',
     choose: 'Projekt wählen',
@@ -1325,7 +1323,6 @@ export const de = {
   history: {
     title: 'Verlauf',
     togglePanel: 'Verlauf ein-/ausblenden',
-    close: 'Verlauf ausblenden',
     newDocument: 'Neues Dokument',
     opened: 'Geöffnet',
     unknown: 'Änderung',
@@ -1337,7 +1334,6 @@ export const de = {
   library: {
     title: 'Texturbibliothek',
     togglePanel: 'Texturbibliothek ein-/ausblenden',
-    close: 'Texturbibliothek ausblenden',
     import: 'Bilder importieren…',
     addFolder: 'Bibliotheksordner hinzufügen…',
     chooseFolder: 'Resource-Pack- oder assets-Ordner wählen',
@@ -1782,7 +1778,6 @@ export const de = {
   animTools: {
     title: 'Animation',
     toggle: 'Animations-Werkzeuge',
-    close: 'Animations-Werkzeuge schließen',
     tabs: { presets: 'Vorlagen', dope: 'Dope-Sheet', checks: 'Prüfung' },
     presets: { fall: 'Fallen', topple: 'Umkippen', pop: 'Aufploppen', bounce: 'Hüpfen', wobble: 'Wackeln', float: 'Schweben' },
     presetHints: {

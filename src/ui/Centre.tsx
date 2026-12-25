@@ -63,7 +63,7 @@ export function Centre() {
   return (
     <main data-dock-centre className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--panel-gap)">
       {/* The centre surface: the document tabs on top of the views, which keep the viewport's colour. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md bg-panel">
+      <div data-surface className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md bg-panel">
       <DocTabs />
       <div data-dock-views className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-viewport">
       {uv && (

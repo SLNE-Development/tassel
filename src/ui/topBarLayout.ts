@@ -4,6 +4,8 @@
 export interface TopBarWidths {
   /** Mark and name. */
   brand: number;
+  /** The gap between the mark and the menus. */
+  leftGap: number;
   /** All menus side by side. */
   menus: number;
   /** The single button that holds them all. */
@@ -16,7 +18,7 @@ export interface TopBarWidths {
   search: number;
   /** The command search button as an icon. */
   searchIcon: number;
-  /** The space between the parts and at both ends, and a little room that stays empty to grab the window by. */
+  /** Padding, the gaps between the three cells, and a little room that stays empty to grab the window by. */
   spacing: number;
 }
 
@@ -26,9 +28,15 @@ export interface TopBarWidths {
  */
 export type TopBarLevel = 0 | 1 | 2 | 3;
 
-/** The width the bar needs at a level. */
+/**
+ * The width the bar needs at a level. The work areas are centred, so the left and the right cell are
+ * both as wide as the wider of the two: the bar has to fit `areas + 2 * max(left, right)`.
+ */
 export function topBarWidth(w: TopBarWidths, level: TopBarLevel): number {
-  return w.brand + (level >= 3 ? w.menuButton : w.menus) + (level >= 2 ? w.areaIcons : w.areas) + (level >= 1 ? w.searchIcon : w.search) + w.spacing;
+  const left = w.brand + w.leftGap + (level >= 3 ? w.menuButton : w.menus);
+  const right = level >= 1 ? w.searchIcon : w.search;
+  const centre = level >= 2 ? w.areaIcons : w.areas;
+  return centre + 2 * Math.max(left, right) + w.spacing;
 }
 
 /** The first level, in the order search, work areas, menus, at which the bar fits `available`; the last one when none does. */

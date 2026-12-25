@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useApp } from '../app/store';
 import { workspaces, type Workspace } from '../core/types';
 import { useT } from '../i18n';
-import { dispatch, runAction, shortcutLabel } from './actions';
+import { dispatch, runAction } from './actions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { useDocFormat, useIsMinecraft } from './format';
 import { MenuBar } from './MenuBar';
 import { Tip } from './Tip';
@@ -65,7 +66,7 @@ function WorkAreas({ icons }: { icons: boolean }) {
 function SearchButton({ icon }: { icon: boolean }) {
   const t = useT();
   const label = t.workbench.shell.searchCommands;
-  const key = shortcutLabel('palette.open');
+  const key = useShortcutLabel('palette.open');
   const button = (
     <button
       aria-label={label}
@@ -109,7 +110,8 @@ export function TopBar() {
   // What changes the natural width of a part: the language, the text size, the density and the format (which menus exist).
   const format = useDocFormat();
   const look = useApp((s) => `${s.preferences.language}|${s.preferences.fontScale}|${s.preferences.density}|${s.preferences.densityPadding}|${s.preferences.rowHeight}|${s.preferences.fontFamily}|${s.preferences.fontName}|${s.preferences.uiScale}`);
-  const key =`${look}|${format}|${shortcutLabel('palette.open')}`;
+  const searchKey = useShortcutLabel('palette.open');
+  const key = `${look}|${format}|${searchKey}`;
 
   // Measures before painting, so a narrow window never shows a bar that is too wide for a moment.
   useLayoutEffect(() => {
@@ -142,8 +144,9 @@ export function TopBar() {
       areaIcons: areaIconsWidth(areas.current, square),
       search: known.search,
       searchIcon: square,
-      // Padding, two column gaps, and room to grab the window by.
+      // Padding, the gaps between the three cells, and room to grab the window by.
       spacing: padding + gap * 2 + 32,
+      leftGap: brand.current?.parentElement ? Number.parseFloat(getComputedStyle(brand.current.parentElement).columnGap) || 0 : 0,
     };
     const next = topBarLevel(widths, bar.clientWidth);
     if (next !== level) setLevel(next);
@@ -153,18 +156,29 @@ export function TopBar() {
   useEffect(() => {
     const bar = content.current;
     if (!bar) return;
-    // The font arrives after the first paint and changes every width: measure again from the full form.
-    void document.fonts?.ready.then(() => {
+    // A font that arrives after the first paint changes every width: measure again from the full form.
+    const remeasure = () => {
       measuredFor.current = '';
       resized();
-    });
+    };
+    void document.fonts?.ready.then(remeasure);
+    document.fonts?.addEventListener?.('loadingdone', remeasure);
+    const cleanup = () => document.fonts?.removeEventListener?.('loadingdone', remeasure);
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', resized);
-      return () => window.removeEventListener('resize', resized);
+      return () => {
+        cleanup();
+        window.removeEventListener('resize', resized);
+      };
     }
+    // The bar itself, and its parts: a part can change its width without the bar rendering (the active work
+    // area turns semibold).
     const observer = new ResizeObserver(() => resized());
-    observer.observe(bar);
-    return () => observer.disconnect();
+    for (const element of [bar, brand.current, menus.current, areas.current, search.current]) if (element) observer.observe(element);
+    return () => {
+      cleanup();
+      observer.disconnect();
+    };
   }, []);
 
   return (

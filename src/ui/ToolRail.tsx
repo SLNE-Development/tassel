@@ -46,7 +46,7 @@ function AddButton() {
       <Tip label={t.toolRail.addObject} shortcut={shortcutLabel('add.menu')} side={look.side}>
         <Menu.Trigger
           aria-label={t.toolRail.addObject}
-          className={`${railButtonClass(false, look)} border border-line-strong text-text hover:border-accent hover:text-accent data-[popup-open]:border-accent data-[popup-open]:text-accent`}
+          className={`${railButtonClass(false, look, true)} data-[popup-open]:border-accent data-[popup-open]:text-accent`}
         >
           <RailContent icon={Plus} label={t.workbench.shell.add} />
         </Menu.Trigger>
@@ -136,6 +136,7 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
       <nav
         aria-label={t.toolRail.tools}
         data-dock-rail={vertical ? 'side' : 'top'}
+        data-surface
         className={`no-scrollbar flex shrink-0 gap-2 rounded-md bg-panel ${
           vertical ? `flex-col overflow-x-hidden overflow-y-auto px-1 py-2 ${labels ? 'items-stretch' : 'items-center'}` : 'flex-row items-center overflow-x-auto overflow-y-hidden px-2 py-1'
         }`}

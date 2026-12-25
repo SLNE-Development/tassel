@@ -36,7 +36,7 @@ export const workbenchDe = {
     toolRailPositions: { left: 'Links', top: 'Oben', right: 'Rechts' },
     toolLabels: 'Werkzeugnamen anzeigen',
     statusBar: 'Statusleiste anzeigen',
-    add: 'Neu',
+    add: 'Hinzufügen',
     menu: 'Menü',
     searchCommands: 'Befehl suchen',
   },

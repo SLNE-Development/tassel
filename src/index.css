@@ -360,6 +360,12 @@ html[data-motion='off'] *::after {
   border-width: 0;
 }
 
+/* With a panel gap under 2 px the surfaces would run into each other: each gets a thin edge of its own. */
+[data-tight] [data-surface] {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
 /* The tab strip of a group (and its tabs) is the drag handle of its panels. */
 [data-dock-strip] {
   cursor: grab;
