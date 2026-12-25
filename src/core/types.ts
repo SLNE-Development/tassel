@@ -5,7 +5,6 @@
 import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
-import type { ItemDocSettings } from './minecraft/items/types';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
@@ -420,18 +419,15 @@ export interface DocState {
   readonly format?: DocFormat;
   /** Model settings of a Minecraft document; present exactly when `format` is 'minecraft_java'. */
   readonly java?: JavaModelSettings;
-  /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
-  readonly item?: ItemDocSettings;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */
   readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item'] as const;
+export const docFormats = ['free', 'minecraft_java'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
- * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
  */
 export type DocFormat = (typeof docFormats)[number];
 

@@ -39,6 +39,25 @@ export function looksLikeFactorySidecar(json: string): boolean {
   }
 }
 
+/** Why a Minecraft item definition (assets/<ns>/items/<id>.json) is not opened, and what to open instead. */
+export const ITEM_DEFINITION_REASON = 'a Minecraft item definition, which Tessel does not support';
+export const ITEM_DEFINITION_HINT = 'Open the model it names (in assets/<namespace>/models) instead.';
+
+/**
+ * Whether JSON text is an item definition: a "model" object with a "type" and none of the keys of a block or
+ * item model.
+ */
+export function looksLikeItemDefinition(json: string): boolean {
+  try {
+    const raw = JSON.parse(json.replace(/^\uFEFF/, '')) as Record<string, unknown> | null;
+    if (typeof raw !== 'object' || raw === null) return false;
+    const model = raw.model as { type?: unknown } | null | undefined;
+    return typeof model?.type === 'string' && !MODEL_KEYS.some((key) => key !== 'model' && Object.hasOwn(raw, key));
+  } catch {
+    return false;
+  }
+}
+
 export interface ModelFileService extends JavaModelSourceService {
   /** Absolute paths of the .json and .bbmodel files in a folder (and its subfolders when `recursive`). */
   list(folder: string, recursive: boolean): Promise<string[]>;

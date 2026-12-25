@@ -138,7 +138,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
           tools,
           toolCount: tools.length,
           nativeTools: native,
-          documentFormats: ['free', 'minecraft_java', 'minecraft_item'],
+          documentFormats: ['free', 'minecraft_java'],
           features: {
             viewport: ctx.services.viewport != null,
             contactSheets: agent != null,

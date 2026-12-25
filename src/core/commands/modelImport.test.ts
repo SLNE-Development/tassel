@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { testApp } from '../minecraft/testing';
-import { factorySidecarByName, joinPath, looksLikeFactorySidecar, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { factorySidecarByName, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { parseProject } from '../project';
 import { looksLikeJavaModel } from './modelImport';
 
@@ -191,5 +191,41 @@ describe('helpers', () => {
     expect(looksLikeJavaModel('{"variants":{}}')).toBe(false);
     expect(looksLikeJavaModel('{"model":{"type":"minecraft:model"}}')).toBe(false);
     expect(looksLikeJavaModel('{"item.x":"X"}')).toBe(false);
+  });
+});
+
+describe('item definitions', () => {
+  const definition = JSON.stringify({ model: { type: 'minecraft:model', model: 'mymod:item/gear' } });
+  // Item models as the game ships them: the files a definition points to.
+  const generated = JSON.stringify({ parent: 'minecraft:item/generated', textures: { layer0: 'mymod:item/gear' } });
+  const handheld = JSON.stringify({ parent: 'item/handheld', textures: { layer0: 'item/stick' }, display: { gui: { rotation: [0, 0, 0], scale: [1, 1, 1] } } });
+  const reason = 'a Minecraft item definition, which Tessel does not support';
+  const hint = 'Open the model it names (in assets/<namespace>/models) instead.';
+
+  it('are recognised, with or without a BOM, and item models are not taken for one', () => {
+    expect(looksLikeItemDefinition(definition)).toBe(true);
+    expect(looksLikeItemDefinition(`\uFEFF${definition}`)).toBe(true);
+    expect(looksLikeItemDefinition('{"model":{"type":"minecraft:condition"},"hand_animation_on_swap":false}')).toBe(true);
+    for (const json of [generated, handheld, '{"elements":[]}', '{}', 'null', '[]', 'not json', '{"model":"item/gear"}', '{"model":{}}', '{"parent":"block/block","model":{"type":"x"}}']) {
+      expect(looksLikeItemDefinition(json), json).toBe(false);
+    }
+  });
+
+  it('are refused by document.open_model_file and document.import_java without opening a tab', async () => {
+    const { service } = folderService({ '/m/items/gear.json': definition });
+    const t = testApp({ modelFiles: service });
+    const before = Object.keys(t.app().docs);
+    await expect(t.run('document.open_model_file', { path: '/m/items/gear.json' })).rejects.toThrow(`"/m/items/gear.json" is ${reason}. ${hint}`);
+    await expect(t.run('document.import_java', { json: definition, name: 'gear' })).rejects.toThrow(`This file is ${reason}. ${hint}`);
+    expect(Object.keys(t.app().docs)).toEqual(before);
+  });
+
+  it('are skipped when converting a folder, unlike item models', async () => {
+    const { service, written } = folderService({ '/p/items/gear.json': definition, '/p/models/item/gear.json': generated, '/p/models/item/stick.json': handheld });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
+    expect(result.failed).toEqual([]);
+    expect(result.skipped).toEqual([{ source: '/p/items/gear.json', reason }]);
+    expect(Object.keys(written).sort()).toEqual(['/out/models/item/gear.tessel', '/out/models/item/stick.tessel']);
   });
 });

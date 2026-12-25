@@ -6,6 +6,7 @@ const removedFormats: Readonly<Record<string, string>> = {
   series: 'Series Format',
   storyboard: 'Storyboard',
   set: 'Set',
+  minecraft_item: 'Minecraft Item Definition',
 };
 
 /** Throws a readable error for a parsed project file of a removed document type; anything else passes. */
