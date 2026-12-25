@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { animatedState, defaultAnimation } from '../animation';
+import { instanceSetBounds } from '../instances/model';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { isClosedManifold, volume } from '../modifiers/testing';
 import { activeDoc, createAppState } from '../state';
 import { applyMat, determinant } from '../transformMath';
-import type { AppState, DocState, PolyMesh, Vec3 } from '../types';
+import type { AppState, DocState, InstanceSet, PolyMesh, Vec3 } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
 
@@ -833,5 +835,122 @@ describe('richer results of existing commands', () => {
     await run('group.move', { objectIds: [a], targetGroupId: inner.id });
     expect(await run('group.ungroup', { id: inner.id })).toEqual({ id: inner.id, name: 'Inner', parentId: outer.id, objectIds: [c, b, a], childGroupIds: [] });
     expect(state().objects[a].groupId).toBe(outer.id);
+  });
+});
+
+describe('scene.apply_transform on instance sets', () => {
+  async function instanceSet(items: object[] = [{ position: [1, 0, 0] }, { position: [0, 0, 3], rotation: [0, 45, 0], scale: [1, 2, 1] }, { position: [2, 1, 2], rotation: [20, 30, 40] }]) {
+    const source = await add('cube');
+    const asset = (await run('asset.define', { fromIds: [source], name: 'Baum' })).id;
+    await run('scene.delete_objects', { ids: [source] });
+    const id = (await run('instances.add', { asset, items })).id as string;
+    return { id, asset };
+  }
+
+  async function place(id: string, transform: Record<string, unknown>) {
+    await run('scene.set_transform', { items: [{ id, ...transform }] });
+  }
+
+  function setTracks(id: string, tracks: InstanceSet['tracks']) {
+    const set = obj(id);
+    const next: DocState = { ...state(), animation: state().animation ?? defaultAnimation(), objects: { ...state().objects, [id]: { ...set, instances: { ...set.instances!, tracks } } } };
+    const d = doc();
+    app = { ...app, docs: { ...app.docs, [d.id]: { ...d, state: next } } };
+  }
+
+  /** World matrix (row-major 3x4) of every instance at a frame. */
+  function worldMatrices(id: string, frame = 0): number[] {
+    const set = animatedState(state(), frame).objects[id];
+    const s = transformMatrix(set.transform);
+    return set.instances!.items.flatMap((item) => {
+      const m = transformMatrix(item);
+      return [0, 1, 2].flatMap((r) => [0, 1, 2, 3].map((c) => s[r * 4] * m[c] + s[r * 4 + 1] * m[4 + c] + s[r * 4 + 2] * m[8 + c] + (c === 3 ? s[r * 4 + 3] : 0)));
+    });
+  }
+
+  it('bakes into the instances, keeping every instance where it was and the asset mesh untouched', async () => {
+    const { id, asset } = await instanceSet();
+    await place(id, { position: [1, 2, 3], rotation: [0, 90, 0], scale: [2, 2, 2] });
+    const before = worldMatrices(id);
+    const bounds = instanceSetBounds(obj(id))!;
+    const mesh = state().assets![asset].mesh;
+
+    await run('scene.apply_transform', { ids: [id], position: true });
+
+    expect(obj(id).transform).toEqual({ position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] });
+    expectClose(worldMatrices(id), before);
+    expectClose(instanceSetBounds(obj(id))!.min, bounds.min);
+    expectClose(instanceSetBounds(obj(id))!.max, bounds.max);
+    expect(state().assets![asset].mesh).toBe(mesh);
+    expect(obj(id).mesh).toBe(mesh);
+  });
+
+  it('converts the instance keys, so that animated instances move as before', async () => {
+    const { id } = await instanceSet();
+    await place(id, { position: [1, 0, 0], rotation: [30, 90, 0], scale: [2, 2, 2] });
+    const key = (frame: number, value: Vec3, interpolation: 'linear' | 'smooth' = 'linear') => ({ frame, value, interpolation });
+    setTracks(id, {
+      i1: {
+        position: [key(0, [0, 0, 0]), key(20, [4, 1, 0], 'smooth'), key(40, [0, 0, 2])],
+        rotation: [key(0, [0, 0, 0]), key(20, [90, 45, 0], 'smooth'), key(40, [10, 170, 30])],
+        scale: [key(0, [1, 1, 1]), key(40, [1, 3, 1])],
+      },
+      i2: { rotation: [key(10, [0, 0, 100])], holdBefore: { rotation: false } },
+    });
+    const frames = [0, 5, 13, 20, 31, 40, 50];
+    const before = frames.map((f) => worldMatrices(id, f));
+
+    await run('scene.apply_transform', { ids: [id], position: true });
+
+    frames.forEach((f, i) => expectClose(worldMatrices(id, f), before[i], 4));
+  });
+
+  /** apply_transform fails with `message` and changes nothing, also not the other object of the call. */
+  async function rejects(id: string, message: RegExp) {
+    const cube = await add('cube', { scale: [2, 2, 2] });
+    const before = state();
+    await expect(run('scene.apply_transform', { ids: [cube, id] })).rejects.toThrow(message);
+    expect(state()).toBe(before);
+  }
+
+  it('rejects a transform that would shear an instance', async () => {
+    const { id } = await instanceSet();
+    await place(id, { scale: [2, 1, 1] });
+    await rejects(id, /"Baum.*shear/);
+  });
+
+  it('rejects rotation or scale keys under a non-uniform scale', async () => {
+    const { id } = await instanceSet([{ position: [1, 0, 0] }]);
+    await place(id, { scale: [2, 1, 1] });
+    setTracks(id, { i1: { scale: [{ frame: 0, value: [1, 1, 1], interpolation: 'linear' }] } });
+    await rejects(id, /uniform/);
+  });
+
+  it('rejects a half turn that would run the other way round afterwards', async () => {
+    const { id } = await instanceSet([{ position: [1, 0, 0] }]);
+    await place(id, { rotation: [0, 90, 0] });
+    setTracks(id, {
+      i1: {
+        rotation: [
+          { frame: 0, value: [0, 0, 0], interpolation: 'linear' },
+          { frame: 10, value: [0, 180, 0], interpolation: 'linear' },
+        ],
+      },
+    });
+    await rejects(id, /180/);
+  });
+
+  it('rejects a mirroring scale, which instances cannot show', async () => {
+    const { id } = await instanceSet();
+    await place(id, { scale: [-1, 1, 1] });
+    await rejects(id, /mirror/);
+  });
+
+  it('flattens the instances of a set with scale 0 like the set did', async () => {
+    const { id } = await instanceSet([{ position: [1, 1, 1] }, { position: [2, 0, 0], scale: [0, 0, 0], rotation: [0, 45, 0] }]);
+    await place(id, { scale: [1, 0, 1] });
+    const before = worldMatrices(id);
+    await run('scene.apply_transform', { ids: [id] });
+    expectClose(worldMatrices(id), before);
   });
 });

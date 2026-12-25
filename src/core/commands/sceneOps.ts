@@ -2,23 +2,24 @@
 // transforms, raw meshes, one-shot booleans) and queries that tell a client that cannot see what is where
 // (ray casts, world bounds, overlaps).
 import { z } from 'zod';
-import { animationWarning } from '../animation';
+import { animationWarning, evaluateTrack } from '../animation';
 import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
+import { itemTransform } from '../instances/model';
 import { checkMesh } from '../mesh/check';
 import { flipFaces } from '../mesh/ops/flip';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
-import { relativeMatrix } from '../modifiers/boolean';
+import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
 import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
-import { applyMat, determinant, eulerMatrix, matrixEuler, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
-import { booleanOperations, type DocState, type Modifier, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
+import { applyMat, determinant, eulerMatrix, matrixEuler, multiply3, rotateAbout, roundVec3, scaleAbout, type Mat3 } from '../transformMath';
+import { booleanOperations, type DocState, type InstanceSet, type Modifier, type ObjectTrack, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 const MAX_ELEMENTS = 2_000_000;
@@ -86,6 +87,106 @@ function flipAll(mesh: PolyMesh): PolyMesh {
     mesh,
     mesh.faces.map((_, i) => i),
   ).mesh;
+}
+
+/** Column `j` of a 3x3 matrix. */
+const column = (m: Mat3, j: number): Vec3 => [m[j], m[3 + j], m[6 + j]];
+
+/**
+ * `basis * diag(factors)` as Euler rotation and scale, or null if it is sheared. The signs of `factors` stay in
+ * the scale; `basis` must not mirror.
+ */
+function rotationAndScale(basis: Mat3, factors: Vec3): { rotation: Vec3; scale: Vec3 } | null {
+  const scale = factors.map((s, j) => s * Math.hypot(...column(basis, j))) as Vec3;
+  // Gram-Schmidt, the columns that matter most first; the third axis completes a right-handed rotation.
+  const order = [0, 1, 2].sort((a, b) => Math.abs(scale[b]) - Math.abs(scale[a]));
+  const axes: Vec3[] = [];
+  for (const j of order.slice(0, 2)) {
+    // A collapsed column has no direction: take any axis that is not along the previous one.
+    for (const candidate of [column(basis, j), [1, 0, 0], [0, 1, 0]]) {
+      const v = [...candidate] as Vec3;
+      for (const k of order) {
+        const u = axes[k];
+        if (!u) continue;
+        const dot = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+        for (let i = 0; i < 3; i++) v[i] -= dot * u[i];
+      }
+      const length = Math.hypot(...v);
+      if (length < 1e-9) continue;
+      axes[j] = [v[0] / length, v[1] / length, v[2] / length];
+      break;
+    }
+  }
+  const third = order[2];
+  const a = axes[(third + 1) % 3];
+  const b = axes[(third + 2) % 3];
+  axes[third] = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const rotation = matrixEuler([0, 1, 2].flatMap((i) => [axes[0][i], axes[1][i], axes[2][i]]));
+  // Recompose: what rotation and scale cannot express (shear) shows up here.
+  const r = eulerMatrix(rotation);
+  const tolerance = 1e-5 * Math.max(...scale.map(Math.abs)) + 1e-9;
+  const exact = r.every((v, n) => Math.abs(v * scale[n % 3] - basis[n] * factors[n % 3]) <= tolerance);
+  return exact ? { rotation, scale: scale.map(tidy) as Vec3 } : null;
+}
+
+/** `linear` as a rotation times one positive factor, or null if it is anything else. */
+function uniformRotation(linear: Mat3): { rotation: Mat3; factor: number } | null {
+  const factor = Math.hypot(...column(linear, 0));
+  if (!(factor > 1e-9)) return null;
+  const rotation = linear.map((v) => v / factor);
+  const orthonormal = [0, 1, 2].every((a) =>
+    [0, 1, 2].every((b) => Math.abs(column(rotation, a).reduce((sum, v, i) => sum + v * column(rotation, b)[i], 0) - (a === b ? 1 : 0)) < 1e-6),
+  );
+  return orthonormal ? { rotation, factor } : null;
+}
+
+/**
+ * The instances of a set with `m` (set space to set space) baked into their transforms and keys, so that they
+ * stay where they are when the set's transform loses `m`. Throws if an instance cannot express the result.
+ */
+function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
+  const set = obj.instances!;
+  const fail = (reason: string) => new Error(`Cannot apply the transform of the instance set "${obj.name}": ${reason}`);
+  // Instances are drawn with one instanced mesh, which cannot turn the faces of single mirrored instances around.
+  if (determinant(m) < 0) throw fail('its scale is mirroring and instances cannot be mirrored; keep the scale (scale: false)');
+  const linear: Mat3 = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
+  const uniform = uniformRotation(linear);
+  const point = (v: Vec3) => applyMat(m, ...v).map(tidy) as Vec3;
+
+  const items = set.items.map((item) => {
+    const next = rotationAndScale(multiply3(linear, eulerMatrix(item.rotation)), item.scale);
+    if (!next) throw fail(`instance "${item.id}" would be sheared, which its rotation and scale cannot express`);
+    return { ...item, position: point(item.position), ...next };
+  });
+
+  const tracks: Record<string, ObjectTrack> = { ...set.tracks };
+  for (const item of set.items) {
+    const track = own(tracks, item.id);
+    if (!track) continue;
+    let next: ObjectTrack = track.position ? { ...track, position: track.position.map((k) => ({ ...k, value: point(k.value) })) } : track;
+    if (track.rotation?.length || track.scale?.length) {
+      if (!uniform) throw fail(`instance "${item.id}" has rotation or scale keys, which can only be converted for a rotation and a uniform, positive scale`);
+      const { rotation, factor } = uniform;
+      const turns = rotation.some((v, i) => Math.abs(v - (i % 4 === 0 ? 1 : 0)) > 1e-9);
+      next = {
+        ...next,
+        ...(track.rotation && turns ? { rotation: track.rotation.map((k) => ({ ...k, value: matrixEuler(multiply3(rotation, eulerMatrix(k.value))) })) } : {}),
+        ...(track.scale ? { scale: track.scale.map((k) => ({ ...k, value: k.value.map((v) => tidy(v * factor)) as Vec3 })) } : {}),
+      };
+      // Between two keys that differ by 180° the way round is ambiguous and may change with the converted values.
+      const keys = track.rotation ?? [];
+      for (let i = 1; i < keys.length; i++) {
+        const frame = (keys[i - 1].frame + keys[i].frame) / 2;
+        const rotationAt = (t: ObjectTrack) => eulerMatrix(evaluateTrack(t, itemTransform(item), true, frame).transform.rotation);
+        const expected = multiply3(rotation, rotationAt(track));
+        if (rotationAt(next).some((v, n) => Math.abs(v - expected[n]) > 1e-4)) {
+          throw fail(`instance "${item.id}" turns by 180° between the keys on frames ${keys[i - 1].frame} and ${keys[i].frame}, which would run the other way round afterwards; add a key between them`);
+        }
+      }
+    }
+    tracks[item.id] = next;
+  }
+  return { ...set, items, ...(set.tracks ? { tracks } : {}) };
 }
 
 const axisIndex = { x: 0, y: 1, z: 2 } as const;
@@ -204,6 +305,7 @@ export const sceneOpsCommands = [
       'The mesh vertices are moved accordingly (world-space positions stay identical; faces are re-wound if a negative scale is baked, so normals keep pointing outwards). ' +
       'Typical use: after a non-uniform scale, so that mesh edits, bevel widths and array offsets are in real meters again. ' +
       'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first), for a placed asset (its mesh belongs to the asset: asset.unlink first) and if a part that is kept has a scale of 0. ' +
+      'On an instance set the transform is baked into the instances (their position / rotation / scale and their keys) instead of the mesh, which belongs to the asset. It fails if an instance cannot express the result: a shear (non-uniform scale with rotated instances), a mirroring (negative) scale, or rotation / scale keys unless what is applied is a rotation and a uniform scale. ' +
       'Modifiers stay on the object unchanged; they work in LOCAL space, so a local array offset, an array pivot / per-copy rotation or a mirror plane now means something different (e.g. after baking scale 2 a local array offset of 1 is 1 m in the world instead of 2 m) - adjust them, or apply the modifiers first. ' +
       'Exception: an array offset with offsetSpace "world" is in world meters and stays exactly right, since the object does not move in the world. ' +
       'Returns the objects with their new transform, and the (unchanged) world bounds. One undo step.',
@@ -230,9 +332,14 @@ export const sceneOpsCommands = [
         if (kept.position.every((v, i) => v === t.position[i]) && kept.rotation.every((v, i) => v === t.rotation[i]) && kept.scale.every((v, i) => v === t.scale[i])) {
           continue; // already clean
         }
-        if (!obj.instances) assertOwnMesh(state, obj);
         const m = relativeMatrix(t, kept);
         if (!m) throw new Error(`Object "${obj.name}" has a scale of 0 on an axis, which cannot be kept while other parts are applied; apply the scale too`);
+        if (obj.instances) {
+          // The mesh belongs to the asset: the instances take over what the set's transform loses.
+          changed.push({ ...obj, transform: kept, instances: bakeIntoInstances(obj, m) });
+          continue;
+        }
+        assertOwnMesh(state, obj);
         const src = obj.mesh.positions;
         const positions: number[] = new Array(src.length);
         for (let i = 0; i < src.length; i += 3) {
@@ -256,7 +363,7 @@ export const sceneOpsCommands = [
         ...keysNotAdjusted(
           state,
           changed.map((o) => o.id),
-          'the mesh now contains the applied transform, but the keys were NOT adjusted and still hold the old position / rotation / scale values, so the animated object looks different now. Re-key the applied channels (anim.set_key) or remove them (anim.delete_key / anim.clear).',
+          'the mesh (on an instance set: the instances) now contains the applied transform, but the keys were NOT adjusted and still hold the old position / rotation / scale values, so the animated object looks different now. Re-key the applied channels (anim.set_key) or remove them (anim.delete_key / anim.clear).',
         ),
       };
     },
