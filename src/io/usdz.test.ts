@@ -1,8 +1,8 @@
 // Transparency of materials in the USDZ export: the document fields reach the UsdPreviewSurface.
 import { unzipSync, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { testApp } from '../core/minecraft/testing';
-import { alphaTestFor } from '../core/materials';
+import { alphaTestFor, materialAlpha } from '../core/materials';
 import { collectItems } from './scene';
 import { writeUsdz } from './usdz';
 
@@ -31,7 +31,7 @@ beforeAll(() => {
   vi.stubGlobal('createImageBitmap', () => Promise.resolve(new FakeBitmap()));
   vi.stubGlobal('document', { createElement: () => new FakeCanvas() });
 });
-afterEach(() => vi.clearAllMocks());
+afterAll(() => vi.unstubAllGlobals());
 
 /** One cube per material, named after it; the textured ones get the same base colour image. */
 async function usda(materials: Record<string, { fields: Record<string, unknown>; image: boolean }>): Promise<Record<string, string>> {
@@ -53,7 +53,7 @@ async function usda(materials: Record<string, { fields: Record<string, unknown>;
 }
 
 const number = (block: string, input: string) => {
-  const match = new RegExp(`float inputs:${input} = ([-0-9.e]+)`).exec(block);
+  const match = new RegExp(`float inputs:${input} = ([-+0-9.eE]+)`).exec(block);
   return match ? Number(match[1]) : undefined;
 };
 const opacityConnection = (block: string) => /float inputs:opacity\.connect = <[^>]*Texture_\d+_diffuse\.outputs:a>/.test(block);
@@ -64,7 +64,7 @@ describe('writeUsdz transparency', () => {
     const blocks = await usda({
       opaque: { fields: {}, image: false },
       blend: { fields: { alphaMode: 'blend', opacity: 0.3 }, image: true },
-      mask: { fields: { alphaMode: 'mask', alphaCutoff: 0.5 }, image: true },
+      mask: { fields: { alphaMode: 'mask', alphaCutoff: 0.5, opacity: 0.8 }, image: true },
       hidden: { fields: { alphaMode: 'mask', alphaCutoff: 0.5, opacity: 0 }, image: false },
     });
 
@@ -80,7 +80,10 @@ describe('writeUsdz transparency', () => {
     expect(blocks.blend).toContain('float outputs:a');
 
     expect(opacityConnection(blocks.mask)).toBe(true);
-    expect(number(blocks.mask, 'opacityThreshold')).toBeCloseTo(alphaTestFor(0.5), 6);
+    // The opacity folds into the threshold: 0.5 / 0.8 = 0.625.
+    const { threshold } = materialAlpha({ alphaMode: 'mask', alphaCutoff: 0.5, opacity: 0.8 });
+    expect(threshold).toBeCloseTo(0.625);
+    expect(number(blocks.mask, 'opacityThreshold')).toBeCloseTo(alphaTestFor(threshold), 6);
     expect(scale(blocks.mask)?.[3]).toBe(1);
 
     expect(number(blocks.hidden, 'opacity')).toBe(0);
@@ -96,6 +99,25 @@ describe('writeUsdz transparency', () => {
     expect(blocks.blend).not.toContain('opacityThreshold');
     // Without an image there is nothing to cut: the exporter writes no threshold, and the opacity stays 1.
     expect(number(blocks.mask, 'opacity')).toBe(1);
+    expect(blocks.mask).not.toContain('opacityThreshold');
+    expect(blocks.mask).not.toContain('inputs:opacity.connect');
+  });
+
+  it('ignores the stored opacity and cutoff of an opaque material with an image', async () => {
+    const { opaque } = await usda({ opaque: { fields: { alphaMode: 'opaque', opacity: 0.3, alphaCutoff: 0.5 }, image: true } });
+    expect(scale(opaque)?.[3]).toBe(1);
+    expect(opaque).not.toContain('float outputs:a');
+    expect(opaque).not.toContain('inputs:opacity.connect');
+    expect(opaque).not.toContain('opacityThreshold');
+    expect(number(opaque, 'opacity')).toBe(1);
+  });
+
+  it('shows nothing of a masked image whose opacity lies under the cutoff', async () => {
+    const { hidden } = await usda({ hidden: { fields: { alphaMode: 'mask', alphaCutoff: 0.5, opacity: 0.4 }, image: true } });
+    expect(materialAlpha({ alphaMode: 'mask', alphaCutoff: 0.5, opacity: 0.4 }).threshold).toBeGreaterThan(1);
+    expect(opacityConnection(hidden)).toBe(true);
+    expect(scale(hidden)?.[3]).toBe(0);
+    expect(hidden).not.toContain('opacityThreshold');
   });
 
   it('hides a mask with an image completely', async () => {
