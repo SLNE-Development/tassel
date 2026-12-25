@@ -76,15 +76,25 @@ fn gunzip_if_compressed(bytes: &[u8], max: u64) -> Result<std::borrow::Cow<'_, [
 pub async fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
   let (path, bytes) = (path.to_string(), bytes.to_vec());
   tokio::task::spawn_blocking(move || {
-    if let Some(parent) = Path::new(&path).parent()
-      && !parent.as_os_str().is_empty()
-    {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
-    }
-    atomic::write(Path::new(&path), &bytes).map_err(|e| format!("Could not write \"{path}\": {e}"))
+    write_bytes_blocking(Path::new(&path), &bytes)
   })
   .await
   .map_err(|e| format!("Could not write the file: {e}"))?
+}
+
+/// `write_bytes` for callers that are not async. Blocks.
+pub fn write_bytes_blocking(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  if let Some(parent) = path.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
+  }
+  atomic::write(path, bytes).map_err(|e| format!("Could not write \"{}\": {e}", path.display()))
+}
+
+/// Whether `name` is that of a temporary file of `write_bytes`.
+pub fn is_temporary_file(name: &str) -> bool {
+  atomic::is_temp(name)
 }
 
 pub fn decode_base64(data: &str) -> Result<Vec<u8>, String> {

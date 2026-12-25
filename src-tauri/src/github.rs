@@ -244,10 +244,7 @@ impl GitHub {
 
   fn save(&self, settings: &Settings) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.settings_file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the GitHub settings: {e}"))?;
-    }
-    std::fs::write(&self.settings_file, json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
+    crate::files::write_bytes_blocking(&self.settings_file, &json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
   }
 
   /// The stored token, for git and the REST calls. Never hand it to the webview or to MCP.

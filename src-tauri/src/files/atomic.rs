@@ -2,10 +2,11 @@
 //!
 //! The bytes go to a temporary file in the same folder, are synced to the disk and renamed over the
 //! target. **A file is replaced only if the new one gets the same protection** (encryption, access
-//! list, Unix mode, owner and group, see `replacement`); else it is overwritten in place (see
-//! `write_in_place`). The same happens where the folder does not allow new files, or the rename is
-//! refused, e.g. on Windows because another program keeps the file open and shares writing but not
-//! deleting, not even after a few retries.
+//! list, Unix mode, owner and group, see `replacement`); else it is written directly. A file is also
+//! written directly where the temporary file cannot be created or removed again (the folder does not
+//! allow it), or the rename is refused, e.g. on Windows because another program keeps the file open
+//! and shares writing but not deleting, not even after a few retries. Directly means: an existing file
+//! is overwritten in place (see `write_in_place`), a new one is created under its own name.
 //!
 //! The replaced file is a new one. It also keeps, on Windows, the hidden, system and "not indexed"
 //! attributes and the creation time. A file that only inherits its access rights gets what its folder
@@ -15,12 +16,17 @@
 //! so the plain rename is used.
 
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The extension of temporary files. Nothing in Tessel lists, opens or converts such files.
+/// The extension of temporary files. Nothing in Tessel lists, opens, converts or commits such files.
 const TEMP_EXTENSION: &str = "tessel-tmp";
+
+/// Whether `name` is that of a temporary file, which a crash can leave behind.
+pub fn is_temp(name: &str) -> bool {
+  name.starts_with('.') && Path::new(name).extension().is_some_and(|extension| extension == TEMP_EXTENSION)
+}
 
 /// Waits between tries while another program holds the file (virus scanners, sync clients).
 const RETRY_DELAYS_MS: [u64; 6] = [10, 20, 40, 80, 160, 320];
@@ -50,10 +56,12 @@ fn write_with(path: &Path, bytes: &[u8], fill: impl FnOnce(&mut File) -> io::Res
     retry_while_held(|| OpenOptions::new().write(true).open(&target).map(drop))?;
   }
 
-  let in_place = || write_in_place(&target, bytes).map_err(|failure| failure.error);
   // An error up to here or while filling leaves the target untouched; `temp` removes itself.
   let Some((mut temp, mut file)) = replacement(&target, old.as_ref())? else {
-    return in_place();
+    return match old {
+      Some(_) => write_in_place(&target, bytes).map_err(|failure| failure.report(None)),
+      None => create_directly(&target, fill),
+    };
   };
   fill(&mut file)?;
   keep_creation_time(&file, old.as_ref());
@@ -67,20 +75,14 @@ fn write_with(path: &Path, bytes: &[u8], fill: impl FnOnce(&mut File) -> io::Res
     }
     // The kinds cover other systems than Windows, e.g. another user's file in a sticky folder, or a
     // file that is mounted on its own.
-    Err(e)
-      if old.is_some()
-        && (is_held(&e) || matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy)) =>
-    {
-      write_in_place(&target, bytes).map_err(|failure| {
-        if failure.old_content_intact {
-          return failure.error;
-        }
-        temp.keep = true;
-        io::Error::new(
-          failure.error.kind(),
-          format!("{}. The file may be incomplete; the complete new version is in \"{}\"", failure.error, temp.path.display()),
-        )
-      })
+    Err(e) if is_held(&e) || matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy) => {
+      match old {
+        Some(_) => write_in_place(&target, bytes).map_err(|failure| {
+          temp.keep = !failure.old_content_intact;
+          failure.report(temp.keep.then_some(temp.path.as_path()))
+        }),
+        None => create_directly(&target, |file| file.write_all(bytes)),
+      }
     }
     Err(e) => Err(e),
   }
@@ -102,8 +104,8 @@ fn follow_links(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// The empty temporary file that is to replace `target`, protected like the old file before any
-/// content is in it. None if it cannot be protected the same way (or the folder allows no new files):
-/// then the existing file has to be written in place.
+/// content is in it. None if it cannot be created, protected the same way or removed again: then the
+/// target has to be written directly.
 fn replacement(target: &Path, old: Option<&Metadata>) -> io::Result<Option<(TempFile, File)>> {
   // Windows: the old file, opened for its access list, if the new one has to be given that list.
   #[cfg(windows)]
@@ -130,24 +132,106 @@ fn replacement(target: &Path, old: Option<&Metadata>) -> io::Result<Option<(Temp
   };
   let (temp, file) = match TempFile::create(folder, old, list.is_some()) {
     Ok(created) => created,
-    Err(e) if old.is_some() && e.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
     Err(e) => return Err(e),
-  };
-  let Some(meta) = old else {
-    return Ok(Some((temp, file)));
   };
   #[cfg(windows)]
   let same_list = list.is_none_or(|list| access::copy(&list, &file).is_ok());
   #[cfg(not(windows))]
   let same_list = true;
   // Owner and group first: the old mode would give the group bits to another group.
-  if same_list && same_owner(&file, meta) && file.set_permissions(meta.permissions()).is_ok() {
+  let same_protection = old.is_none_or(|meta| {
+    same_list && same_encryption(&file, meta) && same_owner(&file, meta) && file.set_permissions(meta.permissions()).is_ok()
+  });
+  // Asked last: the access list just copied counts too.
+  if same_protection && removable(&temp.path) {
     return Ok(Some((temp, file)));
   }
-  // Closed first, so that `temp` can remove it.
-  drop(file);
-  drop(temp);
+  discard(file, &temp.path);
   Ok(None)
+}
+
+/// Whether the file at `path` can be renamed or removed. Windows asks for the DELETE right for both, which
+/// a folder or the copied access list may not give, although the file could be created.
+fn removable(path: &Path) -> bool {
+  #[cfg(windows)]
+  {
+    use std::os::windows::fs::OpenOptionsExt;
+    OpenOptions::new().access_mode(DELETE).open(path).is_ok()
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = path;
+    true
+  }
+}
+
+/// The DELETE access right.
+#[cfg(windows)]
+const DELETE: u32 = 0x0001_0000;
+
+/// Removes a file this process has just created, opened with `DELETE`. On Windows through the handle,
+/// which also works where the file may not be removed by its path.
+fn discard(file: File, path: &Path) {
+  #[cfg(windows)]
+  {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    let delete = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: the handle is that of an open file, and `delete` is the structure this class takes.
+    let marked = unsafe {
+      SetFileInformationByHandle(
+        file.as_raw_handle(),
+        FileDispositionInfo,
+        (&raw const delete).cast(),
+        size_of::<FILE_DISPOSITION_INFO>() as u32,
+      )
+    };
+    drop(file);
+    if marked == 0 {
+      let _ = fs::remove_file(path);
+    }
+  }
+  #[cfg(not(windows))]
+  {
+    drop(file);
+    let _ = fs::remove_file(path);
+  }
+}
+
+/// Creates a file that does not exist yet under its own name. Nothing is left if filling it fails.
+fn create_directly(target: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+  log::warn!("Writing \"{}\" directly, not atomically", target.display());
+  let mut options = OpenOptions::new();
+  options.write(true).create_new(true);
+  #[cfg(windows)]
+  {
+    use std::os::windows::fs::OpenOptionsExt;
+    // GENERIC_WRITE, and DELETE to be able to remove it again.
+    options.access_mode(0x4000_0000 | DELETE);
+  }
+  let mut file = options.open(target)?;
+  match fill(&mut file).and_then(|()| sync(&file)) {
+    Ok(()) => Ok(()),
+    Err(e) => {
+      discard(file, target);
+      Err(e)
+    }
+  }
+}
+
+/// Whether the new file is encrypted (EFS) only if the old one is: an encrypted folder encrypts new files.
+fn same_encryption(file: &File, old: &Metadata) -> bool {
+  #[cfg(windows)]
+  {
+    use std::os::windows::fs::MetadataExt;
+    file.metadata().is_ok_and(|new| is_encrypted(new.file_attributes()) == is_encrypted(old.file_attributes()))
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = (file, old);
+    true
+  }
 }
 
 /// FILE_ATTRIBUTE_ENCRYPTED (EFS).
@@ -196,10 +280,17 @@ impl TempFile {
       options.attributes(meta.file_attributes() & (0x2 | 0x4 | 0x2000));
     }
     #[cfg(windows)]
-    if restricted {
+    {
       use std::os::windows::fs::OpenOptionsExt;
-      // GENERIC_WRITE and WRITE_DAC. Nobody else may open the file while the list is not set yet.
-      options.access_mode(0x4000_0000 | 0x0004_0000).share_mode(0);
+      // GENERIC_WRITE, and DELETE for `discard`.
+      let mut access = 0x4000_0000 | DELETE;
+      if restricted {
+        // WRITE_DAC. Nobody else may read or write the file while the list is not set yet; sharing
+        // deletion lets `removable` open it.
+        access |= 0x0004_0000;
+        options.share_mode(0x4);
+      }
+      options.access_mode(access);
     }
     #[cfg(not(windows))]
     let _ = (old, restricted);
@@ -214,7 +305,7 @@ impl TempFile {
 impl Drop for TempFile {
   fn drop(&mut self) {
     if !self.keep {
-      let _ = fs::remove_file(&self.path);
+      let _ = retry_while_held(|| fs::remove_file(&self.path));
     }
   }
 }
@@ -233,12 +324,24 @@ fn keep_creation_time(file: &File, old: Option<&Metadata>) {
   let _ = (file, old);
 }
 
-/// `sync_all`, accepting file systems that cannot do it (some network shares).
+/// `sync_all`, accepting file systems that cannot do it (some network shares and virtual drives).
 fn sync(file: &File) -> io::Result<()> {
   match file.sync_all() {
-    Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(()),
+    Err(e) if cannot_sync(&e) => Ok(()),
     result => result,
   }
+}
+
+/// Whether a flush failed because the file system has no such operation, not because writing failed.
+fn cannot_sync(error: &io::Error) -> bool {
+  let code = error.raw_os_error();
+  error.kind() == io::ErrorKind::Unsupported
+    // ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED.
+    || cfg!(windows) && matches!(code, Some(1 | 50))
+    // EINVAL: the file cannot be synchronized.
+    || cfg!(unix) && error.kind() == io::ErrorKind::InvalidInput
+    // ENOTTY and ENOTSUP, from F_FULLFSYNC.
+    || cfg!(target_os = "macos") && matches!(code, Some(25 | 45))
 }
 
 /// Access denied, sharing or lock violation, mapped by another program. Windows only: elsewhere an
@@ -262,10 +365,33 @@ struct InPlaceError {
   old_content_intact: bool,
 }
 
-/// Overwrites an existing file. Not atomic: the space is reserved first, so that a full disk fails
-/// before the old content is touched, and the old content is written back if writing fails. A crash
-/// in the middle can still leave a damaged file.
+impl InPlaceError {
+  /// The error to report. It says if the file may be incomplete, and where a complete new version is.
+  fn report(self, new_version: Option<&Path>) -> io::Error {
+    if self.old_content_intact {
+      return self.error;
+    }
+    let mut message = format!("{}. The file may be incomplete", self.error);
+    if let Some(path) = new_version {
+      message = format!("{message}; the complete new version is in \"{}\"", path.display());
+    }
+    io::Error::new(self.error.kind(), message)
+  }
+}
+
+/// Overwrites an existing file. Not atomic: the file is extended first, so that on Windows a full disk
+/// fails before the old content is touched (on Unix this reserves no space), and the old content is
+/// written back if writing fails. A crash in the middle can still leave a damaged file.
 fn write_in_place(target: &Path, bytes: &[u8]) -> Result<(), InPlaceError> {
+  write_in_place_with(target, bytes, overwrite)
+}
+
+/// `write_in_place`, with the step that writes passed in.
+fn write_in_place_with(
+  target: &Path,
+  bytes: &[u8],
+  mut put: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+) -> Result<(), InPlaceError> {
   log::warn!("Writing \"{}\" in place, not atomically", target.display());
   let untouched = |error| InPlaceError { error, old_content_intact: true };
   // Reading is only needed to restore the old content; a program may share writing but not reading.
@@ -278,20 +404,25 @@ fn write_in_place(target: &Path, bytes: &[u8]) -> Result<(), InPlaceError> {
     Err(_) => (retry_while_held(|| OpenOptions::new().write(true).open(target)).map_err(untouched)?, false),
   };
   let old_length = file.metadata().map_err(untouched)?.len();
+  // `put` starts at the beginning, so a position still there after it failed means nothing was written.
+  file.rewind().map_err(untouched)?;
   if bytes.len() as u64 > old_length
     && let Err(error) = file.set_len(bytes.len() as u64)
   {
-    let _ = file.set_len(old_length);
-    return Err(untouched(error));
+    let old_content_intact = file.set_len(old_length).is_ok();
+    return Err(InPlaceError { error, old_content_intact });
   }
-  overwrite(&mut file, bytes).map_err(|error| InPlaceError {
-    error,
-    old_content_intact: readable && overwrite(&mut file, &old).is_ok(),
+  put(&mut file, bytes).map_err(|error| {
+    let nothing_written = !bytes.is_empty() && file.stream_position().is_ok_and(|position| position == 0);
+    let content_back = nothing_written || readable && put(&mut file, &old).is_ok();
+    // Whatever happened to the content: the file does not stay longer than it was.
+    let length_back = file.set_len(old_length).is_ok();
+    InPlaceError { error, old_content_intact: content_back && length_back }
   })
 }
 
 fn overwrite(file: &mut File, bytes: &[u8]) -> io::Result<()> {
-  file.seek(SeekFrom::Start(0))?;
+  file.rewind()?;
   file.write_all(bytes)?;
   file.set_len(bytes.len() as u64)?;
   sync(file)

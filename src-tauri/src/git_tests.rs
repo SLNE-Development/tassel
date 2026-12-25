@@ -64,6 +64,18 @@ fn status_reports_branch_and_changed_files() {
 }
 
 #[test]
+fn leftovers_of_saving_are_neither_listed_nor_committed() {
+  let team = team("git-leftovers");
+  write(&team.alice, ".0123456789abcdef.tessel-tmp", "half");
+  write(&team.alice, "assets/.fedcba9876543210.tessel-tmp", "half");
+  assert!(status(&team.alice).unwrap().files.is_empty());
+  assert!(status_map(&team.alice).is_empty());
+  assert!(commit(&team.alice, "Nothing", None, Some(&identity())).is_err());
+  write(&team.alice, "a.tessel", "a");
+  assert_eq!(commit(&team.alice, "Everything", None, Some(&identity())).unwrap().files, 1);
+}
+
+#[test]
 fn commit_takes_chosen_files_or_everything() {
   let team = team("git-commit");
   write(&team.alice, "a.tessel", "a");

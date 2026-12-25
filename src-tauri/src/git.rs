@@ -114,6 +114,11 @@ fn status_options() -> StatusOptions {
   options
 }
 
+/// A temporary file that saving left behind after a crash: not part of the project.
+fn is_leftover(file: &Path) -> bool {
+  file.file_name().and_then(|name| name.to_str()).is_some_and(crate::files::is_temporary_file)
+}
+
 fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
   let mut options = status_options();
   let statuses = repo.statuses(Some(&mut options)).map_err(describe)?;
@@ -121,6 +126,9 @@ fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
     .iter()
     .filter_map(|entry| {
       let path = entry.path().ok()?.to_string();
+      if is_leftover(Path::new(&path)) {
+        return None;
+      }
       let (status, staged) = status_name(entry.status())?;
       Some(FileStatus { path, status, staged })
     })
@@ -478,7 +486,9 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   let changes = match files {
     None => {
       refuse_conflicts(&index, None)?;
-      index.add_all(["*"], IndexAddOption::DEFAULT, None).map_err(describe)?;
+      // Above zero skips the file.
+      let mut skip_temporary = |file: &Path, _: &[u8]| i32::from(is_leftover(file));
+      index.add_all(["*"], IndexAddOption::DEFAULT, Some(&mut skip_temporary)).map_err(describe)?;
       index.update_all(["*"], None).map_err(describe)?;
       None
     }

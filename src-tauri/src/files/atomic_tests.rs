@@ -155,6 +155,48 @@ fn a_hard_link_keeps_the_old_content() {
   assert_eq!(fs::read(dir.0.join("b.tessel")).unwrap(), b"old content");
 }
 
+#[test]
+fn a_write_in_place_that_fails_half_way_restores_the_old_file_or_says_so() {
+  let dir = Folder::new("in-place-half");
+  let path = dir.old("a.tessel");
+  let half = |file: &mut File| {
+    file.rewind()?;
+    file.write_all(b"a longer")?;
+    Err(io::Error::from(io::ErrorKind::StorageFull))
+  };
+
+  // Writing the old content back works.
+  let mut calls = 0;
+  let failure = write_in_place_with(&path, b"a longer new content", |file, bytes| {
+    calls += 1;
+    if calls == 1 { half(file) } else { overwrite(file, bytes) }
+  })
+  .unwrap_err();
+  assert!(failure.old_content_intact);
+  assert_eq!(fs::read(&path).unwrap(), b"old content");
+
+  // It fails too: the length is restored all the same, and the error says what is left.
+  let failure = write_in_place_with(&path, b"a longer new content", |file, _| half(file)).unwrap_err();
+  assert!(!failure.old_content_intact);
+  // The eight bytes written, then the rest of the old content.
+  assert_eq!(fs::read(&path).unwrap(), b"a longerent");
+  let message = failure.report(None).to_string();
+  assert!(message.ends_with("The file may be incomplete"), "{message}");
+}
+
+#[test]
+fn only_a_file_system_without_flushing_is_tolerated() {
+  assert!(cannot_sync(&io::Error::from(io::ErrorKind::Unsupported)));
+  assert!(!cannot_sync(&io::Error::from(io::ErrorKind::StorageFull)));
+  #[cfg(windows)]
+  {
+    let of = |code| cannot_sync(&io::Error::from_raw_os_error(code));
+    assert!(of(1) && of(50));
+    // Access denied, disk full, I/O device error.
+    assert!(!of(5) && !of(112) && !of(1117));
+  }
+}
+
 #[cfg(windows)]
 mod windows {
   use super::*;
@@ -225,20 +267,20 @@ mod windows {
   }
 
   #[test]
-  fn a_failed_write_in_place_keeps_the_new_version_next_to_the_file() {
+  fn a_write_in_place_that_cannot_start_keeps_the_old_length() {
     let dir = Folder::new("locked-range");
     let path = dir.old("a.tessel");
     // Cannot be replaced, and its bytes are locked: neither writing in place nor restoring works.
     let holder = hold(&path, SHARE_READ | SHARE_WRITE);
     holder.lock().unwrap();
-    let error = save(&path, b"new").unwrap_err();
+    // Longer than the old content: the file is extended before the write fails.
+    let error = save(&path, b"a longer new content").unwrap_err();
     holder.unlock().unwrap();
     drop(holder);
-    assert!(error.contains("the complete new version is in"), "{error}");
-    let names = dir.names();
-    assert_eq!(names.len(), 2, "{names:?}");
-    assert!(names[0].ends_with(".tessel-tmp"), "{names:?}");
-    assert_eq!(fs::read(dir.0.join(&names[0])).unwrap(), b"new");
+    // Nothing was written, so the old content is intact and no second version is kept.
+    assert!(!error.contains("incomplete"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"old content");
+    assert_eq!(dir.names(), ["a.tessel"]);
   }
 
   #[test]
@@ -258,6 +300,81 @@ mod windows {
     assert!(created.is_err(), "the folder still allows new files");
     saved.unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(dir.names(), ["a.tessel"]);
+  }
+
+  /// Restricts a folder or file to the given rights of the current user, until dropped.
+  struct Rights(PathBuf);
+
+  impl Rights {
+    fn only(path: &Path, rights: &str) -> Self {
+      let user = std::env::var("USERNAME").unwrap();
+      icacls(path, &["/inheritance:r", "/grant:r", &format!("{user}:{rights}")]);
+      Self(path.to_path_buf())
+    }
+  }
+
+  impl Drop for Rights {
+    fn drop(&mut self) {
+      icacls(&self.0, &["/reset", "/T"]);
+    }
+  }
+
+  #[test]
+  fn a_folder_that_allows_creating_but_not_deleting_gets_no_leftovers() {
+    let dir = Folder::new("no-delete");
+    let path = dir.old("a.tessel");
+    let _rights = Rights::only(&dir.0, "(OI)(CI)(RX,W)");
+    assert!(fs::remove_file(&path).is_err(), "the folder still allows deleting");
+    save(&path, b"a longer new content").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"a longer new content");
+    save(&path, b"new").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(dir.names(), ["a.tessel"]);
+
+    let created = dir.0.join("b.tessel");
+    save(&created, b"first").unwrap();
+    save(&created, b"second").unwrap();
+    assert_eq!(fs::read(&created).unwrap(), b"second");
+    assert_eq!(dir.names(), ["a.tessel", "b.tessel"]);
+
+    // A new file that cannot be filled is not left behind half.
+    let fail = |file: &mut File| {
+      file.write_all(b"ne")?;
+      Err(io::Error::from(io::ErrorKind::StorageFull))
+    };
+    let error = write_with(&dir.0.join("c.tessel"), b"new", fail).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(dir.names(), ["a.tessel", "b.tessel"]);
+  }
+
+  #[test]
+  fn a_file_whose_own_list_forbids_deleting_is_written_in_place() {
+    // Modify on the folder: files may be deleted only if their own list allows it.
+    let dir = Folder::new("file-no-delete");
+    let path = dir.old("a.tessel");
+    let _folder = Rights::only(&dir.0, "(OI)(CI)(M)");
+    let _file = Rights::only(&path, "(R,W)");
+    let before = access_list(&path);
+    save(&path, b"new").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(access_list(&path), before);
+    assert_eq!(dir.names(), ["a.tessel"]);
+  }
+
+  #[test]
+  fn a_plain_file_in_an_encrypted_folder_stays_plain() {
+    let dir = Folder::new("efs-folder");
+    let path = dir.old("a.tessel");
+    let cipher = std::process::Command::new("cipher").arg("/e").arg(&dir.0).output();
+    // Not every Windows edition and file system has EFS.
+    if !cipher.is_ok_and(|output| output.status.success()) || fs::metadata(&dir.0).unwrap().file_attributes() & 0x4000 == 0 {
+      return;
+    }
+    assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x4000, 0);
+    save(&path, b"new").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x4000, 0);
     assert_eq!(dir.names(), ["a.tessel"]);
   }
 
