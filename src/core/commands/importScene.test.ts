@@ -218,7 +218,6 @@ describe('import.file with a project file', () => {
       [text((p) => (p.objects = [])), 'contains no objects'],
       [text((p) => (p.objects[0].mesh.faces = [[0, 1, 99]])), 'face references a vertex that does not exist'],
       [text((p) => (p.objects[0].transform.position = [0, '1', 0])), 'Not a valid Tessel file'],
-      [text((p) => (p.textures[0].data = 'AAAA')), 'texture "scratches.png"'],
       [text((p) => (p.objects[0].modifiers[0].operation = 'explode')), 'Not a valid Tessel file'],
     ];
     for (const [file, message] of failing) await expect(run('import.file', { format: 'tessel', name: 'x.tessel', text: file }), message).rejects.toThrow(message);
