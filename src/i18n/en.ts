@@ -846,6 +846,7 @@ export const en: Dictionary = {
       resizeMode: 'Type',
       resizeModes: { canvas: 'Canvas size', scale: 'Scale' },
       onSelection: 'Only affects the selection.',
+      allFrames: 'All frames',
       nothingSelected: 'Nothing selected',
       nothingSelectedHint: 'Select an area of the texture first.',
       noTexture: 'No texture',
