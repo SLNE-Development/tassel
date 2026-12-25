@@ -29,6 +29,14 @@ describe('library notices', () => {
     expect(a.id).not.toBe(b.id);
   });
 
+  it('sees the same textures in another order as the same notice', () => {
+    const two = (...locations: string[]) => report({ conflicts: locations.map((location) => ({ location })) as SyncReport['conflicts'] });
+    for (const raise of [(a: string, b: string) => notifyKept([a, b]), (a: string, b: string) => notifySync(two(a, b))]) {
+      const [first, again] = added(() => (raise('ns:block/rock', 'ns:block/sand'), raise('ns:block/sand', 'ns:block/rock')));
+      expect(again.id).toBe(first.id);
+    }
+  });
+
   it('lets "updated" disappear by itself', () => {
     const [toast] = added(() => notifySync(report({ updated: [{}] as SyncReport['updated'] })));
     expect(toast.timeout).toBe(3000);
