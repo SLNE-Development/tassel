@@ -45,6 +45,18 @@ describe('the stored shortcuts', () => {
     expect(items.get('tessel.keymap.broken')).toBe(broken);
   });
 
+  it('does not replace the first backup with a second unreadable value', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = await start('{first');
+    first.keymap.setActionKeys('edit.group', ['Ctrl+B']);
+    first.items.set('tessel.keymap', '{second');
+    vi.resetModules();
+    const keymap = await import('./keymap');
+    keymap.setActionKeys('edit.group', ['Ctrl+B']);
+    expect(first.items.get('tessel.keymap.broken')).toBe('{first');
+    expect(first.items.get('tessel.keymap.broken.2')).toBe('{second');
+  });
+
   it('starts with no shortcuts when storage is blocked', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('localStorage', {

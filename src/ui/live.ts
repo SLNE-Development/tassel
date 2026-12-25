@@ -7,6 +7,20 @@ import { notifyError } from './toast';
 
 type Params = Record<string, unknown>;
 
+/** The document that was shown when the pointer went down, while it is still down; a drag belongs to it. */
+let pressedDoc: string | null = null;
+
+export const pointerIsDown = (): boolean => pressedDoc !== null;
+
+if (typeof window !== 'undefined') {
+  const release = () => (pressedDoc = null);
+  window.addEventListener('pointerdown', () => (pressedDoc = useApp.getState().activeDocId), true);
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+  // A release the page never saw (a native picker took it).
+  window.addEventListener('pointermove', (e) => (e as PointerEvent).buttons === 0 && release(), true);
+}
+
 /**
  * One undoable change that can be re-run with other parameters: every re-run first undoes its
  * own previous run, so however often it is applied, the document ends up with one undo step.
@@ -20,11 +34,16 @@ export class LiveEdit {
   busy = false;
   /** Whether the last run changed the document (and so left an undo step). */
   applied = false;
-  /** The document this edit works on: the one shown when it began (for a drag, when the drag began). */
-  private readonly docId = useApp.getState().activeDocId;
+  /** The document this edit works on. */
+  private readonly docId: string;
   private state: DocState | null = null;
   private pending: { id: string; params: Params; onlyReplace: boolean } | null = null;
   private draining: Promise<void> | null = null;
+
+  /** By default the document shown now; for a drag, the one it began in. */
+  constructor(docId: string = useApp.getState().activeDocId) {
+    this.docId = docId;
+  }
 
   /** True while this edit's document is still the one shown. */
   onTarget(): boolean {
@@ -80,17 +99,19 @@ export class LiveEdit {
   /**
    * Like `run`, for streams of changes (scrubbing): calls that arrive while one is running are
    * collapsed to the latest. Errors go to a toast. Resolves when everything queued has run.
+   * Nothing runs before `after` has resolved (the drag before this one).
    */
-  apply(id: string, params: Params, onlyReplace = false): Promise<void> {
+  apply(id: string, params: Params, onlyReplace = false, after?: Promise<void>): Promise<void> {
     // After a tab switch the values come from the panels of another document: they are not for ours.
     // Steps queued before the switch still run, on our document.
     if (!this.onTarget()) return this.draining ?? Promise.resolve();
     this.pending = { id, params, onlyReplace };
-    this.draining ??= this.drain().finally(() => (this.draining = null));
+    this.draining ??= this.drain(after).finally(() => (this.draining = null));
     return this.draining;
   }
 
-  private async drain(): Promise<void> {
+  private async drain(after?: Promise<void>): Promise<void> {
+    if (after) await after;
     while (this.pending) {
       const { id, params, onlyReplace } = this.pending;
       this.pending = null;
@@ -99,18 +120,31 @@ export class LiveEdit {
   }
 }
 
-/** Holds the `LiveEdit` of the drag in progress. */
+/**
+ * Holds the `LiveEdit` of the drag in progress. Every press and release settles it, so an edit whose control
+ * vanished (a tab switch unmounts it) is never carried into the next drag or key step.
+ */
 export function useDragEdit(): { current: LiveEdit | null } {
   const edit = useRef<LiveEdit | null>(null);
   useEffect(() => {
-    // A drag whose control vanished with a tab switch never reports its end; the next press starts anew.
-    const drop = () => {
-      if (edit.current && !edit.current.onTarget()) edit.current = null;
+    // What is already queued still runs; only the next change starts anew.
+    const settle = () => {
+      edit.current = null;
     };
-    window.addEventListener('pointerdown', drop, true);
-    return () => window.removeEventListener('pointerdown', drop, true);
+    const events = ['pointerdown', 'pointerup', 'pointercancel'];
+    events.forEach((type) => window.addEventListener(type, settle, true));
+    return () => {
+      events.forEach((type) => window.removeEventListener(type, settle, true));
+      settle();
+    };
   }, []);
   return edit;
+}
+
+/** The edit for the next value of a control: the running one, or a new one on the dragged document. */
+export function dragEdit(edit: { current: LiveEdit | null }): LiveEdit {
+  if (!pointerIsDown() && edit.current && !edit.current.onTarget()) edit.current = null;
+  return (edit.current ??= new LiveEdit(pressedDoc ?? undefined));
 }
 
 /**
@@ -120,8 +154,33 @@ export function useDragEdit(): { current: LiveEdit | null } {
 export function useLiveEdit(): { scrub(id: string, params: Params): void; end(): void } {
   const edit = useDragEdit();
   return {
-    scrub: (id, params) => void (edit.current ??= new LiveEdit()).apply(id, params),
+    scrub: (id, params) => void dragEdit(edit).apply(id, params),
     end: () => {
+      edit.current = null;
+    },
+  };
+}
+
+/**
+ * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command
+ * re-encodes the texture, so it is still running when the next drag (or key press) starts: that one
+ * waits for it instead of running into it.
+ */
+export function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
+  const edit = useDragEdit();
+  const order = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous?: Promise<void> }>({ edit: null, last: Promise.resolve() });
+  return {
+    scrub(params) {
+      const o = order.current;
+      const current = dragEdit(edit);
+      if (current !== o.edit) {
+        o.edit = current;
+        o.previous = o.last;
+      }
+      o.last = current.apply('paint.update_layer', params, false, o.previous);
+      return o.last;
+    },
+    end() {
       edit.current = null;
     },
   };

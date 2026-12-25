@@ -87,8 +87,6 @@ describe('a drag and a tab switch', () => {
   it('starts anew with the next drag, even if the last one never ended', async () => {
     const { b, inA, inB } = await twoDocuments();
     let hook!: ReturnType<typeof live.useLiveEdit>;
-    const listeners: (() => void)[] = [];
-    dom.window.addEventListener = ((type: string, listener: () => void) => type === 'pointerdown' && listeners.push(listener)) as unknown as () => void;
     function Field() {
       hook = live.useLiveEdit();
       return null;
@@ -97,7 +95,7 @@ describe('a drag and a tab switch', () => {
     await act(async () => root.render(<Field />));
     await act(async () => hook.scrub('scene.set_transform', move(inA, 1)));
     await store.execute('document.switch', { id: b });
-    listeners.forEach((listener) => listener());
+    dom.pointer('pointerdown');
     await act(async () => hook.scrub('scene.set_transform', move(inB, 4)));
     expect(position(b, inB)).toEqual([4, 0, 0]);
   });
