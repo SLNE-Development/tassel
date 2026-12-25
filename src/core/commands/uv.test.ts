@@ -322,64 +322,80 @@ describe('mesh commands and UVs', () => {
   };
 
   it.each([
-    ['mesh.extrude', {}],
-    ['mesh.inset', {}],
-    ['mesh.subdivide', {}],
-    ['mesh.bevel', {}],
-    ['mesh.loop_cut', { edge: [0, 1] }],
-  ])('%s drops the UVs and says so', async (id, params) => {
+    ['mesh.extrude', {}, true],
+    ['mesh.inset', {}, true],
+    ['mesh.subdivide', {}, false],
+    ['mesh.bevel', {}, true],
+    ['mesh.loop_cut', { edge: [0, 1] }, false],
+  ])('%s keeps the UVs and names the new surfaces', async (id, params, adds) => {
     const before = meshOf(cube);
     const result = await run(id, params);
-    expect(result.uvsDropped).toBe(true);
-    expect(aligned().uvs).toBeUndefined();
-    expect(commandsById.get(id)!.description).toContain('uvsDropped');
+    expect(aligned().uvs).toBeDefined();
+    if (adds) expect(result.newUvFaces.length).toBeGreaterThan(0);
+    else expect('newUvFaces' in result).toBe(false);
+    expect(commandsById.get(id)!.description).toContain('UVs');
     await run('history.undo');
     expect(meshOf(cube)).toBe(before);
-    expect(meshOf(cube).uvs).toBeDefined();
     // Without UVs there is nothing to report.
     await run('uv.clear');
-    expect('uvsDropped' in (await run(id, params))).toBe(false);
+    expect('newUvFaces' in (await run(id, params))).toBe(false);
   });
 
-  it('mesh.fill drops the UVs', async () => {
+  it('modifier.apply names the new surfaces of a boolean, as scene.boolean does', async () => {
+    await run('edit.exit');
+    const { id: cutter } = await run('scene.add_primitive', { type: 'cube', size: 0.5 });
+    // The cutter has no UVs, so the faces it cuts have none.
+    await run('uv.clear', { objectId: cutter });
+    await run('scene.set_transform', { items: [{ id: cutter, position: [0, 1, 1] }] });
+    const direct = await run('scene.boolean', { objectId: cube, targetId: cutter, keepTarget: true });
+    expect(direct.newUvFaces.length).toBeGreaterThan(0);
+    await run('history.undo');
+    const { id: modifierId } = await run('modifier.add', { objectId: cube, type: 'boolean', operation: 'difference', targetId: cutter });
+    expect((await run('modifier.apply', { objectId: cube, modifierId })).newUvFaces).toEqual(direct.newUvFaces);
+    expect(commandsById.get('modifier.apply')!.description).toContain('newUvFaces');
+    // The other modifiers make no surfaces of their own.
+    const { id: mirrorId } = await run('modifier.add', { objectId: cutter, type: 'mirror', x: true });
+    expect('newUvFaces' in (await run('modifier.apply', { objectId: cutter, modifierId: mirrorId }))).toBe(false);
+  });
+
+  it('mesh.fill gives the new face the UVs around the hole', async () => {
     await run('mesh.delete');
     expect(aligned().uvs!.length).toBe(5);
     await run('edit.set_element_mode', { mode: 'vertex' });
     await run('mesh.select', { indices: [7, 6, 2, 3] });
     const result = await run('mesh.fill');
-    expect(result).toMatchObject({ faces: 6, uvsDropped: true });
-    expect(aligned().uvs).toBeUndefined();
-    expect(commandsById.get('mesh.fill')!.description).toContain('uvsDropped');
+    expect(result).toMatchObject({ faces: 6, newUvFaces: [5] });
+    expect(aligned().uvs![5].some((v) => v !== 0)).toBe(true);
   });
 
   it('mesh.transform, mesh.flip_normals, mesh.delete and the merges keep them', async () => {
     const uvs = meshOf(cube).uvs!;
     let result = await run('mesh.transform', { translate: [0, 1, 0] });
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
     expect(aligned().uvs).toBe(uvs);
 
     result = await run('mesh.flip_normals');
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
     expect(aligned().uvs![4]).toEqual([uvs[4][0], uvs[4][1], uvs[4][6], uvs[4][7], uvs[4][4], uvs[4][5], uvs[4][2], uvs[4][3]]);
     expect(meshOf(cube).faces[4]).toEqual([7, 3, 2, 6]);
 
     result = await run('mesh.merge_by_distance', { distance: 0.001 });
     expect(result).toMatchObject({ removedVertices: 0 });
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
 
     result = await run('mesh.merge');
     expect(result).toMatchObject({ faces: 5 });
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
     expect(aligned().uvs!.map((uv) => uv.length).sort()).toEqual([6, 6, 6, 6, 8]);
 
     await run('mesh.select', { indices: [0] });
     result = await run('mesh.delete');
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
     expect(aligned().uvs!.length).toBe(4);
 
     await run('mesh.select_all');
     result = await run('mesh.merge_by_distance', { distance: 10 });
-    expect(result.uvsDropped).toBeUndefined();
+    expect(result.newUvFaces).toBeUndefined();
     aligned();
   });
 });
