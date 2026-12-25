@@ -406,6 +406,16 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
   write_bytes(&path, contents.as_bytes()).await
 }
 
+/// Colour palettes: `.gpl` GIMP, `.txt` Paint.NET, `.hex` hex list. A list and a command of their own, so that
+/// saving a project (whose path MCP can set) can never overwrite a `.txt` file.
+const PALETTE_EXTENSIONS: [&str; 3] = ["gpl", "txt", "hex"];
+
+#[tauri::command]
+pub async fn write_palette_file(path: String, contents: String) -> Result<(), String> {
+  require_extension(&path, &PALETTE_EXTENSIONS)?;
+  write_bytes(&path, contents.as_bytes()).await
+}
+
 /// Which of these linked paths `read_linked_text_file` and `project_file_times` leave alone, so that the editor
 /// can say why an asset does not reload. Looks at the text only.
 #[tauri::command]
@@ -512,6 +522,32 @@ mod tests {
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.TESSEL", &TEXT_READ_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
+  }
+
+  #[test]
+  fn palettes_have_extensions_of_their_own() {
+    for palette in ["C:\\a\\palette.gpl", "C:\\a\\palette.TXT", "/home/a/palette.hex"] {
+      assert!(require_extension(palette, &PALETTE_EXTENSIONS).is_ok());
+      assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_err());
+    }
+    for other in ["a.tessel", "a.json", "a.exe"] {
+      assert!(require_extension(other, &PALETTE_EXTENSIONS).is_err());
+    }
+  }
+
+  #[test]
+  fn palette_files_are_written_and_other_files_refused() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-palette-{}", std::process::id()));
+      let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+      write_palette_file(path("a.gpl"), "GIMP Palette\n".into()).await.unwrap();
+      assert_eq!(std::fs::read_to_string(dir.join("a.gpl")).unwrap(), "GIMP Palette\n");
+      assert!(write_palette_file(path("a.tessel"), "x".into()).await.is_err());
+      assert!(!dir.join("a.tessel").exists());
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
   }
 
   #[test]

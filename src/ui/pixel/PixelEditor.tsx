@@ -27,7 +27,7 @@ interface Api {
 
 type Drag =
   | { kind: 'pan'; x: number; y: number; panX: number; panY: number }
-  | { kind: 'paint'; button: number; offX: number; offY: number };
+  | { kind: 'paint'; button: number; offX: number; offY: number; tiled: boolean };
 
 const brushTools = new Set(['brush', 'eraser', 'copy']);
 
@@ -371,15 +371,18 @@ export function PixelEditor() {
       schedule();
     };
 
-    const toPointer = (e: PointerEvent, button: number, offX: number, offY: number): PixelPointer | null => {
+    const toPointer = (e: PointerEvent, { button, offX, offY, tiled }: Extract<Drag, { kind: 'paint' }>): PixelPointer | null => {
       const fr = frameRect();
       if (!fr) return null;
       const [sx, sy] = local(e);
       const [tx, ty] = screenToTexture(view, sx, sy);
-      return { x: tx - offX, y: ty - offY + fr.y, button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey };
+      return { x: tx - offX, y: ty - offY + fr.y, button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, tiled };
     };
 
     const onDown = (e: PointerEvent) => {
+      // The preventDefault below also keeps the focus where it is. A focused row would go on taking Space
+      // (and with it change the painted layer), arrows, Home and End.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const tool = usePixel.getState().tool;
       const panning = e.button === 1 || (e.button === 0 && space) || (e.button === 2 && tool !== 'picker');
       if (panning) {
@@ -395,13 +398,13 @@ export function PixelEditor() {
       e.preventDefault();
       const [sx, sy] = local(e);
       const [tx, ty] = screenToTexture(view, sx, sy);
-      // Painting on a tiled copy maps to the same pixels of the frame.
+      // Painting on a tiled copy maps to the same pixels of the frame; a stroke goes on into the other copies.
       const tiled = usePixel.getState().tiled;
       const offX = tiled ? Math.floor(tx / fr.width) * fr.width : 0;
       const offY = tiled ? Math.floor(ty / fr.height) * fr.height : 0;
-      drag = { kind: 'paint', button: e.button, offX, offY };
+      drag = { kind: 'paint', button: e.button, offX, offY, tiled };
       el.setPointerCapture(e.pointerId);
-      const p = toPointer(e, e.button, offX, offY);
+      const p = toPointer(e, drag);
       if (p) pixelTools.down(p);
     };
 
@@ -419,7 +422,7 @@ export function PixelEditor() {
       if (drag?.kind === 'paint') {
         const events = e.getCoalescedEvents?.() ?? [];
         for (const ev of events.length ? events : [e]) {
-          const p = toPointer(ev, drag.button, drag.offX, drag.offY);
+          const p = toPointer(ev, drag);
           if (p) pixelTools.move(p);
         }
       }
@@ -432,7 +435,7 @@ export function PixelEditor() {
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
       if (was.kind === 'paint') {
         // The last position, so a quick click without movement still lands where it was released.
-        const p = toPointer(e, was.button, was.offX, was.offY);
+        const p = toPointer(e, was);
         if (p) pixelTools.move(p);
         pixelTools.up();
       }

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_TEXTURE_BASE64, textureBytes, textureDataProblem } from '../materials';
+import { flattenAssets } from '../assets/model';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import { textureSlots } from '../types';
+import type { TextureLibraryService } from '../textureLibrary';
 import type { AppState, DocState } from '../types';
 import { commands } from './index';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
@@ -77,6 +79,10 @@ function invariantErrors(s: DocState): string[] {
   if (new Set(textureNames).size !== textureNames.length) errors.push('texture names are not unique');
   for (const obj of Object.values(s.objects)) {
     if (obj.materialId !== null && !s.materials[obj.materialId]) errors.push(`object ${obj.id}: dangling materialId`);
+    for (const id of Object.values(obj.asset?.overrides ?? {})) if (!s.materials[id]) errors.push(`object ${obj.id}: dangling override`);
+  }
+  for (const asset of Object.values(s.assets ?? {})) {
+    for (const part of asset.parts) if (part.materialId !== null && !s.materials[part.materialId]) errors.push(`asset ${asset.id}: dangling part material`);
   }
   return errors;
 }
@@ -400,6 +406,151 @@ describe('material.assign', () => {
     await expect(run('material.assign', { materialId: m, ids: [] })).rejects.toThrow(/nothing is selected/);
     await expect(run('material.assign', { ids: [a] })).rejects.toThrow();
     expect(app).toBe(before);
+  });
+});
+
+describe('materials of placed assets', () => {
+  const overrides = (id: string) => state().objects[id].asset!.overrides;
+  /** What export and viewport show: the material of every piece of the object, by part. */
+  const shown = (id: string, s: DocState = state()) => Object.values(flattenAssets(s).objects).filter((o) => ((o as { sourceId?: string }).sourceId ?? o.id) === id).map((o) => o.materialId);
+  const reloaded = () => parseProject(serializeProject(doc(), { compact: true })).state;
+
+  /** An asset with one part per material, and one placed instance of it. */
+  async function placed(...names: (string | null)[]) {
+    const mats: (string | null)[] = [];
+    const objects: string[] = [];
+    for (const name of names) {
+      const mat = name === null ? null : await material({ name });
+      const obj = await add({ name: name ?? 'Kahl' });
+      if (mat) await run('material.assign', { ids: [obj], materialId: mat });
+      mats.push(mat);
+      objects.push(obj);
+    }
+    const asset = (await run('asset.define', { name: 'Haus', fromIds: objects })).id as string;
+    await run('scene.delete_objects', { ids: objects });
+    const id = (await run('asset.place', { asset })).id as string;
+    return { asset, id, mats };
+  }
+
+  it('assign stores an override that survives saving, with one part', async () => {
+    const { id } = await placed('Holz');
+    const red = await material({ name: 'Rot' });
+    await expectUndoable('material.assign', { ids: [id], materialId: red });
+    expect(overrides(id)).toEqual({ '*': red });
+    expect(shown(id)).toEqual([red]);
+    expect(shown(id, reloaded())).toEqual([red]);
+  });
+
+  it('assign overrides every part of the asset and of an instance set', async () => {
+    const { asset, id, mats } = await placed('Holz', 'Glas');
+    const set = (await run('instances.add', { asset, items: [{ position: [2, 0, 0] }, { position: [4, 0, 0] }] })).id;
+    const red = await material({ name: 'Rot' });
+    await expectUndoable('material.assign', { ids: [id, set], materialId: red });
+    expect(shown(id)).toEqual([red, red]);
+    expect(shown(set)).toEqual([red, red, red, red]);
+    expect(shown(set, reloaded())).toEqual([red, red, red, red]);
+    expect(state().assets![asset].parts.map((p) => p.materialId)).toEqual(mats);
+  });
+
+  it('assign null removes the overrides so that the asset shows its own materials', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    await run('material.assign', { ids: [id], materialId: await material({ name: 'Rot' }) });
+    const result = await expectUndoable('material.assign', { ids: [id], materialId: null });
+    expect(result).toEqual({ materialId: null, ids: [id], showAssetMaterials: [id] });
+    expect(state().objects[id].asset).not.toHaveProperty('overrides');
+    expect(shown(id)).toEqual(mats);
+  });
+
+  it('create with assignTo stores an override', async () => {
+    const { id } = await placed('Holz', 'Glas');
+    const red = await material({ name: 'Rot', assignTo: [id] });
+    expect(shown(id, reloaded())).toEqual([red, red]);
+  });
+
+  it('replace changes only the parts that show the material', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const red = await material({ name: 'Rot' });
+    const blue = await material({ name: 'Blau' });
+    expect(await expectUndoable('material.replace', { from: wood, to: red })).toEqual({ from: wood, to: red, ids: [id] });
+    expect(overrides(id)).toEqual({ Holz: red });
+    expect(shown(id, reloaded())).toEqual([red, glass]);
+    await run('material.replace', { from: red, to: blue });
+    expect(overrides(id)).toEqual({ Holz: blue });
+    await run('material.replace', { from: blue, to: wood });
+    expect(state().objects[id].asset).not.toHaveProperty('overrides');
+  });
+
+  it('replace rewrites a "*" override and drops it once it says nothing', async () => {
+    const { id, mats } = await placed('Holz');
+    const red = await material({ name: 'Rot' });
+    const blue = await material({ name: 'Blau' });
+    await run('material.assign', { ids: [id], materialId: red });
+    await run('material.replace', { from: red, to: blue });
+    expect(overrides(id)).toEqual({ '*': blue });
+    expect(shown(id, reloaded())).toEqual([blue]);
+    await run('material.replace', { from: blue, to: mats[0] });
+    expect(state().objects[id].asset).not.toHaveProperty('overrides');
+  });
+
+  it('replace with null removes overrides but not what the asset brings', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const [wood] = mats as string[];
+    const before = state();
+    expect((await run('material.replace', { from: wood, to: null })).ids).toEqual([]);
+    expect(state()).toBe(before);
+    const red = await material({ name: 'Rot' });
+    await run('material.assign', { ids: [id], materialId: red });
+    expect((await expectUndoable('material.replace', { from: red, to: null }) as { ids: string[] }).ids).toEqual([id]);
+    expect(shown(id)).toEqual(mats);
+    expect(state().objects[id].asset).not.toHaveProperty('overrides');
+  });
+
+  it('replace from null gives parts without a material the new one', async () => {
+    const { id, mats } = await placed('Holz', null);
+    const red = await material({ name: 'Rot' });
+    expect((await run('material.replace', { from: null, to: red })).ids).toEqual([id]);
+    expect(shown(id, reloaded())).toEqual([mats[0], red]);
+  });
+
+  it('delete removes the material from overrides, asset parts and every instance', async () => {
+    const { asset, id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const red = await material({ name: 'Rot' });
+    const set = (await run('instances.add', { asset, items: [{ position: [2, 0, 0] }] })).id;
+    await run('asset.set_overrides', { ids: [set], overrides: { '*': red } });
+    const plain = await add();
+    await run('material.assign', { ids: [plain], materialId: wood });
+
+    expect(await expectUndoable('material.delete', { id: red })).toEqual({ deleted: red, unassigned: [set] });
+    expect(state().objects[set].asset).not.toHaveProperty('overrides');
+    expect(shown(set)).toEqual([wood, glass]);
+
+    expect(await expectUndoable('material.delete', { id: wood })).toEqual({ deleted: wood, unassigned: [id, set, plain] });
+    expect(state().assets![asset].parts.map((p) => p.materialId)).toEqual([null, glass]);
+    expect(shown(id)).toEqual([null, glass]);
+    expect(shown(set)).toEqual([null, glass]);
+    expect(state().objects[id].materialId).toBeNull();
+    expect(invariantErrors(reloaded())).toEqual([]);
+  });
+
+  it('list counts placed assets whose parts show the material', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const list = (await run('material.list')).materials as { id: string; objectIds: string[] }[];
+    for (const mat of mats) expect(list.find((m) => m.id === mat)!.objectIds).toEqual([id]);
+  });
+
+  it('a library texture assigned to a placed asset reaches every part', async () => {
+    const { id, mats } = await placed('Holz', null);
+    const tex = await texture({ name: 'Rinde' });
+    app = { ...app, docs: { ...app.docs, [doc().id]: { ...doc(), state: { ...state(), textures: { ...state().textures, [tex]: { ...state().textures[tex], link: { namespace: 'minecraft', path: 'block/bark' } } } } } } };
+    // The texture is linked already, so the command never touches the library itself.
+    const withLibrary = { ...ctx, services: { ...ctx.services, textureLibrary: {} as TextureLibraryService } };
+    await runCommand(byId.get('texture.add_from_library')!, withLibrary, { location: 'minecraft:block/bark', objects: [id] });
+    const [first, second] = shown(id, reloaded());
+    expect(first).toBe(mats[0]);
+    expect(state().materials[first!].maps.baseColor).toBe(tex);
+    expect(state().materials[second!].maps.baseColor).toBe(tex);
   });
 });
 
