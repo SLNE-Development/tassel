@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxToUv, dragBox, dragUv, snap, snapStep, topEdge, uvToBox } from './cuboidUv';
+import { boxToUv, dragBox, dragUv, frameImage, snap, snapStep, topEdge, uvToBox } from './cuboidUv';
 
 describe('cuboid UV rectangle', () => {
   it('converts between the stored rectangle and a box, keeping mirroring', () => {
@@ -45,5 +45,11 @@ describe('cuboid UV rectangle', () => {
     expect(dragUv(start, 'e', 0, 0, 1, [16, 16])).toEqual([8, 0, 0, 8]);
     expect(dragUv([0, 8, 8, 0], 's', 0, -8, 1, [16, 16])).toEqual([0, 0, 8, 0]);
     expect(dragUv([0, 8, 8, 0], 's', 0, -2, 1, [16, 16])).toEqual([0, 6, 8, 0]);
+  });
+
+  it('places the image so that the UV area shows one frame of an animated texture', () => {
+    expect(frameImage([16, 16], 1, 0)).toEqual({ y: 0, width: 16, height: 16 });
+    expect(frameImage([16, 16], 4, 0)).toEqual({ y: 0, width: 16, height: 64 });
+    expect(frameImage([16, 32], 4, 2)).toEqual({ y: -64, width: 16, height: 128 });
   });
 });
