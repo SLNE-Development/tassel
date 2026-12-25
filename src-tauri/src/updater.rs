@@ -230,27 +230,85 @@ pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), Stri
   Ok(())
 }
 
-/// Files passed on the command line (double-click on a .tessel file): opened by the editor once it is up.
+/// Files handed to Tessel by the system (command line, a second start, macOS opening a file): queued until
+/// the editor asks for them once it is up, sent to it as `app://open-files` from then on.
 #[derive(Default)]
-pub struct StartupFiles(pub Mutex<Vec<String>>);
+pub struct StartupFiles(Mutex<Queue>);
 
-/// Paths among the arguments that look like files the editor opens.
-pub fn file_arguments(args: &[String]) -> Vec<String> {
+#[derive(Default)]
+struct Queue {
+  files: Vec<String>,
+  asked: bool,
+}
+
+impl StartupFiles {
+  /// Takes in `files` and returns those to send now; before the editor asked, they are all kept for it.
+  pub fn add(&self, files: Vec<String>) -> Vec<String> {
+    let mut queue = self.0.lock().unwrap();
+    if queue.asked {
+      return files;
+    }
+    queue.files.extend(files);
+    Vec::new()
+  }
+
+  /// The queued files, when the editor asks for them.
+  pub fn take(&self) -> Vec<String> {
+    let mut queue = self.0.lock().unwrap();
+    queue.asked = true;
+    std::mem::take(&mut queue.files)
+  }
+}
+
+fn opens_in_editor(path: &str) -> bool {
+  let lower = path.to_ascii_lowercase();
+  [".tessel", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// Paths among the arguments that look like files the editor opens. Relative ones are taken from `cwd`, the
+/// folder of the process that was started with them.
+pub fn file_arguments(args: &[String], cwd: &Path) -> Vec<String> {
   args
     .iter()
     .skip(1)
-    .filter(|arg| !arg.starts_with('-'))
-    .filter(|arg| {
-      let lower = arg.to_ascii_lowercase();
-      [".tessel", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
+    .filter(|arg| !arg.starts_with('-') && opens_in_editor(arg))
+    .map(|arg| {
+      if Path::new(arg).is_absolute() {
+        return arg.clone();
+      }
+      // `components` drops the `./` in the middle; no canonicalize, which gives \\?\ paths on Windows.
+      cwd.join(arg).components().collect::<PathBuf>().to_string_lossy().into_owned()
     })
-    .cloned()
     .collect()
+}
+
+/// The paths of the `file:` URLs that macOS asks to open.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn file_urls(urls: &[Url]) -> Vec<String> {
+  urls
+    .iter()
+    .filter(|url| url.scheme() == "file")
+    .filter_map(|url| url.to_file_path().ok())
+    .map(|path| path.to_string_lossy().into_owned())
+    .filter(|path| opens_in_editor(path))
+    .collect()
+}
+
+/// Brings the running editor to the front and hands it `files`.
+pub fn open_files(app: &AppHandle, files: Vec<String>) {
+  let send = app.state::<StartupFiles>().add(files);
+  if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    if !send.is_empty() {
+      let _ = window.emit("app://open-files", send);
+    }
+  }
 }
 
 #[tauri::command]
 pub fn startup_files(files: State<'_, StartupFiles>) -> Vec<String> {
-  std::mem::take(&mut *files.0.lock().unwrap())
+  files.take()
 }
 
 #[cfg(test)]
@@ -271,7 +329,44 @@ mod tests {
 
   #[test]
   fn finds_project_files_in_the_arguments() {
-    let args = ["tessel.exe", "--flag", "C:\\a\\Stadt.tessel", "C:\\b\\model.JSON", "C:\\c\\notes.txt"].map(String::from);
-    assert_eq!(file_arguments(&args), vec!["C:\\a\\Stadt.tessel".to_string(), "C:\\b\\model.JSON".to_string()]);
+    let dir = std::env::temp_dir();
+    let stadt = dir.join("Stadt.tessel").to_string_lossy().into_owned();
+    let model = dir.join("model.JSON").to_string_lossy().into_owned();
+    let args = ["tessel", "--flag", &stadt, &model, "notes.txt"].map(String::from);
+    // Absolute paths stay exactly as they were passed, wherever the second start came from.
+    assert_eq!(file_arguments(&args, &dir.join("elsewhere")), vec![stadt, model]);
+  }
+
+  #[test]
+  fn takes_relative_arguments_from_the_folder_of_the_start() {
+    let cwd = std::env::temp_dir().join("work");
+    let args = ["tessel", "chair.tessel", "./table.tessel", "sub/lamp.json"].map(String::from);
+    let expected: Vec<String> = [cwd.join("chair.tessel"), cwd.join("table.tessel"), cwd.join("sub").join("lamp.json")]
+      .map(|path| path.to_string_lossy().into_owned())
+      .into();
+    assert_eq!(file_arguments(&args, &cwd), expected);
+    // Without a known folder the argument is passed on as it is.
+    assert_eq!(file_arguments(&args[..2], Path::new("")), vec!["chair.tessel".to_string()]);
+  }
+
+  #[test]
+  fn queues_files_until_the_editor_asked_for_them() {
+    let files = StartupFiles::default();
+    assert!(files.add(vec!["a.tessel".into()]).is_empty());
+    assert!(files.add(vec!["b.tessel".into()]).is_empty());
+    assert_eq!(files.take(), vec!["a.tessel".to_string(), "b.tessel".to_string()]);
+    assert_eq!(files.add(vec!["c.tessel".into()]), vec!["c.tessel".to_string()]);
+    assert!(files.take().is_empty());
+  }
+
+  #[test]
+  fn reads_the_paths_of_opened_file_urls() {
+    let path = std::env::temp_dir().join("Ein Stuhl.tessel");
+    let urls = [
+      Url::from_file_path(&path).unwrap(),
+      Url::from_file_path(std::env::temp_dir().join("notes.txt")).unwrap(),
+      Url::parse("https://example.com/x.tessel").unwrap(),
+    ];
+    assert_eq!(file_urls(&urls), vec![path.to_string_lossy().into_owned()]);
   }
 }
