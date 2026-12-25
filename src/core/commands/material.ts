@@ -118,7 +118,7 @@ const optionalFields = {
   emissiveStrength: materialFields.emissiveStrength.optional().describe('Multiplier for the emissive colour, 0..100'),
   normalScale: materialFields.normalScale.optional().describe('Strength of the normal map, 0..10'),
   alphaMode: alphaFields.alphaMode.describe(
-    'opaque: solid; opacity and the alpha of the base colour image are ignored. mask: cutout, each point is either fully shown or not at all (leaves, fences). blend: see-through by the alpha (glass).',
+    'opaque: solid; opacity and the alpha of the base colour image are ignored. mask: cutout, each point is either fully shown or not at all (leaves, fences). blend: see-through by opacity * alpha (glass: also set opacity, e.g. 0.3).',
   ),
   opacity: alphaFields.opacity.describe('0..1, multiplied with the alpha of the base colour image. No effect while alphaMode is opaque.'),
   alphaCutoff: alphaFields.alphaCutoff.describe('0..1, mask only: a point is shown where opacity * alpha >= alphaCutoff.'),
@@ -166,7 +166,7 @@ export const materialCommands = [
     id: 'material.update',
     title: 'Material ändern',
     description:
-      'Change a material; omitted fields stay as they are. maps sets or clears (null) the texture of individual slots: baseColor, normal, roughness, metallic, emissive, occlusion. Textures are only visible on objects that have UVs (see uv.unwrap). Scalar maps (roughness, metallic, occlusion) are read from the image luminance and multiplied with the scalar value. Transparency: alphaMode opaque (default), mask (cutout: leaves, fences) or blend (glass); opacity and the alpha of the base colour image do nothing while opaque, so set alphaMode as well. Returns the updated material.',
+      'Change a material; omitted fields stay as they are. maps sets or clears (null) the texture of individual slots: baseColor, normal, roughness, metallic, emissive, occlusion. Textures are only visible on objects that have UVs (see uv.unwrap). Scalar maps (roughness, metallic, occlusion) are read from the image luminance and multiplied with the scalar value. Transparency: alphaMode opaque (default), mask (cutout by the image\'s alpha: leaves, fences) or blend (glass, with an opacity below 1); opacity and the alpha of the base colour image do nothing while opaque, so set alphaMode as well. Returns the updated material.',
     params: z.object({ id: materialRef, name: z.string().min(1).optional(), ...optionalFields, maps: mapsParam }),
     run(ctx, p) {
       const { id: ref, name, maps: mapChanges, ...fields } = p;

@@ -60,7 +60,8 @@ export interface MaterialAlpha {
   doubleSided: boolean;
   /**
    * 'mask': shown where the image's alpha (1 without an image) >= threshold; the opacity is folded in.
-   * 0 = everything, 2 = nothing. 0 in the other modes.
+   * 0 = everything, 2 = nothing. 0 in the other modes. Compare with `alpha > alphaTestFor(threshold)`, as the
+   * renderers do: the division can end a hair above an alpha that is exactly on the cutoff.
    */
   threshold: number;
   /** A cutout that shows nothing (threshold > 1). A blended surface with opacity 0 does not count: it stays clickable. */
