@@ -155,8 +155,8 @@ export function ScrubField({
     >
       <span
         className={`flex h-full cursor-ew-resize touch-none items-center ${
-          // The scrub handle of an axis field lies over the left of the field (20 px wide), so that it takes no room from the number.
-          axis ? 'absolute inset-y-0 left-0 z-10 w-5 pl-[5px] text-[calc(10px*var(--font-scale))] font-semibold' : 'shrink-0'
+          // The scrub handle of an axis field lies over the left of the field (12 px wide); the number starts after it (the input's left padding), so the handle never covers text.
+          axis ? 'absolute inset-y-0 left-0 z-10 w-3 pl-[3px] text-[calc(10px*var(--font-scale))] font-semibold' : 'shrink-0'
         } ${axis ? '' : wide ? 'pr-1 pl-2 text-[calc(12px*var(--font-scale))]' : 'w-6 justify-center text-[calc(11.5px*var(--font-scale))] font-semibold'
         }`}
         style={{ color: !coloured && axisColour.test(color) ? 'var(--dim)' : color }}
@@ -183,7 +183,7 @@ export function ScrubField({
         inputMode="decimal"
         spellCheck={false}
         autoComplete="off"
-        className={`tnum h-full w-full min-w-0 bg-transparent text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none ${axis ? `pr-[3px] ${coloured ? 'pl-[4px]' : 'pl-[16px]'}` : 'pr-1.5'}`}
+        className={`tnum h-full w-full min-w-0 bg-transparent text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none ${axis ? `pr-[3px] pl-[12px]` : 'pr-1.5'}`}
         value={draft ?? format(value)}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.currentTarget.value)}

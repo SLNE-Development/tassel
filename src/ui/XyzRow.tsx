@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useApp } from '../app/store';
 import { ScrubField, type Axis } from './ScrubField';
 import { XYZ_LABEL_WIDTH, XYZ_SAMPLE, xyzStacked } from './xyzLayout';
 
@@ -43,6 +44,8 @@ export function XyzRow({
   const grid = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const [stacked, setStacked] = useState(false);
+  // The look of the fields changes with it (letter or not): render again, and so measure again.
+  useApp((s) => s.preferences.colouredAxes);
   const [, remeasure] = useReducer((n: number) => n + 1, 0);
 
   useLayoutEffect(() => {
