@@ -195,18 +195,30 @@ export class DocScene {
 
   /** Bumped by every sync; the cached world box belongs to one version. */
   private version = 0;
-  private boxCache: { version: number; box: Box3 | null } | null = null;
+  private readonly boxCache: { version: number; box: Box3 | null }[] = [];
 
   /**
    * World-space box of the objects that are visible in the document (also those a picture leaves out,
    * so that it is safe for clip planes), or null if there are none. Cached until the next sync.
    */
   worldBox(): Box3 | null {
-    if (this.boxCache?.version === this.version) return this.boxCache.box;
+    return this.boxAround(true);
+  }
+
+  /**
+   * The same without empties, which no rendering shows: what the studio places its ground and lights by.
+   */
+  renderedBox(): Box3 | null {
+    return this.boxAround(false);
+  }
+
+  private boxAround(empties: boolean): Box3 | null {
+    const cached = this.boxCache[Number(empties)];
+    if (cached?.version === this.version) return cached.box;
     const box = new Box3();
     const part = new Box3();
     for (const entry of this.entries.values()) {
-      if (!entry.obj.visible) continue;
+      if (!entry.obj.visible || (entry.obj.empty && !empties)) continue;
       const geometry = entry.solid.geometry;
       if (!entry.edit && !geometry.boundingBox) geometry.computeBoundingBox();
       const local = entry.edit ? entry.edit.box : geometry.boundingBox;
@@ -215,7 +227,7 @@ export class DocScene {
       box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
     }
     const result = box.isEmpty() ? null : box;
-    this.boxCache = { version: this.version, box: result };
+    this.boxCache[Number(empties)] = { version: this.version, box: result };
     return result;
   }
 

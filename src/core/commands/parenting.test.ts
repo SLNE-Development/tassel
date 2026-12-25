@@ -4,7 +4,7 @@ import { MAX_KEYS, animatedState, countAllKeys } from '../animation';
 import { box } from '../agent/shapes';
 import { ancestorsOf, composeTransform, localOf, localTransform, movedDescendants } from '../hierarchy';
 import { transformMatrix } from '../modifiers/boolean';
-import { isAnimated } from '../parentKeys';
+import { everyFrame, isAnimated, writeMotion } from '../parentKeys';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import type { AppState, ObjectTrack, Transform, Vec3 } from '../types';
@@ -428,9 +428,10 @@ describe('objects that go away', () => {
     const f = await family();
     const defined = await run('asset.define', { name: 'Asset', fromIds: [f.b], replace: true });
     expect(defined.warnings[0]).toContain('one fixed mesh');
-    expectAdopted(f);
-    await parent(defined.instanceId, f.a);
-    await parent(f.c, defined.instanceId);
+    // The instance takes the place of what it replaces.
+    expect(obj(defined.instanceId).parentId).toBe(f.a);
+    expect(obj(f.c).parentId).toBe(defined.instanceId);
+    same(at(f.c, 5), f.pose);
     const pose = at(f.c, 5);
     await run('asset.delete', { asset: 'Asset', deleteInstances: true });
     expectAdopted({ ...f, pose });
@@ -606,6 +607,174 @@ describe('animation of children', () => {
     await run('instances.add_motion', { set, fromFrame: 10, toFrame: 20, translate: [3, 0, 0] });
     const { instances } = await run('instances.evaluate', { set, frame: 20 });
     near(instances[0].position, [3, 0, 0]);
+  });
+});
+
+describe('a unit whose parts cannot keep constant local values', () => {
+  /** What the result says about an object with a parent is what anim.evaluate shows. */
+  async function reported(result: { objects: { id: string; from: Transform; to: Transform }[] }, from: number, to: number) {
+    const { samples } = await run('anim.evaluate', { frame: [from, to], ids: result.objects.map((o) => o.id) });
+    result.objects.forEach((o, i) => {
+      if (!obj(o.id).parentId) return;
+      for (const [k, pose] of [o.from, o.to].entries()) {
+        const shown = samples[k].objects[i].transform;
+        for (const channel of ['position', 'rotation', 'scale'] as const) near(pose[channel], shown[channel], 5);
+      }
+    });
+  }
+  const pair = async (p: Partial<Transform>, c: Partial<Transform>) => {
+    const ids = [await cube('P', p), await cube('C', c)];
+    await parent(ids[1], ids[0]);
+    return ids;
+  };
+
+  it('a child that does not inherit the scale', async () => {
+    const ids = await pair({ scale: [4, 1, 2] }, { position: [1, 0, 1] });
+    expect(obj(ids[1]).inheritScale).toBe(false);
+    const result = await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 10, scale: 2, pivot: [0, 0, 0] });
+    near(at(ids[1], 10).scale, [2, 2, 2]);
+    near(at(ids[1], 5).scale, [1.5, 1.5, 1.5]);
+    near(at(ids[1], 10).position, [2, 0, 2]);
+    near(at(ids[1], 5).position, [1.5, 0, 1.5]);
+    await reported(result, 0, 10);
+  });
+
+  it('a scale along the world axes below a turned parent, between the keys as well', async () => {
+    const ids = await pair({ rotation: [0, 45, 0] }, { position: [3, 0, 0] });
+    const result = await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 10, scale: [2, 1, 1], pivot: [0, 0, 0], interpolation: 'linear' });
+    for (const f of [0, 3, 5, 10]) near(at(ids[1], f).position, [3 + (3 * f) / 10, 0, 0], 4);
+    await reported(result, 0, 10);
+  });
+
+  it('a parent that turns by keys of its own, with add_motion and follow_path', async () => {
+    const ids = await pair({}, { position: [2, 0, 0] });
+    await run('anim.set_key', { ids: [ids[0]], frame: 0, rotation: [0, 0, 0] });
+    await run('anim.set_key', { ids: [ids[0]], frame: 10, rotation: [0, 90, 0] });
+    const moved = await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 10, translate: [5, 0, 0], interpolation: 'linear' });
+    for (const f of [0, 4, 10]) near(at(ids[1], f).position, [2 + f / 2, 0, 0], 4);
+    await reported(moved, 0, 10);
+    await run('history.undo');
+    const path = await run('anim.follow_path', { ids, points: [[0, 0, 0], [5, 0, 0]], anchor: [0, 0, 0], fromFrame: 0, toFrame: 10 });
+    for (const f of [0, 4, 10]) near(at(ids[1], f).position, [2 + f / 2, 0, 0], 4);
+    await reported(path, 0, 10);
+  });
+
+  it('a parent whose own turn comes back to where it began', async () => {
+    const ids = await pair({}, { position: [2, 0, 0] });
+    for (const [frame, y] of [[0, 0], [5, 90], [10, 0]]) await run('anim.set_key', { ids: [ids[0]], frame, rotation: [0, y, 0] });
+    await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 10, translate: [0, 5, 0], interpolation: 'linear' });
+    near(at(ids[1], 5).position, [2, 2.5, 0], 4);
+  });
+
+  it('reports what the motion computed for an object without a parent, in channels it does not write too', async () => {
+    const a = await cube('A');
+    await run('anim.set_key', { ids: [a], frame: 0, rotation: [0, 0, 0], interpolation: 'linear' });
+    await run('anim.set_key', { ids: [a], frame: 10, rotation: [0, 90, 0] });
+    const moved = await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 10, translate: [5, 0, 0] });
+    expect(moved.objects[0]).toMatchObject({ from: t(), to: t([5, 0, 0]) });
+    const path = await run('anim.follow_path', { ids: [a], points: [[0, 0, 0], [5, 0, 0]], anchor: [0, 0, 0], fromFrame: 0, toFrame: 10 });
+    expect(path.objects[0]).toMatchObject({ from: t(), to: t([5, 0, 0]) });
+  });
+
+  it('refuses too many keys before it computes them', async () => {
+    const p = await cube('P');
+    const kids: string[] = [];
+    for (let i = 0; i < 50; i++) kids.push(await cube(`K${i}`, { position: [2, i, 0] }));
+    await parent(kids, p);
+    await run('anim.set_key', { ids: [p], frame: 0, rotation: [0, 0, 0] });
+    await run('anim.set_key', { ids: [p], frame: 40000, rotation: [0, 90, 0] });
+    let dense = 0;
+    const motion = {
+      from: 0, to: 40000, unit: true, channels: ['position'] as const,
+      posesAt: (id: string, every: boolean) => {
+        if (every) dense++;
+        const start = obj(id).transform;
+        const frames = every ? everyFrame(0, 40000) : [0, 40000];
+        return { frames, poses: frames.map((f) => ({ ...start, position: [start.position[0] + f / 8000, start.position[1], 0] as Vec3 })) };
+      },
+      write: (id: string) => state().animation!.tracks[id] ?? {},
+    };
+    expect(() => writeMotion(state(), [p, ...kids], motion)).toThrow(`more than the ${MAX_KEYS} keys`);
+    expect(dense).toBe(0);
+  });
+
+  it('a unit that can keep them still gets two keys per child', async () => {
+    const ids = await pair({ rotation: [0, 45, 0], scale: [2, 2, 2] }, { position: [3, 0, 0], rotation: [10, 20, 30] });
+    await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 24, translate: [1, 2, 3], rotate: [0, 270, 30], scale: 1.5 });
+    expect(state().animation!.tracks[ids[1]].position).toHaveLength(2);
+  });
+});
+
+describe('asset.define with replace in a hierarchy', () => {
+  it('keeps the shared parent and hangs the children on the instance', async () => {
+    const [p, a, b, kid] = [await cube('P', { position: [1, 0, 0] }), await cube('A', { position: [2, 0, 0], rotation: [0, 30, 0] }), await cube('B', { position: [3, 0, 0] }), await cube('Kid', { position: [2, 3, 0] })];
+    await parent(a, p);
+    await parent(b, a);
+    await parent(kid, a);
+    await run('anim.add_motion', { ids: [kid], fromFrame: 0, toFrame: 10, translate: [1, 1, 1] });
+    const pose = at(kid, 7);
+    const { instanceId } = await run('asset.define', { fromIds: [a, b], replace: true });
+    expect(obj(instanceId).parentId).toBe(p);
+    expect(obj(kid)).toMatchObject({ parentId: instanceId, transform: { position: [2, 3, 0] } });
+    same(at(kid, 7), pose);
+  });
+
+  it('does not attach children that would lose the motion of their remaining parent', async () => {
+    const [p, a, b, kid] = [await cube('P'), await cube('A', { position: [2, 0, 0] }), await cube('B', { position: [3, 0, 0] }), await cube('Kid', { position: [2, 3, 0] })];
+    await parent(a, p);
+    await parent(kid, a);
+    const { instanceId, warnings } = await run('asset.define', { fromIds: [a, b], replace: true });
+    expect(warnings.join(' ')).toContain('no common parent');
+    expect('parentId' in obj(instanceId)).toBe(false);
+    expect(obj(kid).parentId).toBe(p);
+  });
+
+  it('warns when the motion of a replaced object is lost for its children', async () => {
+    const [a, kid] = [await cube('A'), await cube('Kid', { position: [2, 3, 0] })];
+    await parent(kid, a);
+    await run('anim.set_key', { ids: [a], frame: 0 });
+    const result = await run('asset.define', { fromIds: [a], replace: true });
+    expect(obj(kid).parentId).toBe(result.instanceId);
+    expect(result.warnings.join(' ')).toContain('motion is lost');
+  });
+});
+
+describe('objects that only move through their parent', () => {
+  it('are among the default targets of anim.evaluate', async () => {
+    const [kid, a, still, below] = [await cube('Kid', { position: [2, 0, 0] }), await cube('A'), await cube('Still'), await cube('Below')];
+    await parent(kid, a);
+    await parent(below, still);
+    await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 10, translate: [1, 0, 0] });
+    const { total, samples } = await run('anim.evaluate', { frame: 10 });
+    expect(total).toBe(2);
+    expect(samples[0].objects.map((o: { id: string; animated: boolean }) => [o.id, o.animated])).toEqual([[kid, false], [a, true]]);
+  });
+});
+
+describe('mirroring in place with a descendant that cannot be mirrored', () => {
+  it('names the chosen object and the ways out', async () => {
+    const [a, b] = [await cube('Chosen'), await cube('B')];
+    await run('asset.define', { name: 'T', fromIds: [b] });
+    const placed = (await run('asset.place', { asset: 'T', name: 'Placed' })).id;
+    await parent(placed, a);
+    const error = await run('scene.mirror_objects', { ids: [a], axis: 'x', duplicate: false }).catch((e) => String(e));
+    expect(error).toContain('"Placed" is below "Chosen"');
+    expect(error).toContain('scene.set_parent');
+    expect(error).toContain('duplicate: true');
+    await run('scene.mirror_objects', { ids: [a], axis: 'x' });
+  });
+
+  it('does so for an instance set and for the object in edit mode', async () => {
+    const [a, b, edited] = [await cube('Chosen'), await cube('B'), await cube('Edited')];
+    await run('asset.define', { name: 'T', fromIds: [b] });
+    const set = (await run('instances.add', { asset: 'T', items: [{ position: [1, 0, 0] }], name: 'Set' })).id;
+    await parent(set, a);
+    const refused = () => run('scene.mirror_objects', { ids: [a], axis: 'x', duplicate: false }).catch((e) => String(e));
+    expect(await refused()).toMatch(/"Set" is below "Chosen".*an instance set.*duplicate: true/);
+    await run('scene.set_parent', { ids: [set], parentObjectId: null });
+    await parent(edited, a);
+    await run('edit.enter', { id: edited });
+    expect(await refused()).toMatch(/"Edited" is below "Chosen".*edit\.exit.*duplicate: true/);
   });
 });
 

@@ -2,7 +2,9 @@
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
-import { duplicateTracks } from '../animation';
+import { duplicateTracks, withTracks } from '../animation';
+import { lostMotionWarning } from '../followParents';
+import { convertTrack, movesObject } from '../parentKeys';
 import { reportDropped } from '../droppedData';
 import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
@@ -14,10 +16,10 @@ import { parseProject } from '../project';
 import type { DroppedData } from '../removedFeatures';
 import { REFS_HINT, resolveGroupId, resolveMaterialId, resolveObjectIds } from '../refs';
 import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../state';
-import type { AssetDef, DocState, Group, Material, SceneObject, Vec3 } from '../types';
+import type { AssetDef, DocState, Group, Material, ObjectTrack, SceneObject, Vec3 } from '../types';
 import { META_HINT } from './meta';
 import { FREE_ONLY } from '../formats';
-import { childrenOf, parentInfo, parentOf } from '../hierarchy';
+import { ancestorsOf, childrenOf, hasZeroScale, inheritsScale, isUniformScale, parentInfo, parentOf } from '../hierarchy';
 import { defineCommand, docState, updateDocState, vec3, withWarnings, type AnyCommand, type CommandContext } from './registry';
 
 /** What asset.define says when the objects had parent links. */
@@ -119,6 +121,38 @@ function assetFromObjects(
   return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin, used };
 }
 
+const DETACHED = 'The replaced objects had no common parent that the instance could be attached to, so it has none (scene.set_parent attaches it), and objects below them went to their nearest remaining parent.';
+
+/**
+ * The place of an instance in the hierarchy when it replaces the objects `used`: below the parent that is left above
+ * all of them, if there is one. Objects attached to a replaced one move over to the instance (`children`, with their
+ * keys converted) if the same parent is left above them; the others keep what is left (core/followParents.ts).
+ */
+function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; tracks: [string, ObjectTrack][]; lostMotion: string[]; detached: boolean } {
+  const removed = new Set(used);
+  const left = (id: string) => ancestorsOf(state, id).find((ancestor) => !removed.has(ancestor.id));
+  const above = left(used[0]);
+  const shared = used.every((id) => left(id)?.id === above?.id);
+  const parent = shared && above && !hasZeroScale(above.transform) ? above : undefined;
+  const placed: SceneObject = parent ? { ...instance, parentId: parent.id, ...(isUniformScale(parent.transform.scale) ? {} : { inheritScale: false as const }) } : instance;
+  const children: SceneObject[] = [];
+  const tracks: [string, ObjectTrack][] = [];
+  const lostMotion: string[] = [];
+  for (const id of used) {
+    for (const childId of childrenOf(state, id)) {
+      const child = state.objects[childId];
+      if (removed.has(childId) || left(childId)?.id !== parent?.id) continue;
+      children.push({ ...child, parentId: placed.id });
+      const inheritScale = inheritsScale(child);
+      const track = own(state.animation?.tracks ?? {}, childId);
+      if (track) tracks.push([childId, convertTrack(track, child.transform, { parent: state.objects[id].transform, inheritScale }, { parent: placed.transform, inheritScale })]);
+      const gone = ancestorsOf(state, childId).filter((ancestor) => removed.has(ancestor.id));
+      if (gone.some((ancestor) => movesObject(own(state.animation?.tracks ?? {}, ancestor.id)))) lostMotion.push(child.name);
+    }
+  }
+  return { instance: placed, children, tracks, lostMotion, detached: !parent && used.some((id) => left(id) !== undefined) };
+}
+
 export const assetCommands = [
   defineCommand({
     id: 'asset.define',
@@ -126,7 +160,7 @@ export const assetCommands = [
     description:
       'Define an asset (prefab): a model kept ONCE in the document and placed any number of times by reference (asset.place, instances.add, scatter). Instances store only the reference, a transform and optional material overrides, so a city of thousands of windows stays small, and changing the asset changes every instance. ' +
       'From a file: `path` = absolute path of a .tessel project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
-      'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. ' +
+      'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. If all of them are below the same parent (scene.set_parent) the instance is attached to it, and other objects attached to a replaced one are attached to the instance; otherwise those go to their nearest remaining parent. ' +
       'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
       'Returns the asset summary (id, name, parts, vertices, faces, bounds). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({
@@ -157,19 +191,27 @@ export const assetCommands = [
       const { asset, origin, used } = assetFromObjects(before, ids, { id, name: p.name, tags: p.tags });
       const skipped = ids.filter((o) => !used.includes(o));
       const linked = used.some((o) => parentOf(before, o) || childrenOf(before, o).length > 0);
+      let lost: string[] = [];
+      let detached = false;
       const warnings = updateDocState(ctx, (s) => {
         let next = installAsset(s, { asset, materials: {}, textures: {} });
         if (!p.replace) return next;
         const remove = new Set(used);
         const groupId = s.objects[used[0]].groupId;
-        const instance = assetInstance(asset, { id: newId(), name: asset.name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
+        const placed = assetInstance(asset, { id: newId(), name: asset.name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
         const objects = { ...next.objects };
         for (const r of remove) delete objects[r];
-        objects[instance.id] = instance;
+        const family = replacedFamily(s, used, placed);
+        objects[placed.id] = family.instance;
+        for (const child of family.children) objects[child.id] = child;
+        lost = family.lostMotion;
+        detached = family.detached;
+        const instance = family.instance;
+        if (family.tracks.length > 0) next = { ...next, animation: withTracks(next.animation!, family.tracks) };
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
-      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], warnings) };
+      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], detached ? [DETACHED] : [], lostMotionWarning(lost), warnings) };
     },
   }),
 

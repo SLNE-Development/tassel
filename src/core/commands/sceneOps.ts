@@ -426,7 +426,7 @@ export const sceneOpsCommands = [
       'With `duplicate` false the objects themselves are mirrored (not allowed for the object in edit mode). ' +
       'The result is exact for any rotation and scale: the base mesh is mirrored in local space (faces re-wound so that normals still point outwards, UVs follow their corners) ' +
       'and position and rotation are adjusted; the scale stays as it is and never becomes negative through this command. ' +
-      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. ' +
+      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. With `duplicate` false that also holds for everything below the targets in the hierarchy. ' +
       'Modifiers are kept: an array offset is mirrored too, and a boolean modifier whose target is mirrored in the same call points at the mirrored copy. ' +
       'Parents (scene.set_parent): in place, everything below a target is mirrored with it, and the keys of objects that have a parent or children are mirrored too. As copies, only the targets themselves are; links among them point to the copies, and the copy of a child whose parent is not a target is attached to the same parent. An empty is mirrored in its position and rotation. ' +
       'Targets default to the current selection. Returns `ids` and `objects` (id, name, world transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
@@ -446,8 +446,17 @@ export const sceneOpsCommands = [
       if (groupId !== undefined && !p.duplicate) throw new Error('groupId is only used with duplicate: true (use group.move to move existing objects)');
       const axis = axisIndex[p.axis];
       // Mirroring rewrites the base mesh, which a placed asset does not own; instances cannot be mirrored.
+      const chosen = new Set(given);
       for (const id of ids) {
         const obj = state.objects[id];
+        const editing = state.edit?.objectId === id;
+        const above = chosen.has(id) || !(obj.asset || editing) ? undefined : ancestorsOf(state, id).find((ancestor) => chosen.has(ancestor.id));
+        if (above) {
+          const reason = editing ? 'in edit mode (edit.exit leaves it)' : `${obj.instances ? 'an instance set' : 'a placed asset'}, which cannot be mirrored`;
+          throw new Error(
+            `"${obj.name}" is below "${above.name}" and would be mirrored with it, but it is ${reason}. Detach it first (scene.set_parent with parentObjectId: null), or mirror a copy of "${above.name}" (duplicate: true), which leaves out what is below it.`,
+          );
+        }
         if (obj.instances) throw new Error(`"${obj.name}" is an instance set: instance sets cannot be mirrored`);
         assertOwnMesh(state, obj);
       }

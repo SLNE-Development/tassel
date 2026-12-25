@@ -3,10 +3,10 @@
 // animated pose there is taken and the preset's change is applied to it, so a preset never silently throws
 // away keys: keys inside its range are sampled into the new keys, and a pop on frames that already shrink
 // the object pops the shrunken object. DOM-free, pure.
-import { holdsBefore, withKey, worldTransformAt } from './animation';
+import { defaultAnimation, holdsBefore, withKey, withTracks, worldTransformAt } from './animation';
 import { meshWorldBounds, type Bounds } from './bounds';
 import { evaluateObject } from './modifiers/evaluate';
-import { everyFrame, writeMotion, type LocalPoses } from './parentKeys';
+import { everyFrame, reportedEnds, writeMotion, type LocalPoses } from './parentKeys';
 import { own } from './state';
 import { quaternionMatrix, rotateAbout, roundVec3, scaleAbout } from './transformMath';
 import { visibleOn } from './animVisibility';
@@ -210,7 +210,6 @@ export function applyPreset(state: DocState, ids: readonly string[], name: Prese
 
   const ends = new Map<string, { id: string; name: string; from: Transform; to: Transform }>();
   const posesAt = (id: string, every: boolean) => {
-    const object = state.objects[id];
     const track: ObjectTrack = own(tracks, id) ?? {};
     // Existing keys inside the range are sampled, so that what they did is kept under the preset.
     const inside: number[] = [];
@@ -223,7 +222,7 @@ export function applyPreset(state: DocState, ids: readonly string[], name: Prese
       const box = meshWorldBounds(mesh, base) ?? { min: base.position, max: base.position };
       return def.apply(base, (f - from) / (to - from), box, p);
     });
-    ends.set(id, { id, name: object.name, from: poses[0], to: poses[poses.length - 1] });
+    ends.set(id, { id, name: state.objects[id].name, from: poses[0], to: poses[poses.length - 1] });
     return { frames, poses };
   };
   const write = (id: string, { frames, poses }: LocalPoses): ObjectTrack => {
@@ -252,8 +251,8 @@ export function applyPreset(state: DocState, ids: readonly string[], name: Prese
     }
     return next;
   };
-  const { entries, frames, every } = writeMotion(state, ids, { from, to, unit: false, channels: def.channels.length, posesAt, write });
-  return { ...outcome, tracks: entries, keyFrames: frames, every, objects: ids.map((id) => ends.get(id)!) };
+  const { entries, frames, every } = writeMotion(state, ids, { from, to, unit: false, channels: def.channels, posesAt, write });
+  return { ...outcome, tracks: entries, keyFrames: frames, every, objects: reportedEnds({ ...state, animation: withTracks(state.animation ?? defaultAnimation(), entries) }, ids.map((id) => ends.get(id)!), from, to) };
 }
 
 /** Visibility keys for a pop without earlier visibility keys: hidden before `from`, shown from it, later keys kept. */

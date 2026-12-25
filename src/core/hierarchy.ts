@@ -14,6 +14,7 @@
 // This equals the matrix product unless a child is turned against a parent whose scale is not uniform (where the
 // matrix would shear; the position is exact even then), and it can be inverted for every scale other than 0.
 // With `inheritScale: false` only the position follows the parent's scale: W.R = P.R * L.R, W.scale = L.scale.
+import { objectIndex } from './objectIndex';
 import { own } from './state';
 import { apply3, eulerMatrix, multiply3, roundVec3, type Mat3 } from './transformMath';
 import type { DocState, SceneObject, Transform, Vec3 } from './types';
@@ -167,7 +168,7 @@ function treeOf(objects: Objects): Tree {
   const known = trees.get(objects);
   if (known) return known;
   let tree = noChildren;
-  const linked = Object.keys(objects).filter((id) => objects[id].parentId !== undefined);
+  const { linked } = objectIndex(objects);
   if (linked.length > 0) {
     const order: string[] = [];
     const children = new Set<string>();
@@ -278,9 +279,15 @@ export function parentInfo(state: Pick<DocState, 'objects'>, obj: SceneObject): 
  * result those of everything below that is not in `moved` itself.
  */
 export function movedDescendants(state: Pick<DocState, 'objects'>, moved: ReadonlyMap<string, Transform>): Map<string, Transform> {
+  const result = followingPlaces(state, moved);
+  for (const id of moved.keys()) result.delete(id);
+  return result;
+}
+
+/** The same with those in `moved` that are below others: where they would be if they only followed. */
+export function followingPlaces(state: Pick<DocState, 'objects'>, moved: ReadonlyMap<string, Transform>): Map<string, Transform> {
   const result = new Map<string, Transform>();
   for (const id of parentedIds(state.objects)) {
-    if (moved.has(id)) continue;
     const obj = state.objects[id];
     const parent = state.objects[obj.parentId!];
     const to = moved.get(parent.id) ?? result.get(parent.id);

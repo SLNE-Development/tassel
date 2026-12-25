@@ -137,3 +137,11 @@ describe('animatedState with parents', () => {
     expect(Object.is(animatedState(state, 5).objects.a, state.objects.a)).toBe(true);
   });
 });
+
+it('animatedState does not reuse evaluated instances of a set that rests', () => {
+  const set = object('s', t(), undefined, {
+    instances: { items: [{ id: 'i1', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }], tracks: { i1: { visible: [{ frame: 10, value: false, interpolation: 'step' }] } } },
+  });
+  const state = doc([set], { s: { position: [linear(0, [1, 0, 0])] } });
+  expect([5, 15, 5].map((f) => animatedState(state, f).objects.s.instances!.items[0].visible)).toEqual([undefined, false, undefined]);
+});

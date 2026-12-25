@@ -31,6 +31,7 @@ import { z } from 'zod';
 import { inheritsScale, localOf, moveChild, parentedIds, parentOf, same3 } from './hierarchy';
 import { withAnimatedInstanceSets } from './instances/animate';
 import { instanceKeyCount } from './instances/model';
+import { objectIndex } from './objectIndex';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
 import { keyInterpolations } from './types';
@@ -273,6 +274,35 @@ const lastResult = new WeakMap<DocState, { frame: number; result: DocState }>();
 // The ids of a `tracks` record (immutable), so that they are not listed again for every frame.
 const trackIds = new WeakMap<object, string[]>();
 
+// Per objects record: the parented ids that can differ from their static place with a `tracks` record (both immutable).
+const movable = new WeakMap<object, { tracks: object; ids: readonly string[] }>();
+
+/** The children that have a track or are below an object whose track moves it, parents before children. */
+function movingChildren(objects: DocState['objects'], tracks: Animation['tracks']): readonly string[] {
+  const known = movable.get(objects);
+  if (known && known.tracks === tracks) return known.ids;
+  const moves = new Set<string>();
+  const ids: string[] = [];
+  const hasMotion = (id: string) => {
+    const track = own(tracks, id);
+    return track !== undefined && Boolean(track.position?.length || track.rotation?.length || track.scale?.length);
+  };
+  for (const id of parentedIds(objects)) {
+    const parent = objects[id].parentId!;
+    const carried = moves.has(parent) || hasMotion(parent);
+    if (carried || hasMotion(id)) moves.add(id);
+    if (carried || own(tracks, id)) ids.push(id);
+  }
+  movable.set(objects, { tracks, ids });
+  return ids;
+}
+
+/** Ids of the objects that move although they have no keys, because something above them moves. */
+export function carriedIds(state: DocState): string[] {
+  const tracks = state.animation?.tracks;
+  return tracks ? movingChildren(state.objects, tracks).filter((id) => !own(tracks, id)) : [];
+}
+
 /**
  * The document as it looks at a frame (may be fractional): objects with tracks get their evaluated
  * `transform` and `visible`, everything else is untouched - except that world-space array offsets of an
@@ -316,13 +346,15 @@ export function animatedState(state: DocState, frame: number): DocState {
     objects[id] =
       previous &&
       previous.visible === visible &&
+      // Not one whose instances were evaluated for another frame.
+      previous.instances === obj.instances &&
       same3(previous.transform.position, transform.position) &&
       same3(previous.transform.rotation, transform.rotation) &&
       same3(previous.transform.scale, transform.scale)
         ? previous
         : turned(obj, transform, visible);
   }
-  for (const id of parentedIds(statics)) {
+  for (const id of movingChildren(statics, tracks)) {
     const obj = statics[id];
     const track = own(tracks, id);
     const transform = childTransformAt(state, obj, track, (objects ?? statics)[obj.parentId!].transform, frame);
@@ -373,11 +405,18 @@ export function countKeys(animation: Animation): number {
   return n;
 }
 
+// Per objects record (immutable): the keys of single instances in it.
+const instanceKeys = new WeakMap<object, number>();
+
 /** Number of keys in the document: those of `countKeys` plus the keys of single instances of instance sets. */
 export function countAllKeys(state: Pick<DocState, 'animation' | 'objects'>): number {
-  let n = state.animation ? countKeys(state.animation) : 0;
-  for (const obj of Object.values(state.objects)) if (obj.instances?.tracks) n += instanceKeyCount(obj.instances);
-  return n;
+  let inSets = instanceKeys.get(state.objects);
+  if (inSets === undefined) {
+    inSets = 0;
+    for (const id of objectIndex(state.objects).animatedSets) inSets += instanceKeyCount(state.objects[id].instances);
+    instanceKeys.set(state.objects, inSets);
+  }
+  return inSets + (state.animation ? countKeys(state.animation) : 0);
 }
 
 const tooManyKeys = (count: number, hint: string) => new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
