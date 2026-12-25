@@ -421,8 +421,13 @@ mod windows {
       icacls(&path, &args.iter().map(String::as_str).collect::<Vec<_>>());
       let before = access_list(&path);
       assert_ne!(before, inherited, "{name}");
+      let mut holder = hold(&path, SHARE_READ | SHARE_WRITE | SHARE_DELETE);
       save(&path, b"new").unwrap();
       assert_eq!(access_list(&path), before, "{name}");
+      // Replaced, not written in place.
+      let mut seen = String::new();
+      holder.read_to_string(&mut seen).unwrap();
+      assert_eq!(seen, "old content", "{name}");
       assert_eq!(fs::read(&path).unwrap(), b"new");
       assert_eq!(dir.names(), ["a.tessel"]);
     }
