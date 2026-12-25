@@ -58,12 +58,7 @@ impl Registry {
     let projects = match std::fs::read(&file).map(|bytes| serde_json::from_slice::<StoredProjects>(&bytes)) {
       Ok(Ok(stored)) => stored.projects,
       Ok(Err(error)) => {
-        let mut aside = file.clone().into_os_string();
-        aside.push(".damaged");
-        log::warn!("The project list \"{}\" is damaged: {error}", file.display());
-        if let Err(error) = std::fs::rename(&file, &aside) {
-          log::warn!("It could not be kept aside: {error}");
-        }
+        files::keep_damaged(&file, &error);
         Vec::new()
       }
       Err(_) => Vec::new(),

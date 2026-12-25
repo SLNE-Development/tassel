@@ -182,6 +182,10 @@ fn a_write_in_place_that_fails_half_way_restores_the_old_file_or_says_so() {
   assert_eq!(fs::read(&path).unwrap(), b"a longerent");
   let message = failure.report(None).to_string();
   assert!(message.ends_with("The file may be incomplete"), "{message}");
+
+  let failure = InPlaceError { error: io::Error::from(io::ErrorKind::StorageFull), old_content_intact: false };
+  let message = failure.report(Some(Path::new("kept.tessel-tmp"))).to_string();
+  assert!(message.ends_with("may be incomplete; the complete new version is in \"kept.tessel-tmp\""), "{message}");
 }
 
 #[test]

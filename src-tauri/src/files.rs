@@ -92,6 +92,17 @@ pub fn write_bytes_blocking(path: &Path, bytes: &[u8]) -> Result<(), String> {
   atomic::write(path, bytes).map_err(|e| format!("Could not write \"{}\": {e}", path.display()))
 }
 
+/// Renames a file whose content cannot be understood to `<name>.damaged`, so that the next save does
+/// not overwrite it.
+pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) {
+  let mut aside = file.as_os_str().to_owned();
+  aside.push(".damaged");
+  log::warn!("\"{}\" is damaged: {error}", file.display());
+  if let Err(error) = std::fs::rename(file, &aside) {
+    log::warn!("It could not be kept aside: {error}");
+  }
+}
+
 /// Whether `name` is that of a temporary file of `write_bytes`.
 pub fn is_temporary_file(name: &str) -> bool {
   atomic::is_temp(name)

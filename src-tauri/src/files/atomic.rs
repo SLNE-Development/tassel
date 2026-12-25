@@ -157,7 +157,8 @@ fn removable(path: &Path) -> bool {
   #[cfg(windows)]
   {
     use std::os::windows::fs::OpenOptionsExt;
-    OpenOptions::new().access_mode(DELETE).open(path).is_ok()
+    // Only "access denied" says so; a program that holds the file for a moment does not.
+    !OpenOptions::new().access_mode(DELETE).open(path).is_err_and(|e| e.raw_os_error() == Some(5))
   }
   #[cfg(not(windows))]
   {
@@ -205,11 +206,15 @@ fn create_directly(target: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>
   let mut options = OpenOptions::new();
   options.write(true).create_new(true);
   #[cfg(windows)]
-  {
+  let mut file = {
     use std::os::windows::fs::OpenOptionsExt;
-    // GENERIC_WRITE, and DELETE to be able to remove it again.
-    options.access_mode(0x4000_0000 | DELETE);
-  }
+    // GENERIC_WRITE, and DELETE to be able to remove it again; without that where it is refused.
+    match options.clone().access_mode(0x4000_0000 | DELETE).open(target) {
+      Err(e) if e.kind() == io::ErrorKind::PermissionDenied => options.open(target)?,
+      result => result?,
+    }
+  };
+  #[cfg(not(windows))]
   let mut file = options.open(target)?;
   match fill(&mut file).and_then(|()| sync(&file)) {
     Ok(()) => Ok(()),
