@@ -153,8 +153,8 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
   /** Per face: the replacement for each corner (sparse, by position in the face loop). */
   const replacements = new Map<number, number[][]>();
 
-  /** Faces that got a point inside them (at an inner corner). */
-  const innerFaces = new Set<number>();
+  /** Some point lies inside a face instead of on an edge. */
+  let innerCorner = false;
 
   const plans: VertexPlan[] = [];
   for (const [v, list] of [...corners].sort(([a], [b]) => a - b)) {
@@ -180,7 +180,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
         throw new Error(`Cannot bevel at vertex ${v}: a neighbouring edge runs straight on from a bevelled edge or folds back onto it.`);
       }
       const inner = sine < 0;
-      if (inner) innerFaces.add(fan[i].face);
+      if (inner) innerCorner = true;
       return { inner, distance: 1 / sine, offset: inner ? perp : scale(along, 1 / sine) };
     };
 
@@ -269,10 +269,10 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       if (change < 0) limit = Math.min(limit, dot(edge, edge) / -change);
     });
   }
-  // A point inside a face can run into any side of it, and moved sides into each other: check the whole outline.
-  for (const fi of innerFaces) {
+  // With an inner corner, moved points and sides can run into each other: check every rewritten outline.
+  if (innerCorner) {
     const path = (i: number) => ({ from: point(base[i]), by: offset[i] });
-    limit = Math.min(limit, firstContact(faces[fi].map(path), normalOf(fi)));
+    for (const fi of replacements.keys()) limit = Math.min(limit, firstContact(faces[fi].map(path), normalOf(fi)));
   }
   if (width > limit * (1 - 1e-9)) {
     throw new Error(

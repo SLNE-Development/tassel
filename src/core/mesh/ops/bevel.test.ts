@@ -3,6 +3,7 @@ import type { Edge, PolyMesh, Vec3 } from '../../types';
 import { checkMesh } from '../check';
 import { edges as allEdges, faceNormal, triangulateFaceCorners } from '../polymesh';
 import { createPrimitive } from '../primitives';
+import { edgeKey } from '../topology';
 import { bevelEdges } from './bevel';
 import { expectOutward, expectSolid, L_OUTLINE, outwardProblem, position, prism, signedVolume, solidProblem, T_OUTLINE, U_OUTLINE, vertexCount, type Outline } from './bevel-testkit';
 import type { MeshOpResult } from './types';
@@ -571,10 +572,31 @@ describe('widest bevel at inner corners', () => {
     }
   });
 
-  // Faces without a point inside them keep the limit of the edge check alone, which can miss a crossing; this seed has none.
-  it('keeps all rewritten faces simple on random right-angled outlines', () => {
-    const next = random(7);
-    for (let run = 0; run < 150; run++) {
+  it('also checks the faces without a point inside them once there is an inner corner', () => {
+    // The inner corner is in the top face; the two bottom edges alone would make the bottom face cross itself.
+    const mesh = prism([[0, 1.3], [0.74, 1.3], [0.74, 1.07], [2.06, 1.07], [2.06, 1.91], [4.21, 1.91], [4.21, 3.37], [2.06, 3.37], [2.06, 2.35], [0.74, 2.35], [0.74, 3.99], [0, 3.99]]);
+    const edges: Edge[] = [[4, 5], [3, 4], [19, 20]];
+    const result = bevelEdges(mesh, edges, widest(mesh, edges) * 0.999, 1).mesh;
+    for (const face of result.faces.slice(0, mesh.faces.length)) expect(selfContact(result, face)).toBeNull();
+  });
+
+  /** Whether a face of the prism has a corner above 180 degrees with exactly one of its two sides bevelled. */
+  function hasInnerCorner(mesh: PolyMesh, edges: readonly Edge[]): boolean {
+    const bevelled = new Set(edges.map(([a, b]) => edgeKey(a, b)));
+    return mesh.faces.some((face) =>
+      face.some((v, i) => {
+        const before = face[(i + face.length - 1) % face.length];
+        const after = face[(i + 1) % face.length];
+        const reflex = dot(cross(sub(position(mesh, v), position(mesh, before)), sub(position(mesh, after), position(mesh, v))), faceNormal(mesh, face)) < 0;
+        return reflex && bevelled.has(edgeKey(before, v)) !== bevelled.has(edgeKey(v, after));
+      }),
+    );
+  }
+
+  it.each([7, 11, 99, 12345])('keeps all rewritten faces simple on random right-angled outlines (seed %i)', (seed) => {
+    const next = random(seed);
+    let checked = 0;
+    for (let run = 0; run < 60; run++) {
       // Columns of different widths, each with its own bottom and top: notches from both sides.
       const columns = 2 + Math.floor(next() * 4);
       const xs = [0];
@@ -589,7 +611,8 @@ describe('widest bevel at inner corners', () => {
       const list = allEdges(mesh);
       const sets = [[list[Math.floor(next() * list.length)]], list.filter(() => next() < 0.2), list.filter(() => next() < 0.5)];
       for (const edges of sets) {
-        if (edges.length === 0) continue;
+        if (!hasInnerCorner(mesh, edges)) continue;
+        checked++;
         const width = widest(mesh, edges) * 0.99;
         const result = bevelEdges(mesh, edges, width, 1).mesh;
         for (const face of result.faces.slice(0, mesh.faces.length)) {
@@ -597,5 +620,6 @@ describe('widest bevel at inner corners', () => {
         }
       }
     }
+    expect(checked).toBeGreaterThan(60);
   });
 });
