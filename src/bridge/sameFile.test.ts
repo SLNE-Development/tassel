@@ -150,7 +150,7 @@ describe('the other ways to open a project file', () => {
     const open = active().id;
     await reopenClosed();
     expect(active().id).not.toBe(open);
-    expect(active().filePath).toBeNull();
+    expect(active()).toMatchObject({ filePath: null, dirty: true });
     expect(active().state.order).toHaveLength(edited.state.order.length);
     expect(docs().filter((doc) => doc.filePath === FILE)).toHaveLength(1);
   });
