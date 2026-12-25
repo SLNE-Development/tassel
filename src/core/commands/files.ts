@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { flattenAssets } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { exportJavaModel } from '../minecraft/javaExport';
+import { reportDropped } from '../droppedData';
 import { parseProject } from '../project';
+import type { DroppedData } from '../removedFeatures';
 import { resolveGroupId } from '../refs';
 import { activeDoc } from '../state';
 import { exportFormats, importFormats } from '../types';
@@ -105,7 +107,7 @@ Materials: with reuseMaterials (default true) an imported material is not added 
 
 Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Tessel come back with their polygons (quads, n-gons) and corner UVs, other glTF files as triangles), obj (polygons and UVs kept; materials by name only), stl and ply (one object, no materials), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), tessel (a Tessel project file: ALL its objects with their modifiers, visibility, groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects).
 
-Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them.`,
+Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them. A tessel file with data this version no longer supports is imported without it: the first droppedContent warnings say what was dropped (the file itself stays unchanged).`,
     params: z.object({
       format: z.enum(importFormats),
       name: z.string().min(1).describe('File name, e.g. "chair.glb".'),
@@ -133,10 +135,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
       }
       const fallbackName = stem(p.name) || 'Import';
       let scene: ImportedScene;
-      let dropped: string[] = [];
+      let dropped: DroppedData[] = [];
       if (p.format === 'tessel') {
-        const { state: project, warnings } = parseProject(p.text ?? utf8FromBase64(p.base64 ?? ''));
-        dropped = warnings;
+        const { state: project, dropped: lost } = parseProject(p.text ?? utf8FromBase64(p.base64 ?? ''));
+        dropped = lost;
         if (project.order.length === 0) throw new Error('The project contains no objects, so there is nothing to import (for its materials alone use material.import)');
         scene = projectToScene(project);
       } else {
@@ -154,7 +156,9 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         reuseMaterials: p.reuseMaterials,
       });
       updateDocState(ctx, () => state);
-      return dropped.length > 0 ? { ...result, warnings: [...dropped, ...result.warnings] } : result;
+      const { warnings } = reportDropped(ctx.services, dropped, { name: p.name, rewritesFile: false });
+      // droppedContent: how many of the warnings are dropped data, which the UI shows as a notice of its own.
+      return warnings ? { ...result, warnings: [...warnings, ...result.warnings], droppedContent: warnings.length } : result;
     },
   }),
 

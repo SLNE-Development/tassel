@@ -178,7 +178,9 @@ async function importIntoActiveDoc() {
   if (!result) return;
   notifySuccess(getT().files.imported, getT().files.importedObjects(result.objects.length));
   // What the file had but could not be imported; the texts come from the command, like error messages.
-  if (result.warnings.length > 0) notifyInfo(getT().files.importNotes(result.warnings.length), result.warnings.join(' '));
+  // Dropped content has its own notice, raised by the command.
+  const notes = result.warnings.slice(result.droppedContent ?? 0);
+  if (notes.length > 0) notifyInfo(getT().files.importNotes(notes.length), notes.join(' '));
 }
 
 export const actions: readonly Action[] = [

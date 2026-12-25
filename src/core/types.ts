@@ -12,6 +12,7 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
+import type { DroppedData } from './removedFeatures';
 
 export type Vec3 = [number, number, number];
 
@@ -887,6 +888,21 @@ export interface Services {
   agent?: AgentToolsService | null;
   /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
+  /** Lasting messages to the user from commands (src/ui/droppedNotice.ts; fakes in tests). */
+  notices?: NoticeService | null;
+}
+
+/** What a file lost when a command read it (core/droppedData.ts). */
+export interface DroppedNotice {
+  dropped: readonly DroppedData[];
+  /** Name of the document or asset, or the file name of an import. */
+  name: string;
+  /** Whether saving the opened document writes over the file; false when the command only took its content. */
+  rewritesFile: boolean;
+}
+
+export interface NoticeService {
+  droppedData(notice: DroppedNotice): void;
 }
 
 /** Disk access for linked assets (core/assets). */

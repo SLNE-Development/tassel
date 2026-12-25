@@ -1,3 +1,4 @@
+import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { studioCommandTitles, studioEn } from './studio.en';
@@ -906,8 +907,12 @@ export const en: Dictionary = {
     imported: 'Imported',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
-    droppedTitle: 'Content dropped from the file',
+    droppedTitle: (name: string) => `Content dropped from “${name}”`,
+    dropped: (entry: DroppedData) => describeDropped(entry),
     droppedHint: 'The document contained content that Tessel no longer supports. Saving removes it from the file for good.',
+    droppedHintUnchanged: 'The file contains content that Tessel no longer supports. The file itself stays unchanged until it is opened and saved.',
+    factoryExport: (file: string, model: string) =>
+      `Cannot export to “${file}”: .factory.json files hold the machine data of factory models, which Tessel no longer supports and does not overwrite. Export to “${model}” instead.`,
   },
 
   toasts: {

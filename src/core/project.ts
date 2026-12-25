@@ -6,7 +6,7 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, dropRemovedData } from './removedFeatures';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
@@ -256,10 +256,10 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
 }
 
 /**
- * Parses and validates a project file. Throws with a readable message if it is not valid. `warnings` names
- * removed data of the file that the state no longer has (core/removedFeatures.ts).
+ * Parses and validates a project file. Throws with a readable message if it is not valid. `dropped` is the
+ * removed data of the file that the state no longer has (core/removedFeatures.ts), `warnings` the same in English.
  */
-export function parseProject(json: string): { name: string; state: DocState; warnings: string[] } {
+export function parseProject(json: string): { name: string; state: DocState; dropped: DroppedData[]; warnings: string[] } {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -326,7 +326,7 @@ export function parseProject(json: string): { name: string; state: DocState; war
   }
   return {
     name: parsed.data.name,
-    warnings: kept.warnings,
+    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,

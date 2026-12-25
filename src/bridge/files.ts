@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
-import { loadDocument } from '../ui/loadDocument';
+import { factoryModelName } from '../core/modelFiles';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 
@@ -40,7 +40,7 @@ export async function openProject(): Promise<void> {
   const path = await open({ multiple: false, directory: false, filters: [projectFilter()] });
   if (!path) return;
   const json = await invoke<string>('read_text_file', { path });
-  await loadDocument({ json, filePath: path, name: fileStem(path) });
+  await execute('document.load', { json, filePath: path, name: fileStem(path) });
 }
 
 /** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
@@ -82,6 +82,9 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   });
   if (!chosen) return false;
   const path = withExtension(chosen, format);
+  // Like the MCP export (src-tauri/src/tools.rs): the machine data of a factory model is not overwritten.
+  const model = factoryModelName(path);
+  if (model !== null) throw new Error(getT().files.factoryExport(fileName(path), model));
 
   if (format === 'obj') {
     // The .obj names its side files after itself, so it is written again for the chosen name.
@@ -104,6 +107,8 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
 export interface ImportOutcome {
   objects: { id: string; name: string }[];
   warnings: string[];
+  /** How many of the warnings, at the start, are content Tessel dropped (already shown as a notice). */
+  droppedContent?: number;
 }
 
 /** Shows an open dialog and imports the chosen 3D file into the active document. Resolves null if cancelled. */

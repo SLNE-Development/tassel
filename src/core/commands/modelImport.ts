@@ -163,6 +163,11 @@ export const modelImportCommands = [
             skipped.push({ source, reason: 'the output would replace a source file; choose another output folder' });
             continue;
           }
+          // A source like "gear.factory.bbmodel" would otherwise be written over that sidecar.
+          if (factorySidecarByName(target)) {
+            skipped.push({ source, reason: `the output would be a .factory.json file, ${FACTORY_SIDECAR_REASON} and does not overwrite` });
+            continue;
+          }
           const result = await readModel(service, source, p.parent);
           if ('skipped' in result) {
             skipped.push({ source, reason: result.skipped });

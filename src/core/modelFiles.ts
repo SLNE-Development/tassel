@@ -15,13 +15,19 @@ export function modelFileKind(path: string): ModelFileKind | null {
 /** Why a factory sidecar is not opened as a model, for callers that do not name the file. */
 export const FACTORY_SIDECAR_REASON = 'the machine data of a factory model, which Tessel no longer supports';
 
+/** For a `<model>.factory.json` path (any case): the file name of the model it belongs to, else null. */
+export function factoryModelName(path: string): string | null {
+  const match = /^(.*)\.factory\.json$/i.exec(path.split(/[\\/]/).pop()!);
+  return match ? `${match[1]}.json` : null;
+}
+
 /**
  * The error for a `<model>.factory.json` (any case), the machine data that stood next to a factory model; null
  * for every other file name. The backend refuses the same names with the same text.
  */
 export function factorySidecarByName(path: string): string | null {
-  const model = /^(.*)\.factory\.json$/i.exec(path.split(/[\\/]/).pop()!);
-  return model ? `"${path}" is ${FACTORY_SIDECAR_REASON}. Open the model "${model[1]}.json" instead.` : null;
+  const model = factoryModelName(path);
+  return model === null ? null : `"${path}" is ${FACTORY_SIDECAR_REASON}. Open the model "${model}" instead.`;
 }
 
 /** Keys of block/item models and item definitions: JSON with one of them is never taken for a factory sidecar. */

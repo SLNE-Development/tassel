@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures } from './library';
 import { docFormat } from '../formats';
@@ -193,7 +194,7 @@ export const documentCommands = [
     run(ctx, p) {
       const project = parseProject(p.json);
       const opened = open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
-      return project.warnings.length > 0 ? { ...opened, warnings: project.warnings } : opened;
+      return { ...opened, ...reportDropped(ctx.services, project.dropped, { name: opened.name, rewritesFile: true }) };
     },
   }),
 
