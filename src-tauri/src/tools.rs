@@ -91,7 +91,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         warnings). Its parent model chain is found the same way and shown read-only (see minecraft_get_parent, \
         minecraft_merge_parent, minecraft_hide_parent). A .bbmodel becomes a Minecraft Java document (Java \
         Block/Item projects) or a free document; what could not be imported (animations, locators, ...) is listed \
-        in dropped. Item model definitions (assets/<namespace>/items/<id>.json) and factory sidecars \
+        in dropped. Data of features Tessel no longer supports is dropped when a .tessel file is opened and \
+        listed in warnings; saving the document then removes it from the file for good. Item model definitions (assets/<namespace>/items/<id>.json) and factory sidecars \
         (<name>.factory.json) are not supported; to open a model that has a sidecar next to it, pass the model \
         itself. Returns \
         { opened, path, id, name, active }: id is the new document's id, to be passed as documentId to other \

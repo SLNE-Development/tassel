@@ -9,11 +9,9 @@ import { clipboardCommands } from './clipboard';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
-import { factoryCommands } from './factory';
 import { fileCommands } from './files';
 import { fontCommands } from './font';
 import { groupCommands } from './group';
-import { itemCommands } from './item';
 import { jobCommands } from './jobs';
 import { libraryCommands } from './library';
 import { materialCommands } from './material';
@@ -56,9 +54,7 @@ export const commands: readonly AnyCommand[] = [
   ...minecraftCommands,
   ...minecraftParentCommands,
   ...modelImportCommands,
-  ...factoryCommands,
   ...displayCommands,
-  ...itemCommands,
   ...fontCommands,
   ...groupCommands,
   ...materialCommands,
