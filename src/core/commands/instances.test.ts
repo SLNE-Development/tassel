@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { instanceWorldPosition } from '../instances/model';
 import { parseProject, serializeProject } from '../project';
 import { seededRandom } from '../scatter/random';
@@ -6,6 +6,12 @@ import { activeDoc, createAppState, withDoc } from '../state';
 import type { AppState, Vec3 } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
+
+// The real functions; wrapped so that one test can watch how often the positions of a set are read.
+vi.mock('../instances/model', async (importOriginal) => {
+  const model = await importOriginal<typeof import('../instances/model')>();
+  return { ...model, instanceWorldPosition: vi.fn(model.instanceWorldPosition) };
+});
 
 let app: AppState;
 const ctx: CommandContext = {
@@ -242,5 +248,29 @@ describe('instances.paint with minDistance', () => {
       [-1e12, 1e12],
     ];
     expect(await expectSameAsSlow([[1e12, 1e12]], [...far, [1e12, 1e12]], 1e-9)).toBe(2);
+  });
+
+  it('looks only at the positions near a point, not at all of them', async () => {
+    // 3,000 instances 2 m apart and 1,000 new points between them: comparing all would read millions of values.
+    const set = await instanceSet(Array.from({ length: 3000 }, (_, i) => ({ position: [(i % 60) * 2, 0, Math.floor(i / 60) * 2] })));
+    let reads = 0;
+    const real = vi.mocked(instanceWorldPosition).getMockImplementation()!;
+    vi.mocked(instanceWorldPosition).mockImplementation(
+      (object, item) =>
+        new Proxy(real(object, item), {
+          get: (position, key) => {
+            if (key === '0' || key === '2') reads++;
+            return Reflect.get(position, key);
+          },
+        }),
+    );
+    const random = seededRandom('between');
+    const points = Array.from({ length: 1000 }, () => [random() * 118, random() * 98]);
+    const result = await run('instances.paint', { set, points, minDistance: 0.5 });
+    vi.mocked(instanceWorldPosition).mockImplementation(real);
+    expect(result.added).toBeGreaterThan(500);
+    // Every position is read when it is put into the grid, and then only by the points around it.
+    expect(reads).toBeGreaterThanOrEqual(6000);
+    expect(reads).toBeLessThan(30_000);
   });
 });
