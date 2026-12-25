@@ -89,6 +89,21 @@ describe('bake.normal', () => {
     expect(Object.keys(state().textures)).toHaveLength(3);
   });
 
+  it('gives the target a copy when another object shares its material, and undoes in one step', async () => {
+    const { id: shared } = await run('material.create', { name: 'Stone', assignTo: [low, high] });
+    const steps = doc().past.length;
+    const result = await run('bake.normal', { targetId: low, sourceIds: [high] });
+    expect(result.materialId).not.toBe(shared);
+    expect(state().objects[low].materialId).toBe(result.materialId);
+    expect(state().objects[high].materialId).toBe(shared);
+    expect(state().materials[shared].maps).toEqual({});
+    expect(state().materials[result.materialId]).toMatchObject({ name: 'Stone.001', maps: { normal: result.textureId } });
+    expect(doc().past.length).toBe(steps + 1);
+    await run('history.undo');
+    expect(state().objects[low].materialId).toBe(shared);
+    expect(Object.keys(state().materials)).toEqual([shared]);
+  });
+
   it('only adds the texture with assign false', async () => {
     const result = await run('bake.normal', { targetId: low, sourceIds: [high], assign: false, name: 'Detail' });
     expect(result).toMatchObject({ name: 'Detail', materialId: null });
@@ -169,6 +184,42 @@ describe('bake onto a placed asset', () => {
     expect(state().materials[result.materialId]).toMatchObject({ baseColor: '#ff0000', maps: { occlusion: result.textureId } });
     expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
     expect(state().objects[low].materialId).toBe(result.materialId);
+  });
+
+  it('copies a material that another asset brought, since reloading that asset would wipe the bake', async () => {
+    const foreign = 'b~m';
+    addMaterial(foreign);
+    placeLow(null);
+    updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [low]: { ...s.objects[low], asset: { id: 'a', overrides: { p: foreign } } } } }));
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(foreign);
+    expect(state().materials[foreign].maps).toEqual({});
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+  });
+
+  it('leaves another instance alone that shares the colour-override material', async () => {
+    const shared = 'a-red';
+    addMaterial(shared);
+    placeLow(null);
+    updateDocState(ctx, (s) => {
+      const first = { ...s.objects[low], asset: { id: 'a', overrides: { p: shared } } };
+      const second = { ...first, id: 'second', name: 'Second' };
+      return { ...s, order: [...s.order, 'second'], objects: { ...s.objects, [low]: first, second } };
+    });
+    const steps = doc().past.length;
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(shared);
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+    expect(state().objects.second.asset?.overrides).toEqual({ p: shared });
+    expect(state().materials[shared].maps).toEqual({});
+    expect(doc().past.length).toBe(steps + 1);
+    // The bake survives a relink; the other instance keeps its material.
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].asset?.overrides).toEqual({ p: result.materialId });
+    expect(relinked.objects.second.asset?.overrides).toEqual({ p: shared });
+    await run('history.undo');
+    expect(state().objects[low].asset?.overrides).toEqual({ p: shared });
+    expect(state().materials[result.materialId]).toBeUndefined();
   });
 
   it('changes a material of its own in place', async () => {

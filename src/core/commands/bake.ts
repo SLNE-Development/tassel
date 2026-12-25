@@ -53,13 +53,26 @@ function withMaterial(state: DocState, targetId: string, materials: Readonly<Rec
   return { ...state.objects, [targetId]: syncInstance({ ...obj, asset: { id: asset.id, overrides: { ...current, ...materials } } }, asset) };
 }
 
+/** Whether any object other than `exceptId` shows the material: directly, through a part of its asset, or an override. */
+function usedByOthers(state: DocState, exceptId: string, materialId: string): boolean {
+  return Object.values(state.objects).some((o) => {
+    if (o.id === exceptId) return false;
+    if (o.materialId === materialId) return true;
+    if (!o.asset) return false;
+    if (Object.values(o.asset.overrides ?? {}).includes(materialId)) return true;
+    const asset = own(state.assets ?? {}, o.asset.id);
+    return !!asset && asset.parts.some((part) => partMaterial(part, o.asset?.overrides) === materialId);
+  });
+}
+
 /**
  * Adds the baked image as a new texture and, with `assign`, puts it into `slot` of the target's
  * materials. One state update, so one undo step. An object shows one material (a new one if it has
  * none). A placed asset shows one per part: every distinct material the parts show gets the map
  * (parts that showed the same material keep sharing it) and is stored as that part's override. A
- * material the asset brought is copied, since an asset reload would replace it; any other is
- * changed in place. materialId is the target's (first part's) material, materialIds all of them.
+ * material that any asset brought (its id contains the asset separator) is copied, since an asset
+ * reload would replace it, and so is one that another object shows (it would get the map too); any
+ * other is changed in place. materialId is the target's (first part's) material, materialIds all of them.
  */
 function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targetId: string, name: string, slot: TextureSlot, assign: boolean) {
   if (textureDataProblem('image/png', output.data)) throw new Error('Baking produced no valid image');
@@ -88,10 +101,11 @@ function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targ
       const known = made.get(shownId);
       if (known) return known;
       const found = shownId === null ? undefined : own(state.materials, shownId);
-      // A material the asset itself brought would be replaced by an asset reload: work on a copy.
-      const fromAsset = asset && found && found.id.startsWith(`${asset.id}${ASSET_ID_SEPARATOR}`);
+      // A material any asset brought would be replaced by that asset's reload, and one other objects show would
+      // change for them too: work on a copy.
+      const shared = found && (found.id.includes(ASSET_ID_SEPARATOR) || usedByOthers(state, targetId, found.id));
       let base: Material;
-      if (found && !fromAsset) base = found;
+      if (found && !shared) base = found;
       else if (found) base = { ...found, id: newId(), name: uniqueName(names, found.name) };
       else base = { id: newId(), name: uniqueName(names, target.name), ...defaultMaterial, maps: {} };
       names.push(base.name);
@@ -126,7 +140,7 @@ export const bakeCommands = [
   defineCommand({
     id: 'bake.normal',
     title: 'Normal-Map backen',
-    description: `Bake the surface detail of high-poly source objects into a tangent-space normal map for a low-poly target object, so that the target looks as detailed as the sources. For every texel of the target a ray is cast from its surface along the interpolated smooth vertex normal, outwards and inwards, up to maxDistance; the nearest source surface that faces the same way supplies its shading normal (smooth or flat, as the source is shaded; where sources run through each other, e.g. a bump pushed into a body, the outer, visible surface is taken instead of one buried inside another source), which is stored relative to the target's tangent frame (OpenGL convention, green = +v, as glTF and the viewport use). The sources must sit where the target is (same place and size, the usual high-poly / low-poly pair). The target's frame is always built from SMOOTH normals, whatever its shading is set to: set the target to smooth shading (scene.set_smooth) to see the result as baked; on a flat-shaded target the lighting will look wrong along the facets. maxDistance defaults to 5 % of the target's bounding diagonal; coverage in the result is the share of the target's texels that found a source — if it is clearly below 1, the sources are further away than maxDistance (raise it) or do not cover the target; texels that found nothing stay flat (128, 128, 255). With assign (default) the texture goes into the normal slot of the target's material (a new material named like the target if it has none; other objects sharing that material get the map too; a placed asset gets the map per part: every distinct material its parts show gets it, stored as a per-part material override, as a copy if the material came with the asset; parts that showed the same material keep sharing it), all as one undo step. ${common} Returns { textureId, name, coverage, maxDistance, materialId, materialIds }; materialId is the target's material (for a multi-part asset the first part's), materialIds all materials that got the map.`,
+    description: `Bake the surface detail of high-poly source objects into a tangent-space normal map for a low-poly target object, so that the target looks as detailed as the sources. For every texel of the target a ray is cast from its surface along the interpolated smooth vertex normal, outwards and inwards, up to maxDistance; the nearest source surface that faces the same way supplies its shading normal (smooth or flat, as the source is shaded; where sources run through each other, e.g. a bump pushed into a body, the outer, visible surface is taken instead of one buried inside another source), which is stored relative to the target's tangent frame (OpenGL convention, green = +v, as glTF and the viewport use). The sources must sit where the target is (same place and size, the usual high-poly / low-poly pair). The target's frame is always built from SMOOTH normals, whatever its shading is set to: set the target to smooth shading (scene.set_smooth) to see the result as baked; on a flat-shaded target the lighting will look wrong along the facets. maxDistance defaults to 5 % of the target's bounding diagonal; coverage in the result is the share of the target's texels that found a source — if it is clearly below 1, the sources are further away than maxDistance (raise it) or do not cover the target; texels that found nothing stay flat (128, 128, 255). With assign (default) the texture goes into the normal slot of the target's material (a new material named like the target if it has none; a material that other objects show too is copied for the target, so they stay as they are; a placed asset gets the map per part: every distinct material its parts show gets it, stored as a per-part material override, as a copy if the material came with an asset or other objects show it; parts that showed the same material keep sharing it), all as one undo step. ${common} Returns { textureId, name, coverage, maxDistance, materialId, materialIds }; materialId is the target's material (for a multi-part asset the first part's), materialIds all materials that got the map.`,
     params: z.object({
       targetId: z.string().describe('The low-poly object that gets the normal map (id or name). Needs UVs.'),
       sourceIds: z.array(z.string()).min(1).describe(`The high-poly objects whose surface detail is baked: ${REFS_HINT}.`),
@@ -154,7 +168,7 @@ export const bakeCommands = [
   defineCommand({
     id: 'bake.ao',
     title: 'Umgebungsverdeckung backen',
-    description: `Bake ambient occlusion for an object into a greyscale texture: white where the surface sees the open surroundings, darker in creases, corners and where other objects are close. For every texel of the target, samples rays (cosine-weighted, the same deterministic set for every run) are cast into the hemisphere above the surface up to distance; the texel is the share of rays that hit nothing. Occluders are the target itself plus the objects in includeIds (e.g. the floor it stands on); other objects are ignored. distance defaults to 25 % of the bounding diagonal of the target and the included objects: smaller values keep the darkening close to creases and contacts, larger ones give broad soft shading. More samples give less noise (64 is good, 256 very clean) and take proportionally longer. The hemisphere follows the target's shading (smooth or flat). With assign (default) the texture goes into the occlusion slot of the target's material (a new material named like the target if it has none; other objects sharing that material get the map too; a placed asset gets the map per part: every distinct material its parts show gets it, stored as a per-part material override, as a copy if the material came with the asset; parts that showed the same material keep sharing it), all as one undo step; the viewport shows occlusion in material shading, where it darkens the ambient light. ${common} Returns { textureId, name, distance, materialId, materialIds }; materialId is the target's material (for a multi-part asset the first part's), materialIds all materials that got the map.`,
+    description: `Bake ambient occlusion for an object into a greyscale texture: white where the surface sees the open surroundings, darker in creases, corners and where other objects are close. For every texel of the target, samples rays (cosine-weighted, the same deterministic set for every run) are cast into the hemisphere above the surface up to distance; the texel is the share of rays that hit nothing. Occluders are the target itself plus the objects in includeIds (e.g. the floor it stands on); other objects are ignored. distance defaults to 25 % of the bounding diagonal of the target and the included objects: smaller values keep the darkening close to creases and contacts, larger ones give broad soft shading. More samples give less noise (64 is good, 256 very clean) and take proportionally longer. The hemisphere follows the target's shading (smooth or flat). With assign (default) the texture goes into the occlusion slot of the target's material (a new material named like the target if it has none; a material that other objects show too is copied for the target, so they stay as they are; a placed asset gets the map per part: every distinct material its parts show gets it, stored as a per-part material override, as a copy if the material came with an asset or other objects show it; parts that showed the same material keep sharing it), all as one undo step; the viewport shows occlusion in material shading, where it darkens the ambient light. ${common} Returns { textureId, name, distance, materialId, materialIds }; materialId is the target's material (for a multi-part asset the first part's), materialIds all materials that got the map.`,
     params: z.object({
       targetId: z.string().describe('The object that gets the occlusion map (id or name). Needs UVs.'),
       size,
