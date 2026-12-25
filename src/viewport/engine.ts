@@ -56,7 +56,7 @@ import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
-import { rotateAbout, scaleAbout } from './groupTransform';
+import { dragItems, type DragItem, rotateAbout, scaleAbout } from './groupTransform';
 import { SurfaceMaterials } from './surfaces';
 import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
 
@@ -464,7 +464,7 @@ export class ViewportEngine {
     const empties = [...this.entries.values()].filter((entry) => entry.obj.empty && entry.group.visible);
     for (const entry of empties) entry.group.visible = false;
     try {
-      studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.worldBox(), accumulate: 1, overlays });
+      studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.renderedBox(), accumulate: 1, overlays });
     } finally {
       for (const entry of empties) entry.group.visible = true;
     }
@@ -736,16 +736,12 @@ export class ViewportEngine {
   /** Commits a group drag as one `scene.set_transform` with every object that changed. */
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
     const state = this.docState();
-    const items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[] = [];
-    for (const [id, next] of this.groupDragTransforms(drag)) {
-      const t = state?.objects[id] ? this.entries.get(id)?.obj.transform : undefined;
-      if (!t) continue;
-      const item: (typeof items)[number] = { id };
-      if (!sameVec3(next.position, t.position)) item.position = next.position;
-      if (!sameVec3(next.rotation, t.rotation)) item.rotation = next.rotation;
-      if (!sameVec3(next.scale, t.scale)) item.scale = next.scale;
-      if (item.position || item.rotation || item.scale) items.push(item);
-    }
+    if (!state) return this.resetTransforms();
+    const shown = new Map([...drag.start.keys()].flatMap((id) => {
+      const t = this.entries.get(id)?.obj.transform;
+      return t ? [[id, t] as const] : [];
+    }));
+    const items = dragItems(state, shown, this.groupDragTransforms(drag));
     if (items.length === 0) return this.resetTransforms();
     this.commitTransforms(items);
   }
@@ -756,7 +752,7 @@ export class ViewportEngine {
    * keys change the static transform (anim.set_pose with autoKey). The same holds for a child whose parent is
    * animated, which is not displayed at its static place either. Otherwise it is a plain scene.set_transform.
    */
-  private commitTransforms(items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[]): void {
+  private commitTransforms(items: DragItem[]): void {
     const state = this.docState();
     const animated = state !== undefined && this.docId !== null && items.some((item) => isAnimated(state, item.id));
     const run = animated ? execute('anim.set_pose', { frame: frameOf(this.docId!), items, autoKey: true }) : execute('scene.set_transform', { items });
@@ -1416,7 +1412,7 @@ export class ViewportEngine {
         const target = this.poseShot(camera, view, opts.fit !== false, frame, current);
         // Each view is rendered at its own size, not scaled down from a larger picture.
         this.renderer.setSize(rect.width, rect.height, false);
-        if (studio && opts.studio) studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.worldBox(), accumulate });
+        if (studio && opts.studio) studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.renderedBox(), accumulate });
         else stage.draw(this.renderer, camera, target, undefined, scene.worldBox());
         // Read the canvas in the same task, before the browser presents (and may discard) the frame.
         context.drawImage(this.canvas, rect.x, rect.y, rect.width, rect.height);
