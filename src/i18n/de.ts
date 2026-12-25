@@ -1403,7 +1403,7 @@ export const de = {
     dropUnsupported: (name: string) => `${name} kann nicht geöffnet werden; zieh .json-, .bbmodel- oder .tessel-Dateien hierher`,
     parent: {
       title: 'Elternmodell',
-      prompt: (parent: string) => `Dieses Modell erbt von „${parent}“. Wie soll Tessel mit dem Elternmodell umgehen?`,
+      prompt: (name: string, parent: string) => `„${name}“ erbt von „${parent}“. Wie soll Tessel mit dem Elternmodell umgehen?`,
       show: 'Geerbtes anzeigen (schreibgeschützt)',
       showText: 'Elemente und Texturen des Elternmodells erscheinen im Viewport, gehören aber nicht zum Modell.',
       merge: 'Ins Modell übernehmen',

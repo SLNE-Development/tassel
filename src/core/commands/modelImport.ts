@@ -3,13 +3,17 @@ import { z } from 'zod';
 import { importBbmodel } from '../bbmodel';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { openJavaModelWithParents, parentModes, type ParentMode } from '../minecraft/openModel';
-import { FACTORY_SIDECAR_REASON, factorySidecarByName, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, modelFileKind, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { FACTORY_SIDECAR_REASON, factorySidecarByName, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, modelFileKind, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { serializeProject } from '../project';
 import { addDoc, createDoc, uniqueName } from '../state';
 import type { DocState, JavaImage } from '../types';
 import { defineCommand, type CommandContext } from './registry';
 
 const imageSchema = z.object({ data: z.string().min(1), width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) });
+
+/** How two paths are compared: Windows and macOS do not tell names apart by case (or, on macOS, by Unicode form). */
+// A leading "//" counts as "/": outside Windows it is one, and taking two paths for the same only skips a file.
+const pathKey = (path: string) => normalisePath(path).replace(/^\/\//, '/').normalize('NFC').toLowerCase();
 
 /** Most files one conversion handles. */
 export const MAX_BATCH_FILES = 5000;
@@ -129,7 +133,7 @@ export const modelImportCommands = [
     id: 'document.convert_models',
     title: 'Modellordner konvertieren',
     description:
-      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "tessel" writes Tessel projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. .json files that are not models (blockstates, item definitions, lang files, the .factory.json files of factory models) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
+      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "tessel" writes Tessel projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. Sources are taken in path order, and no two of them write the same output in one run: when a later one would (rock.bbmodel and rock.json both become rock.tessel; names that differ only in case count as the same), it is listed under skipped with a reason naming the first source, also with overwrite. .json files that are not models (blockstates, item definitions, lang files, the .factory.json files of factory models) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
     params: z.object({
       folder: z.string().min(1),
       output: z.string().min(1).optional(),
@@ -142,13 +146,15 @@ export const modelImportCommands = [
     async run(ctx, p) {
       const service = ctx.services.modelFiles;
       if (!service) throw new Error('Files cannot be read here');
-      const files = (await service.list(p.folder, p.recursive)).filter((f) => modelFileKind(f));
+      const files = (await service.list(p.folder, p.recursive)).filter((f) => modelFileKind(f)).sort();
       if (files.length > MAX_BATCH_FILES) throw new Error(`The folder has ${files.length} model files; at most ${MAX_BATCH_FILES} are converted at once`);
       const output = p.output ?? p.folder;
       const converted: { source: string; output: string; warnings: string[] }[] = [];
       const skipped: { source: string; reason: string }[] = [];
       const failed: { source: string; error: string }[] = [];
-      const sources = new Set(files.map((f) => f.replace(/\\/g, '/').toLowerCase()));
+      const sources = new Set(files.map(pathKey));
+      /** The outputs written in this run, by path key. */
+      const written = new Map<string, { source: string; output: string }>();
       for (const source of files) {
         try {
           if (factorySidecarByName(source)) {
@@ -159,7 +165,7 @@ export const modelImportCommands = [
           const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
           const { stem } = splitPath(source);
           const target = joinPath(output, `${relDir}${stem}.${p.target}`);
-          if (sources.has(target.replace(/\\/g, '/').toLowerCase())) {
+          if (sources.has(pathKey(target))) {
             skipped.push({ source, reason: 'the output would replace a source file; choose another output folder' });
             continue;
           }
@@ -183,6 +189,11 @@ export const modelImportCommands = [
           } else {
             text = serializeProject(createDoc(stem, result.state));
           }
+          const first = written.get(pathKey(target));
+          if (first !== undefined) {
+            skipped.push({ source, reason: `${first.source} was already converted to ${first.output} in this run (names that differ only in case count as the same file); rename one of the two, or move it to another folder` });
+            continue;
+          }
           try {
             await service.write(target, text, p.overwrite);
           } catch (error) {
@@ -191,6 +202,7 @@ export const modelImportCommands = [
             else throw error;
             continue;
           }
+          written.set(pathKey(target), { source, output: target });
           converted.push({ source, output: target, warnings: result.warnings });
         } catch (error) {
           failed.push({ source, error: (error as Error).message ?? String(error) });
