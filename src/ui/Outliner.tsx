@@ -10,6 +10,7 @@ import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
 import { useUi } from './uiStore';
+import { siblingRow } from './rowNav';
 
 /** Indentation per nesting level and the left padding of top-level rows, in pixels. */
 const INDENT = 16;
@@ -50,6 +51,8 @@ function RenameInput({ kind, id, name }: { kind: RowKind; id: string; name: stri
 
 const isRow = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.dataset.row !== undefined;
 const depthOf = (el: HTMLElement) => Number(el.dataset.depth);
+/** The next / previous row, skipping what sits between rows (the instance list of an expanded set). */
+const rowSibling = (el: Element, direction: 1 | -1) => siblingRow<Element>(el, direction, (e) => isRow(e)) as HTMLElement | null;
 
 /**
  * Keys every row shares: Enter / Space select, F2 renames, Up / Down move the focus, Left / Right
@@ -70,24 +73,25 @@ function onRowKeyDown(e: KeyboardEvent<HTMLDivElement>, row: RowRef, select: (e:
       useUi.setState({ renamingId: row.id });
       break;
     case 'ArrowDown':
-      focus(el.nextElementSibling);
+      focus(rowSibling(el, 1));
       break;
     case 'ArrowUp':
-      focus(el.previousElementSibling);
+      focus(rowSibling(el, -1));
       break;
     case 'ArrowLeft': {
       if (expanded) {
         setCollapsed(row.id, true);
         break;
       }
-      let parent = el.previousElementSibling;
-      while (isRow(parent) && depthOf(parent) >= depthOf(el)) parent = parent.previousElementSibling;
+      let parent = rowSibling(el, -1);
+      while (parent && depthOf(parent) >= depthOf(el)) parent = rowSibling(parent, -1);
       focus(parent);
       break;
     }
     case 'ArrowRight': {
+      const next = rowSibling(el, 1);
       if (expanded === false) setCollapsed(row.id, false);
-      else if (expanded && isRow(el.nextElementSibling) && depthOf(el.nextElementSibling) > depthOf(el)) focus(el.nextElementSibling);
+      else if (expanded && next && depthOf(next) > depthOf(el)) focus(next);
       break;
     }
     default:

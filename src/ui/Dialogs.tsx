@@ -6,6 +6,7 @@ import { useJobs } from '../app/jobs';
 import { isFinished } from '../core/jobs';
 import { requestCloseDoc, saveActiveDoc } from './actions';
 import { dirtyDocNames, quitNow } from './closeGuard';
+import { DialogErrorBoundary } from './ErrorFallbacks';
 import { notifyError } from './toast';
 import { useUi } from './uiStore';
 
@@ -150,9 +151,15 @@ function LockedCloseDialog() {
 export function Dialogs() {
   return (
     <>
-      <LockedCloseDialog />
-      <CloseDocDialog />
-      <QuitDialog />
+      <DialogErrorBoundary onDismiss={() => useUi.setState({ lockedCloseId: null })}>
+        <LockedCloseDialog />
+      </DialogErrorBoundary>
+      <DialogErrorBoundary onDismiss={() => useUi.setState({ closeDocId: null })}>
+        <CloseDocDialog />
+      </DialogErrorBoundary>
+      <DialogErrorBoundary onDismiss={() => useUi.setState({ quitOpen: false })} onQuit={quitNow}>
+        <QuitDialog />
+      </DialogErrorBoundary>
     </>
   );
 }

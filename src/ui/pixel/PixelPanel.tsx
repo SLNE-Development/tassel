@@ -1,10 +1,10 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { PickMenu } from '../controls';
-import { LiveEdit } from '../live';
+import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
 import { layerRowKeyDown } from '../rowKeys';
 import { useThumbnail } from '../textureFiles';
@@ -79,27 +79,6 @@ function Textures({ current }: { current: Texture | undefined }) {
 }
 
 // ------------------------------------------------------------------ layers
-
-/**
- * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command re-encodes
- * the texture, so the next drag waits for it instead of running into it.
- */
-function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
-  const state = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous: Promise<void> }>({ edit: null, last: Promise.resolve(), previous: Promise.resolve() });
-  return {
-    scrub(params) {
-      const s = state.current;
-      const edit = (s.edit ??= new LiveEdit());
-      s.last = s.previous.then(() => edit.apply('paint.update_layer', params));
-      return s.last;
-    },
-    end() {
-      const s = state.current;
-      s.previous = s.last;
-      s.edit = null;
-    },
-  };
-}
 
 function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer: PaintLayer; active: boolean; tabStop: boolean }) {
   // The layer's image as a texture of its own: the thumbnail cache follows the object, which changes with the layer.
