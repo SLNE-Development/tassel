@@ -926,6 +926,7 @@ export const en: Dictionary = {
   toasts: {
     failed: 'That didn’t work',
     saved: 'Saved',
+    savedStillUnsaved: 'Saved, but there are still unsaved changes',
     exported: 'Exported',
     glbWritten: 'GLB file written',
     gltfWritten: 'glTF file written',
@@ -1324,7 +1325,7 @@ export const en: Dictionary = {
     dropUnsupported: (name: string) => `${name} cannot be opened; drop .json, .bbmodel or .tessel files`,
     parent: {
       title: 'Parent Model',
-      prompt: (parent: string) => `This model inherits from "${parent}". How should Tessel handle the parent?`,
+      prompt: (name: string, parent: string) => `"${name}" inherits from "${parent}". How should Tessel handle the parent?`,
       show: 'Show Inherited (Read-only)',
       showText: 'The parent elements and textures appear in the viewport but are not part of the model.',
       merge: 'Merge into Model',

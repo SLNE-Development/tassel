@@ -416,7 +416,7 @@ function detachReplaced(filePaths: string[], writerId: string): DocRef[] {
 
 async function writeDocument(project: ProjectInfo, docId: string, path: string, overwrite: boolean): Promise<boolean> {
   try {
-    const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string };
+    const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string; revision: string };
     let filePath: string;
     try {
       filePath = await projectsApi.writeText(project.id, path, doc.json, overwrite);
@@ -426,7 +426,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
       return false;
     }
     detachReplaced([filePath], doc.id);
-    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
+    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision });
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
     set({ selected: path });

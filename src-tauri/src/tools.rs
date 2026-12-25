@@ -69,7 +69,10 @@ pub fn native_tools() -> Vec<NativeTool> {
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
-        (its previous name). Other open tabs of the written file are detached from it, keeping their content as unsaved \
+        (its previous name). unsavedChanges: true means the file is written but the document still has changes it \
+        does not hold (made while saving): save again. library { written, failed, skipped } lists the linked textures \
+        written to their texture library files; skipped ones were not written because that file has newer pixels. \
+        Other open tabs of the written file are detached from it, keeping their content as unsaved \
         (listed in detached), and the user is told.",
       input_schema: json!({
         "type": "object",
@@ -855,9 +858,19 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   }
   mark.insert("filePath".into(), json!(path));
   mark.insert("name".into(), json!(name));
-  frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
+  // Which state was written: what changed in the meantime stays unsaved.
+  if let Some(revision) = doc.get("revision") {
+    mark.insert("revision".into(), revision.clone());
+  }
+  let marked = frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
 
   let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
+  // What the editor says about the save: still unsaved changes, texture library files.
+  for key in ["unsavedChanges", "library"] {
+    if let Some(value) = marked.get(key) {
+      result[key] = value.clone();
+    }
+  }
   if bytes.len() != json.len() {
     // Written gzip-compressed: say how large the JSON was.
     result["uncompressedBytes"] = json!(json.len());

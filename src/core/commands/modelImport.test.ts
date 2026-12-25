@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { testApp } from '../minecraft/testing';
-import { factorySidecarByName, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { factorySidecarByName, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { parseProject } from '../project';
 import { looksLikeJavaModel } from './modelImport';
 
@@ -112,6 +112,92 @@ describe('converting folders', () => {
   });
 });
 
+describe('two sources with the same output', () => {
+  const model = (to: number) => JSON.stringify({ elements: [{ from: [0, 0, 0], to: [to, to, to], faces: {} }] });
+
+  for (const overwrite of [true, false]) {
+    it(`converts the first and skips the second, naming the first (overwrite ${overwrite})`, async () => {
+      const { service, written } = folderService({ '/p/rock.bbmodel': javaBlock, '/p/rock.json': model(4) });
+      const t = testApp({ modelFiles: service });
+      const result = await t.run('document.convert_models', { folder: '/p', output: '/out', overwrite });
+      expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['/p/rock.bbmodel']);
+      expect(result.skipped).toEqual([{ source: '/p/rock.json', reason: collision('/p/rock.bbmodel', '/out/rock.tessel') }]);
+      expect(Object.keys(written)).toEqual(['/out/rock.tessel']);
+      // The Blockbench project kept its texture: the Java model did not replace it.
+      expect(Object.values(parseProject(written['/out/rock.tessel']).state.textures)).toHaveLength(1);
+    });
+  }
+
+  const collision = (first: string, target: string) =>
+    `${first} was already converted to ${target} in this run (names that differ only in case count as the same file); rename one of the two, or move it to another folder`;
+
+  it('treats names that differ only in case as the same output, in file and folder names', async () => {
+    const { service, written } = folderService({ 'C:\\p\\A\\Rock.json': model(2), 'C:\\p\\a\\rock.json': model(4) });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: 'C:\\p', output: 'C:\\out', overwrite: true });
+    expect(Object.keys(written)).toEqual(['C:\\out\\A\\Rock.tessel']);
+    expect(result.skipped).toEqual([{ source: 'C:\\p\\a\\rock.json', reason: collision('C:\\p\\A\\Rock.json', 'C:\\out\\A\\Rock.tessel') }]);
+  });
+
+  it('takes the sources in path order, however they are listed', async () => {
+    const { service } = folderService({ '/p/rock.json': model(4), '/p/rock.bbmodel': javaBlock });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
+    expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['/p/rock.bbmodel']);
+  });
+
+  it('converts equal names in different subfolders', async () => {
+    const { service, written } = folderService({ '/p/a/rock.json': model(2), '/p/b/rock.json': model(4) });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
+    expect(result.skipped).toEqual([]);
+    expect(Object.keys(written).sort()).toEqual(['/out/a/rock.tessel', '/out/b/rock.tessel']);
+  });
+
+  it('lets the second be converted when the first one was not', async () => {
+    const { service, written } = folderService({ '/p/broken.bbmodel': '{ not', '/p/broken.json': model(2), '/p/free.bbmodel': entity, '/p/free.json': model(4) });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/p', output: '/out', target: 'json' });
+    expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['/p/broken.json', '/p/free.json']);
+    expect(Object.keys(written).sort()).toEqual(['/out/broken.json', '/out/free.json']);
+  });
+
+  it('writes nothing over a source, also one that is converted later', async () => {
+    const { service, written } = folderService({ '/p/rock.bbmodel': javaBlock, '/p/rock.json': model(4) });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/p', target: 'json', overwrite: true });
+    expect(written).toEqual({});
+    expect(result.converted).toEqual([]);
+    expect(result.skipped.map((s: { reason: string }) => s.reason)).toEqual(Array(2).fill('the output would replace a source file; choose another output folder'));
+  });
+});
+
+describe('other spellings of the source folder', () => {
+  const model = JSON.stringify({ elements: [] });
+  const reason = 'the output would replace a source file; choose another output folder';
+
+  for (const [folder, output] of [
+    ['/p', '/p/.'],
+    ['/p', '/p/sub/..'],
+    ['/p', '/q/../p'],
+    ['/p', '//p'],
+    ['/a/p', '/a//p/'],
+    ['/a/p', '//a/p'],
+    ['C:\\p', 'C:/p/./'],
+    ['C:\\p', 'c:\\q\\..\\P'],
+    ['\\\\host\\share\\p', '//host/share//x/../p'],
+  ]) {
+    it(`never writes over a source with output ${output}`, async () => {
+      const sep = folder.includes('\\') ? '\\' : '/';
+      const { service, written } = folderService({ [`${folder}${sep}rock.json`]: model });
+      const t = testApp({ modelFiles: service });
+      const result = await t.run('document.convert_models', { folder, output, target: 'json', overwrite: true });
+      expect(written).toEqual({});
+      expect(result.skipped.map((s: { reason: string }) => s.reason)).toEqual([reason]);
+    });
+  }
+});
+
 describe('factory sidecars', () => {
   // The <model>.factory.json Tessel 0.3.0 wrote next to a model, cut down.
   const sidecar = JSON.stringify({ schema_version: 1, generator: 'Tessel', machine: { id: 'factory:gear', model: 'gear' }, footprint: { size: [1, 1, 1] }, rotation: {}, ports: [], facings: {} });
@@ -192,6 +278,19 @@ describe('helpers', () => {
     expect(relativePath('C:\\A', 'c:\\a\\x\\y.json')).toBe('x/y.json');
     expect(relativePath('/a', '/ab/c.json')).toBeNull();
     expect(joinPath('/out/', 'x/y.tessel')).toBe('/out/x/y.tessel');
+  });
+
+  it('compares paths without ".", ".." and repeated separators, keeping drive and share', () => {
+    const spellings: [string, string][] = [
+      ['/a//b/./c/../d/', '/a/b/d'],
+      ['/../..', '/'],
+      ['C:\\a\\..\\..\\b', 'C:/b'],
+      ['C:\\', 'C:/'],
+      ['\\\\host\\share\\a\\..\\..', '//host/share'],
+      // Only "//name/name" is a share; a doubled slash before one folder is just a doubled slash.
+      ['//p', '/p'],
+    ];
+    for (const [path, expected] of spellings) expect(normalisePath(path), path).toBe(expected);
   });
 
   it('tells models from other pack JSON', () => {
