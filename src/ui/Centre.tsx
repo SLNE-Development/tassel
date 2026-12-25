@@ -5,9 +5,6 @@ import { useT } from '../i18n';
 import { Viewport } from '../viewport/Viewport';
 import { shortcutLabel } from './actions';
 import { useDocFormat } from './format';
-import { useItemPreviewController, useItemUi } from './items/itemStore';
-import { ItemPreviewOverlay } from './items/ItemPreviewOverlay';
-import { ItemTreePane } from './items/ItemTree';
 import { LastOpPanel } from './LastOpPanel';
 import { ModeSwitch } from './ModeSwitch';
 import { PaintHint, PaintOptions } from './paint/PaintOptions';
@@ -56,17 +53,11 @@ function EmptyHint() {
 export function Centre() {
   const format = useDocFormat();
   const minecraft = isMinecraftFormat(format);
-  // Item definitions have no scene of their own: their tree sits left of the preview, in every workspace.
-  const item = format === 'minecraft_item';
-  const workspace = useApp((s) => (item ? 'modeling' : s.workspace));
-  const uvSplit = useUvUi((s) => s.split);
-  const itemSplit = useItemUi((s) => s.split);
+  const workspace = useApp((s) => s.workspace);
+  const split = useUvUi((s) => s.split);
   // Minecraft documents paint pixel art: the 2D texture editor sits beside the 3D view, like the UV editor.
   const pixelPaint = minecraft && workspace === 'paint';
   const uv = workspace === 'uv' || pixelPaint;
-  const split = item ? itemSplit : uvSplit;
-  const left = uv || item;
-  useItemPreviewController();
   return (
     <main data-dock-centre className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-ink">
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -75,18 +66,12 @@ export function Centre() {
           {pixelPaint ? <PixelEditor /> : minecraft ? <CuboidUvEditor /> : <UvEditor />}
         </div>
       )}
-      {item && (
-        <div className="absolute inset-y-0 left-0" style={{ width: `${split * 100}%` }}>
-          <ItemTreePane />
-        </div>
-      )}
       {/* The 3D view: everything in modelling, the right part next to the UV editor. Its overlays stay inside it. */}
-      <div className="absolute inset-y-0 right-0 overflow-hidden" style={{ left: left ? `${split * 100}%` : 0 }}>
+      <div className="absolute inset-y-0 right-0 overflow-hidden" style={{ left: uv ? `${split * 100}%` : 0 }}>
         {/* The viewport stays mounted in every workspace so its camera and the screenshot service survive. */}
         <ViewportHost />
         <CameraViewBadge />
-        {workspace === 'modeling' && !item && <EmptyHint />}
-        {item && <ItemPreviewOverlay />}
+        {workspace === 'modeling' && <EmptyHint />}
         {workspace === 'display' && minecraft ? (
           // The display workspace draws its own reference scenes over the (still mounted) modelling view.
           <DisplayViewport />
@@ -100,10 +85,10 @@ export function Centre() {
           </>
         ) : (
           <>
-            {!minecraft && !item && <ModeSwitch />}
-            {!minecraft && !item && workspace === 'modeling' && <RendererSwitch />}
+            {!minecraft && <ModeSwitch />}
+            {!minecraft && workspace === 'modeling' && <RendererSwitch />}
             <PreviewOptions />
-            {!minecraft && !item && <LastOpPanel />}
+            {!minecraft && <LastOpPanel />}
           </>
         )}
       </div>
@@ -111,7 +96,7 @@ export function Centre() {
       <UvOverlays />
       </div>
       {/* The timeline docks under the views and takes its height from them. */}
-      {!minecraft && !item && <TimelineDock />}
+      {!minecraft && <TimelineDock />}
     </main>
   );
 }

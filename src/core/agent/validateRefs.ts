@@ -100,7 +100,7 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
 function createsUnpredictable(command: string, made: { kind: Kind; names: unknown[] } | null): Kind[] {
   // A creating command without a name gets a default name (made unique), which is not known here.
   if (made) return made.names.some((n) => typeof n !== 'string' || n === '') ? [made.kind] : [];
-  if (/^(scene\.(duplicate|mirror|boolean|place)|import\.|file\.|document\.load|script\.|cuboid\.add|material\.(import|duplicate)|factory\.place|minecraft\.)/.test(command)) {
+  if (/^(scene\.(duplicate|mirror|boolean|place)|import\.|file\.|document\.load|script\.|cuboid\.add|material\.(import|duplicate)|minecraft\.)/.test(command)) {
     return ['object', 'group', 'material'];
   }
   if (/\.(add|create|duplicate|import|load|new)/.test(command)) return ['object', 'group', 'material'];

@@ -473,3 +473,15 @@ fn text_files_are_decoded() {
   assert!(files::decode_text(&[0xc3, 0x28]).is_err());
   assert_eq!(files::decode_text(b"").unwrap(), "");
 }
+
+#[test]
+fn file_open_passes_on_what_the_project_file_loses() {
+  let dir = TempDir::new("open-warnings");
+  let file = dir.file("old.tessel", "{}");
+  let mock = Mock::with(|command, _| {
+    (command == "document.load").then(|| Ok(json!({ "id": "doc9", "name": "old", "warnings": ["The zoom chain was dropped."] })))
+  });
+  let output = call(&mock, "file_open", json!({ "path": file }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(output.value["warnings"], json!(["The zoom chain was dropped."]));
+}

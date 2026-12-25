@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMesh } from './fileFormat';
+import { MISSING_TEXTURE_PNG } from './minecraft/javaImport';
 import { testApp } from './minecraft/testing';
 import { evaluateObject } from './modifiers/evaluate';
 import { parseProject, serializeProject } from './project';
@@ -14,6 +15,7 @@ const removed: [string, string, Record<string, unknown>][] = [
   ['series', 'a Series Format', { series: { name: 'Serie', styles: {}, intro: null, effects: [] } }],
   ['storyboard', 'a Storyboard', { storyboard: { episode: { shots: [] }, frames: [], status: 'draft' } }],
   ['set', 'a Set', { set: { unitMeters: 1, params: [], cameras: [], anchors: [], clips: [], rules: [] } }],
+  ['minecraft_item', 'a Minecraft Item Definition', { item: { namespace: 'minecraft', id: 'apple', version: '26.3', definition: { model: { type: 'minecraft:model', model: 'minecraft:item/apple' } } } }],
 ];
 
 const file = (documentFormat: unknown, rest: Record<string, unknown> = {}) =>
@@ -351,5 +353,77 @@ describe('a free document with data of the world tools', () => {
 
   it('opens a file with broken source data', () => {
     expect(parseProject(file('free', { world: { roads: { nodes: [null] }, terrain: { size: 'x' }, water: [5] } })).warnings).toEqual([warning]);
+  });
+});
+
+describe('a Minecraft factory model', () => {
+  const warning = 'This file is a Minecraft factory model. It was opened as a plain Minecraft Java model; the machine data (ports, footprint, facings) was dropped: Tessel no longer supports factory models.';
+  // What Tessel 0.3.0 wrote, cut down: a Java model with `documentFormat` minecraft_factory and the machine in `factory`.
+  const java = { version: '26.3', fileName: 'gear', parent: 'block/block', ambientOcclusion: false, guiLight: 'front', textureSize: [32, 32], credit: 'me', particle: null, display: { gui: { rotation: [30, 45, 0], translation: [0, 0, 0], scale: [0.5, 0.5, 0.5] } } };
+  const factory = {
+    id: 'factory:gear',
+    displayName: 'Gear',
+    footprint: [1, 1, 1],
+    anchor: [0, 0, 0],
+    facings: ['north', 'east'],
+    defaultFacing: 'north',
+    properties: { speed: 1 },
+    ports: [{ uid: 'u', id: 'in', name: 'In', kind: 'input', resource: 'item', connector: 'conveyor', face: 'south', position: [8, 4, 16], size: [14, 2], capacity: null, rate: null, tags: [], properties: {} }],
+  };
+  const face = { enabled: true, texture: 't', uv: [0, 0, 16, 4], rotation: 90, tintIndex: null, cullface: null };
+  const cuboid = { from: [-8, -2, -8], to: [8, 2, 8], inflate: 0, rescale: false, shade: true, lightEmission: 3, shadeDirectionOverride: null, locked: false, export: true, color: 2, faces: Object.fromEntries(['north', 'east', 'south', 'west', 'up', 'down'].map((f) => [f, face])) };
+  const element = { id: 'a', name: 'belt', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: 'g', materialId: null, cuboid };
+  const content = {
+    java,
+    factory,
+    objects: [element],
+    groups: [{ id: 'g', name: 'base', parentId: null, pivot: [8, 0, 8] }],
+    textures: [{ id: 't', name: 'belt', mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16, java: { namespace: 'mymod', folder: 'block', key: '0' } }],
+  };
+  const full = () => file('minecraft_factory', content);
+
+  it('opens as a plain Java model with everything but the machine data', () => {
+    const parsed = parseProject(full());
+    expect(parsed.warnings).toEqual([warning]);
+    expect(parsed.state.format).toBe('minecraft_java');
+    expect(parsed.state).not.toHaveProperty('factory');
+    expect(parsed.state).toEqual(parseProject(file('minecraft_java', { ...content, factory: undefined })).state);
+    expect(parsed.state.java).toMatchObject({ fileName: 'gear', parent: 'block/block', display: java.display });
+    expect(parsed.state.objects.a.cuboid).toEqual(cuboid);
+    expect(parsed.state.objects.a.groupId).toBe('g');
+    expect(parsed.state.groups.g.pivot).toEqual([8, 0, 8]);
+    expect(parsed.state.textures.t.java).toEqual({ namespace: 'mymod', folder: 'block', key: '0' });
+  });
+
+  it('is saved as a Java model', async () => {
+    const t = testApp();
+    const loaded = await t.run('document.load', { json: full() });
+    expect(loaded.warnings).toEqual([warning]);
+    for (const compact of [false, true]) {
+      const saved = serializeProject(t.app().docs[loaded.id], { compact });
+      expect(JSON.parse(saved).documentFormat).toBe('minecraft_java');
+      expect(JSON.parse(saved)).not.toHaveProperty('factory');
+      expect(parseProject(saved).warnings).toEqual([]);
+    }
+  });
+
+  it('warns when it is imported into another document', async () => {
+    const t = testApp();
+    const result = await t.run('import.file', { format: 'tessel', name: 'x.tessel', text: full() });
+    expect(result.warnings).toContain(warning);
+  });
+
+  it('opens whatever stands where the machine data was', () => {
+    for (const value of [undefined, null, {}, 'x', 5, [], { ports: 'no' }]) {
+      const parsed = parseProject(file('minecraft_factory', { factory: value }));
+      expect(parsed.warnings).toEqual([warning]);
+      expect(parsed.state.format).toBe('minecraft_java');
+    }
+    // In a document of another format the field is an unknown key like any other.
+    for (const format of ['free', 'minecraft_java']) {
+      const parsed = parseProject(file(format, { factory }));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state).not.toHaveProperty('factory');
+    }
   });
 });
