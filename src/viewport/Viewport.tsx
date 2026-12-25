@@ -9,7 +9,7 @@ import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { getT } from '../i18n';
 import { ViewportEngine } from './engine';
-import { unavailableNotice, type RebuildStep } from './rendererGuard';
+import { rebuildStep, unavailableNotice } from './rendererGuard';
 
 /** How often the viewport rebuilds itself after a lost graphics device before it stays down. */
 const MAX_REBUILDS = 3;
@@ -24,12 +24,13 @@ export function Viewport() {
   // Bumped to build a new engine after the graphics device was lost.
   const [generation, setGeneration] = useState(0);
   const rebuilds = useRef(0);
+  const cameras = useRef<ReturnType<ViewportEngine['exportCameras']> | null>(null);
 
   useEffect(() => {
     if (!container.current) return;
     const created: ViewportEngine = new ViewportEngine(container.current, (state) => {
       // A device that keeps dying is not rebuilt in a loop.
-      const step: RebuildStep = state.reason !== 'lost' ? 'none' : rebuilds.current < MAX_REBUILDS ? 'rebuilding' : 'given-up';
+      const step = rebuildStep(state, rebuilds.current, MAX_REBUILDS);
       notifyError(new Error(unavailableNotice(state, step, MAX_REBUILDS, getT().viewportNotices)));
       if (step === 'rebuilding') {
         rebuilds.current++;
@@ -38,6 +39,8 @@ export function Viewport() {
     });
     // An engine that has run for a while counts as healthy: a later loss gets the full number of rebuilds again.
     const healthy = setTimeout(() => (rebuilds.current = 0), HEALTHY_AFTER_MS);
+    // A rebuilt engine keeps every document's camera.
+    if (cameras.current) created.importCameras(cameras.current);
     engine.current = created;
     services.viewport = created.service;
     // The asset / instance / area tools (ui/scene) draw and pick through the engine.
@@ -47,6 +50,7 @@ export function Viewport() {
       if (services.viewport === created.service) services.viewport = null;
       setViewportTools(null);
       engine.current = null;
+      cameras.current = created.exportCameras();
       created.dispose();
     };
   }, [generation]);

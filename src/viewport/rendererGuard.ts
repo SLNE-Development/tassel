@@ -10,9 +10,23 @@ export type Unavailable = { reason: 'lost' | 'init-failed'; detail: string; mess
 /** What the viewport does after the renderer became unavailable. */
 export type RebuildStep = 'rebuilding' | 'given-up' | 'none';
 
+/**
+ * What to do after the renderer became unavailable. A lost device is rebuilt a few times; so is an engine
+ * that fails to start right after a rebuild (it counts as a rebuild attempt). A first start that fails is not retried.
+ */
+export function rebuildStep(state: Unavailable, rebuildsSoFar: number, maxRebuilds: number): RebuildStep {
+  if (state.reason === 'init-failed' && rebuildsSoFar === 0) return 'none';
+  return rebuildsSoFar < maxRebuilds ? 'rebuilding' : 'given-up';
+}
+
 /** The translated message for the user: what happened and, for a lost device, whether the viewport is rebuilt. */
 export function unavailableNotice(state: Unavailable, step: RebuildStep, maxRebuilds: number, texts: Dictionary['viewportNotices']): string {
-  if (state.reason === 'init-failed') return texts.initFailed(state.detail);
+  if (state.reason === 'init-failed') {
+    const failed = texts.initFailed(state.detail);
+    if (step === 'rebuilding') return `${failed} ${texts.rebuilding}`;
+    if (step === 'given-up') return `${failed} ${texts.givenUp(maxRebuilds)}`;
+    return `${failed} ${texts.restartHint}`;
+  }
   const lost = texts.deviceLost(state.detail || texts.unknownReason);
   if (step === 'rebuilding') return `${lost} ${texts.rebuilding}`;
   if (step === 'given-up') return `${lost} ${texts.givenUp(maxRebuilds)}`;

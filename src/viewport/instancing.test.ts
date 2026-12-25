@@ -1,9 +1,9 @@
-import { MeshStandardMaterial } from 'three/webgpu';
+import { Box3, MeshStandardMaterial, Object3D, Vector3 } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import { createPrimitive } from '../core/mesh/primitives';
 import type { InstanceItem, InstanceSet } from '../core/types';
 import { MeshGeometry } from './geometry';
-import { createInstancedMesh, instanceLocalBox, updateInstances } from './instancing';
+import { createInstancedMesh, instanceLocalBox, updateInstances, worldBoxOf } from './instancing';
 
 const item = (id: string, z: number): InstanceItem => ({ id, position: [0, 0, z], rotation: [0, 0, 0], scale: [1, 1, 1] });
 const setOf = (count: number): InstanceSet => ({ items: Array.from({ length: count }, (_, i) => item(`i${i}`, -i * 5)) });
@@ -17,6 +17,37 @@ describe('createInstancedMesh', () => {
       expect(mesh.castShadow).toBe(true);
       expect(mesh.receiveShadow).toBe(true);
     }
+  });
+});
+
+describe('worldBoxOf', () => {
+  const sourceOf = (count: number, at: [number, number, number], visible = true) => {
+    const geometry = new MeshGeometry(createPrimitive('cube'), false);
+    const mesh = createInstancedMesh(geometry, new MeshStandardMaterial(), count);
+    updateInstances(mesh, setOf(count));
+    const group = new Object3D();
+    group.position.set(...at);
+    return { visible, group, solid: mesh as Object3D, geometry: geometry.solid };
+  };
+
+  it('covers every instance of a set in world space (world box and group pivot), not one copy at the origin', () => {
+    const box = worldBoxOf([sourceOf(21, [10, 0, 0])])!;
+    expect(box.min.z).toBeLessThanOrEqual(-100);
+    expect(box.min.x).toBeGreaterThan(8);
+    expect(box.max.x).toBeLessThan(12);
+  });
+
+  it('unions several objects, skips hidden ones and is null without any', () => {
+    const box = worldBoxOf([sourceOf(2, [0, 0, 0]), sourceOf(2, [100, 0, 0]), sourceOf(2, [-1000, 0, 0], false)])!;
+    expect(box.min.x).toBeGreaterThan(-5);
+    expect(box.max.x).toBeGreaterThan(99);
+    expect(worldBoxOf([sourceOf(2, [0, 0, 0], false)])).toBeNull();
+    expect(worldBoxOf([])).toBeNull();
+  });
+
+  it('uses the box of the mesh being edited instead of the solid', () => {
+    const box = worldBoxOf([{ ...sourceOf(21, [0, 0, 0]), editBox: new Box3(new Vector3(-1, -1, -1), new Vector3(1, 1, 1)) }])!;
+    expect(box.min.z).toBeGreaterThanOrEqual(-1);
   });
 });
 

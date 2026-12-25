@@ -59,9 +59,9 @@ import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
 import { rotateAbout, scaleAbout } from './groupTransform';
-import { instanceLocalBox } from './instancing';
+import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
-import { groupChange, objectChange, type TransformItem } from './dragCommit';
+import { dragCommand, groupDragItems, objectDragItems, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
 import { SurfaceMaterials } from './surfaces';
 import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
@@ -759,18 +759,14 @@ export class ViewportEngine {
    * visible objects among `ids` (the box around their own boxes). False if none of them is visible.
    */
   private placeGroupPivot(ids: readonly string[]): boolean {
-    const box = new Box3();
-    const part = new Box3();
-    for (const id of ids) {
-      const entry = this.entries.get(id);
-      if (!entry || !entry.obj.visible) continue;
-      // Instance sets: the box around all instances, not one copy at the origin.
-      const local = instanceLocalBox(entry.solid, entry.solid.geometry);
-      if (!local || local.isEmpty()) continue;
-      entry.group.updateWorldMatrix(true, false);
-      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
-    }
-    if (box.isEmpty()) return false;
+    // Instance sets: the box around all instances, not one copy at the origin.
+    const box = worldBoxOf(
+      ids.flatMap((id) => {
+        const entry = this.entries.get(id);
+        return entry ? [{ visible: entry.obj.visible, group: entry.group, solid: entry.solid, geometry: entry.solid.geometry }] : [];
+      }),
+    );
+    if (!box) return false;
     box.getCenter(this.groupPivot.position);
     this.groupPivot.quaternion.identity();
     this.groupPivot.scale.setScalar(1);
@@ -791,17 +787,8 @@ export class ViewportEngine {
   /** Commits a group drag as one `scene.set_transform` with every object that changed. */
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
     const state = this.stateOf(drag.docId);
-    const items: TransformItem[] = [];
-    let missing = false;
-    for (const [id, next] of this.groupDragTransforms(drag)) {
-      if (!state?.objects[id]) {
-        missing = true;
-        continue;
-      }
-      const item = groupChange(id, next, drag.start.get(id)!);
-      if (item) items.push(item);
-    }
-    if (missing) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
+    const { items, gone } = groupDragItems(state?.objects, this.groupDragTransforms(drag), drag.start);
+    if (gone) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
     if (items.length === 0) return this.resetTransforms();
     this.commitTransforms(items, drag.docId);
   }
@@ -813,11 +800,8 @@ export class ViewportEngine {
    * scene.set_transform.
    */
   private commitTransforms(items: TransformItem[], docId: string | null): void {
-    const tracks = this.stateOf(docId)?.animation?.tracks;
-    const animated = tracks !== undefined && docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
-    // Always for the document the drag began in, whichever tab is active when the button is released.
-    const options = docId === null ? undefined : { documentId: docId };
-    const run = animated ? execute('anim.set_pose', { frame: frameOf(docId!), items, autoKey: true }, options) : execute('scene.set_transform', { items }, options);
+    const plan = dragCommand(docId, this.stateOf(docId)?.animation?.tracks, items, frameOf);
+    const run = execute(plan.command, plan.params, plan.options);
     run.catch((error) => {
       console.error(error);
       notifyError(error);
@@ -1169,19 +1153,12 @@ export class ViewportEngine {
     }
     const state = this.stateOf(drag.docId);
     const mode = drag.mode;
-    const items: TransformItem[] = [];
-    if (state) {
-      // Compared with what was displayed when the drag began: the pose at the playhead.
-      const dragged = [{ id: drag.active.id, group: drag.active.entry.group, shown: drag.active.shown }];
-      if (mode === 'translate') {
-        for (const [id, f] of drag.followers) dragged.push({ id, group: f.entry.group, shown: f.shown });
-      }
-      for (const { id, group, shown } of dragged) {
-        if (!state.objects[id]) continue;
-        const item = objectChange(id, group, shown, mode);
-        if (item) items.push(item);
-      }
+    // Compared with what was displayed when the drag began: the pose at the playhead.
+    const dragged = [{ id: drag.active.id, group: drag.active.entry.group, shown: drag.active.shown }];
+    if (mode === 'translate') {
+      for (const [id, f] of drag.followers) dragged.push({ id, group: f.entry.group, shown: f.shown });
     }
+    const items = objectDragItems(state?.objects, dragged, mode);
     if (!state?.objects[drag.active.id]) notifyError(new Error(getT().viewportNotices.dragTargetGone));
     if (items.length > 0) this.commitTransforms(items, drag.docId);
     else this.resetTransforms();
@@ -1236,6 +1213,20 @@ export class ViewportEngine {
     if (!doc) return null;
     this.syncIfNeeded();
     return doc.id === (this.docId ?? useApp.getState().activeDocId) ? null : doc;
+  }
+
+  /** Every document's camera, including the visible one's, to carry over to a rebuilt engine. */
+  exportCameras(): Map<string, CameraPose> {
+    const poses = new Map(this.cameraByDoc);
+    if (this.docId) poses.set(this.docId, this.getCamera());
+    return poses;
+  }
+
+  /** Takes over the cameras of a previous engine; they apply when the document becomes visible. */
+  importCameras(poses: ReadonlyMap<string, CameraPose>): void {
+    for (const [id, pose] of poses) this.cameraByDoc.set(id, pose);
+    this.needsSync = true;
+    this.invalidate();
   }
 
   /** The camera the user gets when they switch to that document's tab. */

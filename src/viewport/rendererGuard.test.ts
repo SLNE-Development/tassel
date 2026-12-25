@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { de } from '../i18n/de';
 import { en } from '../i18n/en';
-import { RendererGuard, unavailableNotice, type Unavailable } from './rendererGuard';
+import { RendererGuard, rebuildStep, unavailableNotice, type Unavailable } from './rendererGuard';
 
 describe('unavailableNotice', () => {
   const lost: Unavailable = { reason: 'lost', detail: 'GPU reset', message: '' };
@@ -12,9 +12,32 @@ describe('unavailableNotice', () => {
     expect(unavailableNotice({ ...lost, detail: '' }, 'none', 3, de.viewportNotices)).toBe('Die Verbindung zur Grafikkarte ist verloren gegangen (Grund unbekannt).');
   });
 
-  it('reports a failed start in the user language', () => {
+  it('reports a failed start in the user language, with a restart hint', () => {
     const failed: Unavailable = { reason: 'init-failed', detail: 'no adapter', message: '' };
-    expect(unavailableNotice(failed, 'none', 3, de.viewportNotices)).toBe('Die 3D-Ansicht konnte nicht gestartet werden: no adapter');
+    expect(unavailableNotice(failed, 'none', 3, de.viewportNotices)).toBe('Die 3D-Ansicht konnte nicht gestartet werden: no adapter Starte Tessel neu.');
+    expect(unavailableNotice(failed, 'none', 3, en.viewportNotices)).toBe('The 3D viewport could not be started: no adapter Restart Tessel.');
+  });
+
+  it('says that a failed start after a rebuild is retried, or that the viewport stays off', () => {
+    const failed: Unavailable = { reason: 'init-failed', detail: 'no adapter', message: '' };
+    expect(unavailableNotice(failed, 'rebuilding', 3, en.viewportNotices)).toBe('The 3D viewport could not be started: no adapter The 3D viewport is being rebuilt.');
+    expect(unavailableNotice(failed, 'given-up', 3, en.viewportNotices)).toMatch(/rebuilt 3 times and stays off now\. Restart Tessel\.$/);
+  });
+});
+
+describe('rebuildStep', () => {
+  const lost: Unavailable = { reason: 'lost', detail: '', message: '' };
+  const failed: Unavailable = { reason: 'init-failed', detail: '', message: '' };
+
+  it('rebuilds a lost device up to the limit', () => {
+    expect(rebuildStep(lost, 0, 3)).toBe('rebuilding');
+    expect(rebuildStep(lost, 3, 3)).toBe('given-up');
+  });
+
+  it('does not retry a first start that fails, but counts a failed start after a rebuild as an attempt', () => {
+    expect(rebuildStep(failed, 0, 3)).toBe('none');
+    expect(rebuildStep(failed, 1, 3)).toBe('rebuilding');
+    expect(rebuildStep(failed, 3, 3)).toBe('given-up');
   });
 });
 

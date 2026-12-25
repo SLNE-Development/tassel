@@ -64,6 +64,30 @@ export function instanceLocalBox(solid: Object3D | undefined, geometry: BufferGe
   return geometry.boundingBox;
 }
 
+/** What the world box of an object needs: where it stands and what it is drawn with. */
+export interface BoxSource {
+  visible: boolean;
+  group: Object3D;
+  solid: Object3D | undefined;
+  geometry: BufferGeometry;
+  /** The box of the mesh being edited, which replaces the solid's box. */
+  editBox?: Box3 | null;
+}
+
+/** The world-space box around the visible objects (all instances of an instance set), or null if there are none. */
+export function worldBoxOf(sources: Iterable<BoxSource>): Box3 | null {
+  const box = new Box3();
+  const part = new Box3();
+  for (const source of sources) {
+    if (!source.visible) continue;
+    const local = source.editBox ?? instanceLocalBox(source.solid, source.geometry);
+    if (!local || local.isEmpty()) continue;
+    source.group.updateWorldMatrix(true, false);
+    box.union(part.copy(local).applyMatrix4(source.group.matrixWorld));
+  }
+  return box.isEmpty() ? null : box;
+}
+
 /** The box around the visible instances. Hidden ones have a zero matrix, which would pull the box to the origin. */
 function visibleInstanceBox(mesh: InstancedMesh): Box3 {
   const geometry = mesh.geometry;

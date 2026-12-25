@@ -23,7 +23,7 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
-import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances } from './instancing';
+import { addPartGroups, createInstancedMesh, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
@@ -193,17 +193,16 @@ export class DocScene {
    */
   worldBox(): Box3 | null {
     if (this.boxCache?.version === this.version) return this.boxCache.box;
-    const box = new Box3();
-    const part = new Box3();
-    for (const entry of this.entries.values()) {
-      if (!entry.obj.visible) continue;
-      // Instance sets: the box around all instances, not one copy at the origin.
-      const local = entry.edit ? entry.edit.box : instanceLocalBox(entry.solid, entry.solid.geometry);
-      if (!local || local.isEmpty()) continue;
-      entry.group.updateMatrixWorld();
-      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
-    }
-    const result = box.isEmpty() ? null : box;
+    // Instance sets: the box around all instances, not one copy at the origin.
+    const result = worldBoxOf(
+      Array.from(this.entries.values(), (entry) => ({
+        visible: entry.obj.visible,
+        group: entry.group,
+        solid: entry.solid,
+        geometry: entry.solid.geometry,
+        editBox: entry.edit ? entry.edit.box : undefined,
+      })),
+    );
     this.boxCache = { version: this.version, box: result };
     return result;
   }

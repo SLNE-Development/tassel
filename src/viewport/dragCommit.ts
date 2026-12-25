@@ -52,3 +52,66 @@ export function groupChange(id: string, next: Transform, shown: Transform): Tran
   if (!sameVec3(scale, roundVec3(shown.scale))) item.scale = scale;
   return item.position || item.rotation || item.scale ? item : null;
 }
+
+/** An object of a drag as the commit needs it: its group now and the pose that was displayed when the drag began. */
+export interface DraggedObject {
+  id: string;
+  group: DraggedGroup;
+  shown: Transform;
+}
+
+/**
+ * The items of an object-mode drag. `objects` are the objects of the document the drag began in, not of the
+ * document that is active now: an object that is gone from there is left out.
+ */
+export function objectDragItems(
+  objects: Readonly<Record<string, unknown>> | undefined,
+  dragged: readonly DraggedObject[],
+  mode: GizmoMode,
+): TransformItem[] {
+  const items: TransformItem[] = [];
+  for (const { id, group, shown } of dragged) {
+    if (!objects?.[id]) continue;
+    const item = objectChange(id, group, shown, mode);
+    if (item) items.push(item);
+  }
+  return items;
+}
+
+/** The items of a group drag: `next` are the new transforms, `start` the ones the drag began with. */
+export function groupDragItems(
+  objects: Readonly<Record<string, unknown>> | undefined,
+  next: ReadonlyMap<string, Transform>,
+  start: ReadonlyMap<string, Transform>,
+): { items: TransformItem[]; gone: boolean } {
+  const items: TransformItem[] = [];
+  let gone = false;
+  for (const [id, transform] of next) {
+    if (!objects?.[id]) {
+      gone = true;
+      continue;
+    }
+    const item = groupChange(id, transform, start.get(id)!);
+    if (item) items.push(item);
+  }
+  return { items, gone };
+}
+
+/**
+ * The command that commits dragged items: always for the document the drag began in (`options.documentId`),
+ * whichever tab is active when the button is released. Animated objects get a pose at the playhead.
+ */
+export function dragCommand(
+  docId: string | null,
+  tracks: Readonly<Record<string, unknown>> | undefined,
+  items: TransformItem[],
+  frameOf: (docId: string) => number,
+):
+  | { command: 'anim.set_pose'; params: { frame: number; items: TransformItem[]; autoKey: true }; options?: { documentId: string } }
+  | { command: 'scene.set_transform'; params: { items: TransformItem[] }; options?: { documentId: string } } {
+  const options = docId === null ? undefined : { documentId: docId };
+  const animated = tracks !== undefined && docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
+  return animated
+    ? { command: 'anim.set_pose', params: { frame: frameOf(docId!), items, autoKey: true }, options }
+    : { command: 'scene.set_transform', params: { items }, options };
+}
