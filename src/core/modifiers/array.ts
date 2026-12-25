@@ -72,6 +72,7 @@ export function array(mesh: PolyMesh, count: number, offset: Vec3, options: Arra
   }
   if (!mesh.uvs) return { positions, faces };
   const uvs: (readonly number[])[] = [];
-  for (let i = 0; i < count; i++) uvs.push(...mesh.uvs);
+  // One by one: spreading a large list into push() overflows the call stack.
+  for (let i = 0; i < count; i++) for (const uv of mesh.uvs) uvs.push(uv);
   return { positions, faces, uvs };
 }

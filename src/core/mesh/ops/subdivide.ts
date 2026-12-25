@@ -1,11 +1,47 @@
-import type { PolyMesh } from '../../types';
+import type { PolyMesh, Vec3 } from '../../types';
+import { faceNormal, triangulateFaceCorners } from '../polymesh';
 import { edgeKey } from '../topology';
 import type { MeshOpResult } from './types';
-import { faceCentroid } from './util';
+import { cross, dot, faceCentroid, length, position, sub } from './util';
+
+/** No corner turns against the face normal. Straight (collinear) corners are fine. */
+function isConvex(mesh: PolyMesh, face: readonly number[]): boolean {
+  const normal = faceNormal(mesh, face);
+  return face.every((v, i) => {
+    const p: Vec3 = position(mesh, v);
+    const before = sub(p, position(mesh, face[(i + face.length - 1) % face.length]));
+    const after = sub(position(mesh, face[(i + 1) % face.length]), p);
+    return dot(cross(before, after), normal) >= -1e-6 * length(before) * length(after);
+  });
+}
+
+/**
+ * Triangles (vertex indices) of a concave face, none of them without area. The fan `triangulateFaceCorners`
+ * picks for a face that is star-shaped from its first corner can contain such slivers next to collinear
+ * corners; starting at another corner avoids them.
+ */
+function splitConcave(mesh: PolyMesh, face: readonly number[]): number[][] {
+  let first: number[][] = [];
+  for (let start = 0; start < face.length; start++) {
+    const turned = [...face.slice(start), ...face.slice(0, start)];
+    const corners: number[] = [];
+    triangulateFaceCorners(mesh, turned, corners);
+    const triangles = Array.from({ length: corners.length / 3 }, (_, t) => corners.slice(t * 3, t * 3 + 3).map((c) => turned[c]));
+    const sound = triangles.every(([a, b, c]) => {
+      const u = sub(position(mesh, b), position(mesh, a));
+      const v = sub(position(mesh, c), position(mesh, a));
+      return length(cross(u, v)) > 1e-9 * length(u) * length(v);
+    });
+    if (sound) return triangles;
+    if (start === 0) first = triangles;
+  }
+  return first;
+}
 
 /**
  * Subdivides faces with `cuts` cuts per edge: quads become a grid of (cuts + 1)^2 quads, triangles
- * (cuts + 1)^2 triangles, n-gons a fan of triangles around their centroid. Unselected faces next to
+ * (cuts + 1)^2 triangles, n-gons a fan of triangles around their centroid. Concave faces are split into
+ * triangles first, which are then subdivided, so that the shape does not change. Unselected faces next to
  * a subdivided edge get the new edge vertices inserted, so the mesh stays watertight.
  * Selects the new faces.
  */
@@ -56,6 +92,46 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
     out.push(face);
   };
 
+  /** A grid of n^2 triangles; `onSide` gives point k of n on a side of the triangle. */
+  const triangle = (a: number, b: number, c: number, onSide: (u: number, v: number, k: number) => number) => {
+    // grid[i][j] = a + (b - a) * i / n + (c - a) * j / n for i + j <= n.
+    const grid: number[][] = [];
+    for (let i = 0; i <= n; i++) {
+      grid.push([]);
+      for (let j = 0; i + j <= n; j++) {
+        if (j === 0) grid[i].push(onSide(a, b, i));
+        else if (i === 0) grid[i].push(onSide(a, c, j));
+        else if (i + j === n) grid[i].push(onSide(b, c, j));
+        else grid[i].push(affine(a, b, i / n, c, j / n));
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; i + j < n; j++) {
+        emit([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
+        if (i + j < n - 1) emit([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
+      }
+    }
+  };
+
+  /** Subdivides a concave face triangle by triangle. */
+  const concave = (face: readonly number[]) => {
+    const outline = new Set(face.map((a, i) => edgeKey(a, face[(i + 1) % face.length])));
+    // Points on the diagonals, shared by the triangles on both sides; stored like those in `split`.
+    const diagonals = new Map<string, number[]>();
+    const onSide = (a: number, b: number, k: number): number => {
+      const key = edgeKey(a, b);
+      if (k === 0 || k === n || outline.has(key)) return onEdge(a, b, k);
+      let points = diagonals.get(key);
+      if (!points) {
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        diagonals.set(key, (points = Array.from({ length: cuts }, (_, j) => affine(lo, hi, (j + 1) / n, lo, 0))));
+      }
+      return a < b ? points[k - 1] : points[n - 1 - k];
+    };
+    for (const [a, b, c] of splitConcave(mesh, face)) triangle(a, b, c, onSide);
+  };
+
   mesh.faces.forEach((face, f) => {
     if (!selected.has(f)) {
       // Take over the new vertices of edges shared with subdivided faces.
@@ -69,7 +145,11 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
       return;
     }
 
-    if (face.length === 4) {
+    if (face.length === 3) {
+      triangle(face[0], face[1], face[2], onEdge);
+    } else if (!isConvex(mesh, face)) {
+      concave(face);
+    } else if (face.length === 4) {
       const [a, b, c, d] = face;
       // grid[i][j]: i along a -> b, j along a -> d.
       const grid: number[][] = [];
@@ -88,25 +168,6 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
       }
       for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) emit([grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
-      }
-    } else if (face.length === 3) {
-      const [a, b, c] = face;
-      // grid[i][j] = a + (b - a) * i / n + (c - a) * j / n for i + j <= n.
-      const grid: number[][] = [];
-      for (let i = 0; i <= n; i++) {
-        grid.push([]);
-        for (let j = 0; i + j <= n; j++) {
-          if (j === 0) grid[i].push(onEdge(a, b, i));
-          else if (i === 0) grid[i].push(onEdge(a, c, j));
-          else if (i + j === n) grid[i].push(onEdge(b, c, j));
-          else grid[i].push(affine(a, b, i / n, c, j / n));
-        }
-      }
-      for (let i = 0; i < n; i++) {
-        for (let j = 0; i + j < n; j++) {
-          emit([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
-          if (i + j < n - 1) emit([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
-        }
       }
     } else {
       const centre = addPoint(...faceCentroid(mesh, face));

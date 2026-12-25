@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertOwnMesh } from '../assets/refs';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { modifierCommandParams, modifierParams } from '../modifiers/schema';
 import { resolveObjectId } from '../refs';
@@ -153,7 +154,7 @@ export const modifierCommands = [
     id: 'modifier.apply',
     title: 'Modifikator anwenden',
     description:
-      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target) and while the object is in edit mode.',
+      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target), while the object is in edit mode and for a placed asset or instance set (its mesh belongs to the asset: asset.open, or asset.unlink for a single placed asset).',
     params: z.object({ objectId: objectIdParam, modifierId: z.string() }),
     async run(ctx, p) {
       const { id, modifiers } = requireObject(docState(ctx), p.objectId);
@@ -162,6 +163,7 @@ export const modifierCommands = [
       const object = requireObject(state, id);
       const modifier = requireModifier(object, p.modifierId);
       if (state.edit?.objectId === id) throw new Error('Cannot apply a modifier while the object is in edit mode; exit edit mode first');
+      assertOwnMesh(state, object);
       const mesh = applyModifier(state, object, object.mesh, modifier);
       setModifiers(
         ctx,

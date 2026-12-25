@@ -52,13 +52,17 @@ pub struct Registry {
 }
 
 impl Registry {
-  /// Loads the list; a missing or broken file is an empty list (a broken file is kept until the next save).
+  /// Loads the list; a missing or broken file is an empty list. A broken file is renamed to
+  /// `<name>.damaged`, so that the next save does not overwrite it.
   pub fn load(file: PathBuf) -> Self {
-    let projects = std::fs::read(&file)
-      .ok()
-      .and_then(|bytes| serde_json::from_slice::<StoredProjects>(&bytes).ok())
-      .map(|stored| stored.projects)
-      .unwrap_or_default();
+    let projects = match std::fs::read(&file).map(|bytes| serde_json::from_slice::<StoredProjects>(&bytes)) {
+      Ok(Ok(stored)) => stored.projects,
+      Ok(Err(error)) => {
+        files::keep_damaged(&file, &error);
+        Vec::new()
+      }
+      Err(_) => Vec::new(),
+    };
     Self { file, projects: Mutex::new(projects) }
   }
 
@@ -69,10 +73,7 @@ impl Registry {
   fn save(&self, projects: &[Project]) -> Result<(), String> {
     let stored = StoredProjects { version: 1, projects: projects.to_vec() };
     let json = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the project list: {e}"))?;
-    }
-    std::fs::write(&self.file, json).map_err(|e| format!("Could not save the project list: {e}"))
+    files::write_bytes_blocking(&self.file, &json).map_err(|e| format!("Could not save the project list: {e}"))
   }
 
   /// Registers an existing folder. A folder that is already registered is returned as it is

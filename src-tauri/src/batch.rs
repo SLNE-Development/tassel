@@ -253,7 +253,7 @@ fn unpacked_text(path: &str, bytes: Vec<u8>) -> Result<String, String> {
   } else {
     bytes
   };
-  files::decode_text(&bytes).map_err(|problem| format!("\"{shown}\" cannot be read as text: {problem}"))
+  files::decode_text_capped(&bytes, MAX_UNPACKED_BYTES).map_err(|problem| format!("\"{shown}\" cannot be read as text: {problem}"))
 }
 
 /// The kind of commands file by its name: JSON (array or { commands }) or NDJSON (one command per line).
