@@ -1,12 +1,12 @@
 import type { Edge, PolyMesh } from '../../types';
 import { edgeKey } from '../topology';
+import { copiedSources } from '../attributes';
 import type { MeshOpResult } from './types';
-import { dropUnused } from './util';
+import { dropUnused, keptVertices } from './util';
 
 /**
  * Deletes elements: faces are removed as given; deleting vertices or edges removes every face that
  * uses one of them. Vertices that no face uses afterwards are dropped. Nothing is selected afterwards.
- * The remaining faces keep their UVs.
  */
 export function deleteElements(
   mesh: PolyMesh,
@@ -25,6 +25,7 @@ export function deleteElements(
   }
   const keep = mesh.faces.map((face, index) => !doomed(face, index));
   const faces = mesh.faces.filter((_, index) => keep[index]);
-  const uvs = mesh.uvs?.filter((_, index) => keep[index]);
-  return { mesh: dropUnused(uvs ? { positions: mesh.positions, faces, uvs } : { positions: mesh.positions, faces }).mesh, vertices: [], edges: [], faces: [] };
+  const dropped = dropUnused({ positions: mesh.positions, faces });
+  const sources = () => copiedSources(keptVertices(dropped.remap), mesh.faces.flatMap((_, index) => (keep[index] ? [index] : [])));
+  return { mesh: dropped.mesh, sources, vertices: [], edges: [], faces: [] };
 }
