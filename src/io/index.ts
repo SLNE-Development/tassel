@@ -40,7 +40,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text }) {
+    async import({ format, name, base64, text, hierarchy }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
@@ -58,7 +58,7 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
       switch (format) {
         case 'glb':
         case 'gltf':
-          return guarded(() => readGltf(bytes, stem, ops));
+          return guarded(() => readGltf(bytes, stem, ops, hierarchy));
         case 'stl':
           return guarded(() => readStl(bytes, stem));
         case 'ply':

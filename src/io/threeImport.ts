@@ -37,7 +37,11 @@ export function decomposeMatrix(matrix: Matrix4): Transform | null {
   const size = Math.max(...matrix.elements.map(Math.abs));
   if (!Number.isFinite(size)) return null;
   for (let i = 0; i < 16; i++) if (Math.abs(back.elements[i] - matrix.elements[i]) > 1e-6 * size) return null;
-  const euler = new Euler().setFromQuaternion(quaternion, 'XYZ');
+  return roundedTransform(position, new Euler().setFromQuaternion(quaternion, 'XYZ'), scale);
+}
+
+/** The transform without the noise of the calculation. */
+export function roundedTransform(position: Vector3, euler: Euler, scale: Vector3): Transform {
   const round = (x: number, digits: number) => Number(x.toFixed(digits)) || 0;
   return {
     position: [round(position.x, 9), round(position.y, 9), round(position.z, 9)],
@@ -59,11 +63,26 @@ export interface TreeOptions {
   polygons?(node: Mesh): unknown;
 }
 
+/** What a walk over the tree has to work with, see `convertTree`. */
+export interface TreeWalk {
+  root: Object3D;
+  objects: ImportedScene['objects'];
+  groups: ImportedScene['groups'];
+  isMesh(node: Object3D): node is Mesh;
+  nameOf(node: Object3D): string;
+  /**
+   * Adds the object(s) of a mesh and returns them, none if nothing is left of it. `placed`: their transform, with the
+   * matrix that is baked into the vertices (null = none). Default: the world matrix of the node as either of them.
+   */
+  addMesh(node: Mesh, group: number | null, placed?: { transform: Transform; bake: Matrix4 | null }): ImportedScene['objects'];
+}
+
 /**
  * Walks the tree. Every mesh becomes an object (one per material if it has several) carrying its world
  * transform; every node above meshes, except the root, becomes a group so the hierarchy survives.
+ * `walk` replaces this meaning of the nodes by another one.
  */
-export function convertTree(root: Object3D, options: TreeOptions): Pick<ImportedScene, 'objects' | 'groups' | 'warnings'> & { dropped: number } {
+export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: TreeWalk) => void): Pick<ImportedScene, 'objects' | 'groups' | 'warnings'> & { dropped: number } {
   root.updateMatrixWorld(true);
   const objects: ImportedScene['objects'] = [];
   const groups: ImportedScene['groups'] = [];
@@ -84,9 +103,13 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
   // Meshes that share a geometry and need no baking share the converted mesh.
   const shared = new Map<BufferGeometry, { mesh: PolyMesh; smooth: boolean }>();
 
-  function addMesh(node: Mesh, group: number | null) {
-    const geometry = node.geometry;
+  const placeOf = (node: Mesh) => {
     const transform = decomposeMatrix(node.matrixWorld);
+    return transform ? { transform, bake: null } : { transform: IDENTITY, bake: node.matrixWorld };
+  };
+  function addMesh(node: Mesh, group: number | null, { transform, bake }: { transform: Transform; bake: Matrix4 | null } = placeOf(node)) {
+    const geometry = node.geometry;
+    const first = objects.length;
     const positions = plain(geometry.attributes.position, 3)!;
     const indices = geometry.index ? geometry.index.array : null;
     const uvs = plain(geometry.attributes.uv, 2);
@@ -104,13 +127,13 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
-      objects.push({ name, mesh, transform: transform ?? IDENTITY, smooth: isSmooth, material: material ? options.material(material) : null, group });
+      objects.push({ name, mesh, transform, smooth: isSmooth, material: material ? options.material(material) : null, group });
     };
 
     if (byMaterial.size <= 1) {
-      let converted = transform ? shared.get(geometry) : undefined;
+      let converted = bake ? undefined : shared.get(geometry);
       if (!converted) {
-        const input = { positions, indices, uvs, flipV: options.flipV, matrix: transform ? null : node.matrixWorld.elements };
+        const input = { positions, indices, uvs, flipV: options.flipV, matrix: bake?.elements ?? null };
         let result: ReturnType<typeof soupToPolyMesh> | null = null;
         const noted = options.polygons?.(node);
         if (noted !== undefined && noted !== null) {
@@ -126,10 +149,10 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
         result ??= soupToPolyMesh(input);
         dropped += result.dropped;
         converted = { mesh: result.mesh, smooth: smooth() };
-        if (transform) shared.set(geometry, converted);
+        if (!bake) shared.set(geometry, converted);
       }
       push(converted.mesh, converted.smooth, materials[byMaterial.size === 1 ? [...byMaterial.keys()][0] : 0]);
-      return;
+      return objects.slice(first);
     }
     const isSmooth = smooth();
     for (const [materialIndex, ranges] of byMaterial) {
@@ -138,10 +161,11 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
       for (const { start, count: length } of ranges) {
         for (let i = start; i < start + length; i++) joined.push(indices ? indices[i] : i);
       }
-      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: transform ? null : node.matrixWorld.elements });
+      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: bake?.elements ?? null });
       dropped += result.dropped;
       push(result.mesh, isSmooth, materials[materialIndex]);
     }
+    return objects.slice(first);
   }
 
   function visit(node: Object3D, parentGroup: number | null) {
@@ -151,6 +175,7 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
     if (isMesh(node)) addMesh(node, group);
     for (const child of node.children) if ((meshCount.get(child) ?? 0) > 0) visit(child, group);
   }
-  visit(root, null);
+  if (walk) walk({ root, objects, groups, isMesh, nameOf, addMesh });
+  else visit(root, null);
   return { objects, groups, warnings, dropped };
 }

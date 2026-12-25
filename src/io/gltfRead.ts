@@ -3,13 +3,14 @@
 import type { Object3D, Material as ThreeMaterial } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { defaultMaterial } from '../core/materials';
-import type { ImportedScene, Texture, TextureSlot } from '../core/types';
+import type { ImportHierarchy, ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, dataUriBytes, toBase64 } from './bytes';
+import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
 import { packGlb } from './gltfWrite';
 import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
 import { linearToSrgb, rgbToHex } from './scene';
-import { convertTree } from './threeImport';
+import { convertTree, type TreeOptions } from './threeImport';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -109,9 +110,9 @@ function ignoredFeatures(json: Json, fallbackName: string): string[] {
  * Reads a .glb or a self-contained .gltf. Conventions: glTF's v axis points down, ours up, so v becomes
  * 1 - v and images stay as they are. The metallicRoughness image (G = roughness, B = metallic) is split
  * into two greyscale images, because the document keeps scalar maps as separate images read by luminance;
- * an occlusion map that shares that image is split from R the same way.
+ * an occlusion map that shares that image is split from R the same way. `hierarchy`: what the nodes become.
  */
-export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps): Promise<ImportedScene> {
+export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps, hierarchy?: ImportHierarchy): Promise<ImportedScene> {
   const { json, bin } = readContainer(bytes);
   const warnings: string[] = [];
   for (const extension of list(json.extensionsRequired) as unknown as string[]) {
@@ -278,16 +279,18 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   const root = gltf.scene ?? gltf.scenes?.[0];
   if (!root) throw new FileError('The glTF file contains no scene');
   // GLTFLoader rewrites names for its animation system ("Rib -1.2 +1" becomes "Rib_-12_+1") and numbers
-  // duplicates, so names are taken from the JSON: the node's, else its mesh's, else (for the parts of a
+  // duplicates, so names are taken from the JSON: the node's (that of the document if
+  // our own exporter had to change it), else its mesh's, else (for the parts of a
   // mesh with several materials) the name of the node above.
   const nodes = list(json.nodes);
   const meshes = list(json.meshes);
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   const jsonName = (node: Object3D | null): string => {
     const found = node && gltf.parser.associations.get(node);
-    return (found && (text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
+    return (found && (notedName(nodes[found.nodes]) || text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
   };
-  const tree = convertTree(root, {
+  const walk = readsObjects(json, hierarchy) ? walkObjects(json, (node) => gltf.parser.associations.get(node)?.nodes) : undefined;
+  const options: TreeOptions = {
     flipV: true,
     fallbackName,
     material: (material: ThreeMaterial) => {
@@ -299,7 +302,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       const found = gltf.parser.associations.get(node);
       return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.polygons;
     },
-  });
+  };
+  const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };
