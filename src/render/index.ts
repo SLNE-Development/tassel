@@ -34,6 +34,8 @@ let session: RenderSession | null = null;
 let holders = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let running: { control: RenderControl; interactive: boolean } | null = null;
+/** The dialog's own renders that wait for their turn; they are dropped instead of running later. */
+const waitingInteractive = new Set<RenderControl>();
 /** Renders waiting for their turn, the running one included. */
 let pending = 0;
 let queue: Promise<unknown> = Promise.resolve();
@@ -82,11 +84,20 @@ export function releaseRenderer(): void {
 /** Aborts the running render: its command fails with `RENDER_CANCELLED`. `own`: only if it is the dialog's. */
 export function cancelRender(scope: 'any' | 'interactive' = 'any'): void {
   if (running && (scope === 'any' || running.interactive)) running.control.cancelled ??= RENDER_CANCELLED;
+  dropWaiting(RENDER_CANCELLED);
 }
 
 /** Ends the running render after the sample it is working on; it returns the picture as it is. */
 export function stopRender(scope: 'any' | 'interactive' = 'any'): void {
   if (running && (scope === 'any' || running.interactive)) running.control.stop = true;
+  // A render that has not started has no picture to return.
+  dropWaiting(RENDER_CANCELLED);
+}
+
+/** Cancels the dialog's renders that wait for their turn (they fail as soon as the queue reaches them). */
+function dropWaiting(reason: string): void {
+  for (const control of waitingInteractive) control.cancelled ??= reason;
+  waitingInteractive.clear();
 }
 
 /** GPU resource counts of the renderer (null if there is none), for leak checks in development. */
@@ -95,6 +106,7 @@ export function rendererStats() {
 }
 
 async function run(state: DocState, job: RenderJob, control: RenderControl): Promise<RenderOutput> {
+  waitingInteractive.delete(control);
   if (control.cancelled) throw new Error(control.cancelled);
   const active = acquire();
   running = { control, interactive: job.interactive === true };
@@ -130,6 +142,11 @@ export function createRenderer(): RenderService {
       };
       // A render the user merely watches in the dialog gives way; it can be started again with one click.
       if (running?.interactive) running.control.cancelled ??= RENDER_SUPERSEDED;
+      // Likewise one that still waits: only the newest of the dialog's renders is of interest.
+      if (job.interactive) {
+        dropWaiting(RENDER_SUPERSEDED);
+        waitingInteractive.add(control);
+      }
       pending++;
       const result = queue.then(() => run(state, job, control));
       queue = result.then(
