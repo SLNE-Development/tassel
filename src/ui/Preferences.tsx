@@ -7,6 +7,7 @@ import { defaultPreferences, type Preferences as PreferenceValues } from '../cor
 import { useT } from '../i18n';
 import { dispatch } from './actions';
 import { Segmented, Switch } from './controls';
+import { confirmPreferencesReset } from './confirmPending';
 import { MinecraftAssetsSection } from './preview/MinecraftAssetsSection';
 import { McpSection } from './agentTools/McpSection';
 import { ScrubField } from './ScrubField';
@@ -290,7 +291,7 @@ function PreferencesBody() {
         <button
           disabled={isDefault}
           className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] text-dim hover:bg-raised hover:text-text disabled:text-faint/60 disabled:hover:bg-transparent"
-          onClick={() => void dispatch('preferences.reset')}
+          onClick={askReset}
         >
           <RotateCcw size={14} strokeWidth={1.75} />
           {t.reset}
@@ -299,6 +300,9 @@ function PreferencesBody() {
     </>
   );
 }
+
+/** The reset button. */
+export const askReset = () => confirmPreferencesReset(() => dispatch('preferences.reset'));
 
 /** The preferences dialog. Every control writes its preference right away; there is nothing to confirm. */
 export function Preferences() {

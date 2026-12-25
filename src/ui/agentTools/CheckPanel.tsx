@@ -1,10 +1,10 @@
 import { CircleAlert, LoaderCircle, ScanSearch } from 'lucide-react';
-import { execute } from '../../app/store';
+import { execute, useApp } from '../../app/store';
 import { checkRules, type CheckRule, type Finding } from '../../core/agent/checks';
 import { useT } from '../../i18n';
 import { primaryButton } from '../projects/dialogParts';
 import { notifyError } from '../toast';
-import { useAgentToolsUi } from './agentToolsStore';
+import { findingsFor, useAgentToolsUi } from './agentToolsStore';
 
 /** Runs scene.check with the rules chosen in the panel; the result arrives through the check event. */
 export async function runSceneCheck(): Promise<void> {
@@ -34,7 +34,10 @@ function toggleRule(rule: CheckRule) {
 /** The scene check panel: rules to run, and the findings; clicking one frames it in the viewport. */
 export function CheckPanel() {
   const t = useT().agentTools.checks;
-  const { rules, checking, findings, total } = useAgentToolsUi();
+  const ui = useAgentToolsUi();
+  const activeDocId = useApp((s) => s.activeDocId);
+  const { rules, checking } = ui;
+  const { findings, total } = findingsFor(ui, activeDocId);
   return (
     <aside aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
       <header className="flex h-8 shrink-0 items-center pr-1.5 pl-3">

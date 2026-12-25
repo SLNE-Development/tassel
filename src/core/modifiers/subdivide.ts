@@ -1,3 +1,4 @@
+import { carry, indices, type VertexSource } from '../mesh/attributes';
 import { edgeKey } from '../mesh/topology';
 import type { PolyMesh } from '../types';
 
@@ -112,7 +113,13 @@ function catmullClarkStep(mesh: PolyMesh): PolyMesh {
       }
     }
   });
-  return uvs ? { positions: out, faces, uvs } : { positions: out, faces };
+  return carry(mesh, uvs ? { positions: out, faces, uvs } : { positions: out, faces }, () => {
+    // In the order of the result vertices: the old ones, one per edge, one per face.
+    const vertices: VertexSource[] = indices(vertexCount).map((v) => ({ from: [[v, 1]], on: true }));
+    for (const { a, b } of edges.values()) vertices.push({ from: [[a, 0.5], [b, 0.5]], on: true });
+    for (const face of mesh.faces) vertices.push({ from: face.map((v) => [v, 1 / face.length]), on: true });
+    return { vertices, faces: mesh.faces.flatMap((face, f) => face.map(() => f)) };
+  });
 }
 
 export function subdivide(mesh: PolyMesh, levels: number): PolyMesh {

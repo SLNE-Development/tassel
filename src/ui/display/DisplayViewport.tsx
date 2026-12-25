@@ -1,9 +1,11 @@
 import { Move3d, RefreshCcw, Rotate3d, Scale3d } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useT } from '../../i18n';
+import { getT, useT } from '../../i18n';
 import { DisplayView, type DisplayOverlay, type GizmoMode } from '../../viewport/display/DisplayView';
+import { HEALTHY_AFTER_MS, MAX_REBUILDS, RebuildCounter, unavailableNotice } from '../../viewport/rendererGuard';
 import { useLiveEdit } from '../live';
 import { Tip } from '../Tip';
+import { notifyError } from '../toast';
 import { useDisplayUi } from './displayStore';
 
 const group = 'flex items-center rounded-lg border border-line bg-panel/90 p-0.5 backdrop-blur-sm';
@@ -24,25 +26,39 @@ export function DisplayViewport() {
   const showGizmo = useDisplayUi((s) => s.showGizmo);
   const cameraReset = useDisplayUi((s) => s.cameraReset);
   const t = useT().display;
+  // Bumped to build a new view after the graphics device was lost.
+  const [generation, setGeneration] = useState(0);
+  const [rebuilds] = useState(() => new RebuildCounter(MAX_REBUILDS, HEALTHY_AFTER_MS));
 
   useEffect(() => {
     const created = new DisplayView(host.current!, {
       onGizmo: (slot, transform) => liveRef.current.scrub('display.set_slot', { slot, ...transform }),
       onGizmoEnd: () => liveRef.current.end(),
       onOverlay: setOverlay,
+      onUnavailable: (state) => {
+        const step = rebuilds.next(state);
+        notifyError(new Error(unavailableNotice(state, step, MAX_REBUILDS, getT().viewportNotices)));
+        if (step === 'rebuilding') setGeneration((n) => n + 1);
+      },
     });
+    const stopped = rebuilds.engineStarted();
     view.current = created;
     const { gizmo: mode, showGizmo: visible } = useDisplayUi.getState();
     created.setGizmoMode(mode, visible);
     return () => {
+      stopped();
       created.dispose();
       view.current = null;
     };
-  }, []);
+  }, [generation, rebuilds]);
 
   useEffect(() => view.current?.setGizmoMode(gizmo, showGizmo), [gizmo, showGizmo]);
+  // The counter outlives the workspace: only a click while mounted resets, not the old count on a remount.
+  const handledReset = useRef(cameraReset);
   useEffect(() => {
-    if (cameraReset > 0) view.current?.resetCamera();
+    if (cameraReset === handledReset.current) return;
+    handledReset.current = cameraReset;
+    view.current?.resetCamera();
   }, [cameraReset]);
 
   const crop = overlay.crop;

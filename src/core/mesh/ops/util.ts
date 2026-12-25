@@ -1,5 +1,6 @@
 import type { PolyMesh, Vec3 } from '../../types';
 import { faceNormal } from '../polymesh';
+import { renumberedMarks } from '../topology';
 
 export const vertexCount = (mesh: PolyMesh): number => mesh.positions.length / 3;
 
@@ -87,7 +88,15 @@ export function dropUnused(mesh: PolyMesh): { mesh: PolyMesh; remap: Int32Array 
   }
   if (positions.length === mesh.positions.length) return { mesh, remap };
   const faces = mesh.faces.map((f) => f.map((v) => remap[v]));
-  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs } : { positions, faces }, remap };
+  const marks = renumberedMarks(mesh, faces, remap);
+  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs, ...marks } : { positions, faces, ...marks }, remap };
+}
+
+/** The old indices of the vertices that a `remap` (-1 = gone) keeps, by new index. */
+export function keptVertices(remap: ArrayLike<number>): number[] {
+  const out: number[] = [];
+  for (let v = 0; v < remap.length; v++) if (remap[v] >= 0) out[remap[v]] = v;
+  return out;
 }
 
 /**
@@ -127,16 +136,16 @@ function cycleKey(face: readonly number[]): { key: string; reversed: boolean } {
  * Faces that collapse below three distinct vertices are removed, pinched faces are split, of
  * identical faces one is kept, and two faces lying back to back on the same vertices (they enclose
  * nothing) are both removed. Unused vertices are dropped; `remap[old]` is the new index or -1.
- * UVs follow the surviving face corners (a welded corner keeps the UV of the first corner welded into it).
+ * Returns the bare mesh; `faces[f]` is the face of `mesh` that new face f is (part of), for `carry`.
  */
-export function weld(mesh: PolyMesh, target: ArrayLike<number>): { mesh: PolyMesh; remap: Int32Array } {
+export function weld(mesh: PolyMesh, target: ArrayLike<number>): { mesh: PolyMesh; remap: Int32Array; faces: number[] } {
   const candidates: number[][] = [];
-  const candidateUvs: number[][] = [];
+  const origins: number[] = [];
   mesh.faces.forEach((face, f) => {
     const welded = face.map((v) => target[v]);
     for (const corners of simpleLoops(welded)) {
       candidates.push(corners.map((c) => welded[c]));
-      if (mesh.uvs) candidateUvs.push(corners.flatMap((c) => [mesh.uvs![f][c * 2], mesh.uvs![f][c * 2 + 1]]));
+      origins.push(f);
     }
   });
 
@@ -159,10 +168,9 @@ export function weld(mesh: PolyMesh, target: ArrayLike<number>): { mesh: PolyMes
     return true;
   });
   const faces = candidates.filter((_, i) => keep[i]);
-  const uvs = mesh.uvs && candidateUvs.filter((_, i) => keep[i]);
 
-  const compacted = dropUnused(uvs ? { positions: mesh.positions, faces, uvs } : { positions: mesh.positions, faces });
+  const compacted = dropUnused({ positions: mesh.positions, faces });
   const remap = new Int32Array(vertexCount(mesh));
   for (let v = 0; v < remap.length; v++) remap[v] = compacted.remap[target[v]];
-  return { mesh: compacted.mesh, remap };
+  return { mesh: compacted.mesh, remap, faces: origins.filter((_, i) => keep[i]) };
 }

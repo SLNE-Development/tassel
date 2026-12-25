@@ -1,6 +1,7 @@
 // Reference checks for app.validate_commands (and so for batch validateOnly): do the object, group and
 // material references of a list of commands resolve - against the document as it is now plus everything the
 // commands before them create by name? DOM-free and pure: nothing is run.
+import { ASSET_PREFIX, META_PREFIX } from '../meta';
 import { globMatcher, isGlob } from '../refs';
 import type { DocState } from '../types';
 
@@ -80,6 +81,8 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
       return { kind: 'object', names: [params.name ?? (command === 'scene.add_mesh' ? 'Netz' : undefined)] };
     case 'scene.add_primitive':
     case 'scene.add_empty':
+    case 'asset.place':
+    case 'scene.rename_object':
       return { kind: 'object', names: [params.name] };
     case 'scene.add_meshes':
       return { kind: 'object', names: Array.isArray(params.items) ? params.items.map((i) => (i as Record<string, unknown> | null)?.name ?? 'Netz') : [] };
@@ -101,7 +104,7 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
 function createsUnpredictable(command: string, made: { kind: Kind; names: unknown[] } | null): Kind[] {
   // A creating command without a name gets a default name (made unique), which is not known here.
   if (made) return made.names.some((n) => typeof n !== 'string' || n === '') ? [made.kind] : [];
-  if (/^(scene\.(duplicate|mirror|boolean|place)|import\.|file\.|document\.load|script\.|cuboid\.add|material\.(import|duplicate)|minecraft\.)/.test(command)) {
+  if (/^(scene\.(duplicate|mirror|boolean|place)|asset\.(define|generate)|import\.|file\.|document\.load|script\.|cuboid\.add|material\.(import|duplicate)|minecraft\.)/.test(command)) {
     return ['object', 'group', 'material'];
   }
   if (/\.(add|create|duplicate|import|load|new)/.test(command)) return ['object', 'group', 'material'];
@@ -110,7 +113,8 @@ function createsUnpredictable(command: string, made: { kind: Kind; names: unknow
 
 /** True for values that are not references to check: placeholders, `$label` text, empty strings. */
 function skipped(value: string): boolean {
-  return value === BATCH_PLACEHOLDER || value.startsWith('$') || value === '';
+  // `@meta:` / `@asset:` selectors resolve against objects that may only exist after earlier commands.
+  return value === BATCH_PLACEHOLDER || value.startsWith('$') || value === '' || value.startsWith(META_PREFIX) || value.startsWith(ASSET_PREFIX);
 }
 
 const quote = (text: string) => JSON.stringify(text.length > 60 ? `${text.slice(0, 57)}...` : text);
@@ -150,7 +154,9 @@ export function checkReferences(commands: readonly { command: string; params: un
     const checkList = (kind: Kind, value: unknown, key: string) => {
       if (Array.isArray(value)) value.forEach((v, i) => check(kind, v, `${key}[${i}]`));
     };
-    for (const key of OBJECT_LISTS) checkList('object', params[key], key);
+    // instances.* take instance ids (of a set), not object references, in `ids`.
+    const instanceCommand = command.startsWith('instances.');
+    for (const key of OBJECT_LISTS) if (!instanceCommand) checkList('object', params[key], key);
     if (Array.isArray(params.fit)) checkList('object', params.fit, 'fit');
     for (const key of OBJECT_SINGLE) check('object', params[key], key);
     // group.sync creates its group when it does not exist yet.

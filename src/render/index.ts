@@ -91,6 +91,18 @@ export function cancelRender(scope: 'any' | 'interactive' = 'any'): void {
   if (scope === 'interactive') dropWaiting(RENDER_CANCELLED);
 }
 
+const interactiveDropListeners = new Set<() => void>();
+
+/**
+ * Listens for the dialog's cancel or stop (`cancelRender('interactive')`, `stopRender('interactive')`). A dialog
+ * render can still wait outside this renderer (the app holds image renders back until the one before has ended),
+ * where the renderer cannot reach it: whoever holds such a render drops it when this fires.
+ */
+export function onInteractiveDrop(listener: () => void): () => void {
+  interactiveDropListeners.add(listener);
+  return () => interactiveDropListeners.delete(listener);
+}
+
 /** Ends the running render after the sample it is working on; it returns the picture as it is. */
 export function stopRender(scope: 'any' | 'interactive' = 'any'): void {
   if (running && (scope === 'any' || running.interactive)) running.control.stop = true;
@@ -102,6 +114,8 @@ export function stopRender(scope: 'any' | 'interactive' = 'any'): void {
 function dropWaiting(reason: string): void {
   for (const control of waitingInteractive) control.cancelled ??= reason;
   waitingInteractive.clear();
+  // Only the dialog's own cancel and stop pass `RENDER_CANCELLED`; a newer dialog render superseding is not announced.
+  if (reason === RENDER_CANCELLED) for (const listener of [...interactiveDropListeners]) listener();
 }
 
 /** GPU resource counts of the renderer (null if there is none), for leak checks in development. */

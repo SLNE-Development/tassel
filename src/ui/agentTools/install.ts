@@ -9,7 +9,7 @@ import type { Action } from '../actions';
 import { openPanel, togglePanel } from '../layout/layoutStore';
 import { registerPanel } from '../layout/registry';
 import { notifyInfo } from '../toast';
-import { appendConsole, showGallery, useAgentToolsUi } from './agentToolsStore';
+import { appendConsole, setCheckResult, showGallery, useAgentToolsUi } from './agentToolsStore';
 import { CheckPanel, runSceneCheck } from './CheckPanel';
 import { ScriptPanel } from './ScriptPanel';
 
@@ -55,7 +55,7 @@ export function installAgentTools(): void {
         showGallery(event.title === 'Survey' ? getT().agentTools.survey.title : event.title, event.images);
         break;
       case 'check':
-        useAgentToolsUi.setState({ findings: event.findings, total: event.total });
+        setCheckResult(event.documentId, event.findings, event.total);
         openPanel(CHECKS_PANEL);
         break;
       case 'script-log':
