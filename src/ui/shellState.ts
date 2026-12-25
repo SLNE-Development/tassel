@@ -2,6 +2,7 @@
 // the object clipboard (Ctrl+C / Ctrl+V), and stopping the work that runs in a document when its tab closes.
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
+import { withoutHistory } from '../core/historyMemory';
 import { serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
@@ -30,7 +31,7 @@ export function installShellWatch(): void {
       const doc = previous.docs[id];
       // An empty untitled tab is not worth reopening.
       if (doc.state.order.length > 0 || doc.filePath !== null) {
-        closed.push(doc);
+        closed.push(withoutHistory(doc));
         if (closed.length > MAX_CLOSED) closed.shift();
       }
       for (const job of activeJobsOf(id)) cancelJob(job.id, getT().activity.documentClosed(doc.name, job.done, job.total));

@@ -156,6 +156,11 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
   return entry.result;
 }
 
+/** The mesh `evaluateObject` last computed for exactly this object and still holds for it, if any. */
+export function cachedEvaluation(object: SceneObject): PolyMesh | undefined {
+  return byObject.get(object)?.result.mesh;
+}
+
 /** Loads what boolean modifiers need (WASM). Resolves immediately once loaded. */
 export function initModifiers(): Promise<void> {
   return initManifold();
