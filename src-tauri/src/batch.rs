@@ -893,6 +893,11 @@ async fn execute<F: Frontend>(
   let transaction_outcome = if options.transaction {
     let command = if failed_any { "history.rollback_transaction" } else { "history.commit_transaction" };
     Some(match transaction_call(frontend, command, options).await {
+      // The document may be gone, e.g. reloaded by a pull: then nothing was undone or recorded.
+      Ok(reply) if reply["rolledBack"] == false || reply["committed"] == false => {
+        let done = if failed_any { "not rolled back" } else { "not committed" };
+        json!(format!("{done}: {}", reply["reason"].as_str().unwrap_or("no reason given")))
+      }
       Ok(_) if failed_any => json!("rolledBack"),
       Ok(_) => json!("committed"),
       Err(message) => json!(format!("error: {message}")),

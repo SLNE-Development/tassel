@@ -53,7 +53,7 @@ vi.mock('@tauri-apps/api/core', () => ({
         return text;
       }
       case 'git_pull':
-        onGit();
+        await onGit();
         return { result: 'fast-forward', branch: 'main', commit: 'def' };
       case 'git_switch_branch':
         onGit();
@@ -83,6 +83,8 @@ vi.mock('@tauri-apps/api/core', () => ({
         await onAccount();
         if (accountError) throw accountError;
         return { configured: true, clientId: 'id', clientIdFromSettings: false, tokenRejected: false, user: null };
+      case 'mcp_respond':
+        return undefined;
       case 'git_commit':
         return { commit: 'abc', branch: 'main', files: 2 };
       default:
@@ -90,9 +92,13 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
   },
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }));
+/** What the user picks in the save dialog. */
+let pickedPath: string | null = null;
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => pickedPath }));
 
 const store = await import('./projectsStore');
+const { exportFile, saveProject } = await import('../../bridge/files');
+const { buildManifest, handleCall } = await import('../../bridge/mcp');
 const { services } = await import('../../app/store');
 const { createModelFileService } = await import('../../bridge/javaModels');
 const { registerModelFileOpeners } = await import('../modelImport/modelImportActions');
@@ -295,6 +301,176 @@ describe('git operations and open documents', () => {
     await store.pull();
     await store.continueGit();
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+  });
+});
+
+describe('git and file tools of AI clients', () => {
+  // The project as the backend names it: it need not be the one the panel shows.
+  const target = { id: 'p1', name: 'Survival', path: ROOT };
+  const CHAIR = `${ROOT}\\models\\chair.tessel`;
+  let notices: { title?: unknown; description?: unknown }[];
+  beforeEach(() => {
+    notices = [];
+    vi.spyOn(toastManager, 'add').mockImplementation((toast) => (notices.push(toast), ''));
+    // The panel was never opened: the handlers must not depend on what it has loaded.
+    useProjects.setState({ projects: [], activeId: null, entries: {}, status: null });
+  });
+  const openDocument = async (edit: boolean) => {
+    const json = files['models/chair.tessel']!;
+    const opened = (await execute('document.load', { json, filePath: CHAIR, name: 'chair' })) as { id: string };
+    if (edit) await execute('scene.add_primitive', { type: 'cube' });
+    return opened.id;
+  };
+
+  for (const action of ['pull', 'branch'] as const) {
+    it(`refuses a ${action} with unsaved documents and names them`, async () => {
+      const id = await openDocument(true);
+      await expect(store.agentGit({ project: target, action, branch: 'other' })).rejects.toThrow(new RegExp(`chair \\(${id}\\).*continueWithUnsaved`));
+      expect(gitCalls()).toEqual([]);
+      expect(useApp.getState().docs[id]).toMatchObject({ filePath: CHAIR, dirty: true });
+      expect(useProjects.getState()).toMatchObject({ busy: null, unsaved: null });
+    });
+  }
+
+  it('pulls on request with unsaved documents, keeping their content detached, with the notices of the panel', async () => {
+    const id = await openDocument(true);
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    const answer = await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
+    expect(answer).toMatchObject({ result: { result: 'fast-forward' }, documents: { reloaded: [], detached: [{ id, name: 'chair' }] } });
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+    expect(notices.map((n) => n.description)).toContain(getT().projects.unlinkedText(['chair']));
+    expect(notices.map((n) => n.title)).toContain(getT().projects.pulled['fast-forward']);
+  });
+
+  it('switches the branch and reports the new id of a reloaded document, which stays locked', async () => {
+    const id = await openDocument(false);
+    await execute('document.lock', { id });
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    const answer = await store.agentGit({ project: target, action: 'branch', branch: 'other' });
+    const fresh = useApp.getState().activeDocId;
+    expect(fresh).not.toBe(id);
+    expect(answer).toMatchObject({ result: 'other', documents: { reloaded: [{ previousId: id, id: fresh, name: 'chair' }], detached: [] } });
+    expect(useApp.getState().docs[fresh]!.locked).toBeTruthy();
+  });
+
+  it('names the detached documents when the pull fails after writing', async () => {
+    await openDocument(true);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      throw 'merge failed';
+    };
+    await expect(store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true })).rejects.toThrow(/merge failed.*chair/);
+    expect(useProjects.getState().busy).toBeNull();
+  });
+
+  it('is reached by the backend over the bridge, but is no tool of its own', async () => {
+    await handleCall({ requestId: 'r1', command: 'projects.agent_git', params: { project: target, action: 'pull' } });
+    expect(calls.find((c) => c.command === 'mcp_respond')?.args).toMatchObject({ requestId: 'r1', ok: true, result: { result: { result: 'fast-forward' } } });
+    expect(buildManifest().map((entry) => entry.id)).not.toContain('projects.agent_git');
+  });
+
+  for (const spelled of ['models\\..\\models\\chair.tessel', '\\models\\chair.tessel']) {
+    for (const [prefix, label] of [['', spelled], ['\\\\?\\', `verbatim ${spelled}`]]) {
+      it(`follows a document opened as ${label}`, async () => {
+        const id = await openDocument(true);
+        useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${prefix}${ROOT}\\${spelled}` }));
+        await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/unsaved changes: chair/);
+        const remote = await remoteVersion();
+        onGit = () => (files['models/chair.tessel'] = remote);
+        await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
+        expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+      });
+    }
+  }
+
+  it('keeps an edit that was queued while the document was reloaded', async () => {
+    const id = await openDocument(false);
+    const remote = await remoteVersion();
+    let edit: Promise<unknown> | undefined;
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      const count = Object.keys(useApp.getState().docs).length;
+      const stop = useApp.subscribe((app) => {
+        if (Object.keys(app.docs).length === count) return;
+        stop();
+        // After the loading command has its place in the queue, before the old tab is closed.
+        queueMicrotask(() => (edit = execute('scene.add_primitive', { type: 'cube' }, { documentId: id })));
+      });
+    };
+    const answer = await store.agentGit({ project: target, action: 'pull' });
+    await edit;
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+    expect(answer.documents.detached).toEqual([{ id, name: 'chair' }]);
+  });
+
+  it('says how to save a Minecraft model that has unsaved changes', async () => {
+    const id = await openDocument(true);
+    useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${ROOT}\\items\\sword.json` }));
+    await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/\.json.*file_export.*continueWithUnsaved/);
+  });
+
+  it('does not let anything be saved into a project while its files are being rewritten', async () => {
+    const id = await openDocument(false);
+    const written = `${ROOT}\\models\\chair.tessel`;
+    let during: unknown[] = [];
+    onGit = () => {
+      const attempt = (run: () => unknown) => {
+        try {
+          run();
+          return null;
+        } catch (error) {
+          return String(error);
+        }
+      };
+      during = [
+        attempt(() => store.assertNotRewriting([written])),
+        attempt(() => store.agentBeforeWrite({ paths: [`\\\\?\\${written}`] })),
+        attempt(() => store.assertNotRewriting(['C:\\elsewhere\\chair.tessel'])),
+      ];
+    };
+    await store.agentGit({ project: target, action: 'pull' });
+    expect(during).toEqual([expect.stringContaining(getT().projects.rewriting), expect.stringContaining('pull or branch switch'), null]);
+    expect(() => store.assertNotRewriting([written])).not.toThrow();
+    expect(useApp.getState().docs[id]).toBeUndefined();
+  });
+
+  it('stops the editor\'s own save and model export during a pull', async () => {
+    await openDocument(false);
+    let attempts: PromiseSettledResult<unknown>[] = [];
+    onGit = async () => {
+      pickedPath = `${ROOT}\\items\\sword.json`;
+      attempts = await Promise.allSettled([saveProject(), exportFile('json')]);
+    };
+    await execute('document.new', { format: 'minecraft_java' });
+    await store.agentGit({ project: target, action: 'pull' });
+    expect(attempts.map((a) => (a.status === 'rejected' ? String(a.reason) : a.status))).toEqual([
+      expect.stringContaining(getT().projects.rewriting),
+      expect.stringContaining(getT().projects.rewriting),
+    ]);
+    expect(calls.filter((c) => c.command === 'write_text_file')).toEqual([]);
+  });
+
+  it('refuses while another git operation runs', async () => {
+    useProjects.setState({ busy: 'push' });
+    await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/another git operation/);
+    expect(gitCalls()).toEqual([]);
+  });
+
+  it('detaches the other tabs of a file that a tool wrote, not the one that wrote it', async () => {
+    const other = await openDocument(true);
+    await execute('document.new', {});
+    const writer = useApp.getState().activeDocId;
+    useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[writer]!, filePath: CHAIR }));
+    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
+    expect(answer).toEqual({ detached: [{ id: other, name: 'chair' }] });
+    expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
+    expect(useApp.getState().docs[writer]!.filePath).toBe(CHAIR);
+    expect(notices.map((n) => n.description)).toContain(getT().projects.replacedText(['chair']));
   });
 });
 

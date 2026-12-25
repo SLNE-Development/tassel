@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::batch;
-use crate::bridge::{CALL_TIMEOUT, Frontend};
+use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER};
 use crate::files;
 use crate::workspace_tools;
 
@@ -71,7 +71,10 @@ pub fn native_tools() -> Vec<NativeTool> {
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
         (its previous name). unsavedChanges: true means the file is written but the document still has changes it \
         does not hold (made while saving): save again. library { written, failed, skipped } lists the linked textures \
-        written to their texture library files; skipped ones were not written because that file has newer pixels.",
+        written to their texture library files; skipped ones were not written because that file has newer pixels. \
+        Other open tabs of the written file are detached from it, keeping their content as unsaved \
+        (listed in detached), and the user is told. \
+        Refused while git_pull or git_switch_branch is rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -134,7 +137,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
         created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
         files lists the absolute path of every file written (the main file first). This does not save the project \
-        - use file_save for that.",
+        - use file_save for that. Writing a .json over a file another open document belongs to detaches that \
+        document from it (listed in detached), and the user is told. Writing a .json is refused while git_pull or \
+        git_switch_branch is rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -844,10 +849,12 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
 
   let json = field(&doc, "json", "document.serialize")?;
   let bytes = files::encode_project(json);
+  before_write(frontend, &path).await?;
   files::write_bytes(&path, &bytes).await?;
 
-  let name = file_stem(&path);
   let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
+  let replaced = files_replaced(frontend, &path, id).await;
+  let name = file_stem(&path);
   let mut mark = Map::new();
   if let Some(id) = id {
     mark.insert("id".into(), json!(id));
@@ -881,7 +888,42 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   if let Some(info) = document_info(frontend, id).await {
     result["objectCount"] = info.object_count;
   }
+  add_replaced(&mut result, replaced);
   Ok(result)
+}
+
+const EDITOR_BUSY: &str = "the editor did not respond in time. Try again in a moment.";
+
+/// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
+async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
+  let reply = frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await;
+  reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
+}
+
+/// Tells the editor that `path` was just written: other open tabs of that file are detached from it, as
+/// after a save in the Projects panel. `writer` is the document that was written (None: the active one).
+async fn files_replaced<F: Frontend>(frontend: &F, path: &str, writer: Option<&str>) -> Result<Value, String> {
+  let mut params = json!({ "paths": [path] });
+  if let Some(writer) = writer {
+    params["writerId"] = json!(writer);
+  }
+  frontend.call("projects.files_replaced", params, CALL_TIMEOUT).await
+}
+
+/// Puts the documents `files_replaced` detached into a tool result. The file is written in any case, so a
+/// failure is a warning and not an error.
+fn add_replaced(result: &mut Value, replaced: Result<Value, String>) {
+  match replaced {
+    Ok(mut reply) => {
+      if reply["detached"].as_array().is_some_and(|detached| !detached.is_empty()) {
+        result["detached"] = reply["detached"].take();
+      }
+    }
+    Err(e) => {
+      let reason = if e.contains(NO_ANSWER) { EDITOR_BUSY.to_string() } else { e };
+      result["warning"] = json!(format!("The file was written, but open tabs of it could not be checked: {reason}"));
+    }
+  }
 }
 
 pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
@@ -933,8 +975,17 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let ExportArgs { path, format, selection_only, document_id } = ExportArgs::parse(args)?;
 
+  // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
+  let active = match document_id {
+    None if format == "json" => document_info(frontend, None).await.and_then(|info| info.id.as_str().map(str::to_string)),
+    _ => None,
+  };
+  let document_id = document_id.or(active.as_deref());
   let params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
+  if format == "json" {
+    before_write(frontend, path).await?;
+  }
 
   let mut written = vec![path.to_string()];
   let bytes = if format == "obj" {
@@ -965,14 +1016,18 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     bytes.len()
   };
 
-  Ok(json!({
+  let mut result = json!({
     "exported": true,
     "path": path,
     "format": format,
     "bytes": bytes,
     "files": written,
     "selectionOnly": selection_only
-  }))
+  });
+  if format == "json" {
+    add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
+  }
+  Ok(result)
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {

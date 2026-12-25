@@ -8,6 +8,7 @@ import { documentIdDescription, documentTargeting } from '../core/commands/targe
 import { formatNote } from '../core/formats';
 import { own } from '../core/state';
 import type { AppState } from '../core/types';
+import { agentBeforeWrite, agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
 
 export interface McpStatus {
   running: boolean;
@@ -105,10 +106,25 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/**
+ * Calls of the backend's own tools that need the editor. They are not commands, so no client can call them
+ * by name; the backend builds their parameters.
+ */
+const INTERNAL_CALLS = new Map<string, (params: never) => unknown>([
+  ['projects.agent_git', agentGit],
+  ['projects.before_write', agentBeforeWrite],
+  ['projects.files_replaced', agentFilesReplaced],
+]);
+
 /** Runs one tool call of an MCP client and sends its result back. Exported for tests. */
 export async function handleCall({ requestId, command, params }: McpCall): Promise<void> {
   let response: { requestId: string; ok: boolean; result: unknown; error: string | null };
   try {
+    const internal = INTERNAL_CALLS.get(command);
+    if (internal) {
+      await reply({ requestId, ok: true, result: await internal(params as never), error: null }, command);
+      return;
+    }
     const call = splitDocumentId(command, params ?? {});
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
@@ -121,6 +137,10 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
   } catch (error) {
     response = { requestId, ok: false, result: null, error: errorMessage(error) };
   }
+  await reply(response, command);
+}
+
+async function reply(response: { requestId: string; ok: boolean; result: unknown; error: string | null }, command: string): Promise<void> {
   try {
     await invoke('mcp_respond', response);
   } catch (error) {
