@@ -141,11 +141,8 @@ function readV1(): StoredLayouts | null {
   for (const name of Object.keys(saved)) saved[name] = migrate.migrateSavedV1(saved[name], flag);
   if (!layout && Object.keys(saved).length === 0) return null;
   const areas: Record<string, DockLayout> = {};
-  if (layout) {
-    const migrated = migrate.migrateCurrentV1(layout, flag, getPanels());
-    // Equal to the default: leave the areas without an entry.
-    if (JSON.stringify(migrated) !== JSON.stringify(model.defaultLayout(getPanels()))) for (const area of migrate.V1_AREAS) areas[area] = migrated;
-  }
+  const migrated = layout && migrate.migrateCurrentV1(layout, flag, getPanels());
+  if (migrated) for (const area of migrate.V1_AREAS) areas[area] = migrated;
   const current = typeof raw.current === 'string' && saved[raw.current] ? raw.current : null;
   return { version: 2, areas, saved, current };
 }
@@ -155,10 +152,19 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleSave(): void {
   if (saveTimer !== null) return;
   // Dragging a divider changes the layout on every pointer move; write once it settles.
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
+  saveTimer = setTimeout(flushLayout, 250);
+}
+
+/** Writes a change that is still waiting; call before the window goes away. Never throws: it must not stand in the way of quitting. */
+export function flushLayout(): void {
+  if (saveTimer === null) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
     write(STORAGE_KEY, serializeLayouts(useLayout.getState()));
-  }, 250);
+  } catch {
+    // The layout is not worth keeping the app open.
+  }
 }
 // ---- operations --------------------------------------------------------------------------------
 
@@ -306,4 +312,6 @@ export function initLayout(): void {
   useLayout.subscribe((s, previous) => {
     if (s.layout !== previous.layout || s.areas !== previous.areas || s.saved !== previous.saved || s.current !== previous.current) scheduleSave();
   });
+  // Reloading or closing the page within the save delay. The desktop window is destroyed without this event (see closeGuard).
+  globalThis.window?.addEventListener?.('pagehide', flushLayout);
 }

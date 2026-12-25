@@ -459,10 +459,8 @@ export function setCollapsed(layout: DockLayout, groupId: string, collapsed: boo
 
 export function setBottomHeight(layout: DockLayout, height: number): DockLayout {
   const value = clampBottomHeight(height);
-  if (layout.bottom.height === value) return layout;
-  const next = clone(layout);
-  next.bottom.height = value;
-  return next;
+  // What did not change keeps its identity, so that dragging a size does not re-render the panels.
+  return layout.bottom.height === value ? layout : { ...layout, bottom: { ...layout.bottom, height: value } };
 }
 
 export function setColumnWidth(layout: DockLayout, columnId: string, width: number): DockLayout {
@@ -471,9 +469,7 @@ export function setColumnWidth(layout: DockLayout, columnId: string, width: numb
     const index = layout[side].findIndex((c) => c.id === columnId);
     if (index < 0) continue;
     if (layout[side][index].width === value) return layout;
-    const next = clone(layout);
-    next[side][index].width = value;
-    return next;
+    return { ...layout, [side]: layout[side].map((column, i) => (i === index ? { ...column, width: value } : column)) };
   }
   return layout;
 }
@@ -653,6 +649,12 @@ export function parseLayout(raw: unknown): DockLayout | null {
   for (const id of Object.keys(closed)) if (!layout.known.includes(id)) layout.known.push(id);
   return layout;
 }
+
+/**
+ * The size to store when a divider asks for `wanted` and the window has room for `limit`: asking for the
+ * limit or more never stores less than the user's own size, which the window only shows smaller.
+ */
+export const resizeRequest = (wanted: number, stored: number, limit: number): number => (wanted < limit ? wanted : Math.max(stored, limit));
 
 /**
  * The pointer handling of a column resize: reports `onFirstMove` once, on the first move that actually

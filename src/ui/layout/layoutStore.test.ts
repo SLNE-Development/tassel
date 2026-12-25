@@ -185,6 +185,60 @@ describe('stored layouts', () => {
   });
 });
 
+describe('saving before the window goes', () => {
+  const stored = () => JSON.parse(storage.getItem('tessel.layout.v2') ?? 'null');
+
+  async function start() {
+    const s = await load();
+    s.registerPanel(panel('outliner'));
+    s.initLayout();
+    return s;
+  }
+
+  it('writes a waiting change at once, and nothing when none is waiting', async () => {
+    const s = await start();
+    s.flushLayout();
+    expect(stored()).toBeNull();
+    s.closePanel('outliner');
+    s.flushLayout();
+    expect(s.model.isPanelOpen(stored().areas.modeling, 'outliner')).toBe(false);
+    storage.data.clear();
+    vi.advanceTimersByTime(300);
+    expect(stored()).toBeNull();
+  });
+
+  it('writes on pagehide', async () => {
+    const window = new EventTarget();
+    vi.stubGlobal('window', window);
+    const s = await start();
+    s.closePanel('outliner');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(s.model.isPanelOpen(stored().areas.modeling, 'outliner')).toBe(false);
+  });
+
+  it('writes on quitting and on a close that needs no question', async () => {
+    const window = { destroy: vi.fn(async () => {}), request: undefined as undefined | ((event: unknown) => void) };
+    vi.doMock('@tauri-apps/api/core', async (original) => ({ ...(await original<object>()), isTauri: () => true }));
+    vi.doMock('@tauri-apps/api/window', () => ({
+      getCurrentWindow: () => ({
+        destroy: window.destroy,
+        onCloseRequested: async (handler: (event: unknown) => void) => void (window.request = handler),
+      }),
+    }));
+    const s = await start();
+    const guard = await import('../closeGuard');
+    guard.installCloseGuard();
+    s.closePanel('outliner');
+    guard.quitNow();
+    expect(s.model.isPanelOpen(stored().areas.modeling, 'outliner')).toBe(false);
+    s.openPanel('outliner');
+    window.request!({ preventDefault: () => {} });
+    expect(s.model.isPanelOpen(stored().areas.modeling, 'outliner')).toBe(true);
+    vi.doUnmock('@tauri-apps/api/core');
+    vi.doUnmock('@tauri-apps/api/window');
+  });
+});
+
 describe('work areas', () => {
   /** The panels with a flag of their own, as registered by the app: history (closed by default) and timeline (open, at the bottom). */
   const flags = () => ({ history: create(() => ({ open: false })), library: create(() => ({ open: false })), timeline: create(() => ({ open: true })) });

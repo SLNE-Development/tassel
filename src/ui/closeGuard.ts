@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { create } from 'zustand';
 import { useApp } from '../app/store';
 import { documentName } from '../i18n';
+import { flushLayout } from './layout/layoutStore';
 import { notifyError } from './toast';
 import { useUi } from './uiStore';
 
@@ -52,7 +53,7 @@ export function installCloseGuard(): void {
       .onCloseRequested((event) => {
         const { crashed } = useCrashState.getState();
         const decision = safeCloseDecision(() => dirtyDocNames().length, crashed);
-        if (decision === 'close') return;
+        if (decision === 'close') return flushLayout();
         event.preventDefault();
         if (decision === 'quit-dialog') useUi.setState({ quitOpen: true });
         else useCrashState.setState((s) => ({ closeRequests: s.closeRequests + 1 }));
@@ -70,5 +71,6 @@ export function installCloseGuard(): void {
 
 /** Closes the window without asking again. */
 export function quitNow(): void {
+  flushLayout();
   getCurrentWindow().destroy().catch(notifyError);
 }

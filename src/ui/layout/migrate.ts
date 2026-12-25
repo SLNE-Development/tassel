@@ -10,18 +10,25 @@ export const TIMELINE_PANEL = 'timeline';
 export const V1_AREAS = ['modeling', 'uv', 'paint', 'display'] as const;
 
 // The default layout of version 1, frozen: a stored layout that still looks like it was never arranged
-// by the user. Do not follow later changes of the panels here.
-const V1_GROUPS = [['outliner'], ['properties', 'paint', 'pixel', 'display']];
+// by the user. It covers the release 0.3.0 and later development builds, which registered fewer panels
+// (removed ones stay in a stored layout). Do not follow later changes of the panels here.
+const V1_GROUPS = [
+  ['outliner', 'item-inputs'],
+  ['properties', 'paint', 'pixel', 'display', 'item-inspector', 'set-settings', 'map-editor', 'zoom-chain'],
+];
 const V1_GROUP_IDS = ['top', 'bottom'];
 const V1_CLOSED: Readonly<Record<string, readonly [model.ColumnSide, string, string]>> = {
   projects: ['left', 'projects', 'projects'],
   library: ['left', 'library', 'library'],
   assets: ['left', 'assets', 'assets'],
+  sets: ['left', 'sets', 'sets'],
   history: ['right', 'history', 'history'],
   activity: ['right', 'activity', 'activity'],
+  world: ['right', 'world', 'world'],
   'animation-tools': ['right', 'animation', 'animation'],
   scripts: ['right', 'agent', 'agent'],
   checks: ['right', 'agent', 'agent'],
+  figure: ['right', 'studio', 'studio'],
   'asset-generator': ['right', 'studio', 'studio'],
 };
 
@@ -61,28 +68,15 @@ function withTimeline(layout: DockLayout, open: boolean): DockLayout {
   return next;
 }
 
-/** The default layout with the column widths and group heights the user had dragged. */
-function withSizes(target: DockLayout, source: DockLayout): DockLayout {
-  const next = structuredClone(target);
-  for (const side of model.columnSides)
-    for (const column of next[side]) {
-      const from = source[side].find((c) => c.id === column.id);
-      if (!from) continue;
-      column.width = from.width;
-      for (const group of column.groups) group.weight = from.groups.find((g) => g.id === group.id)?.weight ?? group.weight;
-    }
-  return next;
-}
-
 /**
- * The layout that was on screen. `flag` is the timeline's old open flag (null: never set). A layout the
- * user never arranged becomes the new default, with the timeline unless it was closed on purpose; any
- * other keeps its arrangement and has the timeline only if it was shown.
+ * The layout that was on screen, or null if the user never arranged it: then the default applies, now and
+ * after it changes (dragged widths and heights are not an arrangement). `flag` is the timeline's old open
+ * flag (null: never set). An arranged layout has the timeline only if it was shown; an untouched one has
+ * it unless it was closed on purpose.
  */
-export function migrateCurrentV1(layout: DockLayout, flag: boolean | null, defs: readonly PanelDefaults[]): DockLayout {
+export function migrateCurrentV1(layout: DockLayout, flag: boolean | null, defs: readonly PanelDefaults[]): DockLayout | null {
   if (!isUntouchedV1(layout)) return model.reconcile(withTimeline(layout, flag === true), defs);
-  const next = withSizes(model.defaultLayout(defs), layout);
-  return flag === false ? model.closePanel(next, TIMELINE_PANEL) : next;
+  return flag === false ? model.closePanel(model.defaultLayout(defs), TIMELINE_PANEL) : null;
 }
 
 /** A layout the user saved under a name: the arrangement as it was. */

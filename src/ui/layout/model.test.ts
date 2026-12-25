@@ -3,6 +3,7 @@ import {
   closePanel,
   defaultColumnWidth,
   shownBottomHeight,
+  resizeRequest,
   setBottomHeight,
   MIN_BOTTOM_HEIGHT,
   DEFAULT_BOTTOM_HEIGHT,
@@ -364,6 +365,28 @@ describe('bottom zone', () => {
     const layout = toBottom(setBottomHeight(start(), 200), 'properties');
     const back = reconcile(parseLayout(JSON.parse(JSON.stringify(layout)))!, panels);
     expect(back).toEqual(layout);
+  });
+
+  it('keeps what a size step does not touch', () => {
+    const layout = toBottom(start(), 'properties');
+    const taller = setBottomHeight(layout, 250);
+    expect(taller.right).toBe(layout.right);
+    expect(taller.bottom.groups).toBe(layout.bottom.groups);
+    const wider = setColumnWidth(layout, 'sidebar', 300);
+    expect(wider.bottom).toBe(layout.bottom);
+    expect(wider.right[0].groups).toBe(layout.right[0].groups);
+  });
+
+  it('never stores less than the own size when more is asked for than the window has', () => {
+    expect(resizeRequest(240, 600, 240)).toBe(600);
+    expect(resizeRequest(240, 180, 240)).toBe(240);
+    expect(resizeRequest(220, 600, 240)).toBe(220);
+  });
+
+  it('calls a move of the last, lone bottom panel to the bottom a move that does nothing', () => {
+    const layout = toBottom(start(), 'properties');
+    expect(isNoopMove(layout, 'properties', { kind: 'bottom', index: 2 })).toBe(true);
+    expect(isNoopMove(layout, 'timeline', { kind: 'bottom', index: 2 })).toBe(false);
   });
 
   it('clamps the stored height and shows it smaller in a small window', () => {

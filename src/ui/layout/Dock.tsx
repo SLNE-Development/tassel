@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { ChevronsDownUp, ChevronsUpDown, PanelBottom, PanelLeft, PanelRight, X } from 'lucide-react';
-import { useLayoutEffect, useMemo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
@@ -198,7 +198,7 @@ export function DockMenu() {
                 )}
                 {item('left', PanelLeft, t.layout.moveLeft, () => movePanel(menu.panelId, { kind: 'column', side: 'left', index: layout.left.length }), at.side === 'left' && at.column.groups.length === 1 && at.group.panels.length === 1)}
                 {item('right', PanelRight, t.layout.moveRight, () => movePanel(menu.panelId, { kind: 'column', side: 'right', index: 0 }), at.side === 'right' && at.column.groups.length === 1 && at.group.panels.length === 1)}
-                {item('bottom', PanelBottom, t.layout.moveBottom, () => movePanel(menu.panelId, { kind: 'bottom', index: layout.bottom.groups.length }), at.side === 'bottom' && at.column.groups.length === 1 && at.group.panels.length === 1)}
+                {item('bottom', PanelBottom, t.layout.moveBottom, () => movePanel(menu.panelId, toBottomEnd(layout)), model.isNoopMove(layout, menu.panelId, toBottomEnd(layout)))}
                 <Menu.Separator className="mx-1 my-1 h-px bg-line-strong" />
                 {item('close', X, t.layout.closePanel, () => closePanel(menu.panelId))}
               </>
@@ -210,6 +210,8 @@ export function DockMenu() {
   );
 }
 
+const toBottomEnd = (layout: model.DockLayout) => ({ kind: 'bottom', index: layout.bottom.groups.length }) as const;
+
 const openMenu = (event: ReactMouseEvent, panelId: string, groupId: string) => {
   event.preventDefault();
   event.stopPropagation();
@@ -217,6 +219,30 @@ const openMenu = (event: ReactMouseEvent, panelId: string, groupId: string) => {
 };
 
 // ---- dividers ------------------------------------------------------------------------------------
+
+/**
+ * Follows a divider drag, with its cursor on the whole window, until the pointer is let go or the divider
+ * itself goes away (its panels closed, hidden or moved meanwhile).
+ */
+function useDividerDrag() {
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  return (handle: HTMLElement, cursor: 'dock-resizing-x' | 'dock-resizing-y', move: (e: PointerEvent) => void) => {
+    stop.current?.();
+    const end = () => {
+      stop.current = null;
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      document.documentElement.classList.remove(cursor);
+    };
+    stop.current = end;
+    document.documentElement.classList.add(cursor);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  };
+}
 
 function separatorKeys(event: KeyboardEvent, decrease: string, increase: string): number {
   const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
@@ -241,6 +267,7 @@ function ColumnHandle({
   defs: readonly PanelDef[];
 }) {
   const t = useT();
+  const drag = useDividerDrag();
   const sign = side === 'left' ? 1 : -1;
   // Dragging starts from the width on screen (which may be narrower than the stored one) and stores the result.
   /** The widest the column can get without squeezing the centre below its minimum (never less than it is now: narrowing always works). */
@@ -251,9 +278,12 @@ function ColumnHandle({
   // While the columns are fitted, the others keep larger stored widths than they show; resizing one would
   // re-spread that overflow and undo part of the change. So an actual resize first stores what is on screen
   // for the narrowed columns (see `freezeForResize`); a plain click stores nothing.
-  const resize = (width: number, limit = maxWidth()) => {
+  const resize = (width: number) => {
+    const limit = maxWidth();
+    const value = model.resizeRequest(Math.min(limit, width), column.width, limit);
+    if (value === column.width) return;
     freezeForResize(shownWidths, column.id);
-    setColumnWidth(column.id, Math.min(limit, width));
+    setColumnWidth(column.id, value);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -265,22 +295,20 @@ function ColumnHandle({
     const startWidth = shownWidth;
     const limit = maxWidth();
     const zoom = zoomOf(handle.parentElement!);
-    document.documentElement.classList.add('dock-resizing-x');
-    // The first real move starts the resize; a click without movement leaves the layout alone.
+    const stored = column.width;
+    // The first move that stores something starts the resize; a click, or a pull past the limit, leaves the layout alone.
+    let frozen = false;
     const gesture = model.createResizeGesture(startX, startWidth, sign, zoom, limit, {
-      onFirstMove: () => freezeForResize(shownWidths, column.id),
-      onWidth: (width) => setColumnWidth(column.id, width),
+      onFirstMove: () => {},
+      onWidth: (width) => {
+        const value = model.resizeRequest(width, stored, limit);
+        if (!frozen && value === stored) return;
+        if (!frozen) freezeForResize(shownWidths, column.id);
+        frozen = true;
+        setColumnWidth(column.id, value);
+      },
     });
-    const move = (e: PointerEvent) => gesture(e.clientX);
-    const end = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      document.documentElement.classList.remove('dock-resizing-x');
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    drag(handle, 'dock-resizing-x', (e) => gesture(e.clientX));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Arrow keys move the divider in their direction, whichever side the column is on.
@@ -315,6 +343,7 @@ function ColumnHandle({
 /** The border between two groups of a column (drags their heights) or of the bottom zone (their widths). */
 function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn, 'id'>; above: DockGroup; below: DockGroup; defs: readonly PanelDef[] }) {
   const t = useT();
+  const drag = useDividerDrag();
   const across = column.id === model.BOTTOM_ID;
   // Side by side, a collapsed group keeps its width.
   const fixed = !across && (above.collapsed || below.collapsed);
@@ -332,19 +361,9 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
     const from = position(event);
     const start = sizes(handle);
     const zoom = zoomOf(handle.parentElement!);
-    const cursor = across ? 'dock-resizing-x' : 'dock-resizing-y';
-    document.documentElement.classList.add(cursor);
-    const move = (e: PointerEvent) =>
-      updateLayout((l) => model.resizeGroupPair(l, above.id, below.id, start.first + (position(e) - from) / zoom, start.total));
-    const end = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      document.documentElement.classList.remove(cursor);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    drag(handle, across ? 'dock-resizing-x' : 'dock-resizing-y', (e) =>
+      updateLayout((l) => model.resizeGroupPair(l, above.id, below.id, start.first + (position(e) - from) / zoom, start.total)),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (fixed) return;
@@ -437,10 +456,14 @@ function TabStrip({ group, panels, active }: { group: DockGroup; panels: readonl
   );
 }
 
+/** A panel's content. Memoised: the dock re-renders on every size step, the panels only for their own state. */
+const PanelContent = memo(function PanelContent({ component: Component }: { component: ComponentType }) {
+  return <Component />;
+});
+
 function GroupView({ group, column, visible, scale }: { group: DockGroup; column: Pick<DockColumn, 'id'>; visible: readonly PanelDef[]; scale: number }) {
   const t = useT();
   const active = visible.find((p) => p.id === group.active) ?? visible[0];
-  const Component = active.component;
   const title = active.title(t);
   const bottom = column.id === model.BOTTOM_ID;
   return (
@@ -464,7 +487,7 @@ function GroupView({ group, column, visible, scale }: { group: DockGroup; column
         onContextMenu={(e) => headerAt(e.target, e.currentTarget, true) && openMenu(e, active.id, group.id)}
       >
         <PanelErrorBoundary key={active.id} title={title} onClose={() => closePanel(active.id)}>
-          <Component />
+          <PanelContent component={active.component} />
         </PanelErrorBoundary>
       </div>
     </div>
@@ -571,50 +594,63 @@ const BOTTOM_MAX_HEIGHT = `max(0px, min(${model.MAX_BOTTOM_SHARE * 100}%, calc(1
 /** The top edge of the bottom zone: drags its height. */
 function BottomHandle({ height }: { height: number }) {
   const t = useT();
+  const drag = useDividerDrag();
+  const ref = useRef<HTMLDivElement>(null);
   /** The height on screen (which may be less than stored) and the most the centre has room for now. */
   const measure = (handle: HTMLElement) => {
     const zone = handle.parentElement!;
     const shown = zone.offsetHeight;
     return { zone, shown, limit: Math.max(shown, model.shownBottomHeight(model.MAX_BOTTOM_HEIGHT, zone.parentElement!.offsetHeight)) };
   };
+  // What assistive technology hears: the height on screen and how far it can go in this window.
+  const [range, setRange] = useState({ shown: height, limit: model.MAX_BOTTOM_HEIGHT });
+  useLayoutEffect(() => {
+    const zone = ref.current?.parentElement;
+    if (!zone?.parentElement) return;
+    const update = () => {
+      const { shown, limit } = measure(ref.current!);
+      if (Number.isFinite(shown) && Number.isFinite(limit)) setRange((r) => (r.shown === shown && r.limit === limit ? r : { shown, limit }));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(zone);
+    observer.observe(zone.parentElement);
+    return () => observer.disconnect();
+  }, [height]);
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
     const { zone, shown, limit } = measure(handle);
-    document.documentElement.classList.add('dock-resizing-y');
     // Upwards makes it taller; a click without movement stores nothing.
-    const gesture = model.createResizeGesture(event.clientY, shown, -1, zoomOf(zone), limit, { onFirstMove: () => {}, onWidth: setBottomHeight });
-    const move = (e: PointerEvent) => gesture(e.clientY);
-    const end = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      document.documentElement.classList.remove('dock-resizing-y');
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    const gesture = model.createResizeGesture(event.clientY, shown, -1, zoomOf(zone), limit, {
+      onFirstMove: () => {},
+      onWidth: (wanted) => setBottomHeight(model.resizeRequest(wanted, height, limit)),
+    });
+    drag(handle, 'dock-resizing-y', (e) => gesture(e.clientY));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const { shown, limit } = measure(event.currentTarget);
+    const resize = (wanted: number) => setBottomHeight(model.resizeRequest(Math.min(limit, wanted), height, limit));
     const step = separatorKeys(event, 'ArrowDown', 'ArrowUp');
-    if (step) setBottomHeight(Math.min(limit, shown + step));
-    else if (event.key === 'Home') setBottomHeight(model.MIN_BOTTOM_HEIGHT);
-    else if (event.key === 'End') setBottomHeight(limit);
+    if (step) resize(shown + step);
+    else if (event.key === 'Home') resize(model.MIN_BOTTOM_HEIGHT);
+    else if (event.key === 'End') resize(limit);
     else if (event.key === 'Enter') setBottomHeight(model.DEFAULT_BOTTOM_HEIGHT);
     else return;
     event.preventDefault();
   };
   return (
     <div
+      ref={ref}
       role="separator"
       aria-orientation="horizontal"
       aria-label={t.layout.resizeBottom}
-      aria-valuenow={height}
-      aria-valuemin={model.MIN_BOTTOM_HEIGHT}
-      aria-valuemax={model.MAX_BOTTOM_HEIGHT}
+      aria-valuenow={range.shown}
+      aria-valuemin={Math.min(model.MIN_BOTTOM_HEIGHT, range.shown)}
+      aria-valuemax={range.limit}
       tabIndex={0}
       title={t.layout.resizeHint}
       className="group absolute inset-x-0 -top-1 z-30 flex h-2 cursor-row-resize touch-none flex-col justify-center outline-none"

@@ -40,7 +40,11 @@ function arranged(): Record<string, any> {
 }
 
 const v1 = (raw: unknown) => parseLayoutV1(raw)!;
-const timeline = (layout: DockLayout) => model.locatePanel(layout, 'timeline')?.side ?? (layout.closed.timeline ? 'closed' : 'unknown');
+const timeline = (migrated: DockLayout | null) => {
+  // Null: the default applies.
+  const layout = migrated ?? model.defaultLayout(defs);
+  return model.locatePanel(layout, 'timeline')?.side ?? (layout.closed.timeline ? 'closed' : 'unknown');
+};
 
 describe('version 1 layouts', () => {
   it('reads only version 1', () => {
@@ -64,18 +68,35 @@ describe('version 1 layouts', () => {
     expect(isUntouchedV1(v1(movedWhileClosed))).toBe(false);
   });
 
-  it('knows every panel of version 1 as the default, closed where it was', () => {
-    const raw = untouched();
-    const place = (side: string, id: string) => ({ side, columnId: id, columnIndex: 0, groupId: id, groupIndex: 0, width: 300 });
-    Object.assign(raw.closed, {
-      assets: place('left', 'assets'),
-      'animation-tools': place('right', 'animation'),
-      scripts: place('right', 'agent'),
-      checks: place('right', 'agent'),
-      'asset-generator': place('right', 'studio'),
-    });
-    raw.known.push('assets', 'animation-tools', 'scripts', 'checks', 'asset-generator');
-    expect(isUntouchedV1(v1(raw))).toBe(true);
+  /** What release 0.3.0 stored for a user who never arranged anything, literally. */
+  const released = () =>
+    JSON.parse(`{"version":1,"left":[],"right":[{"id":"sidebar","width":272,"groups":[
+      {"id":"top","panels":["outliner","item-inputs"],"active":"outliner","weight":2,"collapsed":false},
+      {"id":"bottom","panels":["properties","paint","pixel","display","item-inspector","set-settings","map-editor","zoom-chain"],"active":"properties","weight":3,"collapsed":false}]}],
+      "closed":{
+        "projects":{"side":"left","columnId":"projects","columnIndex":0,"groupId":"projects","groupIndex":0,"width":248},
+        "library":{"side":"left","columnId":"library","columnIndex":0,"groupId":"library","groupIndex":0,"width":272},
+        "assets":{"side":"left","columnId":"assets","columnIndex":0,"groupId":"assets","groupIndex":0,"width":260},
+        "sets":{"side":"left","columnId":"sets","columnIndex":0,"groupId":"sets","groupIndex":0,"width":260},
+        "history":{"side":"right","columnId":"history","columnIndex":1,"groupId":"history","groupIndex":0,"width":232},
+        "activity":{"side":"right","columnId":"activity","columnIndex":1,"groupId":"activity","groupIndex":0,"width":280},
+        "scripts":{"side":"right","columnId":"agent","columnIndex":1,"groupId":"agent","groupIndex":0,"width":360},
+        "checks":{"side":"right","columnId":"agent","columnIndex":1,"groupId":"agent","groupIndex":0,"width":360},
+        "animation-tools":{"side":"right","columnId":"animation","columnIndex":1,"groupId":"animation","groupIndex":0,"width":300},
+        "world":{"side":"right","columnId":"world","columnIndex":1,"groupId":"world","groupIndex":0,"width":340},
+        "figure":{"side":"right","columnId":"studio","columnIndex":1,"groupId":"studio","groupIndex":0,"width":280},
+        "asset-generator":{"side":"right","columnId":"studio","columnIndex":1,"groupId":"studio","groupIndex":0,"width":280}},
+      "known":["projects","library","history","outliner","item-inputs","properties","paint","pixel","display","item-inspector","activity","animation-tools","world","assets","scripts","checks","sets","set-settings","map-editor","zoom-chain","figure","asset-generator"]}`);
+
+  it('knows the default of release 0.3.0, also after a panel was opened and closed again', () => {
+    expect(isUntouchedV1(v1(released()))).toBe(true);
+    let layout = v1(released());
+    layout = model.closePanel(model.openPanel(layout, 'library'), 'library');
+    layout = model.closePanel(model.openPanel(layout, 'sets'), 'sets');
+    expect(isUntouchedV1(layout)).toBe(true);
+    expect(migrateCurrentV1(layout, null, defs)).toBeNull();
+    const moved = model.movePanel(v1(released()), 'set-settings', { kind: 'column', side: 'left', index: 0 });
+    expect(isUntouchedV1(moved)).toBe(false);
   });
 
   it.each([
@@ -92,19 +113,18 @@ describe('version 1 layouts', () => {
   it('keeps an arrangement, its sizes and the closed places', () => {
     const raw = arranged();
     raw.right[0].width = 500;
-    const layout = migrateCurrentV1(v1(raw), true, defs);
+    const layout = migrateCurrentV1(v1(raw), true, defs)!;
     expect(layout.right[0].width).toBe(500);
     expect(layout.right[0].groups.map((g) => g.panels)).toEqual([['outliner'], ['library'], ['properties', 'paint', 'pixel', 'display']]);
     expect(layout.closed.history).toMatchObject({ side: 'right', columnId: 'history' });
     expect(migrateSavedV1(v1(raw), null).right).toEqual(v1(raw).right);
   });
 
-  it('gives an untouched layout the new default with the sizes the user dragged', () => {
+  it('treats dragged widths and heights as untouched', () => {
     const raw = untouched();
     raw.right[0].width = 400;
-    const layout = migrateCurrentV1(v1(raw), null, defs);
-    expect(layout.right[0].width).toBe(400);
-    expect({ ...layout, right: [] }).toEqual({ ...model.defaultLayout(defs), right: [] });
+    raw.right[0].groups[0].weight = 7;
+    expect(migrateCurrentV1(v1(raw), null, defs)).toBeNull();
   });
 });
 
@@ -168,7 +188,9 @@ describe('start-up with stored data', () => {
   });
 
   it('leaves an untouched layout without entries, so that later defaults reach it', async () => {
-    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: untouched(), saved: {}, current: null }));
+    const raw = untouched();
+    raw.right[0].width = 400;
+    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: raw, saved: {}, current: null }));
     const s = await start();
     expect(s.has('timeline')).toBe(true);
     expect(stored().areas).toEqual({});
