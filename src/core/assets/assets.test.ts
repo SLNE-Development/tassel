@@ -4,7 +4,7 @@ import { runCommand, type CommandContext } from '../commands/registry';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
 import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
-import { flattenAssets, subMesh } from './model';
+import { flattenAssets, installAsset, subMesh } from './model';
 
 let app: AppState;
 const files: Record<string, string> = {};
@@ -205,5 +205,20 @@ describe('assets (prefabs)', () => {
   it('only works in free documents', async () => {
     expect(commandsById.get('asset.place')!.formats).toEqual(['free']);
     expect(commandsById.get('scatter')!.formats).toEqual(['free']);
+  });
+});
+
+describe('installAsset textures', () => {
+  it('keeps a texture that a kept material still maps', () => {
+    const tex = { id: 'a~t', name: 't', mimeType: 'image/png', data: '', width: 1, height: 1 } as DocState['textures'][string];
+    const mat = (id: string, maps: Material['maps']): Material => ({ id, name: id, baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps });
+    const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: { positions: [], faces: [] }, smooth: false, parts: [], revision: 2 };
+    const other: SceneObject = { id: 'o', name: 'o', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: 'a~m' };
+    const before: DocState = { ...emptyDocState, objects: { o: other }, order: ['o'], materials: { 'a~m': mat('a~m', { baseColor: 'a~t' }) }, textures: { 'a~t': tex } };
+    const after = installAsset(before, { asset, materials: {}, textures: {} });
+    expect(after.materials['a~m']).toBeDefined();
+    expect(after.textures['a~t']).toBeDefined();
+    const free = installAsset({ ...before, objects: {}, order: [] }, { asset, materials: {}, textures: {} });
+    expect(free.textures['a~t']).toBeUndefined();
   });
 });

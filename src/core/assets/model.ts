@@ -228,8 +228,11 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
     } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
-  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
   Object.assign(materials, loaded.materials);
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) still maps them.
+  const mapped = new Set<string>();
+  for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;
   for (const id of state.order) {

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { activeDoc, createAppState } from '../state';
-import type { AppState, BakeRequest, DocState } from '../types';
+import { relinkAssets, syncInstance } from '../assets/model';
+import type { AppState, BakeRequest, DocState, Material } from '../types';
 import { commands } from './index';
-import { runCommand, type AnyCommand, type CommandContext } from './registry';
+import { runCommand, updateDocState, type AnyCommand, type CommandContext } from './registry';
 
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 
@@ -130,6 +131,53 @@ describe('bake.normal', () => {
     expect(state()).toBe(before);
     const def = byId.get('bake.ao')!;
     await expect(runCommand(def, { ...ctx, services: { viewport: null, exporter: null } }, { targetId: low })).rejects.toThrow('The baker is not ready yet');
+  });
+});
+
+describe('bake onto a placed asset', () => {
+  /** Makes `low` an instance of an asset with its mesh; the asset's part shows `partMaterialId`. */
+  function placeLow(partMaterialId: string | null) {
+    updateDocState(ctx, (s) => {
+      const obj = s.objects[low];
+      const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: obj.mesh, smooth: false, parts: [{ name: 'p', faceStart: 0, faceCount: obj.mesh.faces.length, materialId: partMaterialId }], revision: 1 };
+      return { ...s, assets: { a: asset }, objects: { ...s.objects, [low]: syncInstance({ ...obj, asset: { id: 'a' } }, asset) } };
+    });
+  }
+  const addMaterial = (id: string) => updateDocState(ctx, (s) => ({ ...s, materials: { [id]: material(id) } }));
+  const material = (id: string): Material => ({ id, name: id, baseColor: '#ff0000', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
+
+  it('stores the material as the * override, so it survives a relink, as one undo step', async () => {
+    placeLow(null);
+    const steps = doc().past.length;
+    const result = await run('bake.normal', { targetId: low, sourceIds: [high], size: 256 });
+    expect(state().objects[low].asset).toEqual({ id: 'a', overrides: { '*': result.materialId } });
+    expect(state().objects[low].materialId).toBe(result.materialId);
+    expect(doc().past.length).toBe(steps + 1);
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].materialId).toBe(result.materialId);
+    await run('history.undo');
+    expect(state().objects[low].asset).toEqual({ id: 'a' });
+  });
+
+  it('copies a material that came with the asset instead of changing it', async () => {
+    const own = 'a~m';
+    addMaterial(own);
+    placeLow(own);
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(own);
+    expect(state().materials[own].maps).toEqual({});
+    expect(state().materials[result.materialId]).toMatchObject({ baseColor: '#ff0000', maps: { occlusion: result.textureId } });
+    expect(state().objects[low].asset?.overrides).toEqual({ '*': result.materialId });
+    expect(state().objects[low].materialId).toBe(result.materialId);
+  });
+
+  it('changes a material of its own in place', async () => {
+    addMaterial('mine');
+    placeLow('mine');
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).toBe('mine');
+    expect(state().materials.mine.maps).toEqual({ occlusion: result.textureId });
+    expect(state().objects[low].asset?.overrides).toEqual({ '*': 'mine' });
   });
 });
 
