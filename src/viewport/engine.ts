@@ -25,9 +25,7 @@ import { frameOf, pause, usePlayback } from '../app/playback';
 import { selectPort, useFactorySelection } from '../app/factorySelection';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
-import { computeClipPlanes, type ClipPlanes } from '../core/clipPlanes';
 import { renderSettingsOf } from '../core/render';
-import { ShotPassRenderer } from '../studio/passes';
 import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
 import { hasReferences, ownerId, sceneAt } from '../core/sets/compose';
@@ -42,7 +40,6 @@ import type {
   ScreenshotResult,
   ScreenshotView,
   ScreenshotViewInfo,
-  ShotPassImages,
   Tool,
   Transform,
   Vec3,
@@ -377,7 +374,6 @@ export class ViewportEngine {
     cancelAnimationFrame(this.refineRequest);
     this.studio?.dispose();
     this.pictureStudio?.dispose();
-    this.shotPasses?.dispose();
     this.unsubscribe();
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
@@ -450,7 +446,6 @@ export class ViewportEngine {
   private studio: StudioRenderer | null = null;
   /** A second studio renderer for pictures: its temporal history never mixes with the screen's. */
   private pictureStudio: StudioRenderer | null = null;
-  private shotPasses: ShotPassRenderer | null = null;
   /** Pictures drawn of the current studio view since it last changed (temporal anti-aliasing refines it). */
   private studioFrames = 0;
   private refineRequest = 0;
@@ -1416,7 +1411,6 @@ export class ViewportEngine {
     const only = opts.onlyIds ? new Set(opts.onlyIds) : null;
     const infos: ScreenshotViewInfo[] = [];
     const undo: (() => void)[] = [];
-    let passes: Promise<ShotPassImages> | null = null;
     const pixelRatio = this.renderer.getPixelRatio();
     const gizmoVisible = this.gizmoHelper.visible;
     this.gizmoHelper.visible = false;
@@ -1457,26 +1451,10 @@ export class ViewportEngine {
         const target = this.poseShot(camera, view, opts.fit !== false, frame, current);
         // Each view is rendered at its own size, not scaled down from a larger picture.
         this.renderer.setSize(rect.width, rect.height, false);
-        let drawn: PerspectiveCamera = camera;
-        let planes: ClipPlanes;
-        if (studio && opts.studio) {
-          planes = studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.worldBox(), accumulate });
-          drawn = studio.camera;
-        } else {
-          stage.draw(this.renderer, camera, target, undefined, scene.worldBox());
-          planes = { near: camera.near, far: camera.far };
-        }
+        if (studio && opts.studio) studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.worldBox(), accumulate });
+        else stage.draw(this.renderer, camera, target, undefined, scene.worldBox());
         // Read the canvas in the same task, before the browser presents (and may discard) the frame.
         context.drawImage(this.canvas, rect.x, rect.y, rect.width, rect.height);
-        if (opts.passes && views.length === 1) {
-          // The depth image spans the scene itself, not the (wider) clip planes of the editor look.
-          const box = scene.worldBox();
-          const forward = drawn.getWorldDirection(new Vector3());
-          const range = box
-            ? computeClipPlanes({ position: drawn.position.toArray(), forward: forward.toArray(), bounds: { min: box.min.toArray(), max: box.max.toArray() }, focusDistance: drawn.position.distanceTo(target), reversed: true })
-            : planes;
-          passes = (this.shotPasses ??= new ShotPassRenderer(this.renderer)).render(scene.passScene(), drawn, rect.width, rect.height, opts.passes, range);
-        }
         const cameraPosition = toVec3(camera.position);
         const cameraTarget = toVec3(target);
         const words = describeCamera(cameraPosition, cameraTarget);
@@ -1500,8 +1478,7 @@ export class ViewportEngine {
         this.invalidate();
       } else this.resize();
     }
-    const images = passes ? await passes : null;
-    return { views: infos, width, height, backend: this.backend ?? 'webgl2', ...(images ? { passes: images } : {}) };
+    return { views: infos, width, height, backend: this.backend ?? 'webgl2' };
   }
 
   /**

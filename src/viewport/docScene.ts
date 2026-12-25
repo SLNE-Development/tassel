@@ -209,17 +209,6 @@ export class DocScene {
     return result;
   }
 
-  /** What the depth and id passes of a picture need of this scene. */
-  passScene(): { content: Object3D; solids: Map<string, Mesh>; overlays: Object3D[] } {
-    const solids = new Map<string, Mesh>();
-    const overlays: Object3D[] = [];
-    for (const [id, entry] of this.entries) {
-      if (entry.group.visible && entry.solid.visible) solids.set(id, entry.solid);
-      for (const o of [entry.wire, entry.outline, entry.creases, entry.edit?.group]) if (o) overlays.push(o);
-    }
-    return { content: this.content, solids, overlays };
-  }
-
   /** Empties the scene and gives back its geometry. */
   dispose(): void {
     for (const [id, entry] of this.entries) this.removeEntry(id, entry);
