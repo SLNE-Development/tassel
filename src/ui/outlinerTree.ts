@@ -1,5 +1,6 @@
 // Pure helpers for the outliner tree: the visible rows and what a drag-and-drop means for the document.
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
+import { ancestorsOf, parentOf as objectParent, wouldCycle } from '../core/hierarchy';
 import type { DocState } from '../core/types';
 
 export type RowKind = 'group' | 'object';
@@ -11,15 +12,19 @@ export interface RowRef {
 
 export interface TreeRow extends RowRef {
   depth: number;
+  /** An object row whose object has children (listed below it unless it is collapsed). */
+  children?: true;
 }
 
 type TreeState = Pick<DocState, 'objects' | 'order' | 'groups' | 'groupOrder'>;
 
 /**
  * The rows of the outliner from top to bottom: per level first the groups (each followed by its
- * contents unless collapsed), then the objects.
+ * contents unless collapsed), then the objects. An object with a parent object is listed once, below
+ * that parent (indented, hidden while the parent is collapsed), whatever group it is in; with `nested`
+ * false (a filter is active) every object is listed flat in its own group instead.
  */
-export function buildRows(state: TreeState, collapsed: Readonly<Record<string, boolean>>): TreeRow[] {
+export function buildRows(state: TreeState, collapsed: Readonly<Record<string, boolean>>, nested = true): TreeRow[] {
   const childGroups = new Map<string | null, string[]>();
   for (const id of state.groupOrder) {
     const parent = state.groups[id].parentId;
@@ -28,30 +33,42 @@ export function buildRows(state: TreeState, collapsed: Readonly<Record<string, b
     else childGroups.set(parent, [id]);
   }
   const childObjects = new Map<string | null, string[]>();
+  const kids = new Map<string, string[]>();
   for (const id of state.order) {
-    const parent = state.objects[id].groupId;
-    const list = childObjects.get(parent);
+    const owner = nested ? objectParent(state, id)?.id : undefined;
+    const into = owner === undefined ? childObjects : kids;
+    const parent = owner ?? state.objects[id].groupId;
+    const list = into.get(parent);
     if (list) list.push(id);
-    else childObjects.set(parent, [id]);
+    else into.set(parent, [id]);
   }
   const rows: TreeRow[] = [];
+  // Iterative: a chain of parents can be deeper than the call stack.
+  const walkObjects = (ids: readonly string[], depth: number) => {
+    const stack = ids.map((id) => ({ id, depth })).reverse();
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      const below = kids.get(next.id);
+      rows.push({ kind: 'object', id: next.id, depth: next.depth, ...(below ? { children: true as const } : {}) });
+      if (below && !collapsed[next.id]) for (let i = below.length - 1; i >= 0; i--) stack.push({ id: below[i], depth: next.depth + 1 });
+    }
+  };
   const walk = (parent: string | null, depth: number) => {
     for (const id of childGroups.get(parent) ?? []) {
       rows.push({ kind: 'group', id, depth });
       if (!collapsed[id]) walk(id, depth + 1);
     }
-    for (const id of childObjects.get(parent) ?? []) rows.push({ kind: 'object', id, depth });
+    walkObjects(childObjects.get(parent) ?? [], depth);
   };
   walk(null, 0);
   return rows;
 }
 
-/** Rows as primitive keys ("g:id:depth" / "o:id:depth"), so that a shallow comparison detects changes. */
-export const rowKey = (row: TreeRow): string => `${row.kind === 'group' ? 'g' : 'o'}:${row.id}:${row.depth}`;
+/** Rows as primitive keys ("g:id:depth" / "o:id:depth", with ":c" for an object that has children), so that a shallow comparison detects changes. */
+export const rowKey = (row: TreeRow): string => `${row.kind === 'group' ? 'g' : 'o'}:${row.id}:${row.depth}${row.children ? ':c' : ''}`;
 
 export function parseRowKey(key: string): TreeRow {
-  const [kind, id, depth] = key.split(':');
-  return { kind: kind === 'g' ? 'group' : 'object', id, depth: Number(depth) };
+  const [kind, id, depth, children] = key.split(':');
+  return { kind: kind === 'g' ? 'group' : 'object', id, depth: Number(depth), ...(children ? { children: true as const } : {}) };
 }
 
 export type Coverage = 'none' | 'some' | 'all';
@@ -109,8 +126,10 @@ export function dragPayload(state: DocState, row: RowRef): Payload {
 export type DropPosition = { row: TreeRow; part: 'before' | 'into' | 'after' } | null;
 
 export type Drop =
-  /** Into a group (or to top level), at the end. */
+  /** Into a group (or to top level), at the end. Never touches the parent links of the objects. */
   | { kind: 'into'; targetGroupId: string | null }
+  /** Onto an object: the dragged objects become its children (`scene.set_parent`, they keep their place). */
+  | { kind: 'parent'; parentObjectId: string }
   /** Between rows: in front of `row` or behind it, among the siblings of its kind. */
   | { kind: 'line'; row: TreeRow; after: boolean; targetGroupId: string | null; index: number };
 
@@ -125,9 +144,18 @@ export interface DropResult {
 const parentOf = (state: TreeState, row: RowRef): string | null =>
   row.kind === 'group' ? state.groups[row.id].parentId : state.objects[row.id].groupId;
 
-/** Turns a pointer position into the `group.move` it stands for. */
+/**
+ * The dragged objects that `scene.set_parent` is called for: those without an ancestor among the dragged
+ * ones (their own children come along as they are) and without the target itself.
+ */
+export function parentDropIds(state: Pick<DocState, 'objects'>, objectIds: readonly string[], targetId: string): string[] {
+  const dragged = new Set(objectIds);
+  return objectIds.filter((id) => id !== targetId && !ancestorsOf(state, id).some((a) => dragged.has(a.id)));
+}
+
+/** Turns a pointer position into the `group.move` or `scene.set_parent` it stands for. */
 export function resolveDrop(state: TreeState, payload: Payload, position: DropPosition): DropResult {
-  const check = (drop: Drop, changes: boolean): DropResult => {
+  const check = (drop: Exclude<Drop, { kind: 'parent' }>, changes: boolean): DropResult => {
     const target = drop.targetGroupId;
     const valid = target === null || !payload.groupIds.some((id) => groupWithDescendants(state, id).has(target));
     return { drop, valid, changes };
@@ -144,10 +172,24 @@ export function resolveDrop(state: TreeState, payload: Payload, position: DropPo
   if (row.kind === 'group' && part === 'into') return into(row.id);
 
   const parent = parentOf(state, row);
+  if (row.kind === 'object' && part === 'into' && payload.groupIds.length === 0 && payload.objectIds.length > 0) {
+    const ids = parentDropIds(state, payload.objectIds, row.id);
+    const cycle = ids.some((id) => wouldCycle(state, id, row.id));
+    return {
+      drop: { kind: 'parent', parentObjectId: row.id },
+      valid: !cycle,
+      changes: ids.some((id) => objectParent(state, id)?.id !== row.id),
+    };
+  }
   // Reordering works within one kind; anything else just moves into the row's parent.
   const moved = row.kind === 'group' ? payload.groupIds : payload.objectIds;
   const others = row.kind === 'group' ? payload.objectIds : payload.groupIds;
   if (moved.length === 0 || others.length > 0) return into(parent);
+  // The order of the objects in a group is that of its top-level ones; a child is listed below its parent, so
+  // there is no place between rows for it, and none next to it.
+  if (row.kind === 'object' && (objectParent(state, row.id) || moved.some((id) => objectParent(state, id)))) {
+    return { drop: { kind: 'into', targetGroupId: parent }, valid: true, changes: false };
+  }
 
   const siblings =
     row.kind === 'group'

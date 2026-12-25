@@ -1,11 +1,14 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { ContextMenu } from '@base-ui/react/context-menu';
-import { Copy, CornerLeftUp, Eye, EyeOff, Folder, FolderInput, FolderPlus, Group, PencilLine, Trash2, Ungroup, type LucideIcon } from 'lucide-react';
+import { Copy, CornerDownRight, CornerLeftUp, Crosshair, Eye, EyeOff, Folder, FolderInput, FolderPlus, Group, Link2Off, ListTree, PencilLine, Trash2, Ungroup, type LucideIcon } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
+import { descendantsOf } from '../core/hierarchy';
 import { useT } from '../i18n';
-import { dispatch, formatCombo, runAction, shortcutLabel } from './actions';
+import { actionAllowedIn, dispatch, formatCombo, runAction, shortcutLabel } from './actions';
+import { activeFormat } from './format';
+import { parentPlan, selectedChildren } from './scene/parentLogic';
 import { newEmptyGroup, requestDeleteGroup } from './groupActions';
 import { itemClass, MenuSeparator, popupClass, Submenu } from './menu';
 import { useOutliner } from './outlinerState';
@@ -70,6 +73,25 @@ function MoveTargets({ moving, onMove }: { moving: string | null; onMove(targetG
           onClick={() => onMove(row.id)}
         />
       ))}
+    </>
+  );
+}
+
+/** Parent, clear parent, select children (and the same for free documents only: Minecraft has no hierarchy). */
+function HierarchyItems() {
+  const state = useApp(selectDocState);
+  const t = useT();
+  if (!actionAllowedIn({ id: 'parent.set', command: 'scene.set_parent' }, activeFormat())) return null;
+  const plan = parentPlan(state);
+  const text = t.parenting.actions;
+  return (
+    <>
+      <MenuSeparator />
+      <Item icon={CornerDownRight} title={text.parentToActive} shortcut={shortcutLabel('parent.set')} disabled={!plan} onClick={() => runAction('parent.set')} />
+      <Item icon={CornerDownRight} title={text.parentToActiveLocal} disabled={!plan} onClick={() => runAction('parent.set_local')} />
+      <Item icon={Link2Off} title={text.clearParent} shortcut={shortcutLabel('parent.clear')} disabled={selectedChildren(state).length === 0} onClick={() => runAction('parent.clear')} />
+      <Item icon={ListTree} title={text.selectChildren} shortcut={shortcutLabel('parent.select_children')} disabled={descendantsOf(state, state.selection).length === 0} onClick={() => runAction('parent.select_children')} />
+      <Item icon={Crosshair} title={text.addEmpty} onClick={() => runAction('add.empty')} />
     </>
   );
 }
@@ -145,6 +167,7 @@ function Items({ startRename }: { startRename(id: string): void }) {
         <Submenu title={t.grouping.moveTo} icon={FolderInput}>
           <MoveTargets moving={null} onMove={(targetGroupId) => dispatch('group.move', { objectIds: ids, targetGroupId })} />
         </Submenu>
+        <HierarchyItems />
         {/* Placed assets: open the asset, select or replace its instances (ui/scene). */}
         <AssetContextItems id={id} />
         <MenuSeparator />
@@ -153,7 +176,12 @@ function Items({ startRename }: { startRename(id: string): void }) {
     );
   }
 
-  return create;
+  return (
+    <>
+      {create}
+      <HierarchyItems />
+    </>
+  );
 }
 
 /** Wraps the outliner body: right-click opens the menu for the row under the pointer (see `menuTarget`). */

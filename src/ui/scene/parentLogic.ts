@@ -1,0 +1,28 @@
+// The pure decisions of the parenting UI: which objects an action works on, which space the transform fields show. DOM-free.
+import { localOf, parentOf } from '../../core/hierarchy';
+import type { DocState, Transform } from '../../core/types';
+
+export type TransformSpace = 'world' | 'local';
+
+/** Ctrl+P: the selected objects become children of the active one. Null if there is no such pair. */
+export function parentPlan(state: Pick<DocState, 'selection' | 'activeId'>): { ids: string[]; parentId: string } | null {
+  const { activeId } = state;
+  if (!activeId || !state.selection.includes(activeId)) return null;
+  const ids = state.selection.filter((id) => id !== activeId);
+  return ids.length > 0 ? { ids, parentId: activeId } : null;
+}
+
+/** Whether the object has a parent object. */
+export const hasParent = (state: Pick<DocState, 'objects'>, id: string): boolean => state.objects[id] !== undefined && parentOf(state, id) !== null;
+
+/** The selected objects that have a parent. */
+export const selectedChildren = (state: Pick<DocState, 'objects' | 'selection'>): string[] => state.selection.filter((id) => hasParent(state, id));
+
+/** The space the fields show: the user's choice, else local for a child and world for every other object. */
+export const effectiveSpace = (chosen: TransformSpace | undefined, parented: boolean): TransformSpace => (parented ? (chosen ?? 'local') : 'world');
+
+/** The (static) transform of an object in the given space. The same array of values as long as nothing changed, so it is fit for a store selector. */
+export function transformIn(state: Pick<DocState, 'objects'>, id: string, space: TransformSpace): Transform | undefined {
+  const obj = state.objects[id];
+  return obj && space === 'local' ? localOf(state, obj) : obj?.transform;
+}

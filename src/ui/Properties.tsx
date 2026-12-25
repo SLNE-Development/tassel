@@ -13,6 +13,9 @@ import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
 import { ScrubField } from './ScrubField';
 import { ObjectExtras } from './scene/ObjectExtras';
+import { ParentSection, TransformSpaceSwitch } from './scene/ParentSection';
+import { hasParent, transformIn } from './scene/parentLogic';
+import { useSpaceOf } from './scene/parentUi';
 import { elementCounts } from './StatusBar';
 
 const axes = [
@@ -56,17 +59,21 @@ function NameField({ id, name }: { id: string; name: string }) {
 }
 
 function TransformRows({ id }: { id: string }) {
-  const transform = useApp((s) => selectDocState(s).objects[id]?.transform);
+  // A child shows (and edits) its values relative to its parent unless World is chosen.
+  const space = useSpaceOf(id);
+  const transform = useApp((s) => transformIn(selectDocState(s), id, space));
+  const parented = useApp((s) => hasParent(selectDocState(s), id));
   const live = useLiveEdit();
   const t = useT();
   if (!transform) return null;
   const params = (key: keyof Transform, i: number, value: number) => {
     const next = [...transform[key]] as Vec3;
     next[i] = value;
-    return { items: [{ id, [key]: next }] };
+    return { items: [{ id, [key]: next }], ...(space === 'local' ? { space } : {}) };
   };
   return (
     <div className="flex flex-col gap-2.5">
+      {parented && <TransformSpaceSwitch id={id} />}
       {rows.map(({ key, unit, step }) => (
         <div key={key} role="group" aria-label={t.properties[key]}>
           <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
@@ -172,6 +179,8 @@ function ObjectProperties({ id }: { id: string }) {
       <NameField id={id} name={name} />
       {/* The transform belongs to object mode; edit mode shows what is selected in the mesh instead. */}
       {editing ? mesh && <ElementSelection mesh={mesh} /> : <TransformRows id={id} />}
+      {/* Parent object, scale inheritance (ui/scene). */}
+      {!editing && <ParentSection id={id} />}
       {mesh && (
         <div>
           <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.mesh}</h3>
