@@ -125,6 +125,13 @@ async fn get(url: &str) -> Result<reqwest::Response, String> {
 pub struct UpdaterState {
   update: Mutex<Option<Update>>,
   bytes: Mutex<Option<Vec<u8>>>,
+  rollback: Mutex<Option<PreparedRollback>>,
+}
+
+/// The checked installer of the previous version, kept in memory until it is started.
+struct PreparedRollback {
+  version: String,
+  installer: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -290,13 +297,21 @@ pub fn update_confirm_started(app: AppHandle) {
   }
 }
 
-/// Puts the previous version back: downloads its Windows installer from the GitHub release, checks its
-/// signature and runs it. The health record stays until then, so that a failed attempt can be repeated.
-#[tauri::command]
-pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), String> {
+/// Whether `version` may be restored right now.
+fn check_rollback(app: &AppHandle, version: &str) -> Result<(), String> {
   let current = app.package_info().version.to_string();
-  let health = health_path(&app).map(|path| read_health(&path)).unwrap_or_default();
-  rollback_allowed(&health, &current, std::env::consts::OS, &version)?;
+  let health = health_path(app).map(|path| read_health(&path)).unwrap_or_default();
+  rollback_allowed(&health, &current, std::env::consts::OS, version)
+}
+
+/// First step of putting the previous version back: downloads its Windows installer from the GitHub release
+/// and checks its signature. Nothing is written or started yet.
+#[tauri::command]
+pub async fn update_rollback_prepare(app: AppHandle, state: State<'_, UpdaterState>, version: String) -> Result<(), String> {
+  check_rollback(&app, &version)?;
+  if state.rollback.lock().unwrap().as_ref().is_some_and(|prepared| prepared.version == version) {
+    return Ok(());
+  }
   let public_key = updater_public_key(&app.config().plugins.0)?;
   let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/v{version}");
   let release: Value = get(&url).await?.json().await.map_err(|e| format!("GitHub sent an unexpected answer: {e}"))?;
@@ -305,7 +320,18 @@ pub async fn update_rollback(app: AppHandle, version: String) -> Result<(), Stri
   let signature = get(&signature_url).await?.text().await.map_err(failed)?;
   let bytes = get(&url).await?.bytes().await.map_err(failed)?;
   verify_installer(&bytes, &name, &signature, &public_key)?;
-  let target = save_installer(&std::env::temp_dir(), &format!("Tessel_{version}_setup.exe"), &bytes)?;
+  *state.rollback.lock().unwrap() = Some(PreparedRollback { version, installer: bytes.to_vec() });
+  Ok(())
+}
+
+/// Second step: runs the prepared installer and closes Tessel. The installer and the health record stay
+/// until it was started, so that a failed attempt can be repeated.
+#[tauri::command]
+pub fn update_rollback_start(app: AppHandle, state: State<'_, UpdaterState>) -> Result<(), String> {
+  let slot = state.rollback.lock().unwrap();
+  let prepared = slot.as_ref().ok_or("The previous version has not been downloaded yet")?;
+  check_rollback(&app, &prepared.version)?;
+  let target = save_installer(&std::env::temp_dir(), &format!("Tessel_{}_setup.exe", prepared.version), &prepared.installer)?;
   if let Err(e) = std::process::Command::new(&target).spawn() {
     if let Some(dir) = target.parent() {
       let _ = std::fs::remove_dir_all(dir);

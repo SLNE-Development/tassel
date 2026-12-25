@@ -48,6 +48,8 @@ interface UpdaterUi extends UpdateStatus {
   dialog: 'offer' | 'ready' | 'rollback' | null;
   /** The previous version, when the running one did not start properly after an update. */
   rollbackTo: string | null;
+  /** The installer of the previous version is being downloaded. */
+  preparing: boolean;
 }
 
 export const useUpdater = create<UpdaterUi>(() => ({
@@ -59,6 +61,7 @@ export const useUpdater = create<UpdaterUi>(() => ({
   settings: loadSettings(),
   dialog: null,
   rollbackTo: null,
+  preparing: false,
 }));
 
 export function setUpdateSettings(changes: Partial<UpdateSettings>): void {
@@ -78,11 +81,16 @@ export function busyReason(): 'jobs' | 'locked' | null {
   return null;
 }
 
+/** What a dialog Tessel opens by itself may show: the unanswered rollback question is never replaced. */
+function onItsOwn(dialog: UpdaterUi['dialog']): UpdaterUi['dialog'] {
+  return useUpdater.getState().dialog === 'rollback' ? 'rollback' : dialog;
+}
+
 /** Shows `dialog` as soon as nothing is running (and it still applies); until then it waits quietly. */
 function offerWhenIdle(dialog: 'offer' | 'ready'): void {
   // Meanwhile the update may have been downloaded, or dropped for one of another channel.
   const show = () => {
-    if (useUpdater.getState().phase === (dialog === 'ready' ? 'ready' : 'idle')) useUpdater.setState({ dialog });
+    if (useUpdater.getState().phase === (dialog === 'ready' ? 'ready' : 'idle')) useUpdater.setState({ dialog: onItsOwn(dialog) });
   };
   if (busyReason() === null) {
     show();
@@ -154,7 +162,7 @@ export async function downloadUpdate(): Promise<void> {
   if (check) await check;
   const available = useUpdater.getState().available;
   if (!available || useUpdater.getState().phase === 'downloading') return;
-  useUpdater.setState({ phase: 'downloading', progress: 0, dialog: null });
+  useUpdater.setState({ phase: 'downloading', progress: 0, dialog: onItsOwn(null) });
   const job = startJob({ kind: 'update', title: `Tessel ${available.version}`, total: null });
   const off = await listen<{ downloaded: number; total: number | null }>('update://progress', ({ payload }) => {
     if (payload.total) useUpdater.setState({ progress: payload.downloaded / payload.total });
@@ -188,12 +196,14 @@ let closing = false;
 
 /**
  * Runs `close`, which ends Tessel without asking: only while nothing runs, and only after `save` stored the
- * unsaved documents. Looked up at the click and again after saving. Does nothing when saving is cancelled.
+ * unsaved documents. Looked up right before closing and again after saving. Does nothing when saving is
+ * cancelled. What takes long comes first, in `prepare`, which says whether closing is still wanted.
  */
-async function closeSafely(save: () => Promise<boolean>, close: () => Promise<unknown>): Promise<void> {
+async function closeSafely(save: () => Promise<boolean>, close: () => Promise<unknown>, prepare?: () => Promise<boolean>): Promise<void> {
   if (closing) return;
   closing = true;
   try {
+    if (prepare && !(await prepare())) return;
     assertIdle();
     if (unsavedDocuments(useApp.getState()).length > 0) {
       if (!(await save())) return;
@@ -223,10 +233,24 @@ export function deferUpdate(): void {
   useUpdater.setState({ dialog: null });
 }
 
-/** Puts the previous version back; the app closes and its installer runs. */
+/** Downloads and checks the installer of `version`; false if the dialog was closed meanwhile. */
+async function prepareRollback(version: string): Promise<boolean> {
+  useUpdater.setState({ preparing: true });
+  try {
+    await invoke('update_rollback_prepare', { version });
+    return useUpdater.getState().dialog === 'rollback';
+  } finally {
+    useUpdater.setState({ preparing: false });
+  }
+}
+
+/**
+ * Puts the previous version back; the app closes and its installer runs. The backend keeps the downloaded
+ * installer, so a later click does not load it again.
+ */
 export async function rollback(save: () => Promise<boolean>): Promise<void> {
   const version = useUpdater.getState().rollbackTo;
-  if (version) await closeSafely(save, () => invoke('update_rollback', { version }));
+  if (version) await closeSafely(save, () => invoke('update_rollback_start'), () => prepareRollback(version));
 }
 
 /** Keeps the version that runs now: no rollback any more. */

@@ -32,6 +32,7 @@ function UpdateBody() {
   const available = useUpdater((s) => s.available);
   const current = useUpdater((s) => s.current);
   const rollbackTo = useUpdater((s) => s.rollbackTo);
+  const preparing = useUpdater((s) => s.preparing);
   // For the text only; the buttons look again when they are clicked.
   const dirty = useApp(useShallow(unsavedDocuments));
 
@@ -41,12 +42,12 @@ function UpdateBody() {
         <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{u.rollbackText(current, rollbackTo ?? '')}</p>
         {dirty.length > 0 && <p className="mt-2 text-[calc(12.5px*var(--font-scale))] text-accent">{u.unsaved(dirty)}</p>}
         <div className="mt-5 flex justify-end gap-2">
-          <button className={`${quietButton} mr-auto`} onClick={keepVersion}>
+          <button className={`${quietButton} mr-auto disabled:opacity-50`} disabled={preparing} onClick={keepVersion}>
             {u.keep}
           </button>
-          <button className={primaryButton} onClick={() => void rollback(saveAll).catch(notifyError)}>
+          <button className={`${primaryButton} disabled:opacity-50`} disabled={preparing} onClick={() => void rollback(saveAll).catch(notifyError)}>
             <RotateCcw size={13} className="mr-1.5 inline" />
-            {dirty.length > 0 ? u.saveAndRollback(rollbackTo ?? '') : u.rollback(rollbackTo ?? '')}
+            {preparing ? u.preparing(rollbackTo ?? '') : dirty.length > 0 ? u.saveAndRollback(rollbackTo ?? '') : u.rollback(rollbackTo ?? '')}
           </button>
         </div>
       </>

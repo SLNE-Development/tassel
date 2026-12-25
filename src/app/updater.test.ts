@@ -116,9 +116,9 @@ const saved = async () => {
 
 describe.each([
   ['installing', 'update_install', installUpdate],
-  ['restoring the previous version', 'update_rollback', rollback],
+  ['restoring the previous version', 'update_rollback_start', rollback],
 ])('%s', (_name, command, act) => {
-  beforeEach(() => useUpdater.setState({ rollbackTo: '0.2.1' }));
+  beforeEach(() => useUpdater.setState({ dialog: 'rollback', rollbackTo: '0.2.1' }));
 
   it('saves unsaved documents first', async () => {
     changeDocument({ dirty: true });
@@ -180,5 +180,77 @@ describe.each([
     hold.clear();
     await act(saved);
     expect(count(command)).toBe(2);
+  });
+});
+
+describe('restoring the previous version: the download comes first', () => {
+  beforeEach(() => {
+    useUpdater.setState({ dialog: 'rollback', rollbackTo: '0.2.1' });
+    hold.add('update_rollback_prepare');
+  });
+
+  it('saves what was changed while it downloaded', async () => {
+    const save = vi.fn(saved);
+    const done = rollback(save);
+    expect(useUpdater.getState().preparing).toBe(true);
+    changeDocument({ dirty: true });
+    await release('update_rollback_prepare');
+    await done;
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(['update_rollback_prepare', 'update_rollback_start']);
+    expect(useUpdater.getState().preparing).toBe(false);
+  });
+
+  it('does not start when an agent took a document while it downloaded', async () => {
+    const done = rollback(saved);
+    changeDocument({ locked: { by: 'agent', since: 0 } });
+    const refused = expect(done).rejects.toThrow(/agent/i);
+    await release('update_rollback_prepare');
+    await refused;
+    expect(count('update_rollback_start')).toBe(0);
+  });
+
+  it('downloads once for a double click', async () => {
+    const first = rollback(saved);
+    const second = rollback(saved);
+    await release('update_rollback_prepare');
+    await Promise.all([first, second]);
+    expect(calls).toEqual(['update_rollback_prepare', 'update_rollback_start']);
+  });
+
+  it('does not start after the dialog was closed during the download', async () => {
+    const done = rollback(saved);
+    useUpdater.setState({ dialog: null });
+    await release('update_rollback_prepare');
+    await done;
+    expect(count('update_rollback_start')).toBe(0);
+  });
+});
+
+describe('the unanswered rollback question', () => {
+  beforeEach(() => useUpdater.setState({ dialog: 'rollback', rollbackTo: '0.2.1' }));
+
+  it('is not replaced by the check at the start', async () => {
+    await checkForUpdates(false);
+    expect(useUpdater.getState()).toMatchObject({ dialog: 'rollback', available: { version: '0.4.0' } });
+  });
+
+  it('is not replaced once running work has finished', async () => {
+    const job = startJob({ kind: 'render', title: 'Still' });
+    await checkForUpdates(false);
+    job.finish();
+    expect(useUpdater.getState().dialog).toBe('rollback');
+  });
+
+  it('is not replaced by a download chosen for this start', async () => {
+    setUpdateSettings({ deferred: '0.4.0' });
+    await checkForUpdates(false);
+    await vi.waitFor(() => expect(useUpdater.getState().phase).toBe('ready'));
+    expect(useUpdater.getState().dialog).toBe('rollback');
+  });
+
+  it('gives way to what the user asked for', async () => {
+    await checkForUpdates(true);
+    expect(useUpdater.getState().dialog).toBe('offer');
   });
 });
