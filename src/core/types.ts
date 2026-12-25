@@ -187,6 +187,24 @@ export interface SceneObject {
    * transform applied inside the object's own `transform`. Instance sets always have `asset` too.
    */
   readonly instances?: InstanceSet;
+  /**
+   * The object this one is attached to; absent at top level. Never forms a cycle. `transform` is the static WORLD
+   * transform all the same: the transform in the space of the parent is derived (core/hierarchy.ts), and commands
+   * that move the parent move this object along (core/followParents.ts). Independent of `groupId`.
+   */
+  readonly parentId?: string;
+  /** Only with `parentId`: false = the parent's scale moves this object but does not scale it. Absent = it scales with its parent. */
+  readonly inheritScale?: false;
+  /** Present on empties: objects without geometry (`mesh` has no faces) that others are attached to; only the viewport draws them. */
+  readonly empty?: EmptyDisplay;
+}
+
+export const emptyDisplays = ['axes', 'cube', 'sphere', 'arrow'] as const;
+/** How the viewport shows an empty. */
+export interface EmptyDisplay {
+  readonly display: (typeof emptyDisplays)[number];
+  /** Extent from the origin in local meters, > 0. */
+  readonly size: number;
 }
 
 /** A metadata value. */
@@ -357,6 +375,7 @@ export interface Key<T> {
  * before the first key see `holdBefore`. `visible` always switches at its keys.
  */
 export interface ObjectTrack {
+  /** The transform channels of an object with a parent are in the space of that parent, those of any other object in world space. */
   readonly position?: readonly Key<Vec3>[];
   /** Euler XYZ in degrees; between two keys the rotation takes the shortest way (see core/animation.ts). */
   readonly rotation?: readonly Key<Vec3>[];
@@ -725,8 +744,13 @@ export interface ImportedScene {
     visible?: boolean;
     /** Default: none. A boolean modifier's `targetId` names the `key` of another object in `objects`. */
     modifiers?: readonly Modifier[];
-    /** What boolean modifiers of this scene call this object (its id in the source project). */
+    /** What boolean modifiers and `parentKey` of this scene call this object (its id in the source project). */
     key?: string;
+    /** `key` of the object it is attached to; `transform` is in world space all the same. */
+    parentKey?: string;
+    inheritScale?: false;
+    /** An empty: kept although it has no faces. */
+    empty?: EmptyDisplay;
   }[];
   /** Parents come before their children. */
   groups: { name: string; parent: number | null }[];
