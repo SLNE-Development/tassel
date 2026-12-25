@@ -25,7 +25,7 @@ export function boxParams(obj: CuboidObject, field: BoxField, axis: number, valu
       };
     }
     case 'size':
-      return { command: 'cuboid.update', params: { ids, from, to: withAxis(to, axis, from[axis] + value) } };
+      return { command: 'cuboid.update', params: { ids, to: withAxis(to, axis, from[axis] + value) } };
     case 'pivot':
       return { command: 'cuboid.set_pivot', params: { ids, origin: withAxis(origin, axis, value) } };
     case 'rotation':

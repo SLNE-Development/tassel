@@ -9,6 +9,7 @@ mod mcassets;
 mod mcp;
 mod model_files;
 mod projects;
+mod shares;
 #[cfg(test)]
 mod testing;
 mod texlib;
@@ -22,14 +23,22 @@ use std::sync::Arc;
 
 use bridge::Bridge;
 use tauri::{Emitter, Manager};
+use tauri_plugin_fs::FsExt;
+
+/// The files the system starts Tessel with (a double-click). The user chose them, so their shares count.
+fn started_with(args: &[String]) -> Vec<String> {
+  let files = updater::file_arguments(args);
+  files.iter().for_each(|file| shares::record(file.as_ref()));
+  files
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>());
+  let startup = started_with(&std::env::args().collect::<Vec<_>>());
   tauri::Builder::default()
     // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
     .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-      let files = updater::file_arguments(&args);
+      let files = started_with(&args);
       if let Some(window) = app.get_webview_window(bridge::MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -39,12 +48,21 @@ pub fn run() {
       }
     }))
     .plugin(tauri_plugin_dialog::init())
+    // Only for its scope, to which the dialog plugin adds what the user picked. It gets no `fs:`
+    // permission in `capabilities`, so the webview can call none of its commands.
+    .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
     .manage(mcassets::McAssetsState::default())
     .manage(updater::UpdaterState::default())
     .manage(updater::StartupFiles(std::sync::Mutex::new(startup)))
     .setup(|app| {
+      let picked = app.try_fs_scope().ok_or("The file system plugin is not set up")?;
+      picked.listen(|event| {
+        if let tauri::scope::fs::Event::PathAllowed(path) = event {
+          shares::record(path);
+        }
+      });
       updater::record_start(app.handle());
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -76,11 +94,13 @@ pub fn run() {
       updater::update_rollback,
       updater::startup_files,
       files::read_text_file,
+      files::read_linked_text_file,
       files::read_java_model_file,
       files::read_binary_file,
       files::write_text_file,
       files::write_palette_file,
       files::project_file_times,
+      files::refused_paths,
       files::write_binary_file,
       files::write_obj_export,
       model_files::read_java_asset_file,
