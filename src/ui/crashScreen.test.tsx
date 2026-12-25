@@ -2,10 +2,11 @@ import { act } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { button, installDom, fire } from './testDom';
 
-const mocks = vi.hoisted(() => ({ destroy: vi.fn(async () => {}), saveAll: vi.fn(async () => 'saved') }));
+const mocks = vi.hoisted(() => ({ destroy: vi.fn(async () => {}), saveAll: vi.fn(async () => ({ status: 'saved' })) }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: mocks.destroy }) }));
-vi.mock('./saveAll', () => ({ saveAllDocuments: mocks.saveAll }));
+vi.mock('./saveAll', async (actual) => ({ ...(await actual<typeof import('./saveAll')>()), saveAllDocuments: mocks.saveAll }));
+vi.mock('./actions', () => ({ saveActiveDoc: vi.fn() }));
 
 const reload = vi.fn();
 const dom = installDom({ location: { reload } });
@@ -18,6 +19,7 @@ let modules: {
   guard: typeof import('./closeGuard');
   t: ReturnType<typeof import('../i18n').getT>;
   documentName: typeof import('../i18n').documentName;
+  jobs: typeof import('../app/jobs');
 };
 
 beforeAll(async () => {
@@ -29,6 +31,7 @@ beforeAll(async () => {
     guard: await import('./closeGuard'),
     t: (await import('../i18n')).getT(),
     documentName: (await import('../i18n')).documentName,
+    jobs: await import('../app/jobs'),
   };
   vi.spyOn(console, 'error').mockImplementation(() => {});
 }, 120_000);
@@ -37,6 +40,7 @@ afterAll(() => vi.restoreAllMocks());
 beforeEach(() => {
   modules.store.useApp.setState(modules.state.createAppState(), true);
   modules.guard.setAppCrashed(false);
+  modules.jobs.useJobs.setState({ jobs: [] });
   reload.mockClear();
   mocks.destroy.mockClear();
 });
@@ -96,6 +100,33 @@ describe('the crash screen', () => {
     // The confirming button is the first one with that text.
     await act(async () => fire(button(container, label), 'onClick'));
     expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['reload', 'quit'] as const)('asks before %s while a job runs, although everything is saved, and names it', async (kind) => {
+    const { t, jobs } = modules;
+    const { container } = await crash();
+    const leave = kind === 'reload' ? reload : mocks.destroy;
+    const label = kind === 'reload' ? t.crash.reload : t.crash.quitWithoutSaving;
+    await act(async () => void jobs.startJob({ kind: 'render', title: 'Turntable video', total: null }));
+    expect(container.textContent).toContain('Turntable video');
+    await act(async () => fire(button(container, label), 'onClick'));
+    expect(leave).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(kind === 'reload' ? t.crash.busyReloadConfirm : t.crash.busyQuitConfirm);
+    // The user can always leave: the confirming button is the first one with that text.
+    await act(async () => fire(button(container, label), 'onClick'));
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the documents that could not be saved', async () => {
+    const { t } = modules;
+    markDirty();
+    mocks.saveAll.mockResolvedValueOnce({ status: 'incomplete', failed: [{ name: 'Chair', message: 'disk full' }], unsaved: ['Table'] } as never);
+    const { container } = await crash();
+    await act(async () => fire(button(container, t.crash.saveAll), 'onClick'));
+    expect(container.textContent).toContain('Chair');
+    expect(container.textContent).toContain('disk full');
+    expect(container.textContent).toContain('Table');
+    expect(container.textContent).not.toContain(t.crash.saved);
   });
 
   it('still offers saving and quitting when it fails itself', async () => {

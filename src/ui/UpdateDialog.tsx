@@ -3,26 +3,19 @@ import { Download, RotateCcw, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp } from '../app/store';
 import { deferUpdate, downloadUpdate, installUpdate, keepVersion, rollback, skipUpdate, unsavedDocuments, useUpdater } from '../app/updater';
-import { useT } from '../i18n';
-import { saveActiveDoc } from './actions';
-import { execute } from '../app/store';
+import { getT, useT } from '../i18n';
+import { describeSaveResult, saveAllDocuments } from './saveAll';
 import { notifyError } from './toast';
 
 const buttonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
 const quietButton = `${buttonBase} text-dim hover:bg-raised hover:text-text`;
 const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-110`;
 
-/** Saves every document with unsaved changes (asking for a path where there is none). False if one was not saved. */
+/** For the updater: false if cancelled. What is only still unsaved stops it there, with the names. */
 async function saveAll(): Promise<boolean> {
-  const app = useApp.getState();
-  const previous = app.activeDocId;
-  for (const id of app.docOrder) {
-    if (!useApp.getState().docs[id]?.dirty) continue;
-    await execute('document.switch', { id });
-    if (!(await saveActiveDoc())) return false;
-  }
-  if (useApp.getState().docs[previous]) await execute('document.switch', { id: previous });
-  return true;
+  const result = await saveAllDocuments();
+  if (result.status !== 'saved' && result.failed.length > 0) throw new Error(describeSaveResult(result, getT().crash));
+  return result.status !== 'cancelled';
 }
 
 function UpdateBody() {

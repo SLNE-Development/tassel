@@ -976,6 +976,12 @@ export const de = {
           : `${num(names.length)} Dokumente haben ungespeicherte Änderungen: ${names.join(', ')}.`
       } Beim Beenden gehen sie verloren.`,
     quitWithoutSaving: 'Beenden ohne Speichern',
+    quitJobs: (names: readonly string[]) => `Läuft noch: ${names.join(', ')}. Beim Beenden wird das abgebrochen.`,
+    quitLocked: (names: readonly string[]) => `Ein Agent arbeitet noch in: ${names.join(', ')}.`,
+    quitIdle: 'Es ist nichts mehr ungespeichert und nichts läuft mehr.',
+    quit: 'Beenden',
+    quitAnyway: 'Trotzdem beenden',
+    saveAndQuit: 'Alle speichern und beenden',
   },
 
   /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */
@@ -999,6 +1005,10 @@ export const de = {
     reloadConfirm: 'Neu laden und Änderungen verwerfen?',
     quitConfirm: 'Beenden und Änderungen verwerfen?',
     reloadCancel: 'Abbrechen',
+    stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
+    closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
+    busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
+    busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',
     unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },
 

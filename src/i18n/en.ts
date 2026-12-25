@@ -907,6 +907,12 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+    quitJobs: (names: readonly string[]) => `Still running: ${names.join(', ')}. Quitting stops it.`,
+    quitLocked: (names: readonly string[]) => `An agent is still working in: ${names.join(', ')}.`,
+    quitIdle: 'Nothing is unsaved or running any more.',
+    quit: 'Quit',
+    quitAnyway: 'Quit Anyway',
+    saveAndQuit: 'Save All and Quit',
   },
 
   /** Error boundaries: what is shown when part of the interface fails. */
@@ -930,6 +936,10 @@ export const en: Dictionary = {
     reloadConfirm: 'Reload and discard changes?',
     quitConfirm: 'Quit and discard changes?',
     reloadCancel: 'Cancel',
+    stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
+    closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
+    busyReloadConfirm: 'Reload anyway and stop the running work?',
+    busyQuitConfirm: 'Quit anyway and stop the running work?',
     unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
