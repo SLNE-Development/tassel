@@ -411,7 +411,6 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
   read_text(&path).await
 }
 
-/// Reads a 3D file for the UI's import flow and returns it as base64.
 /// `read_text_file` for a path the user did not pick but that stands in a file (linked assets, sets): it
 /// refuses network and device paths (`is_remote_path`).
 #[tauri::command]
