@@ -137,6 +137,7 @@ impl Mock {
       "texture.add" => Ok(json!({ "id": "t1", "name": "wood.png" })),
       "history.begin_transaction" => Ok(json!({ "label": params["label"] })),
       "history.commit_transaction" => Ok(json!({ "committed": true })),
+      "history.rollback_transaction" if params["label"] == "kept" => Ok(json!({ "rolledBack": true, "kept": [{ "documentId": "doc1", "name": "Mine" }] })),
       "history.rollback_transaction" => Ok(json!({ "rolledBack": true })),
       "document.lock" => Ok(json!({ "id": params["id"], "locked": true })),
       other => Err(format!("Unknown command \"{other}\"")),

@@ -1003,10 +1003,26 @@ fn a_transaction_commits_or_rolls_back_everything() {
   );
   assert!(failed.is_error);
   assert_eq!(failed.value["transaction"], "rolledBack");
-  assert_eq!(mock.calls_of("history.rollback_transaction")[0]["documentId"], "doc2");
+  // The end of a transaction names no document: the batch's own target may be closed by then.
+  let end = &mock.calls_of("history.rollback_transaction")[0];
+  assert!(end.get("documentId").is_none() && end.get("batchTransaction").is_none(), "{end}");
+  // Every command of the batch says which transaction it is part of.
+  assert_eq!(mock.calls_of("scene.add_primitive")[0]["batchTransaction"], end["label"]);
+  assert!(failed.value.get("transactionKept").is_none());
   assert!(mock.calls_of("history.commit_transaction").is_empty());
   // An all-or-nothing batch has nothing to resume.
   assert!(failed.value.get("resumeFrom").is_none());
+}
+
+#[test]
+fn only_a_transaction_marks_its_commands_and_reports_what_it_left() {
+  let mock = Mock::new();
+  batch(&mock, json!({ "commands": [add("a")] }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("batchTransaction").is_none());
+
+  let mock = Mock::new();
+  let failed = batch(&mock, json!({ "transaction": true, "jobId": "kept", "commands": [add("a"), { "tool": "scene_fail" }] }));
+  assert_eq!(failed.value["transactionKept"][0]["documentId"], "doc1");
 }
 
 #[test]

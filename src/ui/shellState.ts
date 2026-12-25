@@ -2,6 +2,7 @@
 // the object clipboard (Ctrl+C / Ctrl+V), and stopping the work that runs in a document when its tab closes.
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
+import { fileHolds } from '../bridge/files';
 import { serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
@@ -47,7 +48,9 @@ export function canReopenClosed(): boolean {
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
   if (!doc) return notifyInfo(getT().shell.nothingClosed);
-  await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
+  // Loading a file path claims that the file has this content: only so if the tab was saved and it still does.
+  const unsaved = doc.dirty || !(await fileHolds(doc));
+  await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}), unsaved });
 }
 
 /** Ctrl+C: remembers the selected objects of the active document. */

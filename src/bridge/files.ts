@@ -2,8 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { factoryModelName } from '../core/modelFiles';
-import { isProjectPath } from '../core/project';
-import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
+import { isProjectPath, parseProject, serializeProject } from '../core/project';
+import { importFormats, type Doc, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 import { suggestedFileName } from './fileNames';
 
@@ -28,6 +28,22 @@ function fileStem(path: string): string {
 /** Appends the extension if the user typed a name without it. */
 function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
+}
+
+/**
+ * Whether the document's file is known to have its content now: false also if there is no file or it cannot be
+ * read. Both sides go through the same encoding, so that only the content counts.
+ */
+export async function fileHolds(doc: Doc): Promise<boolean> {
+  if (!doc.filePath || !isTauri()) return false;
+  const content = (json: string) => serializeProject({ ...doc, state: parseProject(json).state }, { compact: true });
+  try {
+    // The path was not picked in a dialog: the guarded command refuses network paths the user did not choose.
+    const written = await invoke<string>('read_linked_text_file', { path: doc.filePath });
+    return content(written) === content(serializeProject(doc, { compact: true }));
+  } catch {
+    return false;
+  }
 }
 
 /** Shows an open dialog and loads the chosen .tessel project into a new tab. */

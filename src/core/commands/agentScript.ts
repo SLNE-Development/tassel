@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { emitAgentEvent } from '../agent/events';
 import { createScriptHost, parsePythonLine, type ScriptStats } from '../agent/script';
 import type { AgentToolsService } from '../agent/service';
-import { activeDoc, withDoc } from '../state';
+import { activeDoc, own, withDoc } from '../state';
+import { followNewerFiles, linkedBaselines } from './library';
 import type { AnyCommand, CommandContext } from './registry';
 import { defineCommand } from './registry';
+import { revertedDoc } from './rollback';
 
 /** Default and largest run time of a script. MCP calls of script_run may take up to 180 s (src-tauri agent_tools.rs). */
 export const DEFAULT_SCRIPT_TIMEOUT = 60_000;
@@ -50,7 +52,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
         JS_API_HINT +
         ' ' +
         PYTHON_HINT +
-        ' The whole script is ONE undo step and all-or-nothing: if it fails (an error, a failing command, the timeout), every change it made is rolled back and the error names the cause, with the console output so far. ' +
+        ' The whole script is ONE undo step and all-or-nothing: if it fails (an error, a failing command, the timeout), every change it made is rolled back and the error names the cause, with the console output so far. A file it saved stays written; the document then counts as unsaved if the file differs. ' +
         'Returns { ok: true, result, logs: [{ level, text }], commands (commands run), objectsAdded, durationMs }.',
       params: z.object({
         language: z.enum(['js', 'python']).default('js'),
@@ -65,8 +67,10 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
         const started = Date.now();
         const stats: ScriptStats = { commands: 0, objectsAdded: 0, logs: [] };
         const host = createScriptHost(ctx, lookup, stats);
-        const docId = activeDoc(ctx.get()).id;
-        const before = activeDoc(ctx.get()).state;
+        const before = activeDoc(ctx.get());
+        const docId = before.id;
+        const lib = ctx.services.textureLibrary;
+        const baselines = lib ? linkedBaselines(lib, before.state) : new Map<string, string | undefined>();
         let result: unknown = null;
         try {
           if (p.language === 'js') {
@@ -106,8 +110,13 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
             if (run.stderr.trim()) stats.logs.push({ level: 'warn', text: run.stderr.slice(-4000) });
           }
         } catch (error) {
-          // All or nothing: put the document back as it was before the script.
-          ctx.set((app) => (app.docs[docId] ? withDoc(app, { ...app.docs[docId], state: before }) : app));
+          // All or nothing: put the document back as it was before the script. What the script saved stays in
+          // the file, so the document only counts as saved if the file has this content.
+          ctx.set((app) => {
+            const now = own(app.docs, docId);
+            return now && now !== before ? withDoc(app, revertedDoc(before, now)) : app;
+          });
+          followNewerFiles(ctx, [docId], baselines);
           const message = error instanceof Error ? error.message : String(error);
           const output = stats.logs.length > 0 ? `\nConsole output:\n${stats.logs.slice(-30).map((l) => `[${l.level}] ${l.text}`).join('\n')}` : '';
           emitAgentEvent({ type: 'script-done', ok: false, message });

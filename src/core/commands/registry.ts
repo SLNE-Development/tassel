@@ -98,7 +98,8 @@ export async function runCommand(def: AnyCommand, ctx: CommandContext, rawParams
   // worked on may be closed by now.
   if (def.concurrent) return result ?? { ok: true };
   const time = Date.now();
-  const created = Object.values(ctx.get().docs).filter((doc) => !before[doc.id]);
+  // (A rollback only brings back documents as they were.)
+  const created = def.id === 'history.rollback_transaction' ? [] : Object.values(ctx.get().docs).filter((doc) => !before[doc.id]);
   if (created.length > 0) {
     // A document this command created or opened starts its history with that command.
     ctx.set((app) => created.reduce((next, doc) => (next.docs[doc.id] ? withDoc(next, { ...next.docs[doc.id], step: originStep(def.id, time) }) : next), app));

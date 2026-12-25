@@ -618,6 +618,22 @@ mod tests {
   }
 
   #[test]
+  fn linked_reading_accepts_a_compressed_project() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-linked-gz-{}", std::process::id()));
+      std::fs::create_dir_all(&dir).unwrap();
+      let path = dir.join("big.tessel").to_string_lossy().into_owned();
+      // Large enough for write_text_file to compress it, as a save does.
+      let project = format!("{{\"name\":\"{}\"}}", "a".repeat(8 * 1024 * 1024));
+      write_text_file(path.clone(), project.clone()).await.unwrap();
+      assert!(std::fs::read(&path).unwrap().starts_with(&[0x1f, 0x8b]));
+      assert!(read_linked_text_file(path).await.unwrap() == project);
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
+  }
+
+  #[test]
   fn java_locations_stay_inside_the_pack() {
     assert_eq!(split_location("block/stone"), Some(("minecraft", "block/stone")));
     assert_eq!(split_location(":block/stone"), Some(("minecraft", "block/stone")));

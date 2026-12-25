@@ -5,6 +5,7 @@ import { defaultMaterial, textureDataProblem } from '../materials';
 import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
+import { sameFileContent, type Baselines } from '../savedState';
 import { resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName, withDoc } from '../state';
 import {
@@ -181,6 +182,43 @@ function updateLinkedCopies(ctx: CommandContext, link: TextureLink, before: stri
     lib.markOutdated(docId, textureId, before);
     // A texture that shows something else holds painting of its own, which its history has too.
     if (shown) markPast(lib, ctx.get().docs[docId], textureId, link);
+  }
+}
+
+/**
+ * After documents were put back to an earlier state: a linked library file that changed since `before` (what
+ * the files held then) keeps its newer pixels. Textures that held the file as it was follow it; ones with
+ * pixels of their own are marked as outdated, so that saving the document does not write them over it.
+ */
+export function followNewerFiles(ctx: CommandContext, docIds: readonly string[], before: Baselines, { historyOnly = false } = {}): void {
+  const lib = ctx.services.textureLibrary;
+  if (!lib) return;
+  for (const docId of docIds) {
+    const doc = own(ctx.get().docs, docId);
+    if (!doc) continue;
+    const behind = new Map<string, { link: TextureLink; data: string }>();
+    for (const state of [doc.state, ...doc.past, ...doc.future]) {
+      for (const texture of Object.values(state.textures)) {
+        if (!texture.link) continue;
+        const location = linkLocation(texture.link);
+        const old = before.get(location);
+        const now = lib.baseline(location);
+        if (now === undefined || now === old || texture.data === now) continue;
+        if (old !== undefined && texture.data === old) behind.set(location, { link: texture.link, data: old });
+        else if (state === doc.state && !historyOnly) lib.markOutdated(docId, texture.id, texture.data);
+      }
+    }
+    for (const [location, { link, data }] of behind) {
+      const file = lib.baseline(location)!;
+      const current = Object.values(ctx.get().docs[docId].state.textures).find((t) => sameLink(t.link, link));
+      const size = base64ImageSize(file) ?? { width: current?.width ?? 0, height: current?.height ?? 0 };
+      updateLinkedCopies(ctx, link, data, { data: file, ...size }, null);
+    }
+    // Newer pixels in a texture can make the file that was saved differ again, or match.
+    const after = ctx.get().docs[docId];
+    if (behind.size > 0 && after.savedState && !after.dirty && !sameFileContent(after.savedState, after.state)) {
+      ctx.set((app) => withDoc(app, { ...app.docs[docId], dirty: true }));
+    }
   }
 }
 

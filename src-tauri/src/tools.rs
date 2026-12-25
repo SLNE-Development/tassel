@@ -253,7 +253,10 @@ pub fn native_tools() -> Vec<NativeTool> {
         256 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
         batch (labels work across them). Alternatively pass the commands inline. \
         transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
-        batch is undone, and on success the whole batch is ONE undo step. \
+        batch is undone, in every document it wrote to (documents it created are closed), and on success each of \
+        them gets ONE undo step. Only what the batch itself did counts: a document the user or another client \
+        changed meanwhile is not undone (the result lists it under transactionKept). Files the batch saved stay \
+        written, and such a document counts as unsaved if its file differs after the undo. \
         RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
         the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
         $label references are taken from the checkpoint. \
@@ -316,7 +319,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           "transaction": {
             "type": "boolean",
             "default": false,
-            "description": "All or nothing: any failure undoes every change of the batch; on success the batch is one undo step."
+            "description": "All or nothing: any failure undoes what the batch changed (documents others changed meanwhile are left, see transactionKept); on success each changed document gets one undo step."
           },
           "resumeFrom": {
             "type": "integer",

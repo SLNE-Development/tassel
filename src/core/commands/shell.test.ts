@@ -7,6 +7,7 @@ import { documentCommands } from './document';
 import { jobCommands } from './jobs';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
+import { runCommandOn } from './targeting';
 import { materialCommands } from './material';
 import { transactionCommands } from './transaction';
 import { jobService, useJobs } from '../../app/jobs';
@@ -30,6 +31,9 @@ async function run(id: string, params?: unknown): Promise<any> {
 }
 
 const doc = () => activeDoc(app);
+
+/** A command of a transaction batch, as the backend marks it. */
+const inBatch = (label: string, id: string, params: object) => runCommandOn(byId.get(id)!, ctx, { ...params, batchTransaction: label });
 
 beforeEach(() => {
   app = createAppState();
@@ -61,7 +65,7 @@ describe('batch transactions', () => {
     await run('scene.add_primitive', { type: 'cube' });
     const pastBefore = doc().past.length;
     await run('history.begin_transaction', { label: 't1' });
-    for (let i = 0; i < 5; i++) await run('scene.add_primitive', { type: 'uv_sphere' });
+    for (let i = 0; i < 5; i++) await inBatch('t1', 'scene.add_primitive', { type: 'uv_sphere' });
     expect(doc().past.length).toBe(pastBefore + 5);
     await run('history.commit_transaction', { label: 't1' });
     expect(doc().past.length).toBe(pastBefore + 1);
@@ -73,7 +77,7 @@ describe('batch transactions', () => {
     await run('scene.add_primitive', { type: 'cube' });
     const before = doc().state;
     await run('history.begin_transaction', { label: 't2' });
-    await run('scene.add_primitive', { type: 'uv_sphere' });
+    await inBatch('t2', 'scene.add_primitive', { type: 'uv_sphere' });
     await run('history.rollback_transaction', { label: 't2' });
     expect(doc().state).toBe(before);
     await expect(run('history.commit_transaction', { label: 't2' })).rejects.toThrow(/No transaction/);

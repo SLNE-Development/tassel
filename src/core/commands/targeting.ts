@@ -1,6 +1,7 @@
 import { own } from '../state';
 import type { AppState } from '../types';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
+import { BATCH_TRANSACTION, transactionContext } from './transaction';
 
 /**
  * Per-call document targeting: a command can be run against an open document that is not the
@@ -25,6 +26,8 @@ const DOCUMENT_ID_COMMANDS = new Set(['document.close', 'document.rename', 'docu
 
 export function documentTargeting(commandId: string): DocumentTargeting {
   if (DOCUMENT_ID_COMMANDS.has(commandId)) return 'as-id';
+  // A transaction spans whatever documents the batch writes to, also when the batch's own target was closed.
+  if (/^history\.(begin|commit|rollback)_transaction$/.test(commandId)) return 'ignored';
   // The tool and the shading are settings of the whole app: what they change is what the user sees.
   if (commandId === 'view.set_tool' || commandId === 'view.set_shading') return 'visible-only';
   if (commandId === 'app.get_state') return 'as-param';
@@ -98,10 +101,18 @@ export function targetContext(ctx: CommandContext, documentId: string): CommandC
  * exactly `runCommand`. Rejects if the document is not open or the command cannot act on a document
  * that is not visible.
  */
-export function runCommandOn(def: AnyCommand, ctx: CommandContext, rawParams: unknown, documentId?: string): Promise<unknown> {
-  if (documentId === undefined) return runCommand(def, ctx, rawParams);
+export function runCommandOn(def: AnyCommand, app: CommandContext, rawParams: unknown, documentId?: string): Promise<unknown> {
+  // The backend marks the commands of a transaction batch: what they write is recorded for its rollback.
+  let ctx = app;
+  let given = rawParams;
+  if (typeof rawParams === 'object' && rawParams !== null && Object.hasOwn(rawParams, BATCH_TRANSACTION)) {
+    const { [BATCH_TRANSACTION]: label, ...rest } = rawParams as Record<string, unknown>;
+    if (typeof label === 'string') ctx = transactionContext(label, app);
+    given = rest;
+  }
+  if (documentId === undefined) return runCommand(def, ctx, given);
   let target = ctx;
-  let params = rawParams;
+  let params = given;
   try {
     const app = ctx.get();
     const doc = requireOpenDocument(app, documentId);
@@ -120,8 +131,8 @@ export function runCommandOn(def: AnyCommand, ctx: CommandContext, rawParams: un
       case 'as-id':
       case 'as-param': {
         const key = documentTargeting(def.id) === 'as-id' ? 'id' : 'documentId';
-        const given = (rawParams ?? {}) as Record<string, unknown>;
-        if (typeof given === 'object' && !Array.isArray(given) && given[key] === undefined) params = { ...given, [key]: documentId };
+        const fields = (given ?? {}) as Record<string, unknown>;
+        if (typeof fields === 'object' && !Array.isArray(fields) && fields[key] === undefined) params = { ...fields, [key]: documentId };
         break;
       }
       case 'scoped':

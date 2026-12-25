@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Frontend;
+use crate::bridge::{Frontend, Reply};
 use crate::files;
 use crate::jobs;
 use crate::tools::{self, Image, ToolOutput, short};
@@ -756,14 +756,41 @@ async fn write_checkpoint(path: &str, total: usize, next: usize, results: &Map<S
   }
 }
 
-/// Undo bracket around a transaction batch (history.begin_transaction / commit / rollback in the frontend).
-async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Options) -> Result<Value, String> {
-  let mut params = Map::new();
-  if let Some(id) = &options.document_id {
-    params.insert("documentId".into(), json!(id));
+/// Names the transaction a command is part of (BATCH_TRANSACTION in src/core/commands/transaction.ts).
+const TRANSACTION_FIELD: &str = "batchTransaction";
+
+/// The editor as the commands of a batch see it: in a transaction every call is marked as part of it, so
+/// that a rollback takes back what the batch did and nothing the user or another client did meanwhile.
+struct BatchCalls<'a, F> {
+  frontend: &'a F,
+  transaction: Option<&'a str>,
+}
+
+impl<F: Frontend> Frontend for BatchCalls<'_, F> {
+  fn command_id(&self, tool: &str) -> Option<String> {
+    self.frontend.command_id(tool)
   }
-  params.insert("label".into(), json!(options.job_id));
-  frontend.call(command, Value::Object(params), tools::FILE_TIMEOUT).await
+
+  fn is_ready(&self) -> bool {
+    self.frontend.is_ready()
+  }
+
+  fn call(&self, command: &str, mut params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send {
+    if let (Some(label), Some(fields)) = (self.transaction, params.as_object_mut()) {
+      fields.insert(TRANSACTION_FIELD.into(), json!(label));
+    }
+    self.frontend.call(command, params, timeout)
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    self.frontend.notify(event, payload);
+  }
+}
+
+/// Undo bracket around a transaction batch (history.begin_transaction / commit / rollback in the frontend).
+/// It names no document: the batch may write to several, and its own target may be closed by the end.
+async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Options) -> Result<Value, String> {
+  frontend.call(command, json!({ "label": options.job_id }), tools::FILE_TIMEOUT).await
 }
 
 async fn execute<F: Frontend>(
@@ -810,6 +837,7 @@ async fn execute<F: Frontend>(
     return ToolOutput::error(format!("The transaction could not be started: {message}"));
   }
 
+  let calls = BatchCalls { frontend, transaction: options.transaction.then_some(job_id) };
   // (command index, image), in order.
   let mut images: Vec<(usize, Image)> = Vec::new();
   let mut stopped_at = None;
@@ -856,7 +884,7 @@ async fn execute<F: Frontend>(
           // A command may still name its own document.
           params.entry("documentId").or_insert_with(|| json!(id));
         }
-        tools::call_single(frontend, &command.tool, params).await
+        tools::call_single(&calls, &command.tool, params).await
       }
     };
     match outcome {
@@ -890,10 +918,15 @@ async fn execute<F: Frontend>(
 
   // All or nothing: a transaction with any failure (or a cancellation) is undone completely.
   let failed_any = cancelled.is_some() || slots.iter().any(|slot| matches!(slot, Slot::Failed(_)));
+  // Documents a rollback left as they are because someone else changed them meanwhile.
+  let mut kept = None;
   let transaction_outcome = if options.transaction {
     let command = if failed_any { "history.rollback_transaction" } else { "history.commit_transaction" };
     Some(match transaction_call(frontend, command, options).await {
-      Ok(_) if failed_any => json!("rolledBack"),
+      Ok(mut report) if failed_any => {
+        kept = report.get_mut("kept").map(Value::take);
+        json!("rolledBack")
+      }
       Ok(_) => json!("committed"),
       Err(message) => json!(format!("error: {message}")),
     })
@@ -949,6 +982,9 @@ async fn execute<F: Frontend>(
   }
   if let Some(outcome) = &transaction_outcome {
     value.insert("transaction".into(), outcome.clone());
+  }
+  if let Some(kept) = kept {
+    value.insert("transactionKept".into(), kept);
   }
   if let Some(next) = resume_at.filter(|_| !options.transaction) {
     value.insert("resumeFrom".into(), json!(next));

@@ -1,5 +1,6 @@
 // Puts the documents back when a command fails: it must not leave half of its change behind, without an
 // undo step and without the unsaved marker.
+import { sameFileContent } from '../savedState';
 import { own } from '../state';
 import type { AppState, Doc } from '../types';
 import type { AnyCommand, CommandContext } from './registry';
@@ -74,29 +75,58 @@ function restored(app: AppState, written: Written, keepChanges: boolean): AppSta
 }
 
 /**
+ * A context that writes as `ctx` does and tells `onWrite` what each write changed. `root` is recorded too:
+ * a command a script runs puts its documents back through it, and whoever records must not take that for
+ * someone else's write.
+ */
+export function recordingContext(ctx: CommandContext, onWrite: (before: AppState, after: AppState) => void): CommandContext {
+  // Unscoped: a context for a background document hides which tab is visible.
+  const root = ctx.root ?? ctx;
+  const record = (target: CommandContext, update: (app: AppState) => AppState) => {
+    const before = root.get();
+    target.set(update);
+    onWrite(before, root.get());
+  };
+  return {
+    services: ctx.services,
+    root: { services: root.services, get: () => root.get(), set: (update) => record(root, update) },
+    get: () => ctx.get(),
+    set: (update) => record(ctx, update),
+  };
+}
+
+/**
+ * The document put back to `before`, keeping what says where and how it was saved since: path, saved state and
+ * lock of `now`, and its name after a save (or with `keepName`; a rename that is not in the file stays unsaved). A save since `before` put something else into
+ * the file than `before` had, so the document only counts as saved if the file has the restored content.
+ */
+export function revertedDoc(before: Doc, now: Doc, keepName = false): Doc {
+  const saved = now.savedState !== before.savedState || now.filePath !== before.filePath;
+  const differs = saved ? !now.savedState || !sameFileContent(now.savedState, before.state) : before.dirty;
+  // The name is part of the file: somebody else's rename that nothing has saved since.
+  const dirty = differs || (keepName && now.dirty && now.name !== before.name);
+  const { locked: _locked, savedState: _savedState, ...rest } = before;
+  return {
+    ...rest,
+    name: saved || keepName ? now.name : before.name,
+    filePath: now.filePath,
+    dirty,
+    ...(now.savedState ? { savedState: now.savedState } : {}),
+    ...(now.locked ? { locked: now.locked } : {}),
+  };
+}
+
+/**
  * The context to run `def` with, and `rollback` to call if it throws: what was written through that context
  * is put back, nothing else. App state that is not a document (preferences, tool, shading, workspace) is
  * left as it is. A concurrent command never writes, so it has nothing to put back.
  */
 export function withRollback(def: AnyCommand, ctx: CommandContext): { ctx: CommandContext; rollback: () => void } {
   if (def.concurrent) return { ctx, rollback: () => {} };
-  // Unscoped: a context for a background document hides which tab is visible.
   const root = ctx.root ?? ctx;
   const written: Written = { docs: new Map() };
-  const record = (target: CommandContext, update: (app: AppState) => AppState) => {
-    const before = root.get();
-    target.set(update);
-    note(written, before, root.get());
-  };
   return {
-    ctx: {
-      services: ctx.services,
-      // Recorded too: a command a script runs puts its documents back through this, and the script's own
-      // rollback must not take that for someone else's write.
-      root: { services: root.services, get: () => root.get(), set: (update) => record(root, update) },
-      get: () => ctx.get(),
-      set: (update) => record(ctx, update),
-    },
+    ctx: recordingContext(ctx, (before, after) => note(written, before, after)),
     rollback: () => root.set((app) => restored(app, written, KEEPS_CHANGES.has(def.id))),
   };
 }
