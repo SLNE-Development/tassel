@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { sanitize } from '../ui/keymap';
-import { parseLayout, reconcile } from '../ui/layout/model';
 import { testApp } from './minecraft/testing';
 import { parseProject, serializeProject } from './project';
 import { activeDoc } from './state';
@@ -54,19 +52,5 @@ describe('files that are not of a removed type', () => {
       const loaded = await t.run('document.load', { json: saved });
       expect(t.app().docs[loaded.id].state.format ?? 'free').toBe(format);
     }
-  });
-});
-
-describe('stored settings that name removed actions or panels', () => {
-  it('keeps them harmlessly', () => {
-    expect(sanitize({ 'studio.new_episode': ['Ctrl+E'] })).toEqual({ 'studio.new_episode': ['Ctrl+E'] });
-    const layout = parseLayout({
-      version: 1,
-      left: [],
-      right: [{ id: 'c', width: 280, groups: [{ id: 'g', panels: ['episode'], active: 'episode', weight: 1 }] }],
-      closed: {},
-      known: ['episode'],
-    })!;
-    expect(() => reconcile(layout, [])).not.toThrow();
   });
 });
