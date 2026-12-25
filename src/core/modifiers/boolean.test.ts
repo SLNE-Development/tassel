@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { createExporter } from '../../io';
 import { animatedState } from '../animation';
+import { buildAsset, documentSources, type AssetSource } from '../assets/model';
 import { commandsById } from '../commands/index';
 import { runCommand, type CommandContext } from '../commands/registry';
 import { checkMesh } from '../mesh/check';
@@ -96,6 +98,13 @@ describe('boolean with an instance set as target', () => {
     expect(cut(set([at(0), at(0)]))).toBeCloseTo(19.5, 4);
   });
 
+  it('turns an inside-out mesh of the set right side out, mirrored or not', () => {
+    const items = four;
+    const inverted = (transform: Partial<Transform>) => object('b', flipFaces(small, small.faces.map((_, i) => i)).mesh, transform, { instances: { items } });
+    expect(cut(inverted({}))).toBeCloseTo(18, 4);
+    expect(cut(inverted({ scale: [-1, 1, 1] }))).toBeCloseTo(18, 4);
+  });
+
   it('leaves out hidden instances, but not those of a hidden set object', () => {
     const items = [...four.slice(0, 3), at(3, { visible: false })];
     expect(cut(set(items))).toBeCloseTo(18.5, 4);
@@ -154,6 +163,39 @@ describe('boolean with an instance set as target', () => {
     const at10 = evaluateObject(animatedState(state, 10), 'a');
     expect(volume(at10.mesh)).toBeCloseTo(18.5, 4);
     expect(evaluateObject(animatedState(state, 12), 'a')).toBe(at10);
+  });
+
+  // Exporters and asset.define see the flattened document, where a set or a placed asset of several parts
+  // is replaced by its copies.
+  describe('in the flattened document', () => {
+    const volumeOf = (state: DocState) => volume(documentSources(state, ['a'])[0].mesh);
+
+    it('still cuts with a set', () => {
+      expect(volumeOf(scene(wallObject, set(four)))).toBeCloseTo(18, 4);
+    });
+
+    it('still cuts with a placed asset of several parts', () => {
+      const part = (name: string, x: number): AssetSource => ({ name, mesh: small, materialId: name, smooth: false, transform: { position: [x, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } });
+      const asset = buildAsset({ id: 'two', name: 'two', path: null }, [part('left', -3), part('right', 3)]);
+      const placed = object('b', asset.mesh, {}, { asset: { id: 'two' } });
+      // A chain: the wall is cut by an object that is cut by a set.
+      const state = { ...scene(wallObject, placed), assets: { two: asset } };
+      expect(volumeOf(state)).toBeCloseTo(19, 4);
+      const chained = { ...scene(wallObject, object('b', wall, {}, cutting('difference', 'c')), { ...set(four), id: 'c', name: 'c' }) };
+      expect(volumeOf(chained)).toBeCloseTo(volume(evaluateObject(chained, 'a').mesh), 4);
+    });
+
+    it('exports the holes', async () => {
+      const state = scene(wallObject, set(four, {}, { visible: false }));
+      let app: AppState = createAppState();
+      app = { ...app, docs: { [app.activeDocId]: { ...activeDoc(app), state } } };
+      const ctx: CommandContext = { get: () => app, set: (update) => void (app = update(app)), services: { viewport: null, exporter: createExporter() } };
+      const result = (await runCommand(commandsById.get('export.file')!, ctx, { format: 'obj' })) as { text: string };
+      const lines = result.text.split('\n');
+      const positions = lines.filter((l) => l.startsWith('v ')).flatMap((l) => l.slice(2).split(' ').map(Number));
+      const faces = lines.filter((l) => l.startsWith('f ')).map((l) => l.slice(2).split(' ').map((c) => Number(c.split('/')[0]) - 1));
+      expect(volume({ positions, faces })).toBeCloseTo(18, 3);
+    });
   });
 
   it('works as the target of scene.boolean', async () => {
