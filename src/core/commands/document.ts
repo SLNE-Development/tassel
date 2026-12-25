@@ -141,10 +141,11 @@ export const documentCommands = [
     id: 'document.close',
     title: 'Dokument schließen',
     description:
-      'Close a document tab. Unsaved changes are discarded, so save first if they matter. Closing the last tab opens a new empty document.',
-    params: z.object({ id: docIdParam }),
+      'Close a document tab. Unsaved changes are discarded, so save first if they matter, or pass onlySaved. Closing the last tab opens a new empty document.',
+    params: z.object({ id: docIdParam, onlySaved: z.boolean().optional().describe('Refuse instead of closing a document with unsaved changes.') }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
+      if (p.onlySaved && doc.dirty) throw new Error(`"${doc.name}" has unsaved changes and was not closed`);
       ctx.set((app) => {
         const docs = { ...app.docs };
         delete docs[doc.id];

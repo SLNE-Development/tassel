@@ -1227,6 +1227,7 @@ export const de = {
     unsavedBeforeGit: (names: readonly string[]) =>
       `Ungespeicherte Änderungen: ${names.join(', ')}. Ändert sich dabei die Datei eines dieser Dokumente, wird es von ihr gelöst und du wählst beim Speichern einen Ort.`,
     proceed: 'Fortfahren',
+    rewriting: 'In diesem Projekt läuft gerade ein Pull oder Branchwechsel. Speichere danach erneut oder außerhalb des Projekts.',
     unlinkedTitle: 'Dokument von der Datei gelöst',
     unlinkedText: (names: readonly string[]) =>
       `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
