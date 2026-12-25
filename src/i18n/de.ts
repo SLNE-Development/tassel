@@ -1043,7 +1043,6 @@ export const de = {
   knife: {
     hint: 'Messer: Eckpunkte, Kanten oder Flächen anklicken. Enter schneidet, Rücktaste entfernt den letzten Punkt, Esc oder Rechtsklick bricht ab.',
     needTwoPoints: 'Ein Schnitt braucht mindestens zwei Punkte.',
-    samePoint: 'Das ist schon der letzte Punkt des Schnitts.',
     refused: 'Dieser Punkt geht nicht',
     startOnOutline: 'Ein Schnitt beginnt auf einem Eckpunkt oder einer Kante, nicht in einer Fläche.',
   },
