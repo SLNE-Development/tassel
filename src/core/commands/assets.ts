@@ -2,14 +2,15 @@
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
-import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, subMesh, syncInstance } from '../assets/model';
+import { duplicateTracks } from '../animation';
+import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
 import { boundingBox } from '../mesh/polymesh';
 import { defaultMaterial } from '../materials';
 import { parseProject } from '../project';
 import { REFS_HINT, resolveGroupId, resolveMaterialId, resolveObjectIds } from '../refs';
 import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../state';
-import type { AssetDef, DocState, Material, SceneObject, Vec3 } from '../types';
+import type { AssetDef, DocState, Group, Material, SceneObject, Vec3 } from '../types';
 import { META_HINT } from './meta';
 import { FREE_ONLY } from '../formats';
 import { defineCommand, docState, updateDocState, vec3, type AnyCommand, type CommandContext } from './registry';
@@ -338,20 +339,65 @@ export const assetCommands = [
     id: 'asset.unlink',
     title: 'Asset-Verknüpfung lösen',
     description:
-      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
+      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). ' +
+      'An asset with several parts becomes one object per part (named `<object>/<part>`, with the material that part was drawn with) in a new group named after the object, inside the group the object was in. ' +
+      'The first part keeps the object\'s id; every part keeps its transform, visibility, modifiers, metadata and animation. A boolean modifier that used the object as its target now uses the first part only (named in `warnings`). ' +
+      'Returns `unlinked` (the given objects) and `objects` (the ids of all resulting objects). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
     params: z.object({ ids: z.array(z.string()).optional() }),
     run(ctx, p) {
       const state = docState(ctx);
       const ids = (p.ids ? resolveObjectIds(state, p.ids) : [...state.selection]).filter((id) => state.objects[id].asset && !state.objects[id].instances);
       if (ids.length === 0) throw new Error('None of the objects is a single placed asset');
       const objects: Record<string, SceneObject> = {};
+      const groups: Record<string, Group> = {};
+      // Per object that is split: the ids of its parts, the first one being its own.
+      const split = new Map<string, string[]>();
+      const names = state.order.map((id) => state.objects[id].name);
+      const groupNames = Object.values(state.groups).map((g) => g.name);
       for (const id of ids) {
-        const { asset: _asset, ...rest } = state.objects[id];
-        // A copy of the mesh, so that editing it never touches the asset.
-        objects[id] = { ...rest, mesh: { ...rest.mesh } };
+        const { asset: ref, ...rest } = state.objects[id];
+        const asset = own(state.assets ?? {}, ref!.id);
+        if (!asset || asset.parts.length < 2) {
+          // A copy of the mesh, so that editing it never touches the asset.
+          objects[id] = { ...rest, mesh: { ...rest.mesh } };
+          continue;
+        }
+        const group: Group = { id: newId(), name: uniqueName(groupNames, rest.name), parentId: rest.groupId };
+        groupNames.push(group.name);
+        groups[group.id] = group;
+        const partIds = asset.parts.map((part, n) => {
+          const partId = n === 0 ? id : newId();
+          const name = uniqueName(names, `${rest.name}/${part.name}`);
+          names.push(name);
+          objects[partId] = {
+            ...rest,
+            id: partId,
+            name,
+            groupId: group.id,
+            materialId: partMaterial(part, ref!.overrides),
+            mesh: subMesh(asset.mesh, part.faceStart, part.faceCount),
+            modifiers: n === 0 ? rest.modifiers : rest.modifiers.map((m) => ({ ...m, id: newId() })),
+          };
+          return partId;
+        });
+        split.set(id, partIds);
       }
-      updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...objects } }));
-      return { unlinked: ids };
+      const all = (id: string) => split.get(id) ?? [id];
+      const users = state.order.filter((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && split.has(m.targetId)));
+      const animation = duplicateTracks(state.animation, [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const)));
+      updateDocState(ctx, (s) => ({
+        ...s,
+        objects: { ...s.objects, ...objects },
+        order: s.order.flatMap(all),
+        selection: s.selection.flatMap(all),
+        groups: { ...s.groups, ...groups },
+        groupOrder: [...s.groupOrder, ...Object.keys(groups)],
+        ...(animation ? { animation } : {}),
+      }));
+      const warnings = users.length
+        ? [`The boolean modifiers of ${users.map((id) => JSON.stringify(state.objects[id].name)).join(', ')} used an object that was split into parts: their target is now only its first part.`]
+        : [];
+      return { unlinked: ids, objects: ids.flatMap(all), ...(warnings.length ? { warnings } : {}) };
     },
   }),
 
