@@ -27,7 +27,7 @@ vi.mock('./session', () => ({
   },
 }));
 
-const { RENDER_CANCELLED, RENDER_SUPERSEDED, cancelRender, createRenderer } = await import('./index');
+const { RENDER_CANCELLED, RENDER_SUPERSEDED, cancelRender, createRenderer, stopRender } = await import('./index');
 
 function job(label: string, interactive: boolean): RenderJob {
   return { settings: defaultRenderSettings, camera: {} as never, hideIds: [], focusDistance: 1, interactive, label } as RenderJob;
@@ -74,5 +74,36 @@ describe('render queue', () => {
     expect(rendered).toEqual(['agent']);
     expect(result).toMatchObject({ status: 'rejected', reason: new Error(RENDER_CANCELLED) });
     // The agent's own render was not touched.
+  });
+
+  it("an agent's cancel leaves the dialog's waiting render alone", async () => {
+    const renderer = createRenderer();
+    const agent = renderer.render(state, job('agent', false));
+    const waiting = renderer.render(state, job('dialog', true));
+    const outcome = Promise.allSettled([agent, waiting]);
+    await settle();
+    cancelRender('any');
+    gates.shift()?.();
+    await settle();
+    gates.shift()?.();
+    const [a, w] = await outcome;
+    expect(a).toMatchObject({ status: 'rejected', reason: new Error(RENDER_CANCELLED) });
+    expect(rendered).toEqual(['agent', 'dialog']);
+    expect(w.status).toBe('fulfilled');
+  });
+
+  it("an agent's stop leaves the dialog's waiting render alone", async () => {
+    const renderer = createRenderer();
+    const agent = renderer.render(state, job('agent', false));
+    const waiting = renderer.render(state, job('dialog', true));
+    const outcome = Promise.allSettled([waiting]);
+    await settle();
+    stopRender('any');
+    gates.shift()?.();
+    await agent;
+    await settle();
+    gates.shift()?.();
+    const [w] = await outcome;
+    expect(w.status).toBe('fulfilled');
   });
 });

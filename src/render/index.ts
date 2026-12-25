@@ -81,17 +81,21 @@ export function releaseRenderer(): void {
   if (holders === 0 && pending === 0) dispose();
 }
 
-/** Aborts the running render: its command fails with `RENDER_CANCELLED`. `own`: only if it is the dialog's. */
+/**
+ * Aborts the running render: its command fails with `RENDER_CANCELLED`. `'interactive'`: only if it is the
+ * dialog's, and the dialog's waiting renders are dropped too. `'any'` (an agent's cancel) leaves the
+ * dialog's waiting renders alone.
+ */
 export function cancelRender(scope: 'any' | 'interactive' = 'any'): void {
   if (running && (scope === 'any' || running.interactive)) running.control.cancelled ??= RENDER_CANCELLED;
-  dropWaiting(RENDER_CANCELLED);
+  if (scope === 'interactive') dropWaiting(RENDER_CANCELLED);
 }
 
 /** Ends the running render after the sample it is working on; it returns the picture as it is. */
 export function stopRender(scope: 'any' | 'interactive' = 'any'): void {
   if (running && (scope === 'any' || running.interactive)) running.control.stop = true;
-  // A render that has not started has no picture to return.
-  dropWaiting(RENDER_CANCELLED);
+  // A render of the dialog that has not started has no picture to return.
+  if (scope === 'interactive') dropWaiting(RENDER_CANCELLED);
 }
 
 /** Cancels the dialog's renders that wait for their turn (they fail as soon as the queue reaches them). */

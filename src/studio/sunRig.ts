@@ -14,8 +14,8 @@ export const sunRigKey = (effects: StudioEffects): string => `${effects.shadowMa
 
 /** What CSMShadowNode keeps privately and does not give back in `dispose()`. */
 interface CascadeInternals {
-  _init(builder: { camera: PerspectiveCamera; renderer: WebGPURenderer }): void;
-  _shadowNodes: { dispose(): void }[];
+  _init?(builder: { camera: PerspectiveCamera; renderer: WebGPURenderer }): void;
+  _shadowNodes?: { dispose(): void }[];
 }
 
 /**
@@ -49,8 +49,13 @@ export function createSunRig(effects: StudioEffects, blur: number, camera: Persp
   const csm = new CSMShadowNode(light, { cascades: effects.cascades, maxFar: effects.maxShadowDistance, mode: 'practical', lightMargin: 400 });
   csm.fade = true;
   (light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm;
-  if (renderer.initialized) {
-    (csm as unknown as CascadeInternals)._init({ camera, renderer });
+  // The renderer flips a camera to reversed depth only inside `render()`. CSMFrustum is built for the
+  // renderer's depth direction, so initialising the cascades with a camera that has not been flipped yet
+  // would swap near and far on the first draw. In that case the cascades are left to three.js, which
+  // creates them during the first render; they are cloned from `light.shadow` and so inherit the blur.
+  const init = (csm as unknown as CascadeInternals)._init;
+  if (renderer.initialized && typeof init === 'function' && camera.reversedDepth === (renderer.reversedDepthBuffer === true)) {
+    init.call(csm, { camera, renderer });
     applyCascadeShadows(csm, blur, effects.shadowMapSize);
   }
   return { key: sunRigKey(effects), light, csm };
@@ -68,7 +73,7 @@ export function disposeSunRig(rig: SunRig): void {
     light.target.removeFromParent();
     light.shadow?.dispose();
   }
-  for (const node of (rig.csm as unknown as CascadeInternals)._shadowNodes) node.dispose();
+  for (const node of (rig.csm as unknown as CascadeInternals)._shadowNodes ?? []) node.dispose();
   rig.csm.dispose();
   rig.light.dispose();
 }
