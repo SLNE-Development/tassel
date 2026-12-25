@@ -164,7 +164,8 @@ function slotJson(raw: Json, keepEmpty: boolean): Json | undefined {
 /**
  * The "display" object to export, or undefined if there is nothing to write. Known slots come first in the
  * game's order and only with their non-default parts; slots that set nothing are left out, except when the
- * model has a parent (there they override the parent's slot). Unknown keys are written back as they came.
+ * model has a parent (there they override the parent's slot) and for a left hand next to a written right hand
+ * (a missing left hand would take the right hand's values). Unknown keys are written back as they came.
  */
 export function exportDisplay(java: Pick<JavaModelSettings, 'display' | 'parent' | 'version'>): Json | undefined {
   const display = java.display;
@@ -175,7 +176,9 @@ export function exportDisplay(java: Pick<JavaModelSettings, 'display' | 'parent'
   for (const slot of displaySlots) {
     if (!Object.hasOwn(display, slot) || !rules.slots.includes(slot)) continue;
     const raw = display[slot];
-    const value = isObject(raw) ? slotJson(raw, hasParent) : raw;
+    // The right hand comes first in displaySlots, so `out` already tells whether it is written.
+    const rightHand = slot.endsWith('_lefthand') && Object.hasOwn(out, slot.replace(/_lefthand$/, '_righthand'));
+    const value = isObject(raw) ? slotJson(raw, hasParent || rightHand) : raw;
     if (value !== undefined) out[slot] = value;
   }
   for (const [key, value] of Object.entries(display)) {

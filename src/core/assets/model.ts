@@ -20,6 +20,8 @@ export interface AssetSource {
   readonly transform: Transform;
   readonly materialId: string | null;
   readonly smooth: boolean;
+  /** The object of the document the geometry came from (set by `documentSources`). */
+  readonly sourceId?: string;
 }
 
 const identity: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
@@ -140,7 +142,7 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth });
+    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, sourceId: origin });
   }
   return sources;
 }
@@ -281,6 +283,8 @@ export type FlatObject = SceneObject & { readonly sourceId?: string };
  * (named `<name>/<part>`), an instance set one object (per part) per visible instance, its transform the
  * combination of the set's and the instance's. Objects that place no asset stay as they are (same objects).
  * Copies carry `sourceId`, the id of the object they came from. Returns `state` itself when there is nothing to resolve.
+ * A replaced object that a boolean modifier targets stays in `objects`, but not in `order`: it is not one of the
+ * document's objects any more, only what evaluateObject looks the target up in.
  */
 export function flattenAssets(state: DocState): DocState {
   if (!state.order.some((id) => state.objects[id]?.asset || state.objects[id]?.instances)) return state;
@@ -320,6 +324,10 @@ export function flattenAssets(state: DocState): DocState {
         });
       });
     }
+  }
+  const targets = new Set(Object.values(state.objects).flatMap((o) => o.modifiers.map((m) => (m.type === 'boolean' && m.enabled ? m.targetId : null))));
+  for (const id of state.order) {
+    if (targets.has(id) && !own(objects, id)) objects[id] = state.objects[id];
   }
   const selection = state.selection.flatMap((id) => order.filter((o) => o === id || objects[o].sourceId === id));
   return { ...state, objects, order, selection, activeId: null, edit: null };

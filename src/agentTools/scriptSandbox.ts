@@ -1,6 +1,6 @@
-// The `tessel` API a JavaScript script sees, and running the script's code with it. Runs inside the script
-// worker (scriptWorker.ts), which removes network access first; kept free of worker specifics so that it can
-// be tested directly.
+// The `tessel` API a JavaScript script sees, running the script's code with it, and taking network access away
+// from the global object. Runs inside the script worker (scriptWorker.ts), which removes network access first;
+// kept free of worker specifics so that it can be tested directly.
 import type { ScriptRequest } from '../core/agent/service';
 import { box, prism } from '../core/agent/shapes';
 
@@ -9,6 +9,45 @@ type Log = (level: 'log' | 'warn' | 'error', text: string) => void;
 
 /** Queued meshes are sent in chunks of this many, so a single message never gets huge. */
 const FLUSH_CHUNK = 20_000;
+
+// What a worker could reach the network or load other code with. `fonts` and `FontFace` load a font from a URL,
+// `Notification` loads its icon.
+const BLOCKED = [
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+  'WebSocketStream',
+  'WebTransport',
+  'EventSource',
+  'importScripts',
+  'indexedDB',
+  'caches',
+  'BroadcastChannel',
+  'Worker',
+  'SharedWorker',
+  'navigator',
+  'FontFace',
+  'fonts',
+  'Notification',
+];
+
+/**
+ * Makes everything in `BLOCKED` unreachable from `scope` and its prototype chain: some of it lives on the global
+ * object itself, some on a prototype (`fetch` is on WorkerGlobalScope.prototype). This cannot remove `import()`,
+ * which is syntax; the Content Security Policy (tauri.conf.json) blocks that.
+ */
+export function removeNetworkAccess(scope: object): void {
+  for (let target: object | null = scope; target && target !== Object.prototype; target = Object.getPrototypeOf(target)) {
+    for (const key of BLOCKED) {
+      if (target !== scope && !Object.hasOwn(target, key)) continue;
+      try {
+        Object.defineProperty(target, key, { value: undefined, configurable: false, writable: false });
+      } catch {
+        // Not every browser lets every property be redefined.
+      }
+    }
+  }
+}
 
 function format(value: unknown): string {
   if (typeof value === 'string') return value;

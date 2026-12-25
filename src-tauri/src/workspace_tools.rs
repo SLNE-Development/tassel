@@ -334,6 +334,9 @@ mod tests {
     git2::Repository::init_bare(&remote).unwrap();
     let repo = git2::Repository::init(&project.0).unwrap();
     repo.remote("origin", &remote.to_string_lossy()).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", "Tester").unwrap();
+    config.set_str("user.email", "tester@example.com").unwrap();
     std::fs::write(project.0.join("chair.tessel"), "{}").unwrap();
 
     let status = block_on(call_with(&ws, &mock, "git_status", json!({ "project": "Survival" }))).unwrap();

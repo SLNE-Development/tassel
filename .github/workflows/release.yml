@@ -44,12 +44,24 @@ jobs:
             id=$(gh api -X POST "repos/${{ github.repository }}/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="Tessel $tag" \
               -F draft=true -F generate_release_notes=true --jq .id)
+          else
+            # The tag is created from the draft's target when it is published: move it to the commit built now.
+            gh api -X PATCH "repos/${{ github.repository }}/releases/$id" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" --silent
           fi
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
-  build:
+  # Nothing is built or published unless the checks pass for this commit. A failed or skipped job here skips build.
+  checks:
     needs: prepare
+    if: needs.prepare.outputs.release_id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [prepare, checks]
     if: needs.prepare.outputs.release_id != ''
     strategy:
       fail-fast: false
@@ -102,7 +114,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
-          args: ${{ matrix.args }} ${{ steps.updater.outputs.config }}
+          # A pre-release such as 0.4.0-beta.1 gets no MSI: MSI only takes numbers, so Windows builds NSIS alone.
+          args: ${{ matrix.args }} ${{ matrix.platform == 'windows-latest' && contains(needs.prepare.outputs.version, '-') && '--bundles nsis' || '' }} ${{ steps.updater.outputs.config }}
           includeUpdaterJson: true
 
   publish:
@@ -111,4 +124,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: gh release edit "v${{ needs.prepare.outputs.version }}" --repo "${{ github.repository }}" --draft=false --latest
+      # A version with a suffix is a pre-release: the beta update channel offers it, the stable one does not.
+      - run: |
+          version="${{ needs.prepare.outputs.version }}"
+          if [[ "$version" == *-* ]]; then
+            flags="--prerelease --latest=false"
+          else
+            flags="--latest"
+          fi
+          gh release edit "v$version" --repo "${{ github.repository }}" --draft=false $flags

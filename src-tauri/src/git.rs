@@ -4,18 +4,21 @@
 //!
 //! Every function here blocks; the commands run them on a blocking thread.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use git2::build::{CheckoutBuilder, RepoBuilder};
 use git2::{
-  BranchType, Cred, ErrorClass, ErrorCode, FetchOptions, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
-  RepositoryState, Signature, Status, StatusOptions,
+  AttrCheckFlags, BranchType, Cred, Delta, Diff, ErrorClass, ErrorCode, FetchOptions, FileMode, Index, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
+  RepositoryState, Signature, Status, StatusOptions, Tree,
 };
 use serde::Serialize;
 
 /// Name and e-mail for commits when the repository and the user's git config have none.
 pub type Identity = (String, String);
+
+const NO_IDENTITY: &str = "Nothing was committed: git does not know who you are. Sign in to GitHub in Tessel (Projects panel; \
+  if you are signed in, check the connection) or set user.name and user.email in your git configuration.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,9 +108,14 @@ fn status_name(status: Status) -> Option<(&'static str, bool)> {
   Some((name, staged))
 }
 
-fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
+fn status_options() -> StatusOptions {
   let mut options = StatusOptions::new();
   options.include_untracked(true).recurse_untracked_dirs(true).renames_head_to_index(true).include_ignored(false);
+  options
+}
+
+fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
+  let mut options = status_options();
   let statuses = repo.statuses(Some(&mut options)).map_err(describe)?;
   let mut files: Vec<FileStatus> = statuses
     .iter()
@@ -155,6 +163,12 @@ fn current_branch(repo: &Repository) -> (Option<String>, bool) {
       (name, false)
     }
   }
+}
+
+/// The branch of a repository (None when detached) without looking at its files; None if the folder
+/// is no repository.
+pub fn head_branch(path: &Path) -> Option<Option<String>> {
+  Repository::open(path).ok().map(|repo| current_branch(&repo).0)
 }
 
 fn state_name(state: RepositoryState) -> &'static str {
@@ -265,16 +279,181 @@ pub fn switch_branch(path: &Path, name: &str) -> Result<String, String> {
   Ok(name.to_string())
 }
 
+/// Whether git itself knows who to commit as in this repository.
+pub fn has_identity(path: &Path) -> bool {
+  Repository::open(path).is_ok_and(|repo| repo.signature().is_ok())
+}
+
 fn signature(repo: &Repository, fallback: Option<&Identity>) -> Result<Signature<'static>, String> {
   if let Ok(signature) = repo.signature() {
     return Ok(signature.to_owned());
   }
-  let (name, email) = fallback.cloned().unwrap_or_else(|| ("Tessel".into(), "tessel@localhost".into()));
-  Signature::now(&name, &email).map_err(describe)
+  let (name, email) = fallback.ok_or(NO_IDENTITY)?;
+  Signature::now(name, email).map_err(describe)
+}
+
+/// Whether git attributes hand this file to Git LFS.
+fn in_lfs(repo: &Repository, path: &Path) -> bool {
+  matches!(repo.get_attr(path, "filter", AttrCheckFlags::FILE_THEN_INDEX), Ok(Some("lfs")))
+}
+
+/// The small text file that stands for a file kept in Git LFS.
+fn is_lfs_pointer(blob: &git2::Blob) -> bool {
+  blob.content().starts_with(b"version https://git-lfs.github.com/spec/")
+}
+
+/// libgit2 has no LFS filter: a new or changed LFS file would go into the repository as it is. Only
+/// what git-lfs staged itself (a pointer) may be committed.
+fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
+  let mut files: Vec<String> = diff
+    .deltas()
+    .filter(|delta| delta.status() != Delta::Deleted)
+    .filter(|delta| matches!(delta.new_file().mode(), FileMode::Blob | FileMode::BlobExecutable))
+    .filter_map(|delta| {
+      let file = delta.new_file();
+      let path = file.path().filter(|path| in_lfs(repo, path))?;
+      let blob = repo.find_blob(file.id()).ok()?;
+      (!is_lfs_pointer(&blob) && blob.size() > 0).then(|| path.to_string_lossy().into_owned())
+    })
+    .collect();
+  if files.is_empty() {
+    return Ok(());
+  }
+  // The index as it is on disk: what git-lfs staged there is still the pointer.
+  let on_disk = repo.index().ok().and_then(|index| index.path().and_then(|file| Index::open(file).ok()));
+  let staged: Vec<String> = files
+    .iter()
+    .filter(|file| {
+      let entry = on_disk.as_ref().and_then(|index| index.get_path(Path::new(file.as_str()), 0));
+      entry.is_some_and(|entry| repo.find_blob(entry.id).is_ok_and(|blob| is_lfs_pointer(&blob)))
+    })
+    .cloned()
+    .collect();
+  files.retain(|file| !staged.contains(file));
+  if files.is_empty() {
+    return Err(format!(
+      "Nothing was committed: git-lfs has already staged {}, but Tessel cannot check that the staged pointer still \
+       matches the file. Commit it with git.",
+      staged.join(", ")
+    ));
+  }
+  files.extend(staged);
+  Err(format!(
+    "Nothing was committed: {} must be stored with Git LFS, which Tessel cannot do. Commit these files with git and \
+     git-lfs installed, or leave them out of the commit.",
+    files.join(", ")
+  ))
+}
+
+/// The index changes for the chosen files: every path, and whether it is added from disk or removed.
+/// Only paths from the git status are taken, exactly as written there: names are never changed, and nothing
+/// outside the repository can be named. A staged rename is listed under one of its two paths; choosing it takes both. A file that was taken
+/// out of the index and is ignored (`git rm --cached`) is removed although it is still on disk.
+fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
+  let index = repo.index().map_err(describe)?;
+  let untracked_on_purpose = |file: &str| {
+    head.is_some_and(|tree| tree.get_path(Path::new(file)).is_ok())
+      && index.get_path(Path::new(file), 0).is_none()
+      && repo.is_path_ignored(file).unwrap_or(false)
+  };
+  // A folder is there instead of the file (its files are listed themselves), unless it is a repository of
+  // its own. Links count as they are, also when their target is missing.
+  let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|found| !found.is_dir() || path.join(".git").exists());
+  let on_disk = |file: &str| is_file(&root.join(file)) && !untracked_on_purpose(file);
+  let statuses = repo.statuses(Some(&mut status_options())).map_err(describe)?;
+  let renames: Vec<(String, String)> = statuses
+    .iter()
+    .filter(|entry| entry.status().contains(Status::INDEX_RENAMED))
+    .filter_map(|entry| {
+      let delta = entry.head_to_index()?;
+      let text = |path: Option<&Path>| path.and_then(Path::to_str).map(str::to_string);
+      Some((text(delta.old_file().path())?, text(delta.new_file().path())?))
+    })
+    .collect();
+  let listed: HashSet<String> = statuses.iter().filter_map(|entry| entry.path().ok().map(str::to_string)).collect();
+  let mut changes = BTreeMap::new();
+  for file in files {
+    match renames.iter().find(|(old, new)| old == file || new == file) {
+      Some((old, new)) => {
+        // After a change of letter case only, Windows still finds a file under the old name.
+        changes.insert(old.clone(), on_disk(old) && old.to_lowercase() != new.to_lowercase());
+        changes.insert(new.clone(), on_disk(new));
+      }
+      None if listed.contains(file) => {
+        // A repository inside this one is listed with a slash at the end, which the index does not know.
+        let path = file.trim_end_matches('/');
+        changes.insert(path.to_string(), on_disk(path));
+      }
+      None => {
+        return Err(format!(
+          "Nothing was committed: \"{file}\" is not among the changes that git reports. Get the status again and use the paths as they are written there."
+        ));
+      }
+    }
+  }
+  Ok(changes.into_iter().collect())
+}
+
+/// Files with an unresolved conflict hold conflict markers or only one side. Stages 1 to 3 in the index
+/// are the sides of a conflict; `git add` replaces them. Without chosen files every conflict counts.
+fn refuse_conflicts(index: &Index, chosen: Option<&[(String, bool)]>) -> Result<(), String> {
+  let mut files: Vec<String> = match chosen {
+    Some(changes) => changes
+      .iter()
+      .filter(|(path, _)| (1..=3).any(|stage| index.get_path(Path::new(path), stage).is_some()))
+      .map(|(path, _)| path.clone())
+      .collect(),
+    None => index
+      .iter()
+      .filter(|entry| (entry.flags >> 12) & 3 != 0)
+      .map(|entry| String::from_utf8_lossy(&entry.path).into_owned())
+      .collect(),
+  };
+  files.dedup();
+  if files.is_empty() {
+    return Ok(());
+  }
+  Err(format!(
+    "Nothing was committed: {} still in conflict. Resolve the conflict with another git tool and mark it as resolved \
+     (`git add`), or leave it out of the commit.",
+    if files.len() == 1 { format!("{} is", files[0]) } else { format!("{} are", files.join(", ")) }
+  ))
+}
+
+/// Removals first: an index that ignores letter case would otherwise drop a file just added.
+fn apply_changes(index: &mut Index, changes: &[(String, bool)]) -> Result<(), String> {
+  for (path, _) in changes.iter().filter(|(_, add)| !add) {
+    index.remove_path(Path::new(path)).map_err(describe)?;
+  }
+  for (path, _) in changes.iter().filter(|(_, add)| *add) {
+    index.add_path(Path::new(path)).map_err(describe)?;
+  }
+  Ok(())
+}
+
+/// The commit exists, but the index still shows the state before it. With chosen files only those are
+/// reset: a plain `git reset` would also unstage what was not part of the commit.
+fn index_behind(commit: &str, error: &str, chosen: Option<&[(String, bool)]>) -> String {
+  let plain = |path: &str| path.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+  let repair = match chosen {
+    None => "Run `git reset`".to_string(),
+    Some(paths) if paths.len() <= 5 => {
+      let paths: Vec<String> = paths.iter().map(|(path, _)| if plain(path) { path.clone() } else { format!("\"{path}\"") }).collect();
+      format!("Run `git reset -- {}`", paths.join(" "))
+    }
+    Some(_) => format!(
+      "List the committed files with `git show --name-only --no-renames {commit}` and run `git reset -- <paths>` with them"
+    ),
+  };
+  format!(
+    "The commit {commit} was made, but the git index could not be updated: {error}. {repair} in the project folder to \
+     repair the index; it keeps your files."
+  )
 }
 
 /// Commits the given files (relative to the repository, deletions included) or, without a list,
-/// every change. Returns an error when there is nothing to commit.
+/// every change. With a list the commit is HEAD plus these files; whatever else is staged stays
+/// staged. Returns an error when there is nothing to commit; a failed commit changes nothing.
 pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Option<&Identity>) -> Result<CommitResult, String> {
   let message = message.trim();
   if message.is_empty() {
@@ -284,30 +463,39 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   if repo.state() != RepositoryState::Clean {
     return Err(format!("The repository is in the middle of a {}; finish it with another git tool first", state_name(repo.state())));
   }
+  if files.is_some_and(<[String]>::is_empty) {
+    return Err("No files were chosen for the commit".into());
+  }
   let mut index = repo.index().map_err(describe)?;
-  match files {
+  // The index is written after the commit, so make sure that it can be.
+  if let Some(lock) = index.path().map(|file| file.with_extension("lock"))
+    && lock.exists()
+  {
+    return Err(format!("Another git program is using the repository. If none is running, delete {}.", lock.display()));
+  }
+  let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+  // The index of the repository is changed in memory only, until the commit exists.
+  let changes = match files {
     None => {
+      refuse_conflicts(&index, None)?;
       index.add_all(["*"], IndexAddOption::DEFAULT, None).map_err(describe)?;
       index.update_all(["*"], None).map_err(describe)?;
+      None
     }
     Some(files) => {
-      if files.is_empty() {
-        return Err("No files were chosen for the commit".into());
+      let head = parent.as_ref().map(git2::Commit::tree).transpose().map_err(describe)?;
+      let changes = chosen_changes(&repo, head.as_ref(), path, files)?;
+      refuse_conflicts(&index, Some(&changes))?;
+      match &head {
+        Some(tree) => index.read_tree(tree).map_err(describe)?,
+        None => index.clear().map_err(describe)?,
       }
-      for file in files {
-        let relative = crate::projects::relative_components(file)?.join("/");
-        if path.join(&relative).exists() {
-          index.add_path(Path::new(&relative)).map_err(describe)?;
-        } else {
-          index.remove_path(Path::new(&relative)).map_err(describe)?;
-        }
-      }
+      apply_changes(&mut index, &changes)?;
+      Some(changes)
     }
-  }
-  index.write().map_err(describe)?;
+  };
   let tree_id = index.write_tree().map_err(describe)?;
   let tree = repo.find_tree(tree_id).map_err(describe)?;
-  let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
   if let Some(parent) = &parent
     && parent.tree_id() == tree_id
   {
@@ -316,16 +504,21 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   if parent.is_none() && tree.is_empty() {
     return Err("There is nothing to commit".into());
   }
-  let changed = match &parent {
-    Some(parent) => {
-      let old = parent.tree().map_err(describe)?;
-      repo.diff_tree_to_tree(Some(&old), Some(&tree), None).map_err(describe)?.deltas().len()
-    }
-    None => tree.len(),
-  };
+  let old = parent.as_ref().map(git2::Commit::tree).transpose().map_err(describe)?;
+  let diff = repo.diff_tree_to_tree(old.as_ref(), Some(&tree), None).map_err(describe)?;
+  refuse_lfs_content(&repo, &diff)?;
+  let changed = diff.deltas().len();
   let signature = signature(&repo, identity)?;
   let parents: Vec<&git2::Commit> = parent.iter().collect();
   let id = repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).map_err(describe)?;
+  let mut update_index = || -> Result<(), String> {
+    if let Some(changes) = &changes {
+      index.read(true).map_err(describe)?;
+      apply_changes(&mut index, changes)?;
+    }
+    index.write().map_err(describe)
+  };
+  update_index().map_err(|e| index_behind(&id.to_string(), &e, changes.as_deref()))?;
   let (branch, _) = current_branch(&repo);
   Ok(CommitResult { commit: id.to_string(), branch, files: changed })
 }
@@ -355,16 +548,18 @@ fn fetch_options(token: Option<&str>) -> FetchOptions<'_> {
   options
 }
 
-/// Clones `url` into `destination` (which must not exist or be empty).
-pub fn clone(url: &str, destination: &Path, token: Option<&str>) -> Result<(), String> {
+/// Clones `url` into `destination` (which must not exist or be empty). True if the repository keeps
+/// files in Git LFS: they are only pointers in the clone.
+pub fn clone(url: &str, destination: &Path, token: Option<&str>) -> Result<bool, String> {
   if destination.exists() && std::fs::read_dir(destination).map(|mut d| d.next().is_some()).unwrap_or(true) {
     return Err(format!("\"{}\" already exists and is not empty", destination.display()));
   }
-  RepoBuilder::new()
+  let repo = RepoBuilder::new()
     .fetch_options(fetch_options(token))
     .clone(url, destination)
-    .map(drop)
-    .map_err(|e| remote_error(e, "clone"))
+    .map_err(|e| remote_error(e, "clone"))?;
+  let index = repo.index().map_err(describe)?;
+  Ok(index.iter().any(|entry| std::str::from_utf8(&entry.path).is_ok_and(|path| in_lfs(&repo, Path::new(path)))))
 }
 
 /// Fetches every branch of `origin` (so other branches can be switched to), without changing files.

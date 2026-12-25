@@ -14,6 +14,10 @@ const UINT = 5125;
 const ARRAY_BUFFER = 34962;
 const ELEMENT_ARRAY_BUFFER = 34963;
 
+// Linear filtering with mipmaps, repeating; pixel art: nearest pixel, clamped to the edge (as in the viewport).
+const SMOOTH_SAMPLER: Json = { magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 };
+const PIXEL_SAMPLER: Json = { magFilter: 9728, minFilter: 9728, wrapS: 33071, wrapT: 33071 };
+
 /** Collects the binary buffer and the bufferViews / accessors that point into it. */
 class Buffer {
   private parts: Uint8Array[] = [];
@@ -84,14 +88,22 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
 
   // --- Images and textures ---------------------------------------------------------------------
   const textureIndex = new Map<string, number>();
-  function addImage(key: string, name: string, mimeType: string, base64: string): number {
-    const known = textureIndex.get(key);
+  const imageIndex = new Map<string, number>();
+  const samplers: Json[] = [];
+  function addImage(key: string, name: string, mimeType: string, base64: string, sampler = SMOOTH_SAMPLER): number {
+    const textureKey = `${sampler === PIXEL_SAMPLER ? 'pixel' : 'smooth'}:${key}`;
+    const known = textureIndex.get(textureKey);
     if (known !== undefined) return known;
-    const image: Json = { name, mimeType };
-    if (embedImages) image.uri = `data:${mimeType};base64,${base64}`;
-    else image.bufferView = buffer.view(fromBase64(base64));
-    const source = images.push(image) - 1;
-    const texture: Json = { sampler: 0, name };
+    let source = imageIndex.get(key);
+    if (source === undefined) {
+      const image: Json = { name, mimeType };
+      if (embedImages) image.uri = `data:${mimeType};base64,${base64}`;
+      else image.bufferView = buffer.view(fromBase64(base64));
+      source = images.push(image) - 1;
+      imageIndex.set(key, source);
+    }
+    if (!samplers.includes(sampler)) samplers.push(sampler);
+    const texture: Json = { sampler: samplers.indexOf(sampler), name };
     if (mimeType === 'image/webp') {
       // Core glTF only knows PNG and JPEG.
       texture.extensions = { EXT_texture_webp: { source } };
@@ -101,15 +113,17 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       texture.source = source;
     }
     const index = textures.push(texture) - 1;
-    textureIndex.set(key, index);
+    textureIndex.set(textureKey, index);
     return index;
   }
-  const plain = (texture: Texture) => addImage(texture.id, texture.name, texture.mimeType, texture.data);
+  const plain = (texture: Texture, sampler?: Json) => addImage(texture.id, texture.name, texture.mimeType, texture.data, sampler);
   const packed = new Map<string, Promise<PackedImage>>();
 
   // --- Materials -------------------------------------------------------------------------------
-  const materialIndex = new Map<Material, number>();
-  async function addMaterial(material: Material): Promise<number> {
+  // By side count first: free meshes and elements share the stand-in material.
+  const materialIndices = [new Map<Material, number>(), new Map<Material, number>()];
+  async function addMaterial(material: Material, pixelated = false, oneSided = false): Promise<number> {
+    const materialIndex = materialIndices[oneSided ? 1 : 0];
     const known = materialIndex.get(material);
     if (known !== undefined) return known;
     const map = (slot: keyof Material['maps']) => {
@@ -121,11 +135,16 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       metallicFactor: material.metallic,
       roughnessFactor: material.roughness,
     };
-    const out: Json = { name: material.name, pbrMetallicRoughness: pbr };
+    // Double-sided, as the editor draws surfaces; not the faces of elements, whose two sides would flicker.
+    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: !oneSided };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
     if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
     const baseColor = map('baseColor');
-    if (baseColor) pbr.baseColorTexture = { index: plain(baseColor) };
+    if (baseColor) pbr.baseColorTexture = { index: plain(baseColor, pixelated ? PIXEL_SAMPLER : SMOOTH_SAMPLER) };
+    if (pixelated) {
+      out.alphaMode = 'MASK';
+      out.alphaCutoff = 0.1;
+    }
     const roughness = map('roughness');
     const metallic = map('metallic');
     if (roughness || metallic) {
@@ -157,11 +176,19 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const meshIndex = new Map<string, number>();
   const meshIds = new Map<object, number>();
   const idOf = (key: object) => meshIds.get(key) ?? (meshIds.set(key, meshIds.size), meshIds.size - 1);
-  async function addMesh(item: ExportItem): Promise<number> {
-    const material = await addMaterial(item.material);
-    const key = `${idOf(item.mesh)}:${item.smooth ? 1 : 0}:${material}`;
+  /** One glTF mesh for the items of one object, a primitive per item. */
+  async function addMesh(parts: readonly ExportItem[]): Promise<number> {
+    const used: number[] = [];
+    for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
+    const key = parts.map((part, i) => `${idOf(part.mesh)}:${part.smooth ? 1 : 0}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;
+    const primitives = parts.map((part, i) => addPrimitive(part, used[i]));
+    const index = meshes.push({ name: parts[0].name, primitives }) - 1;
+    meshIndex.set(key, index);
+    return index;
+  }
+  function addPrimitive(item: ExportItem, material: number): Json {
     const tris = indexedTriangles(item.mesh, item.smooth);
     const attributes: Json = {
       POSITION: buffer.accessor(tris.positions, 'VEC3', ARRAY_BUFFER, true),
@@ -178,9 +205,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     // glTF has only triangles; this note lets the importer restore the polygons (see polygons.ts).
     const polygons = polygonExtra(item.mesh, tris.indices);
     if (polygons) primitive.extras = { tessel: { polygons } };
-    const index = meshes.push({ name: item.name, primitives: [primitive] }) - 1;
-    meshIndex.set(key, index);
-    return index;
+    return primitive;
   }
 
   // --- Nodes: groups become parent nodes without a transform ------------------------------------
@@ -203,8 +228,17 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   }
   for (const id of state.groupOrder) if (used.has(id)) childrenOfGroup(id);
 
+  // The items of one object follow each other (see `collectItems`) and share its node.
+  const objects: ExportItem[][] = [];
   for (const item of items) {
-    const node: Json = { name: item.name, mesh: await addMesh(item) };
+    const last = objects[objects.length - 1];
+    if (last?.[0].id === item.id) last.push(item);
+    else objects.push([item]);
+  }
+
+  for (const parts of objects) {
+    const item = parts[0];
+    const node: Json = { name: item.name, mesh: await addMesh(parts) };
     const { position, scale } = item.transform;
     const q = transformQuaternion(item.transform);
     if (position.some((v) => v !== 0)) node.translation = [...position];
@@ -226,8 +260,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   if (textures.length > 0) {
     json.textures = textures;
     json.images = images;
-    // Linear filtering with mipmaps, repeating.
-    json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
+    json.samplers = samplers;
   }
   if (extensionsUsed.size > 0) json.extensionsUsed = [...extensionsUsed];
   if (extensionsRequired.size > 0) json.extensionsRequired = [...extensionsRequired];

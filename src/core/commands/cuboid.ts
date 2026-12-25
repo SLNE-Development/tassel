@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize } from '../minecraft/cuboid';
+import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize, withFaceTexture } from '../minecraft/cuboid';
 import { direction, pxVec3, uvRect, uvRotation } from '../minecraft/schema';
+import { textureNames, variableTexture } from '../minecraft/textures';
 import { MODEL_ORIGIN_PX, addVec, modelToWorld, subVec, tidy, worldToModel } from '../minecraft/space';
 import { apply, eulerMatrix, mapDirection, mapFaces, matrixEuler, mirrorMatrix, multiply, quarterTurn, transpose, type Mat3 } from '../minecraft/transforms';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
@@ -24,10 +25,21 @@ export function elementInfo(obj: CuboidObject) {
 /** The texture for an id or exact name. */
 export function resolveTextureId(state: DocState, ref: string): string {
   if (own(state.textures, ref)) return ref;
-  const byName = Object.values(state.textures).filter((t) => t.name === ref || t.java?.key === ref);
+  const variable = variableTexture(textureNames(state.textures, state.java?.particle), state.java?.textureRefs ?? {}, ref);
+  const byName = Object.values(state.textures).filter((t) => t.name === ref || t.id === variable);
   if (byName.length === 1) return byName[0].id;
   if (byName.length > 1) throw new Error(`Texture name "${ref}" is ambiguous; use its id`);
   throw new Error(`Texture "${ref}" does not exist (see texture_list)`);
+}
+
+/** The texture for `ref`, and the variable a face names it by if `ref` is one other than the texture's own. */
+function faceTexture(state: DocState, ref: string): { id: string; variable?: string } {
+  const id = resolveTextureId(state, ref);
+  const java = state.textures[id].java;
+  const other =
+    !own(state.textures, ref) &&
+    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && state.java?.textureRefs?.[ref] !== undefined));
+  return { id, ...(other ? { variable: ref } : {}) };
 }
 
 /** Cuboid elements for explicit refs, or the selected elements; non-elements in the selection are skipped. */
@@ -70,6 +82,9 @@ function placed(obj: CuboidObject, from: Readonly<Vec3>, to: Readonly<Vec3>, ori
   };
 }
 
+/** Equal up to the rounding of model coordinates. */
+const near = (a: Readonly<Vec3>, b: Readonly<Vec3>) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+
 /** Model-space bounds of elements (unrotated boxes). */
 function boundsOf(elements: readonly CuboidObject[]): { min: Vec3; max: Vec3; center: Vec3 } {
   const min: Vec3 = [Infinity, Infinity, Infinity];
@@ -91,6 +106,8 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
   const moved = placed(obj, map(from), map(to), map(origin));
   // The element's own rotation is conjugated: geometry = origin + R p becomes M origin + (M R M^T) (M p).
   const rotation = matrixEuler(multiply(multiply(m, eulerMatrix(obj.transform.rotation)), transpose(m)));
+  // Swapped corners belong to an axis, which a quarter turn moves (a mirror keeps it).
+  const swapped = obj.cuboid.swapped && (apply(m, obj.cuboid.swapped.map(Number) as [number, number, number]).map((v) => Math.abs(v) > 0.5) as [boolean, boolean, boolean]);
   return {
     ...moved,
     transform: { ...moved.transform, rotation },
@@ -98,6 +115,7 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
       ...moved.cuboid,
       faces: mapFaces(obj.cuboid, m),
       shadeDirectionOverride: mapDirection(m, obj.cuboid.shadeDirectionOverride),
+      ...(swapped ? { swapped } : {}),
     },
   };
 }
@@ -127,9 +145,12 @@ export const cuboidCommands = [
     }),
     run(ctx, p) {
       const state = docState(ctx);
-      const texture = p.texture === null ? null : p.texture !== undefined ? resolveTextureId(state, p.texture) : (firstTexture(state)?.id ?? null);
+      const named = typeof p.texture === 'string' ? faceTexture(state, p.texture) : null;
+      const texture = p.texture === null ? null : (named?.id ?? firstTexture(state)?.id ?? null);
       const origin = p.origin ?? ([0, 1, 2].map((i) => tidy((p.from[i] + p.to[i]) / 2)) as Vec3);
-      const cuboid = createCuboid(subVec(p.from, origin), subVec(p.to, origin), texture, uvSize(state));
+      let cuboid = createCuboid(subVec(p.from, origin), subVec(p.to, origin), texture, uvSize(state));
+      const variable = named?.variable;
+      if (variable !== undefined) cuboid = { ...cuboid, faces: Object.fromEntries(cuboidFaces.map((f) => [f, { ...cuboid.faces[f], variable }])) as Cuboid['faces'] };
       const obj: SceneObject = {
         id: newId(),
         name: uniqueName(
@@ -153,7 +174,7 @@ export const cuboidCommands = [
   defineCommand({
     id: 'cuboid.list',
     title: 'Elemente auflisten',
-    description: `List the cuboid elements of a Minecraft Java model in outliner order with their model-space from, to, origin, rotation, inflate, rescale, shade, lightEmission, shadeDirectionOverride, locked, export, color and faces (enabled, texture id, uv [x1, y1, x2, y2] in UV pixels, rotation, tintIndex, cullface). ${MC_HINT}`,
+    description: `List the cuboid elements of a Minecraft Java model in outliner order with their model-space from, to, origin, rotation, inflate, rescale, shade, lightEmission, shadeDirectionOverride, locked, export, color and faces (enabled, texture id, uv [x1, y1, x2, y2] in UV pixels, rotation, tintIndex, cullface), and swapped ([x, y, z], only when set: the axes on which the exported from is larger than to, which turns the element inside out). ${MC_HINT}`,
     params: z.object({ ids: z.array(z.string()).optional().describe(`Only these elements: ${REFS_HINT}.`) }),
     history: false,
     run(ctx, p) {
@@ -166,7 +187,7 @@ export const cuboidCommands = [
   defineCommand({
     id: 'cuboid.update',
     title: 'Element ändern',
-    description: `Change properties of cuboid elements. ${MC_HINT} from / to set the box (model space); origin moves only the pivot (the box stays where it is); rotation is Euler XYZ in degrees (26.3+: any angle on all three axes). inflate grows the box by that many px on every side (written into from/to on export). lightEmission 0-15; shadeDirectionOverride shades every face as if it faced that direction (null = off). locked elements refuse geometry changes. export: false leaves the element out of the exported model. color: marker colour 0-7. Changing the box does not touch the UVs; call cuboid_uv with op "auto" for that.`,
+    description: `Change properties of cuboid elements. ${MC_HINT} from / to set the box (model space); giving both also drops "swapped" (see cuboid_list), so the element is no longer exported inside out, unless origin is given too and only moves along with the box. origin moves only the pivot (the box stays where it is); rotation is Euler XYZ in degrees (26.3+: any angle on all three axes). inflate grows the box by that many px on every side (written into from/to on export). lightEmission 0-15; shadeDirectionOverride shades every face as if it faced that direction (null = off). locked elements refuse geometry changes. export: false leaves the element out of the exported model. color: marker colour 0-7. Changing the box does not touch the UVs; call cuboid_uv with op "auto" for that.`,
     params: z.object({
       ids: idsParam,
       from: pxVec3.optional(),
@@ -193,7 +214,12 @@ export const cuboidCommands = [
           if (p.rotation) next = { ...next, transform: { ...next.transform, rotation: p.rotation } };
           const { ids: _i, from: _f, to: _t, origin: _o, rotation: _r, ...flags } = p;
           const set = Object.fromEntries(Object.entries(flags).filter(([, v]) => v !== undefined));
-          return { ...next, cuboid: { ...next.cuboid, ...set } };
+          // Two new corners describe the box anew; which of the file's corners were swapped no longer applies.
+          // Moving the box together with its pivot is no new box.
+          const { swapped, ...cuboid } = next.cuboid;
+          const moved = p.origin && near(cuboid.from, obj.cuboid.from) && near(cuboid.to, obj.cuboid.to);
+          const keep = swapped && (!p.from || !p.to || moved);
+          return { ...next, cuboid: { ...cuboid, ...(keep ? { swapped } : {}), ...set } };
         }),
       );
     },
@@ -323,7 +349,7 @@ export const cuboidCommands = [
     id: 'cuboid.set_face',
     title: 'Flächen ändern',
     description:
-      'Change faces of cuboid elements: enabled (false removes the face from the model), texture (id, name or texture variable; null = none), uv [x1, y1, x2, y2] in UV pixels (the document texture size; x1 > x2 mirrors), rotation (0/90/180/270, clockwise), tintIndex (integer; null = no tint) and cullface (north/east/south/west/up/down; null = none). Only the given fields change, on the given faces (default: all six).',
+      'Change faces of cuboid elements: enabled (false removes the face from the model), texture (id, name or texture variable; null = none, which also drops a kept undefined "variable"), uv [x1, y1, x2, y2] in UV pixels (the document texture size; x1 > x2 mirrors), rotation (0/90/180/270, clockwise), tintIndex (integer; null = no tint) and cullface (north/east/south/west/up/down; null = none). Only the given fields change, on the given faces (default: all six).',
     params: z.object({
       ids: idsParam,
       faces: facesParam,
@@ -339,12 +365,14 @@ export const cuboidCommands = [
       const elements = targetElements(state, p.ids);
       const patch: { -readonly [K in keyof CuboidFace]?: CuboidFace[K] } = {};
       if (p.enabled !== undefined) patch.enabled = p.enabled;
-      if (p.texture !== undefined) patch.texture = p.texture === null ? null : resolveTextureId(state, p.texture);
+      const named = typeof p.texture === 'string' ? faceTexture(state, p.texture) : null;
+      const texture = p.texture === null ? null : named?.id;
       if (p.uv) patch.uv = p.uv;
       if (p.rotation !== undefined) patch.rotation = p.rotation;
       if (p.tintIndex !== undefined) patch.tintIndex = p.tintIndex;
       if (p.cullface !== undefined) patch.cullface = p.cullface;
-      return store(ctx, elements.map((obj) => withFaces(obj, p.faces ?? cuboidFaces, (face) => ({ ...face, ...patch }))));
+      const change = (face: CuboidFace) => ({ ...(texture === undefined ? face : withFaceTexture(face, texture, named?.variable)), ...patch });
+      return store(ctx, elements.map((obj) => withFaces(obj, p.faces ?? cuboidFaces, change)));
     },
   }),
 
@@ -384,7 +412,7 @@ export const cuboidCommands = [
               case 'clear_rotation':
                 return { ...face, rotation: 0 };
               default:
-                return { ...face, uv: src!.uv, rotation: src!.rotation, texture: src!.texture };
+                return { ...withFaceTexture(face, src!.texture, src!.variable), uv: src!.uv, rotation: src!.rotation };
             }
           });
         }),
@@ -424,7 +452,7 @@ export const cuboidCommands = [
     id: 'cuboid.remove_blank_faces',
     title: 'Leere Flächen entfernen',
     description:
-      'Disable the faces of cuboid elements that would show nothing: faces without a texture, faces whose UV rectangle has no area, and faces whose texture is fully transparent inside their UV rectangle. Returns the number of faces removed.',
+      'Disable the faces of cuboid elements that would show nothing: faces without a texture (unless they name a texture variable for child models), faces whose UV rectangle has no area, and faces whose texture is fully transparent inside their UV rectangle. Returns the number of faces removed.',
     params: z.object({ ids: idsParam }),
     async run(ctx, p) {
       const state = docState(ctx);
@@ -435,7 +463,8 @@ export const cuboidCommands = [
         const set = new Set<CuboidFaceName>();
         for (const name of cuboidFaces) {
           const face = obj.cuboid.faces[name];
-          if (!face.enabled) continue;
+          // A variable the model leaves to its child models is not blank.
+          if (!face.enabled || (face.texture === null && face.variable !== undefined)) continue;
           const [x1, y1, x2, y2] = face.uv;
           const texture: Texture | undefined = face.texture === null ? undefined : own(state.textures, face.texture);
           if (!texture || x1 === x2 || y1 === y2) set.add(name);

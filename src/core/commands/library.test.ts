@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { defineCommand, runCommand, updateDocState } from './registry';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
 import { parseProject } from '../project';
+import type { Texture } from '../types';
 import {
   defaultProjectConfig,
   linkLocation,
+  parseMcmeta,
   parseTextureLocation,
   textureFilePath,
   type LibraryEntry,
@@ -29,6 +33,8 @@ class FakeLibrary implements TextureLibraryService {
   baselines = new Map<string, string>();
   config_: ProjectConfig = { textures: { defaultNamespace: 'surf_textures', defaultFolder: 'block' } };
   moved: [string, string][] = [];
+  /** What the .png.mcmeta of a location says. */
+  animations = new Map<string, LibraryEntry['animation']>();
 
   put(location: string, data: string, source = 'project:p') {
     this.files.set(linkLocation(parseTextureLocation(location)), { data, source });
@@ -37,7 +43,7 @@ class FakeLibrary implements TextureLibraryService {
     const link = parseTextureLocation(location);
     const file = this.files.get(location)!;
     const vanilla = file.source === 'vanilla';
-    return { location, ...link, source: file.source, sourceKind: vanilla ? 'vanilla' : 'project', file: textureFilePath(link), width: 16, height: 16, size: 1, modified: 1, animation: null, readOnly: vanilla };
+    return { location, ...link, source: file.source, sourceKind: vanilla ? 'vanilla' : 'project', file: textureFilePath(link), width: 16, height: 16, size: 1, modified: 1, animation: this.animations.get(location) ?? null, readOnly: vanilla };
   }
   async sources() {
     return [
@@ -48,18 +54,22 @@ class FakeLibrary implements TextureLibraryService {
   async entries() {
     return [...this.files.keys()].map((l) => this.entry(l));
   }
+  /** Locations whose file cannot be read. */
+  broken = new Set<string>();
   async read(link: TextureLink) {
     const location = linkLocation(link);
+    if (this.broken.has(location)) throw new Error(`${location}: access denied`);
     const file = this.files.get(location);
     if (!file) return null;
     this.baselines.set(location, file.data);
     return { entry: this.entry(location), data: file.data };
   }
-  async write(link: TextureLink, data: string, opts?: { source?: string }) {
+  async write(link: TextureLink, data: string, opts?: { source?: string; mcmeta?: string }) {
     const location = linkLocation(link);
     if (this.files.get(location)?.source === 'vanilla') throw new Error(`${location} is a read-only vanilla texture`);
     this.files.set(location, { data, source: opts?.source ?? 'project:p' });
     this.baselines.set(location, data);
+    if (opts?.mcmeta !== undefined) this.animations.set(location, parseMcmeta(opts.mcmeta, 16, 64));
     return this.entry(location);
   }
   async move(from: TextureLink, to: TextureLink) {
@@ -82,6 +92,16 @@ class FakeLibrary implements TextureLibraryService {
   async removeFolder() {}
   baseline(location: string) {
     return this.baselines.get(location);
+  }
+  private outdated = new Set<string>();
+  markOutdated(documentId: string, textureId: string, data: string) {
+    this.outdated.add(`${documentId} ${textureId} ${data}`);
+  }
+  isMarkedOutdated(documentId: string, textureId: string, data: string) {
+    return this.outdated.has(`${documentId} ${textureId} ${data}`);
+  }
+  clearOutdated(documentId: string, textureId: string) {
+    for (const key of this.outdated) if (key.startsWith(`${documentId} ${textureId} `)) this.outdated.delete(key);
   }
 }
 
@@ -293,5 +313,548 @@ describe('free documents and the project file', () => {
     const t = testApp();
     await expect(t.run('library.list', {})).rejects.toThrow(/desktop app/);
     expect(defaultProjectConfig.textures.defaultFolder).toBe('block');
+  });
+});
+
+function patchTexture(t: TestApp, id: string, patch: Partial<Texture>) {
+  t.ctx.set((app) => {
+    const doc = app.docs[app.activeDocId];
+    const textures = { ...doc.state.textures, [id]: { ...doc.state.textures[id], ...patch } };
+    return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures } } } };
+  });
+}
+
+const layers: Texture['layers'] = [
+  { id: 'a', name: 'Base', visible: true, opacity: 1, blend: 'normal', data: ROCK },
+  { id: 'b', name: 'Paint', visible: true, opacity: 1, blend: 'normal', data: PAINTED },
+];
+
+async function addPlain(t: TestApp, name: string, data: string, height = 16): Promise<string> {
+  return (await t.run('texture.add', { name, mimeType: 'image/png', data, width: 16, height })).id;
+}
+
+const activeDoc = (t: TestApp) => t.app().docs[t.app().activeDocId];
+
+describe('importing into the library', () => {
+  it('links in one undo step of its own and keeps the paint layers', async () => {
+    const t = await mcApp();
+    const id = await addPlain(t, 'fresh', PAINTED);
+    patchTexture(t, id, { layers });
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    await t.run('document.mark_saved', {});
+    const steps = activeDoc(t).past.length;
+    await t.run('library.import', { name: 'fresh', data: PAINTED, link: id });
+    expect(activeDoc(t).past).toHaveLength(steps + 1);
+    expect(activeDoc(t).step.command).toBe('texture.link');
+    expect(activeDoc(t).dirty).toBe(true);
+    expect(t.state().textures[id]).toMatchObject({ link: { path: 'block/fresh' }, layers });
+    await t.run('history.undo', {});
+    expect(t.state().textures[id].link).toBeUndefined();
+    expect(t.state().textures[id].layers).toEqual(layers);
+    expect(Object.keys(t.state().objects)).toHaveLength(1);
+  });
+
+  it('keeps the undo history of the linked texture whose painting it saves', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    const paint = defineCommand({
+      id: 'test.paint',
+      title: 'Malen',
+      description: '',
+      params: z.object({}),
+      run: (ctx) => updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data: PAINTED } } })),
+    });
+    await runCommand(paint, t.ctx, {});
+    await t.run('library.import', { name: 'rock', data: PAINTED, overwrite: true, link: id });
+    while (t.state().textures[id]?.data === PAINTED && activeDoc(t).past.length > 0) await t.run('history.undo', {});
+    expect(t.state().textures[id]?.data).toBe(ROCK);
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+  });
+
+  it('gives an overwritten image to open linked textures without an undo step', async () => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const a = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    await t.run('document.mark_saved', {});
+    const steps = activeDoc(t).past.length;
+    await t.run('document.new', { name: 'Painted', format: 'minecraft_java' });
+    const painted = t.app().activeDocId;
+    const b = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    patchTexture(t, b, { data: PAINTED });
+    await t.run('document.new', { name: 'Importer', format: 'minecraft_java' });
+    await t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true });
+    const doc = t.app().docs[first];
+    expect(doc.state.textures[a].data).toBe(ROCK_V2);
+    expect(doc.dirty).toBe(false);
+    expect(doc.past).toHaveLength(steps);
+    expect([...doc.past, ...doc.future].every((s) => !s.textures[a] || s.textures[a].data === ROCK_V2)).toBe(true);
+    expect(t.app().docs[painted].state.textures[b].data).toBe(PAINTED);
+    await t.run('document.switch', { id: first });
+    expect((await t.run('library.save_textures', {})).written).toEqual([]);
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
+  });
+
+  it('gives an overwritten image to linked textures whose file was not read yet', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    // As after opening a document that was not synced: nothing is known about the file.
+    lib.baselines.clear();
+    await t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true });
+    expect(t.state().textures[id].data).toBe(ROCK_V2);
+    expect((await t.run('library.save_textures', {})).written).toEqual([]);
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
+  });
+
+  it.each([
+    ['whose add was undone', ['history.undo'], 'history.redo'],
+    ['that was linked elsewhere since', ['texture.link'], 'history.undo'],
+  ])('also updates a linked texture %s, so that saving does not revert the file', async (_, before, after) => {
+    lib.put('surf_textures:block/other', PAINTED);
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    for (const command of before) await t.run(command, command === 'texture.link' ? { id, location: 'surf_textures:block/other' } : {});
+    await t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true });
+    await t.run(after, {});
+    expect(t.state().textures[id]).toMatchObject({ link: { path: 'block/rock' }, data: ROCK_V2 });
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
+  });
+
+  it('leaves the states from before a texture was linked alone', async () => {
+    const t = await mcApp();
+    const id = await addPlain(t, 'fresh', PAINTED);
+    await t.run('library.import', { name: 'fresh', data: PAINTED, link: id });
+    lib.put('surf_textures:block/fresh', ROCK_V2);
+    await t.run('library.refresh', {});
+    expect(t.state().textures[id].data).toBe(ROCK_V2);
+    await t.run('history.undo', {});
+    expect(t.state().textures[id].link).toBeUndefined();
+    expect(t.state().textures[id].data).toBe(PAINTED);
+  });
+
+  it('writes the older pixels again after undoing saved painting', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    const paint = defineCommand({
+      id: 'test.paint',
+      title: '',
+      description: '',
+      params: z.object({}),
+      run(ctx) {
+        updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data: PAINTED } } }));
+      },
+    });
+    await runCommand(paint, t.ctx, {});
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(PAINTED);
+    await t.run('history.undo', {});
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+  });
+
+  it('changes no document without a link', async () => {
+    const t = await mcApp();
+    await addPlain(t, 'other', PAINTED);
+    const docs = t.app().docs;
+    await t.run('library.import', { name: 'new', data: PAINTED });
+    expect(t.app().docs).toBe(docs);
+  });
+
+  it('writes no file for an unknown link id', async () => {
+    const t = await mcApp();
+    await expect(t.run('library.import', { name: 'new', data: PAINTED, link: 'nope' })).rejects.toThrow();
+    expect(lib.files.has('surf_textures:block/new')).toBe(false);
+  });
+});
+
+describe('animated library textures', () => {
+  const STRIP = png(16, 64, 1);
+  const STRIP_V2 = png(16, 64, 2);
+  const slow = { frametime: 5, interpolate: true };
+  const anim = { frames: 4, frameWidth: 16, frameHeight: 16, ...slow };
+
+  beforeEach(() => {
+    lib.put('surf_textures:block/water', STRIP);
+    lib.animations.set('surf_textures:block/water', anim);
+    lib.put('surf_textures:block/strip', STRIP);
+  });
+
+  it('adds and links with the animation of the file', async () => {
+    const t = await mcApp();
+    const added = (await t.run('texture.add_from_library', { location: 'surf_textures:block/water' })).id;
+    expect(t.state().textures[added].animation).toEqual(slow);
+    const plain = await addPlain(t, 'plain', PAINTED);
+    await t.run('texture.link', { id: plain, location: 'surf_textures:block/water' });
+    expect(t.state().textures[plain].animation).toEqual(slow);
+  });
+
+  it('drops the animation when linked to another image without one, and keeps it for the same image', async () => {
+    const t = await mcApp();
+    const same = await addPlain(t, 'same', STRIP, 64);
+    patchTexture(t, same, { animation: slow });
+    await t.run('texture.link', { id: same, location: 'surf_textures:block/strip' });
+    expect(t.state().textures[same].animation).toEqual(slow);
+    await t.run('texture.link', { id: same, location: 'surf_textures:block/rock' });
+    expect(t.state().textures[same].animation).toBeUndefined();
+  });
+
+  it('keeps its own animation through an update only while the image is still a strip', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/strip' })).id;
+    patchTexture(t, id, { animation: slow });
+    lib.put('surf_textures:block/strip', STRIP_V2);
+    await t.run('library.refresh', {});
+    expect(t.state().textures[id]).toMatchObject({ data: STRIP_V2, animation: slow });
+    lib.put('surf_textures:block/strip', png(16, 24));
+    await t.run('library.refresh', {});
+    expect(t.state().textures[id].height).toBe(24);
+    expect(t.state().textures[id].animation).toBeUndefined();
+  });
+
+  it('takes the animation of an updated file', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/strip' })).id;
+    lib.put('surf_textures:block/strip', STRIP_V2);
+    lib.animations.set('surf_textures:block/strip', anim);
+    await t.run('library.refresh', {});
+    expect(t.state().textures[id].animation).toEqual(slow);
+  });
+
+  it('import writes the mcmeta and links with its animation', async () => {
+    const t = await mcApp();
+    const id = await addPlain(t, 'lava', STRIP, 64);
+    await t.run('library.import', { name: 'lava', data: STRIP, mcmeta: '{"animation":{"frametime":5,"interpolate":true}}', link: id });
+    expect(t.state().textures[id].animation).toEqual(slow);
+  });
+});
+
+describe('linked textures with paint layers', () => {
+  const ROCK_V3 = png(16, 16, 4);
+  const location = 'surf_textures:block/rock';
+  const file = () => lib.files.get(location)!.data;
+  const statesOf = (t: TestApp, docId: string, textureId: string) => {
+    const doc = t.app().docs[docId];
+    return { past: doc.past.map((s) => s.textures[textureId]).filter(Boolean), current: doc.state.textures[textureId], future: doc.future.map((s) => s.textures[textureId]).filter(Boolean) };
+  };
+
+  /** A linked texture with layers in the current state and in past and future states, next to an unlayered copy in another document. */
+  async function painted(t: TestApp) {
+    const plainDoc = t.app().activeDocId;
+    const plain = (await t.run('texture.add_from_library', { location })).id as string;
+    await t.run('document.new', { name: 'Layered', format: 'minecraft_java' });
+    const docId = t.app().activeDocId;
+    const id = (await t.run('texture.add_from_library', { location })).id as string;
+    patchTexture(t, id, { layers });
+    for (const from of [0, 1, 2]) await t.run('cuboid.add', { from: [from, 0, 0], to: [16, 16, 16] });
+    await t.run('history.undo', {});
+    return { plainDoc, plain, docId, id };
+  }
+
+  function expectKept(t: TestApp, { docId, id }: { docId: string; id: string }) {
+    const { past, current, future } = statesOf(t, docId, id);
+    expect(past.length).toBeGreaterThan(1);
+    expect(future.length).toBeGreaterThan(0);
+    // The state from before the layers is updated as any other; no layered state loses anything.
+    for (const texture of [...past, current, ...future].filter((x) => x.layers)) expect(texture).toMatchObject({ data: ROCK, layers });
+    expect(current).toMatchObject({ data: ROCK, layers });
+  }
+
+  it.each([
+    ['an overwriting import', async (t: TestApp) => void (await t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true }))],
+    ['a refresh', async (t: TestApp) => {
+      lib.put(location, ROCK_V2);
+      await t.run('library.refresh', {});
+    }],
+  ])('keeps them through %s, in the current state and in the history', async (_, change) => {
+    const t = await mcApp();
+    const made = await painted(t);
+    await change(t);
+    expectKept(t, made);
+    expect(t.app().docs[made.plainDoc].state.textures[made.plain].data).toBe(ROCK_V2);
+  });
+
+  it('are reported as outdated and never written over the newer file by saving', async () => {
+    const t = await mcApp();
+    const { docId, id } = await painted(t);
+    const item = { documentId: docId, textureId: id, location };
+    for (const next of [ROCK_V2, ROCK_V2, ROCK_V3]) {
+      lib.put(location, next);
+      const report = await t.run('library.refresh', {});
+      expect(report.outdated).toEqual([item]);
+      expect([...report.unsaved, ...report.conflicts, ...report.updated.filter((u: { textureId: string; documentId: string }) => u.documentId === docId)]).toEqual([]);
+      expect((await t.run('library.save_textures', {})).written).toEqual([]);
+      expect((await t.run('document.mark_saved', { filePath: 'C:/x.tessel' })).library).toBeUndefined();
+      expect(file()).toBe(next);
+    }
+  });
+
+  it('are kept on the first sync of an opened document', async () => {
+    const t = await mcApp();
+    const { docId, id } = await painted(t);
+    lib.put(location, ROCK_V2);
+    lib.baselines.clear();
+    expect((await t.run('library.refresh', { documentIds: [docId] })).outdated).toHaveLength(1);
+    expect(t.state().textures[id]).toMatchObject({ data: ROCK, layers });
+    expect((await t.run('library.save_textures', {})).written).toEqual([]);
+  });
+
+  it('take the library version by texture.link; undo brings them back and still nothing old is written', async () => {
+    const t = await mcApp();
+    const { id } = await painted(t);
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    await t.run('texture.link', { id, location });
+    expect(t.state().textures[id].data).toBe(ROCK_V2);
+    expect(t.state().textures[id].layers).toBeUndefined();
+    await t.run('history.undo', {});
+    expect(t.state().textures[id]).toMatchObject({ data: ROCK, layers });
+    expect((await t.run('library.save_textures', {})).written).toEqual([]);
+    expect((await t.run('library.refresh', {})).outdated).toHaveLength(1);
+    expect(file()).toBe(ROCK_V2);
+  });
+
+  it('leave no older image in redo when the file changes again after taking the library version was undone', async () => {
+    const t = await mcApp();
+    const { id } = await painted(t);
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    await t.run('texture.link', { id, location });
+    await t.run('history.undo', {});
+    lib.put(location, ROCK_V3);
+    await t.run('library.refresh', {});
+    await t.run('history.redo', {});
+    await t.run('library.save_textures', {});
+    expect(file()).toBe(ROCK_V3);
+    expect(t.state().textures[id].data).toBe(ROCK_V3);
+  });
+
+  it('are written by an explicit library.save_texture', async () => {
+    const t = await mcApp();
+    const { id } = await painted(t);
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    await t.run('library.save_texture', { id });
+    expect(file()).toBe(ROCK);
+    expect((await t.run('library.refresh', {})).outdated).toEqual([]);
+  });
+
+  it('are written again once painted on, and so is undoing that painting', async () => {
+    const t = await mcApp();
+    const { id } = await painted(t);
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    const paint = defineCommand({
+      id: 'test.paint',
+      title: '',
+      description: '',
+      params: z.object({}),
+      run: (ctx) => updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data: PAINTED } } })),
+    });
+    await runCommand(paint, t.ctx, {});
+    expect((await t.run('library.save_textures', {})).written).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+    await t.run('history.undo', {});
+    await t.run('library.save_textures', {});
+    expect(file()).toBe(ROCK);
+  });
+
+  it('are kept when another document saves over their file', async () => {
+    const t = await mcApp();
+    const { plainDoc, plain, docId, id } = await painted(t);
+    await t.run('document.switch', { id: plainDoc });
+    patchTexture(t, plain, { data: PAINTED });
+    await t.run('library.save_textures', {});
+    expectKept(t, { docId, id });
+    await t.run('document.switch', { id: docId });
+    expect((await t.run('library.save_textures', {})).written).toEqual([]);
+    expect(file()).toBe(PAINTED);
+  });
+});
+
+describe('painted textures and images older than their file', () => {
+  const location = 'surf_textures:block/rock';
+  const file = () => lib.files.get(location)!.data;
+  const newImage = png(16, 16, 5);
+  const save = async (t: TestApp) => (await t.run('library.save_textures', {})).written as unknown[];
+
+  /** A layered linked texture in a document with history, its image as in the file. */
+  async function layered(t: TestApp): Promise<Texture> {
+    const id = (await t.run('texture.add_from_library', { location })).id as string;
+    patchTexture(t, id, { layers });
+    return t.state().textures[id];
+  }
+
+  /** Opens the texture again, as from a saved .tessel: a new document without any history. */
+  async function reopen(t: TestApp, texture: Texture): Promise<string> {
+    await t.run('document.new', { name: 'Reopened', format: 'minecraft_java' });
+    const doc = activeDoc(t);
+    t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { [texture.id]: texture } }, past: [], pastSteps: [], future: [], futureSteps: [] } } }));
+    return doc.id;
+  }
+
+  const paint = (t: TestApp, id: string, data: string) =>
+    runCommand(
+      defineCommand({
+        id: 'test.paint',
+        title: '',
+        description: '',
+        params: z.object({}),
+        run: (ctx) => updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data } } })),
+      }),
+      t.ctx,
+      {},
+    );
+
+  /** The file changes outside while the texture is open, which keeps it as outdated; the document is saved. */
+  async function keptAndSaved(t: TestApp): Promise<Texture> {
+    const texture = await layered(t);
+    lib.put(location, newImage);
+    await t.run('library.refresh', {});
+    await t.run('document.mark_saved', {});
+    return texture;
+  }
+
+  it.each([
+    ['closed and reopened', true],
+    ['open a second time', false],
+  ])('are outdated in a document %s, and saving keeps the newer file', async (_, close) => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const texture = await keptAndSaved(t);
+    if (close) {
+      await t.run('document.new', { name: 'Other', format: 'minecraft_java' });
+      await t.run('document.close', { id: first });
+    }
+    const docId = await reopen(t, texture);
+    const report = await t.run('library.refresh', { documentIds: [docId] });
+    expect(report.outdated).toEqual([{ documentId: docId, textureId: texture.id, location }]);
+    expect(report.unsaved).toEqual([]);
+    expect(await save(t)).toEqual([]);
+    expect(file()).toBe(newImage);
+  });
+
+  it('are not written by a save before the first refresh, nor by one after a later edit', async () => {
+    const t = await mcApp();
+    const texture = await keptAndSaved(t);
+    const docId = await reopen(t, texture);
+    expect(await save(t)).toEqual([]);
+    expect(lib.isMarkedOutdated(docId, texture.id, ROCK)).toBe(true);
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    expect(await save(t)).toEqual([]);
+    expect(file()).toBe(newImage);
+  });
+
+  it('stay skipped after the refresh of the reopened document and an unrelated edit', async () => {
+    const t = await mcApp();
+    const texture = await keptAndSaved(t);
+    await reopen(t, texture);
+    await t.run('library.refresh', {});
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    expect(await save(t)).toEqual([]);
+    expect(file()).toBe(newImage);
+  });
+
+  it.each([
+    ['an import over the file', async (t: TestApp) => void (await t.run('library.import', { name: 'rock', data: newImage, overwrite: true }))],
+    ['another document saving it', async (t: TestApp) => {
+      const painted = activeDoc(t).id;
+      await t.run('document.new', { name: 'Writer', format: 'minecraft_java' });
+      const id = (await t.run('texture.add_from_library', { location })).id as string;
+      await paint(t, id, newImage);
+      await save(t);
+      await t.run('document.switch', { id: painted });
+    }],
+  ])('keep unsaved painting a local change through %s, also after an unrelated edit', async (_, change) => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    // The history now holds the image the texture still shows.
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    await change(t);
+    expect((await t.run('library.refresh', {})).outdated).toEqual([]);
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+  });
+
+  it('keep unsaved painting in the history a local change when the file of a kept image changes again', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    lib.put(location, newImage);
+    await t.run('library.refresh', {});
+    await paint(t, id, PAINTED);
+    await paint(t, id, ROCK); // back to the kept image, the painting is now one step back
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    await t.run('history.undo', {});
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+  });
+
+  it('are written by library.save_texture after a reopen, and by later saves as usual', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    // Reopened with the painting unsaved: the file never changed, but that cannot be told.
+    await reopen(t, t.state().textures[id]);
+    expect((await t.run('library.refresh', {})).outdated).toHaveLength(1);
+    expect(await save(t)).toEqual([]);
+    await t.run('library.save_texture', { id });
+    expect(file()).toBe(PAINTED);
+    expect((await t.run('library.refresh', {})).outdated).toEqual([]);
+    await paint(t, id, newImage);
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(newImage);
+  });
+
+  it('are still checked when another file cannot be read, and the error is reported', async () => {
+    lib.put('surf_textures:block/locked', PAINTED);
+    const t = await mcApp();
+    await t.run('texture.add_from_library', { location: 'surf_textures:block/locked' });
+    const { id } = await layered(t);
+    lib.broken.add('surf_textures:block/locked');
+    lib.put(location, newImage);
+    await expect(t.run('library.refresh', {})).rejects.toThrow(/block\/locked: access denied/);
+    expect(lib.isMarkedOutdated(activeDoc(t).id, id, ROCK)).toBe(true);
+  });
+
+  it('are written as before when the painting is unsaved in a document with history', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    expect((await t.run('library.refresh', {})).unsaved).toHaveLength(1);
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+  });
+
+  it.each([
+    ['a refresh', async (t: TestApp) => {
+      lib.put(location, newImage);
+      await t.run('library.refresh', {});
+    }],
+    ['an import over the file', async (t: TestApp) => void (await t.run('library.import', { name: 'rock', data: newImage, overwrite: true }))],
+  ])('do not write an older image after undoing past a change by %s', async (_, change) => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    await save(t);
+    await change(t);
+    await t.run('history.undo', {});
+    expect(t.state().textures[id].data).toBe(ROCK);
+    expect(await save(t)).toEqual([]);
+    expect(file()).toBe(newImage);
+  });
+
+  it('still write painting that was undone, unsaved, when the file changed and is redone', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    await t.run('history.undo', {});
+    lib.put(location, newImage);
+    await t.run('library.refresh', {});
+    await t.run('history.redo', {});
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
   });
 });

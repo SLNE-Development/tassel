@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { execute, selectDocState, useApp } from '../app/store';
+import { execute, useApp } from '../app/store';
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE } from '../core/materials';
 import { textureMimeTypes, type Texture, type TextureSlot } from '../core/types';
 import { getT } from '../i18n';
@@ -31,10 +31,11 @@ function readBase64(file: File): Promise<string> {
 }
 
 /**
- * Embeds an image file in the active document as a texture and returns its id.
+ * Embeds an image file as a texture in the document that is active when this is called (or in
+ * `documentId`) and returns its id. Reading the file takes a while, in which the tab may change.
  * Rejects with a message for the user if the file is not a usable image.
  */
-export async function addTextureFromFile(file: File): Promise<string> {
+export async function addTextureFromFile(file: File, documentId = useApp.getState().activeDocId): Promise<string> {
   const t = getT().materials;
   const type = mimeType(file);
   if (!type) throw new Error(t.unsupported(file.name));
@@ -53,7 +54,7 @@ export async function addTextureFromFile(file: File): Promise<string> {
   if (width > MAX_TEXTURE_SIZE || height > MAX_TEXTURE_SIZE) throw new Error(t.tooManyPixels(file.name, MAX_TEXTURE_SIZE));
   const data = await readBase64(file);
   const name = file.name.replace(/\.[^.]+$/, '') || file.name;
-  const { id } = (await execute('texture.add', { name, mimeType: type, data, width, height })) as { id: string };
+  const { id } = (await execute('texture.add', { name, mimeType: type, data, width, height }, { documentId })) as { id: string };
   return id;
 }
 
@@ -63,7 +64,8 @@ export async function addTextureFromFile(file: File): Promise<string> {
  * Rejects with a message for the user if the file is not a usable image.
  */
 export async function loadImageIntoSlot(file: File, materialId: string, slot: TextureSlot): Promise<void> {
-  await setSlot(materialId, slot, await addTextureFromFile(file));
+  const { activeDocId } = useApp.getState();
+  await setSlot(materialId, slot, await addTextureFromFile(file, activeDocId), activeDocId);
 }
 
 /**
@@ -71,10 +73,10 @@ export async function loadImageIntoSlot(file: File, materialId: string, slot: Te
  * multiplied with the emission colour: on black it would stay invisible, so black turns white with
  * the map, and white turns black again without it (or the whole surface would glow).
  */
-export function setSlot(materialId: string, slot: TextureSlot, textureId: string | null): Promise<unknown> {
-  const material = selectDocState(useApp.getState()).materials[materialId];
+export function setSlot(materialId: string, slot: TextureSlot, textureId: string | null, documentId = useApp.getState().activeDocId): Promise<unknown> {
+  const material = useApp.getState().docs[documentId]?.state.materials[materialId];
   const emissive = slot !== 'emissive' ? undefined : textureId && material?.emissive === '#000000' ? '#ffffff' : !textureId && material?.emissive === '#ffffff' ? '#000000' : undefined;
-  return execute('material.update', { id: materialId, maps: { [slot]: textureId }, ...(emissive ? { emissive } : {}) });
+  return execute('material.update', { id: materialId, maps: { [slot]: textureId }, ...(emissive ? { emissive } : {}) }, { documentId });
 }
 
 // --- Thumbnails ------------------------------------------------------------------------------
