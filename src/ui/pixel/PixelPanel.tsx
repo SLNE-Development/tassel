@@ -6,6 +6,7 @@ import { useT } from '../../i18n';
 import { PickMenu } from '../controls';
 import { LiveEdit } from '../live';
 import { UnitSlider } from '../materialControls';
+import { layerRowKeyDown } from '../rowKeys';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { AnimationPanel } from './AnimationPanel';
@@ -100,7 +101,7 @@ function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>
   };
 }
 
-function LayerRow({ texture, layer, active }: { texture: Texture; layer: PaintLayer; active: boolean }) {
+function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer: PaintLayer; active: boolean; tabStop: boolean }) {
   // The layer's image as a texture of its own: the thumbnail cache follows the object, which changes with the layer.
   const asTexture = useMemo<Texture>(() => ({ ...texture, id: layer.id, data: layer.data, mimeType: 'image/png', layers: undefined, animation: undefined }), [layer.data, layer.id, texture.width, texture.height]);
   const thumbnail = useThumbnail(asTexture);
@@ -109,8 +110,10 @@ function LayerRow({ texture, layer, active }: { texture: Texture; layer: PaintLa
   return (
     <li
       aria-current={active}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      tabIndex={tabStop ? 0 : -1}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectPixelLayer(texture.id, layer.id)}
+      onKeyDown={(e) => layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id) })}
     >
       {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
@@ -191,8 +194,8 @@ function Layers({ texture }: { texture: Texture }) {
         </div>
       ) : (
         <ul aria-label={t.paint.layers} className="flex flex-col gap-px">
-          {[...layers].reverse().map((layer) => (
-            <LayerRow key={layer.id} texture={texture} layer={layer} active={layer === active} />
+          {[...layers].reverse().map((layer, row) => (
+            <LayerRow key={layer.id} texture={texture} layer={layer} active={layer === active} tabStop={active ? layer === active : row === 0} />
           ))}
         </ul>
       )}
