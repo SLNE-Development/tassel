@@ -42,6 +42,29 @@ describe('the parent question', () => {
     expect(useApp.getState().activeDocId).toBe(b);
   });
 
+  it('acts on its document while a document of another format is the visible one', async () => {
+    const a = await openChild('a');
+    const { id: free } = (await execute('document.new', { format: 'free' })) as { id: string };
+    ask(a);
+    const add = vi.spyOn(toastManager, 'add');
+    await answerParentPrompt('reference', false);
+    expect(add).not.toHaveBeenCalled();
+    expect(shown(a)).toBe(false);
+    expect(useApp.getState().activeDocId).toBe(free);
+  });
+
+  it('stays quiet when its document is closed before the answer gets its turn', async () => {
+    const a = await openChild('a');
+    ask(a);
+    const add = vi.spyOn(toastManager, 'add');
+    // Something is running, so the close and then the answer wait for it.
+    const busy = execute('document.import_java', { json: '{"parent":"block/base"}', name: 'busy', parent: 'show' });
+    const close = execute('document.close', { id: a });
+    const answer = answerParentPrompt('merge', false);
+    await Promise.all([busy, close, answer]);
+    expect(add).not.toHaveBeenCalled();
+  });
+
   it('goes away without an error when its document is closed', async () => {
     const a = await openChild('a');
     const b = await openChild('b');

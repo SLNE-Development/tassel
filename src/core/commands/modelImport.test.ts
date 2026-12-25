@@ -136,7 +136,7 @@ describe('two sources with the same output', () => {
     const t = testApp({ modelFiles: service });
     const result = await t.run('document.convert_models', { folder: 'C:\\p', output: 'C:\\out', overwrite: true });
     expect(Object.keys(written)).toEqual(['C:\\out\\A\\Rock.tessel']);
-    expect(result.skipped).toEqual([{ source: 'C:\\p\\a\\rock.json', reason: collision('C:\\p\\A\\Rock.json', 'C:\\out\\a\\rock.tessel') }]);
+    expect(result.skipped).toEqual([{ source: 'C:\\p\\a\\rock.json', reason: collision('C:\\p\\A\\Rock.json', 'C:\\out\\A\\Rock.tessel') }]);
   });
 
   it('takes the sources in path order, however they are listed', async () => {

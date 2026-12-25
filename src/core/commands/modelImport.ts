@@ -152,8 +152,8 @@ export const modelImportCommands = [
       const skipped: { source: string; reason: string }[] = [];
       const failed: { source: string; error: string }[] = [];
       const sources = new Set(files.map(pathKey));
-      /** The outputs written in this run, with the source each came from. */
-      const written = new Map<string, string>();
+      /** The outputs written in this run, by path key. */
+      const written = new Map<string, { source: string; output: string }>();
       for (const source of files) {
         try {
           if (factorySidecarByName(source)) {
@@ -190,7 +190,7 @@ export const modelImportCommands = [
           }
           const first = written.get(pathKey(target));
           if (first !== undefined) {
-            skipped.push({ source, reason: `${first} was already converted to ${target} in this run (names that differ only in case count as the same file); rename one of the two, or move it to another folder` });
+            skipped.push({ source, reason: `${first.source} was already converted to ${first.output} in this run (names that differ only in case count as the same file); rename one of the two, or move it to another folder` });
             continue;
           }
           try {
@@ -201,7 +201,7 @@ export const modelImportCommands = [
             else throw error;
             continue;
           }
-          written.set(pathKey(target), source);
+          written.set(pathKey(target), { source, output: target });
           converted.push({ source, output: target, warnings: result.warnings });
         } catch (error) {
           failed.push({ source, error: (error as Error).message ?? String(error) });
