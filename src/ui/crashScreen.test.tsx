@@ -117,6 +117,18 @@ describe('the crash screen', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['reload', 'quit'] as const)('can still %s when the running work cannot be read', async (kind) => {
+    const { t, jobs } = modules;
+    const { container } = await crash();
+    const leave = kind === 'reload' ? reload : mocks.destroy;
+    const label = kind === 'reload' ? t.crash.reload : t.crash.quitWithoutSaving;
+    await act(async () => jobs.useJobs.setState({ jobs: null as never }));
+    await act(async () => fire(button(container, label), 'onClick'));
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => fire(button(container, label), 'onClick'));
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
   it('names the documents that could not be saved', async () => {
     const { t } = modules;
     markDirty();

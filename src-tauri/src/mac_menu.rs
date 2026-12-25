@@ -6,7 +6,7 @@
 //! Compiled everywhere, so that it is checked without a Mac; only macOS installs it.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use tauri::menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
+use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
 use tauri::{AppHandle, Manager, Runtime};
 
 const QUIT: &str = "quit";
@@ -16,6 +16,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
   let about = AboutMetadata {
     name: Some(name.clone()),
     version: Some(app.package_info().version.to_string()),
+    copyright: app.config().bundle.copyright.clone(),
     authors: app.config().bundle.publisher.clone().map(|publisher| vec![publisher]),
     ..Default::default()
   };
@@ -34,7 +35,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
           &PredefinedMenuItem::hide(app, None)?,
           &PredefinedMenuItem::hide_others(app, None)?,
           &PredefinedMenuItem::separator(app)?,
-          &MenuItem::with_id(app, QUIT, format!("Quit {name}"), true, Some("CmdOrCtrl+Q"))?,
+          &MenuItem::with_id(app, QUIT, format!("Quit {name}"), true, Some("CmdOrCtrl+Q"))?, // an accelerator that does not parse is silently dropped
         ],
       )?,
       &Submenu::with_items(app, "File", true, &[&PredefinedMenuItem::close_window(app, None)?])?,
@@ -65,6 +66,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
           &PredefinedMenuItem::close_window(app, None)?,
         ],
       )?,
+      // Empty: macOS adds its search field to it.
+      &Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?,
     ],
   )
 }

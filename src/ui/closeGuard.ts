@@ -68,14 +68,14 @@ export function mayQuitAfterSave(result: SaveAllResult, named: readonly string[]
   return result.status === 'saved' && busy.every((id) => named.includes(id));
 }
 
-/** Set by `reloadNow`: the user already answered. */
-let reloading = false;
+/** Set by `reloadNow` and `quitNow`: the user already answered, so `beforeunload` lets the page go. */
+let leaving = false;
 
 /** Asks before the window closes, or the page is left, while work is unsaved or running. */
 export function installCloseGuard(): void {
   // In the desktop app the second line of defence: a reload that gets through still asks.
   window.addEventListener('beforeunload', (event) => {
-    if (reloading || currentCloseDecision(false) === 'close') return;
+    if (leaving || currentCloseDecision(false) === 'close') return;
     event.preventDefault();
     event.returnValue = '';
   });
@@ -93,11 +93,17 @@ export function installCloseGuard(): void {
 
 /** Reloads without asking again. */
 export function reloadNow(): void {
-  reloading = true;
+  leaving = true;
   window.location.reload();
 }
 
-/** Closes the window without asking again (destroying it raises neither a close request nor `beforeunload`). */
+/** Closes the window without asking again. */
 export function quitNow(): void {
-  getCurrentWindow().destroy().catch(notifyError);
+  leaving = true;
+  getCurrentWindow()
+    .destroy()
+    .catch((error) => {
+      leaving = false;
+      notifyError(error);
+    });
 }

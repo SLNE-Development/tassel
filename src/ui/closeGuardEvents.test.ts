@@ -38,6 +38,15 @@ describe('the desktop close guard', () => {
     expect(unloadBlocked()).toBe(true);
   });
 
+  it('does not block quitting, and guards again when the window could not be destroyed', async () => {
+    jobs.startJob({ kind: 'render', title: 'Video', total: null });
+    guard.quitNow();
+    expect(unloadBlocked()).toBe(false);
+    mocks.destroy.mockRejectedValueOnce(new Error('no'));
+    guard.quitNow();
+    await vi.waitFor(() => expect(unloadBlocked()).toBe(true));
+  });
+
   it('does not block a reload the user confirmed', () => {
     jobs.startJob({ kind: 'render', title: 'Video', total: null });
     guard.reloadNow();

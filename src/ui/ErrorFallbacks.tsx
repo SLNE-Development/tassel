@@ -89,13 +89,13 @@ export function safeDirtyNames(read: () => string[]): { names: string[]; unknown
   }
 }
 
-/** The names of the running jobs and locked documents; a broken store yields none (closing still asks). */
-function safeBusyNames(): { jobs: string[]; locked: string[] } {
+/** The names of the running jobs and locked documents; a broken store yields no names and `busyUnknown`. */
+function safeBusyNames(): { jobs: string[]; locked: string[]; busyUnknown: boolean } {
   try {
     const { jobs, locked } = busyWork();
-    return { jobs: jobs.map((job) => job.name), locked: locked.map((doc) => doc.name) };
+    return { jobs: jobs.map((job) => job.name), locked: locked.map((doc) => doc.name), busyUnknown: false };
   } catch {
-    return { jobs: [], locked: [] };
+    return { jobs: [], locked: [], busyUnknown: true };
   }
 }
 
@@ -119,7 +119,8 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
   const work = JSON.parse(useSyncExternalStore(subscribeWork, workSnapshot, workSnapshot)) as ReturnType<typeof safeDirtyNames> & ReturnType<typeof safeBusyNames>;
   const { names: unsaved, unknown: unsavedUnknown, jobs, locked } = work;
   const maybeUnsaved = maybeDirty(work);
-  const atRisk = maybeUnsaved || jobs.length > 0 || locked.length > 0;
+  // The same rule as `currentCloseDecision`, so that whatever a click asks about has its question on screen.
+  const atRisk = maybeUnsaved || jobs.length > 0 || locked.length > 0 || work.busyUnknown;
   const texts = useT().dialogs;
   const leave = { reload: reloadNow, quit: quitNow };
   // Checked again at the click: the screen may not have caught up yet.
