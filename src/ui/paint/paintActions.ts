@@ -1,4 +1,5 @@
 import { execute, selectDocState, useApp } from '../../app/store';
+import { newId } from '../../core/state';
 import type { BlendMode, PaintLayer, Texture } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
@@ -46,6 +47,7 @@ export const unwrapTarget = () =>
 /**
  * A new paint texture for the current slot. It starts with what the material shows there; the material's
  * own value then steps aside (it is multiplied with the map), so the look stays the same until paint lands.
+ * Both happen in one undo step: undoing only the material value would apply it twice.
  */
 export const createTexture = () =>
   run(async () => {
@@ -64,13 +66,28 @@ export const createTexture = () =>
     };
     const { color, neutral } = start[slot];
     const bind = slot === 'height' ? {} : { materialId: material.id, slot };
-    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color, ...bind })) as { id: string; layerId: string };
+    const changed = neutral && Object.entries(neutral).some(([key, value]) => (material as unknown as Record<string, unknown>)[key] !== value);
+    // Every command goes to the document the material is in, even if the tab changes meanwhile.
+    const target = { documentId: useApp.getState().activeDocId };
+    // The history shows the label; the suffix keeps two runs apart.
+    const transaction = { label: `${t.createTexture} #${newId().slice(0, 4)}` };
+    if (changed) await execute('history.begin_transaction', transaction, target);
+    let created: { id: string; layerId: string };
+    try {
+      created = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color, ...bind }, target)) as typeof created;
+      if (changed) {
+        await execute('material.update', { id: material.id, ...neutral }, target);
+        await execute('history.commit_transaction', transaction, target);
+      }
+    } catch (error) {
+      if (changed) await execute('history.rollback_transaction', transaction, target).catch(() => undefined);
+      throw error;
+    }
+    const { id, layerId } = created;
     usePaint.setState((s) => ({
       activeLayer: { ...s.activeLayer, [id]: layerId },
       heightTexture: slot === 'height' ? { ...s.heightTexture, [material.id]: id } : s.heightTexture,
     }));
-    const changed = neutral && Object.entries(neutral).some(([key, value]) => (material as unknown as Record<string, unknown>)[key] !== value);
-    if (changed) await execute('material.update', { id: material.id, ...neutral });
   });
 
 export const normalFromHeight = (strength: number) =>
