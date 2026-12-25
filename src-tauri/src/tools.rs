@@ -130,10 +130,14 @@ pub fn native_tools() -> Vec<NativeTool> {
         Minecraft Java block/item model; only from Minecraft Java documents, written for their target version with \
         every element whose export flag is on; texture images are not written; names ending in .factory.json are \
         refused). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
-        written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
-        created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
-        files lists the absolute path of every file written (the main file first). This does not save the project \
-        - use file_save for that.",
+        written in world space. Set selectionOnly to export just the selected objects. .glb and .gltf contain the \
+        keyframe animation of the document as one glTF animation (position, rotation, scale and visibility of \
+        objects, its duration is frameCount / fps); animations false writes the static pose only. Missing parent \
+        folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
+        selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
+        visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
+        .ply or .usdz), warnings (a list of sentences); files lists the absolute path of \
+        every file written (the main file first). This does not save the project - use file_save for that.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -145,6 +149,11 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "boolean",
             "default": false,
             "description": "Export only the selected objects instead of the whole document."
+          },
+          "animations": {
+            "type": "boolean",
+            "default": true,
+            "description": "Only for .glb and .gltf: write the keyframe animation as a glTF animation. false = the static pose only."
           },
           "documentId": document_id_schema()
         },
@@ -675,12 +684,13 @@ struct ExportArgs<'a> {
   path: &'a str,
   format: String,
   selection_only: bool,
+  animations: Option<bool>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "documentId"])?;
+    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -699,6 +709,7 @@ impl<'a> ExportArgs<'a> {
       path,
       format,
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
+      animations: opt_bool(map, "animations")?,
       document_id: opt_str(map, "documentId")?,
     })
   }
@@ -952,9 +963,12 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, document_id } = ExportArgs::parse(args)?;
 
-  let params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
+  let mut params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
+  if let Some(animations) = animations {
+    params["animations"] = json!(animations);
+  }
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
 
   let mut written = vec![path.to_string()];
@@ -986,14 +1000,19 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     bytes.len()
   };
 
-  Ok(json!({
+  let mut result = json!({
     "exported": true,
     "path": path,
     "format": format,
     "bytes": bytes,
     "files": written,
     "selectionOnly": selection_only
-  }))
+  });
+  // What the file could not hold (e.g. an animation in a format that has none).
+  if let Some(warnings) = exported.get("warnings").filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
+    result["warnings"] = warnings.clone();
+  }
+  Ok(result)
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {

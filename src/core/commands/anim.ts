@@ -100,7 +100,7 @@ export function rangeWarning(animation: Animation, lastFrame: number): { warning
   if (lastFrame < animation.frameCount) return {};
   return {
     warnings: [
-      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played or exported. Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
+      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export uses it only for the value at frame ${animation.frameCount}, the end of the animation (a key ON that frame closes a loop; keys after it only shape that value and are cut). Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
     ],
   };
 }
@@ -165,7 +165,7 @@ export const animCommands = [
     title: 'Animationsbereich festlegen',
     description:
       'Set the frame rate and/or the length of the animation of the document. `fps` = frames per second (1..120, default 24), `frameCount` = number of frames (1..100000, default 120): ' +
-      'the animation plays and exports the frames 0 .. frameCount - 1, so its duration in seconds is frameCount / fps (e.g. 5 s at 24 fps = frameCount 120). ' +
+      'the animation plays the frames 0 .. frameCount - 1, so its duration in seconds is frameCount / fps (e.g. 5 s at 24 fps = frameCount 120); the glTF export (export.file) ends at time frameCount / fps with the value at frame frameCount, so a key on frame frameCount closes a loop, and keys after it are cut. ' +
       'Keys stay on their frame numbers: changing fps changes how fast they play, it does not move them. Shrinking frameCount keeps the keys beyond the new end (they are just not played) and reports them as `keysBeyondEnd`. ' +
       'Returns fps, frameCount, duration (seconds), animatedObjects, cameraKeys, keyCount, firstKeyFrame, lastKeyFrame. One undo step.',
     params: z.object({
