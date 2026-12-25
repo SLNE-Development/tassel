@@ -5,8 +5,9 @@ import { runCommand, type CommandContext } from '../core/commands/registry';
 import { transformMatrix } from '../core/modifiers/boolean';
 import { activeDoc, createAppState } from '../core/state';
 import { eulerMatrix, rotateAbout, scaleAbout } from '../core/transformMath';
-import type { Transform } from '../core/types';
-import { dragItems } from './groupTransform';
+import { followingPlaces } from '../core/hierarchy';
+import type { DocState, Transform } from '../core/types';
+import { groupDragItems } from './dragCommit';
 
 let app = createAppState();
 const ctx: CommandContext = { get: () => app, set: (u) => { app = u(app); }, services: { viewport: null, exporter: null } };
@@ -14,7 +15,11 @@ const ctx: CommandContext = { get: () => app, set: (u) => { app = u(app); }, ser
 const run = async (id: string, params: unknown): Promise<any> => runCommand(commands.find((c) => c.id === id)!, ctx, params);
 const objects = () => activeDoc(app).state.objects;
 
-describe('dragItems', () => {
+/** As the engine does it; `state` is the document as displayed. */
+const dragItems = (state: DocState, shown: ReadonlyMap<string, Transform>, dragged: ReadonlyMap<string, Transform>) =>
+  groupDragItems(state.objects, dragged, shown, followingPlaces(state, dragged)).items;
+
+describe('dragging several objects of a hierarchy', () => {
   it('puts a parent and its child where the preview showed them, also mirrored', async () => {
     const a = (await run('scene.add_primitive', { type: 'cube' })).id as string;
     const b = (await run('scene.add_primitive', { type: 'cube', position: [2, 0, 0], rotation: [0, 30, 0] })).id as string;

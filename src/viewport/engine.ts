@@ -21,12 +21,13 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { frameOf, pause, usePlayback } from '../app/playback';
+import { getT } from '../i18n';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
 import { renderSettingsOf } from '../core/render';
 import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
-import { movedDescendants, parentedIds } from '../core/hierarchy';
+import { followingPlaces, movedDescendants, parentedIds } from '../core/hierarchy';
 import { isAnimated } from '../core/parentKeys';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
@@ -51,21 +52,39 @@ import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
-import { DEFAULT_SPHERE, fitDistance, viewDirection } from './framing';
+import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
-import { dragItems, type DragItem, rotateAbout, scaleAbout } from './groupTransform';
+import { isUnmoved, rotateAbout, scaleAbout } from './groupTransform';
+import { worldBoxOf } from './instancing';
+import { RendererGuard, type Unavailable } from './rendererGuard';
+import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
+import { notifyError } from '../ui/toast';
 import { SurfaceMaterials } from './surfaces';
 import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
 
+/**
+ * A drag belongs to the document and the objects it started with: an agent can change the active object, the
+ * selection or the tab meanwhile, and the commit still goes to what the user dragged.
+ */
 type Drag =
-  | { kind: 'object'; start: Map<string, Vector3>; origin: Vector3 }
+  | {
+      kind: 'object';
+      docId: string | null;
+      /** The active object, its entry and the pose that was displayed when the drag began. */
+      active: { id: string; entry: Entry; shown: Transform };
+      /** The other selected objects, which follow the active one when moving. */
+      followers: Map<string, { entry: Entry; start: Vector3; shown: Transform }>;
+      origin: Vector3;
+      /** The gizmo mode when the drag began. */
+      mode: 'translate' | 'rotate' | 'scale';
+    }
   /** Several objects rotated or scaled as a unit about `pivot` (world space); `start` are their transforms before. */
-  | { kind: 'group'; start: Map<string, Transform>; pivot: Vector3 }
-  /** `pivot` is the gizmo position at the start, in the object's local space. */
-  | { kind: 'edit'; view: EditView; pivot: Vector3 };
+  | { kind: 'group'; docId: string | null; start: Map<string, Transform>; entries: Map<string, Entry>; pivot: Vector3 }
+  /** `view` shows the preview. */
+  | { kind: 'edit'; view: EditView; start: EditDragStart };
 
 const gizmoModes: Record<Exclude<Tool, 'select'>, 'translate' | 'rotate' | 'scale'> = {
   move: 'translate',
@@ -78,10 +97,6 @@ const CLICK_TOLERANCE_PX = 4;
 const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
-
-const round = (n: number) => Math.round(n * 1e6) / 1e6;
-const toVec3 = (v: { x: number; y: number; z: number }): Vec3 => [round(v.x), round(v.y), round(v.z)];
-const sameVec3 = (a: Vec3, b: Vec3) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
@@ -187,9 +202,22 @@ export class ViewportEngine {
   private pointerDown: { x: number; y: number; onGizmo: boolean; box: boolean } | null = null;
   private drag: Drag | null = null;
 
-  constructor(private readonly container: HTMLElement) {
+  /** Set once the renderer failed to start or lost its device; pictures are refused then. */
+  private readonly guard = new RendererGuard((state) => this.onUnavailable?.(state));
+
+  /** `onUnavailable` is called once if the renderer cannot start or loses its GPU device or WebGL context. */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly onUnavailable?: (state: Unavailable) => void,
+  ) {
     // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
     this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    // three.js stops drawing for good after a lost device; keep its own handling and tell the viewport.
+    const threeHandler = this.renderer.onDeviceLost;
+    this.renderer.onDeviceLost = (info) => {
+      threeHandler.call(this.renderer, info);
+      if (!this.disposed) this.guard.markLost(info.message);
+    };
     this.canvas = this.renderer.domElement as HTMLCanvasElement;
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', outline: 'none' });
     container.appendChild(this.canvas);
@@ -344,13 +372,25 @@ export class ViewportEngine {
       // Lets the UI (and tests) see which backend is in use.
       this.container.dataset.backend = this.backend;
       this.surfaces.init(this.renderer);
+      // A camera call may have synced already, without the environment the renderer has only now.
+      this.needsSync = true;
       this.resize();
     });
-    this.ready.catch((error) => console.error('Viewport: renderer could not be initialised', error));
+    this.ready.catch((error) => {
+      console.error('Viewport: renderer could not be initialised', error);
+      if (!this.disposed) this.guard.markInitFailed(error);
+    });
   }
 
   dispose(): void {
     if (this.disposed) return;
+    // A lost device or a rebuild can end the engine in the middle of a drag: commit what the user sees.
+    // (The paint views do the same for a stroke when they are disposed below.)
+    try {
+      this.endDrag();
+    } catch (error) {
+      console.error('Viewport: the running drag could not be committed', error);
+    }
     this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
     cancelAnimationFrame(this.refineRequest);
@@ -391,7 +431,12 @@ export class ViewportEngine {
       ...this.overlayMaterials,
       ...this.outlineMaterials,
     ].forEach((m) => m.dispose());
-    if (this.initialised) this.renderer.dispose();
+    try {
+      if (this.initialised) this.renderer.dispose();
+    } catch (error) {
+      // A lost device can make this throw; the rest of the cleanup must still run.
+      console.error('Viewport: renderer could not be disposed', error);
+    }
     this.canvas.remove();
     this.boxElement.remove();
   }
@@ -486,24 +531,7 @@ export class ViewportEngine {
 
   /** Poses `orthoCamera` from the user's camera and returns it. */
   private poseOrtho(): OrthographicCamera {
-    const camera = this.camera;
-    const target = this.orbit.target;
-    const distance = Math.max(camera.position.distanceTo(target), 1e-6);
-    const halfHeight = distance * Math.tan(MathUtils.degToRad(camera.fov) / 2);
-    const ortho = this.orthoCamera;
-    ortho.top = halfHeight;
-    ortho.bottom = -halfHeight;
-    ortho.left = -halfHeight * camera.aspect;
-    ortho.right = halfHeight * camera.aspect;
-    // Pulled far back along the viewing direction, so nothing near the target falls behind it.
-    const pull = Math.max(distance, 1) * 50;
-    ortho.position.copy(camera.position).sub(target).normalize().multiplyScalar(pull).add(target);
-    ortho.quaternion.copy(camera.quaternion);
-    ortho.near = pull * 0.01;
-    ortho.far = pull * 2;
-    ortho.updateProjectionMatrix();
-    ortho.updateMatrixWorld();
-    return ortho;
+    return poseOrthographic(this.orthoCamera, this.camera, this.orbit.target);
   }
 
   /**
@@ -620,15 +648,20 @@ export class ViewportEngine {
   }
 
   private sync(app: AppState): void {
+    // While a drag runs the scene on screen holds what is being dragged; syncing would take the gizmo away from it.
+    if (this.drag) {
+      this.needsSync = true;
+      return;
+    }
     const doc = app.docs[app.activeDocId];
     if (!doc) return;
 
     // Each document keeps its own camera.
     if (this.docId !== doc.id) {
-      if (this.docId) this.cameraByDoc.set(this.docId, this.getCamera());
+      if (this.docId) this.cameraByDoc.set(this.docId, this.screenCamera());
       for (const id of this.cameraByDoc.keys()) if (!app.docs[id]) this.cameraByDoc.delete(id);
       const pose = this.cameraByDoc.get(doc.id);
-      if (pose) this.setCamera(pose);
+      if (pose) this.poseScreenCamera(pose);
       this.docId = doc.id;
     }
 
@@ -705,17 +738,14 @@ export class ViewportEngine {
    * visible objects among `ids` (the box around their own boxes). False if none of them is visible.
    */
   private placeGroupPivot(ids: readonly string[]): boolean {
-    const box = new Box3();
-    const part = new Box3();
-    for (const id of ids) {
-      const entry = this.entries.get(id);
-      if (!entry || !entry.obj.visible) continue;
-      const geometry = entry.solid.geometry;
-      if (!geometry.boundingBox) geometry.computeBoundingBox();
-      entry.group.updateWorldMatrix(true, false);
-      box.union(part.copy(geometry.boundingBox!).applyMatrix4(entry.group.matrixWorld));
-    }
-    if (box.isEmpty()) return false;
+    // Instance sets: the box around all instances, not one copy at the origin.
+    const box = worldBoxOf(
+      ids.flatMap((id) => {
+        const entry = this.entries.get(id);
+        return entry ? [{ visible: entry.obj.visible, group: entry.group, solid: entry.solid, geometry: entry.solid.geometry }] : [];
+      }),
+    );
+    if (!box) return false;
     box.getCenter(this.groupPivot.position);
     this.groupPivot.quaternion.identity();
     this.groupPivot.scale.setScalar(1);
@@ -735,15 +765,14 @@ export class ViewportEngine {
 
   /** Commits a group drag as one `scene.set_transform` with every object that changed. */
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
-    const state = this.docState();
-    if (!state) return this.resetTransforms();
-    const shown = new Map([...drag.start.keys()].flatMap((id) => {
-      const t = this.entries.get(id)?.obj.transform;
-      return t ? [[id, t] as const] : [];
-    }));
-    const items = dragItems(this.displayed({ id: this.docId!, state }), shown, this.groupDragTransforms(drag));
+    if (isUnmoved(this.gizmo.mode, this.groupPivot.quaternion, this.groupPivot.scale)) return this.resetTransforms();
+    const state = this.stateOf(drag.docId);
+    const next = this.groupDragTransforms(drag);
+    const following = state && drag.docId !== null ? followingPlaces(this.displayed({ id: drag.docId, state }), next) : undefined;
+    const { items, gone } = groupDragItems(state?.objects, next, drag.start, following);
+    if (gone) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
     if (items.length === 0) return this.resetTransforms();
-    this.commitTransforms(items);
+    this.commitTransforms(items, drag.docId);
   }
 
   /**
@@ -752,12 +781,13 @@ export class ViewportEngine {
    * keys change the static transform (anim.set_pose with autoKey). The same holds for a child whose parent is
    * animated, which is not displayed at its static place either. Otherwise it is a plain scene.set_transform.
    */
-  private commitTransforms(items: DragItem[]): void {
-    const state = this.docState();
-    const animated = state !== undefined && this.docId !== null && items.some((item) => isAnimated(state, item.id));
-    const run = animated ? execute('anim.set_pose', { frame: frameOf(this.docId!), items, autoKey: true }) : execute('scene.set_transform', { items });
+  private commitTransforms(items: TransformItem[], docId: string | null): void {
+    const state = this.stateOf(docId);
+    const plan = dragCommand(docId, (id) => state !== undefined && isAnimated(state, id), items, frameOf);
+    const run = execute(plan.command, plan.params, plan.options);
     run.catch((error) => {
       console.error(error);
+      notifyError(error);
       this.resetTransforms();
     });
   }
@@ -855,7 +885,9 @@ export class ViewportEngine {
       .multiply(entry.group.matrixWorld);
     // In wireframe shading the elements behind faces are visible, so they can be picked.
     const occlusion = useApp.getState().shading !== 'wireframe';
-    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion);
+    // The projection matrix is built for the depth range the camera was last rendered with.
+    const orthographic = (camera as OrthographicCamera).isOrthographicCamera === true;
+    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, orthographic, camera.reversedDepth);
     return { edit, view, rect, picker };
   }
 
@@ -1016,29 +1048,41 @@ export class ViewportEngine {
     if (this.gizmo.object === this.pivot) {
       const view = state?.edit ? this.entries.get(state.edit.objectId)?.edit : undefined;
       if (!view?.shown) return;
-      view.beginPreview(selectedVertices(view.mesh, view.shown));
-      this.drag = { kind: 'edit', view, pivot: this.pivot.position.clone() };
+      const vertices = selectedVertices(view.mesh, view.shown);
+      view.beginPreview(vertices);
+      const start = { docId: this.docId, objectId: view.shown.objectId, vertices, mode: this.gizmo.mode, pivot: this.pivot.position.toArray(), mesh: view.mesh };
+      this.drag = { kind: 'edit', view, start };
       return;
     }
     if (this.gizmo.object === this.groupPivot) {
       if (!state) return;
       const transforms = new Map<string, Transform>();
+      const entries = new Map<string, Entry>();
       // The transforms as displayed: at the playhead, animated objects are not where their static values put them.
       for (const id of state.selection) {
         const entry = this.entries.get(id);
-        if (entry) transforms.set(id, entry.obj.transform);
+        if (!entry) continue;
+        transforms.set(id, entry.obj.transform);
+        entries.set(id, entry);
       }
-      this.drag = { kind: 'group', start: transforms, pivot: this.groupPivot.position.clone() };
+      this.drag = { kind: 'group', docId: this.docId, start: transforms, entries, pivot: this.groupPivot.position.clone() };
       return;
     }
     const active = state?.activeId ? this.entries.get(state.activeId) : undefined;
     if (!state || !active) return;
-    const start = new Map<string, Vector3>();
+    const followers = new Map<string, { entry: Entry; start: Vector3; shown: Transform }>();
     for (const id of state.selection) {
       const entry = this.entries.get(id);
-      if (entry && entry !== active) start.set(id, entry.group.position.clone());
+      if (entry && entry !== active) followers.set(id, { entry, start: entry.group.position.clone(), shown: entry.obj.transform });
     }
-    this.drag = { kind: 'object', start, origin: active.group.position.clone() };
+    this.drag = {
+      kind: 'object',
+      docId: this.docId,
+      active: { id: active.obj.id, entry: active, shown: active.obj.transform },
+      followers,
+      origin: active.group.position.clone(),
+      mode: this.gizmo.mode,
+    };
   }
 
   /**
@@ -1049,7 +1093,7 @@ export class ViewportEngine {
     const active = this.gizmo.object;
     if (!this.drag || !active) return;
     if (this.drag.kind === 'edit') {
-      const { x, y, z } = this.drag.pivot;
+      const [x, y, z] = this.drag.start.pivot;
       const matrix = new Matrix4()
         .compose(this.pivot.position, this.pivot.quaternion, this.pivot.scale)
         .multiply(new Matrix4().makeTranslation(-x, -y, -z));
@@ -1058,20 +1102,17 @@ export class ViewportEngine {
     }
     if (this.drag.kind === 'group') {
       for (const [id, t] of this.groupDragTransforms(this.drag)) {
-        const entry = this.entries.get(id);
+        const entry = this.drag.entries.get(id);
         if (entry) applyTransform(entry.group, t);
       }
       this.previewChildren(this.drag.start.keys());
       return;
     }
-    if (this.gizmo.mode === 'translate') {
+    if (this.drag.mode === 'translate') {
       const delta = active.position.clone().sub(this.drag.origin);
-      for (const [id, start] of this.drag.start) {
-        this.entries.get(id)?.group.position.copy(start).add(delta);
-      }
+      for (const { entry, start } of this.drag.followers.values()) entry.group.position.copy(start).add(delta);
     }
-    const activeId = this.docState()?.activeId;
-    if (activeId) this.previewChildren([activeId, ...this.drag.start.keys()]);
+    this.previewChildren([this.drag.active.id, ...this.drag.followers.keys()]);
   };
 
   /** Moves everything below the dragged objects along: the scene is flat, and the document only changes when the drag ends. */
@@ -1098,72 +1139,51 @@ export class ViewportEngine {
     this.needsSync = true;
     this.invalidate();
     if (drag.kind === 'edit') {
-      this.commitEditDrag(drag.view, drag.pivot);
+      this.commitEditDrag(drag.view, drag.start);
       return;
     }
     if (drag.kind === 'group') {
       this.commitGroupDrag(drag);
       return;
     }
-    const state = this.docState();
-    const active = state?.activeId ? this.entries.get(state.activeId) : undefined;
-    const items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[] = [];
-    if (state && active && state.objects[active.obj.id]) {
-      const g = active.group;
-      // Compared with what is displayed: the pose at the playhead.
-      const t = active.obj.transform;
-      const item: (typeof items)[number] = { id: active.obj.id };
-      const position = toVec3(g.position);
-      const rotation = toVec3({
-        x: MathUtils.radToDeg(g.rotation.x),
-        y: MathUtils.radToDeg(g.rotation.y),
-        z: MathUtils.radToDeg(g.rotation.z),
-      });
-      const scale = toVec3(g.scale);
-      if (!sameVec3(position, t.position)) item.position = position;
-      if (this.gizmo.mode === 'rotate' && !sameVec3(rotation, t.rotation)) item.rotation = rotation;
-      if (this.gizmo.mode === 'scale' && !sameVec3(scale, t.scale)) item.scale = scale;
-      if (item.position || item.rotation || item.scale) items.push(item);
-      if (this.gizmo.mode === 'translate') {
-        for (const id of drag.start.keys()) {
-          const entry = this.entries.get(id);
-          const obj = state.objects[id];
-          if (!entry || !obj) continue;
-          const p = toVec3(entry.group.position);
-          if (!sameVec3(p, entry.obj.transform.position)) items.push({ id, position: p });
-        }
-      }
+    const state = this.stateOf(drag.docId);
+    const mode = drag.mode;
+    // Compared with what was displayed when the drag began: the pose at the playhead.
+    const dragged = [{ id: drag.active.id, group: drag.active.entry.group, shown: drag.active.shown }];
+    if (mode === 'translate') {
+      for (const [id, f] of drag.followers) dragged.push({ id, group: f.entry.group, shown: f.shown });
     }
-    if (items.length > 0) this.commitTransforms(items);
+    const items = objectDragItems(state?.objects, dragged, mode);
+    if (!state?.objects[drag.active.id]) notifyError(new Error(getT().viewportNotices.dragTargetGone));
+    if (items.length > 0) this.commitTransforms(items, drag.docId);
     else this.resetTransforms();
   }
 
+  /** The state of an open document, or undefined if it was closed. */
+  private stateOf(docId: string | null): DocState | undefined {
+    return useApp.getState().docs[docId ?? '']?.state;
+  }
+
   /** Commits an edit-mode gizmo drag as one `mesh.transform` in the object's local space. */
-  private commitEditDrag(view: EditView, pivot: Vector3): void {
-    const p = this.pivot;
-    const params: { pivot: Vec3; translate?: Vec3; rotate?: Vec3; scale?: Vec3 } = { pivot: toVec3(pivot) };
-    const translate = toVec3(p.position.clone().sub(pivot));
-    const rotate = toVec3({
-      x: MathUtils.radToDeg(p.rotation.x),
-      y: MathUtils.radToDeg(p.rotation.y),
-      z: MathUtils.radToDeg(p.rotation.z),
-    });
-    const scale = toVec3(p.scale);
-    if (!sameVec3(translate, [0, 0, 0])) params.translate = translate;
-    if (this.gizmo.mode === 'rotate' && !sameVec3(rotate, [0, 0, 0])) params.rotate = rotate;
-    if (this.gizmo.mode === 'scale' && !sameVec3(scale, [1, 1, 1])) params.scale = scale;
+  private commitEditDrag(view: EditView, start: EditDragStart): void {
+    const plan = editDragCommand(start, this.stateOf(start.docId), this.pivot);
     const restore = () => {
       view.preview(new Matrix4());
       this.invalidate();
     };
-    if (params.translate || params.rotate || params.scale) {
-      execute('mesh.transform', params).catch((error) => {
-        console.error(error);
-        restore();
-      });
-    } else {
-      restore();
+    if (!plan) return restore();
+    if ('lost' in plan) {
+      const texts = getT().viewportNotices;
+      notifyError(new Error({ gone: texts.dragTargetGone, 'left-edit': texts.dragLeftEditMode, 'mesh-changed': texts.dragMeshChanged }[plan.lost]));
+      return restore();
     }
+    execute('mesh.transform', plan.params, plan.options).catch((error) => {
+      console.error(error);
+      notifyError(error);
+      restore();
+    });
+    // The screen shows another document by now: nothing rebuilds the view for this change.
+    if (start.docId !== useApp.getState().activeDocId) restore();
   }
 
   /** Puts all three objects back to their document transform. */
@@ -1179,19 +1199,37 @@ export class ViewportEngine {
    * to date first, so that a tab switch that has not been drawn yet counts.
    */
   private inBackground(doc: ViewDocument | undefined): ViewDocument | null {
-    if (!doc) return null;
     this.syncIfNeeded();
+    if (!doc) return null;
     return doc.id === (this.docId ?? useApp.getState().activeDocId) ? null : doc;
+  }
+
+  /** Every document's camera, including the visible one's, to carry over to a rebuilt engine. */
+  exportCameras(): Map<string, CameraPose> {
+    const poses = new Map(this.cameraByDoc);
+    if (this.docId) poses.set(this.docId, this.screenCamera());
+    return poses;
+  }
+
+  /** Takes over the cameras of a previous engine; they apply when the document becomes visible. */
+  importCameras(poses: ReadonlyMap<string, CameraPose>): void {
+    for (const [id, pose] of poses) this.cameraByDoc.set(id, pose);
+    this.needsSync = true;
+    this.invalidate();
   }
 
   /** The camera the user gets when they switch to that document's tab. */
   private rememberedCamera(id: string): CameraPose {
-    return this.cameraByDoc.get(id) ?? this.getCamera();
+    return this.cameraByDoc.get(id) ?? this.screenCamera();
   }
 
   private getCamera(doc?: ViewDocument): CameraPose {
     const background = this.inBackground(doc);
     if (background) return this.rememberedCamera(background.id);
+    return this.screenCamera();
+  }
+
+  private screenCamera(): CameraPose {
     return { position: toVec3(this.camera.position), target: toVec3(this.orbit.target) };
   }
 
@@ -1206,6 +1244,10 @@ export class ViewportEngine {
       this.cameraByDoc.set(background.id, { position: apart ? position : [position[0], position[1], position[2] + 1], target });
       return;
     }
+    this.poseScreenCamera(pose);
+  }
+
+  private poseScreenCamera(pose: Partial<CameraPose>): void {
     if (pose.position) this.camera.position.set(...pose.position);
     if (pose.target) this.orbit.target.set(...pose.target);
     // Camera and target must not coincide.
@@ -1270,6 +1312,9 @@ export class ViewportEngine {
    * size, shading, which objects show, x-ray) is put back before this returns, in the same task as the
    * rendering, so the user never sees it and no state of the app is touched.
    *
+   * While a gizmo drag runs, the scene on screen is the user's: the visible document is then drawn like one
+   * in the background, from its state.
+   *
    * A document in the background (`doc` is not the visible tab) gets a scene of its own for the picture,
    * built from its state on the background stage and thrown away afterwards; geometry, materials and
    * textures come from the shared caches. It shows that document's selection and edit mode and uses its
@@ -1277,7 +1322,9 @@ export class ViewportEngine {
    * because the picture is rendered through the same canvas.
    */
   private async screenshot(opts: ScreenshotOptions, doc?: ViewDocument): Promise<ScreenshotResult> {
-    await this.ready;
+    this.guard.assertAvailable();
+    await this.ready.catch(() => undefined);
+    this.guard.assertAvailable();
     const width = Math.max(1, Math.round(opts.width));
     const height = Math.max(1, Math.round(opts.height));
     const views = screenshotViews(opts);
@@ -1291,25 +1338,45 @@ export class ViewportEngine {
     if (!context) throw new Error('Could not create a canvas for the screenshot');
 
     // Drawn apart from the scene on screen: a document in the background, or (`offscreen`) the state that came with the call.
-    const apart = this.inBackground(doc) ?? (opts.offscreen && doc ? doc : null);
-    const look = this.shotLook(opts, apart !== null);
+    let apart = this.inBackground(doc) ?? (opts.offscreen && doc ? doc : null);
     const type = opts.imageType ?? 'image/png';
     const encode = (info: Omit<ScreenshotResult, 'base64'>): ScreenshotResult => {
+      // The device may have been lost while drawing: the picture is then stale or blank.
+      this.guard.assertAvailable();
       const url = output.toDataURL(type, opts.imageQuality);
       // A browser that cannot write the type falls back to PNG; say what it is.
       const mimeType = url.slice(5, url.indexOf(';'));
       return { base64: url.slice(url.indexOf(',') + 1), ...info, ...(opts.imageType ? { mimeType } : {}) };
     };
-    if (!apart) return encode(await this.renderShot(opts, output, context, sheet, views, rects, look, this.docScene, this.stage, null));
+    let look = this.shotLook(opts, apart !== null);
+    if (!apart) {
+      const shot = this.drag ? null : await this.renderShot(opts, output, context, sheet, views, rects, look, this.docScene, this.stage, null);
+      if (shot) return encode(shot);
+      // A drag runs (or began while the picture waited for textures): the same picture, drawn apart.
+      apart = this.visibleDocument(doc);
+      const own = this.shotLook(opts, false);
+      look = () => {
+        const app = own();
+        return app === useApp.getState() ? this.screenLook(app) : app;
+      };
+    }
     const scene = new DocScene(this.looks);
     const stage = this.backgroundStage();
     stage.scene.add(scene.content);
     try {
-      return encode(await this.renderShot(opts, output, context, sheet, views, rects, look, scene, stage, apart));
+      // Never null: the scene made for this picture is not the one a drag works on.
+      return encode((await this.renderShot(opts, output, context, sheet, views, rects, look, scene, stage, apart))!);
     } finally {
       stage.scene.remove(scene.content);
       scene.dispose();
     }
+  }
+
+  /** The document a call is about (default: the active one) in the pose the viewport shows it in. */
+  private visibleDocument(doc: ViewDocument | undefined): ViewDocument {
+    const app = useApp.getState();
+    const open = app.docs[doc?.id ?? app.activeDocId] ?? app.docs[app.activeDocId];
+    return { id: open.id, state: this.displayed(open) };
   }
 
   /** The look a picture is drawn in: the app's, with the picture's own shading. */
@@ -1324,7 +1391,10 @@ export class ViewportEngine {
     };
   }
 
-  /** The rendering of `screenshot`: `scene` on `stage` is the scene on screen, or for `background` one made for this picture. */
+  /**
+   * The rendering of `screenshot`: `scene` on `stage` is the scene on screen, or for `background` one made for this picture.
+   * Null if a drag began before the scene on screen could be drawn.
+   */
   private async renderShot(
     opts: ScreenshotOptions,
     output: HTMLCanvasElement,
@@ -1336,7 +1406,7 @@ export class ViewportEngine {
     scene: DocScene,
     stage: Stage,
     background: ViewDocument | null,
-  ): Promise<Omit<ScreenshotResult, 'base64'>> {
+  ): Promise<Omit<ScreenshotResult, 'base64'> | null> {
     const { width, height } = output;
     /** Brings `scene` to the look of `app`. */
     const show = (app: AppState) => {
@@ -1357,6 +1427,8 @@ export class ViewportEngine {
       if (!decoding) break;
       await decoding;
     }
+    if (!background && this.drag) return null;
+    this.guard.assertAvailable();
     if (this.disposed || !this.initialised) throw new Error('The 3D viewport is not available');
 
     const app = look();

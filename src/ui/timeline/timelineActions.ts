@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { frameOf, pause, setFrame, setTimelineOpen, togglePlay, usePlayback } from '../../app/playback';
 import { execute, selectDocState, services, useApp } from '../../app/store';
-import { cameraAt } from '../../core/animation';
+import { cameraAt, DEFAULT_FPS } from '../../core/animation';
 import { hasKeyAt, lowerBound, navigationLists, neighbourKey, trackChannels, transformChannels } from '../../core/playhead';
 import { own } from '../../core/state';
 import type { DocState, KeyInterpolation } from '../../core/types';
@@ -16,15 +16,37 @@ import { togglePanel } from '../layout/layoutStore';
 export const CAMERA_ROW = '\u0000camera';
 
 /** The key marker the user picked in the timeline: what "delete key" and the interpolation menu act on. */
-export const useTimeline = create<{ selectedKey: { row: string; frame: number } | null }>(() => ({ selectedKey: null }));
+export interface PickedKey {
+  /** The document the key was picked in. */
+  doc: string;
+  row: string;
+  frame: number;
+}
+
+export const useTimeline = create<{ selectedKey: PickedKey | null }>(() => ({ selectedKey: null }));
 
 const docState = (): DocState => selectDocState(useApp.getState());
 const playhead = () => frameOf(useApp.getState().activeDocId);
 
-/** The picked key if it still exists in the document, else null. */
-export function selectedKey(state: DocState = docState()): { row: string; frame: number } | null {
+/** The key marker at `row` / `frame` of the active document, as the timeline stores it. */
+export const pickKey = (row: string, frame: number, doc: string = useApp.getState().activeDocId): PickedKey => ({ doc, row, frame });
+
+/** A picked key only counts in the document it was picked in, and while its row is listed (the camera or a selected object). */
+export function isKeyShown(key: PickedKey, activeDocId: string, selection: readonly string[]): boolean {
+  return key.doc === activeDocId && (key.row === CAMERA_ROW || selection.includes(key.row));
+}
+
+// Forget the picked key as soon as another document or another selection is shown.
+useApp.subscribe((s, prev) => {
+  if (!useTimeline.getState().selectedKey) return;
+  if (s.activeDocId !== prev.activeDocId || selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000')) useTimeline.setState({ selectedKey: null });
+});
+
+/** The picked key if it is shown and still exists in the document, else null. */
+export function selectedKey(state: DocState = docState()): PickedKey | null {
   const key = useTimeline.getState().selectedKey;
   if (!key) return null;
+  if (!isKeyShown(key, useApp.getState().activeDocId, state.selection)) return null;
   const animation = state.animation;
   if (!animation) return null;
   const lists = key.row === CAMERA_ROW ? [animation.camera] : trackChannels(own(animation.tracks, key.row));
@@ -118,8 +140,8 @@ export function stepKey(direction: 1 | -1): void {
   if (frame !== null) setFrame(frame);
 }
 
-/** Frames per second of the active document's animation (30 when it has none). */
-const fps = (): number => docState().animation?.fps ?? 30;
+/** Frames per second of the active document's animation (the default when it has none). */
+export const fps = (): number => docState().animation?.fps ?? DEFAULT_FPS;
 
 export function stepFrame(delta: number): void {
   pause();
