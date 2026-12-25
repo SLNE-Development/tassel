@@ -11,6 +11,7 @@ import {
   animationChannels,
   animationSummary,
   cameraAt,
+  carriedIds,
   checkKeyLimit,
   holdsBefore,
   countKeys,
@@ -28,7 +29,7 @@ import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
 import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { layersOf, localOf, parentInfo, parentOf } from '../hierarchy';
-import { everyFrame, everyFrameNote, keyPose, writeMotion } from '../parentKeys';
+import { everyFrame, everyFrameNote, keyPose, shownEnds, writeMotion } from '../parentKeys';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
@@ -146,6 +147,15 @@ const channelParam = (what: string) =>
     .union([vec3, z.literal(true)])
     .optional()
     .describe(`${what}, or true to key the object's current static value.`);
+
+/** The animated objects and those that move only because something above them does, in outliner order. */
+function movingIds(state: DocState): string[] {
+  const carried = new Set(carriedIds(state));
+  const animated = animatedObjectIds(state);
+  if (carried.size === 0) return animated;
+  for (const id of animated) carried.add(id);
+  return state.order.filter((id) => carried.has(id));
+}
 
 const keyOut = <T>(k: Key<T>) => ({ frame: k.frame, value: k.value, interpolation: k.interpolation });
 
@@ -390,7 +400,7 @@ export const animCommands = [
       'A move without rotation is two keys per channel. A rotation is BAKED: every object gets a linear key at least every 5 degrees of the turn (more often far from the pivot, so that it stays within 1 mm of its circular arc, ' +
       'and for a smooth move at least every 1/32 of its duration), so objects swing along the arc instead of cutting straight across, and turns of any size work (rotate [0, 360, 0] is a full turn, 720 two turns). ' +
       'Angles of several axes at once are scaled together (the pose at 50 % is the rotation by half of each angle). ' +
-      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along. ' +
+      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along where that gives exactly this motion, and gets a key on every frame otherwise. ' +
       'Targets: `ids` plus all objects inside `groupId` (nested groups included); with neither, the selection. ' +
       'Returns `ids`, `pivot`, `fromFrame`, `toFrame`, `fromTime` / `toTime` (seconds), `keyFrames` (frames that got keys), `keysWritten` and per object its `from` and `to` world transform. One undo step.',
     params: z.object({
@@ -458,7 +468,7 @@ export const animCommands = [
         from: p.fromFrame,
         to: p.toFrame,
         unit: true,
-        channels: channels.length,
+        channels,
         posesAt(id, all) {
           const at = all ? everyStation() : stations;
           return { frames: at.map((station) => station.frame), poses: at.map((station) => poseAt(startOf.get(id)!, station)) };
@@ -473,7 +483,6 @@ export const animCommands = [
           return track;
         },
       });
-      const ends = starts.map((start) => poseAt(start, stations[stations.length - 1]));
       const fresh = ids.flatMap((id) => channels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.add_motion' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -491,7 +500,7 @@ export const animCommands = [
         channels,
         keyFrames: frames,
         keysWritten,
-        objects: ids.map((id, n) => ({ id, name: state.objects[id].name, from: starts[n], to: ends[n] })),
+        objects: shownEnds({ ...state, animation: next }, ids, p.fromFrame, p.toFrame),
       };
     },
   }),
@@ -510,7 +519,7 @@ export const animCommands = [
       'the pose at fromFrame counts as facing along the first segment, and at each corner the unit turns within one frame - for a rounded turn give several points along the curve. ' +
       'Keys written (linear): position, and rotation with `orient`, at fromFrame, toFrame and on the whole frames around each corner; existing keys of those channels from fromFrame to toFrame are replaced. ' +
       'The motion starts from the pose at fromFrame, so it chains with earlier motions; add motions in chronological order. ' +
-      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along. ' +
+      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along where that gives exactly this motion, and gets a key on every frame otherwise. ' +
       'Targets: `ids` plus all objects inside `groupId` (nested groups included); with neither, the selection. ' +
       'Returns `ids`, `anchor` (the world point used), `length` (meters), `speed` (m/s), `keyFrames`, `keysWritten` and per object its `from` and `to` world transform. One undo step.',
     params: z.object({
@@ -614,7 +623,7 @@ export const animCommands = [
         from: p.fromFrame,
         to: p.toFrame,
         unit: true,
-        channels: pathChannels.length,
+        channels: pathChannels,
         posesAt(id, dense) {
           const route = dense ? everyStation() : { at: keyFrames, stations };
           return { frames: route.at, poses: route.stations.map((station) => poseAt(id, station)) };
@@ -628,7 +637,6 @@ export const animCommands = [
           return track;
         },
       });
-      const result = ids.map((id) => ({ id, name: state.objects[id].name, from: poseAt(id, stations[0]), to: poseAt(id, stations[stations.length - 1]) }));
       const fresh = ids.flatMap((id) => pathChannels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.follow_path' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -647,7 +655,7 @@ export const animCommands = [
         toTime: seconds(next, p.toFrame),
         keyFrames: writtenFrames,
         keysWritten,
-        objects: result,
+        objects: shownEnds({ ...state, animation: next }, ids, p.fromFrame, p.toFrame),
       };
     },
   }),
@@ -830,12 +838,12 @@ export const animCommands = [
       '`transform` is in WORLD space, parents and their motion included; an object with a parent also has `parentId` and `localTransform`, its transform in the space of the parent at that frame. `animated` says whether it has keys of its own. ' +
       '`center` is the centre of the object\'s WORLD bounding box at that frame (meters; null for an object without vertices) - compare centres of two objects to see whether they meet. ' +
       '`camera` is the animated camera `{ position, target, fov }` at that frame, or null when there are no camera keys (the viewport camera is used then). ' +
-      'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects. `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
+      'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects and those that move only with a parent (`animated: false`). `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
       'At most 5000 object samples (objects x frames) per call. `warnings` lists problems of the target objects found by anim.check (two motions writing the same frames of a channel, a single visibility key). Changes nothing. ' +
       EVALUATE_FILTER_HINT,
     params: z.object({
       frame: z.union([num.min(0).max(MAX_KEY_FRAME), z.array(num.min(0).max(MAX_KEY_FRAME)).min(1).max(200)]).describe('Frame or list of frames to evaluate.'),
-      ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
+      ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects and those that move with a parent.`),
       groupId: groupParam,
       offset: z.number().int().min(0).default(0).describe('Number of target objects to skip.'),
       limit: z.number().int().min(1).max(1000).default(200).describe('Maximum number of objects per frame.'),
@@ -845,7 +853,7 @@ export const animCommands = [
     async run(ctx, p) {
       const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
-      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, animatedObjectIds(s)) : targets(s, p.ids, p.groupId));
+      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, movingIds(s)) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
       const ids = all.slice(p.offset, p.offset + p.limit);
       if (ids.length * frames.length > 5000) {
