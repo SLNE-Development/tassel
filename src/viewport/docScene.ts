@@ -25,6 +25,7 @@ import { evaluateObject } from '../core/modifiers/evaluate';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
 import { addPartGroups, createInstancedMesh, updateInstances } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
+import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
 import { GroundGrid } from './grid';
@@ -85,6 +86,12 @@ export function applyTransform(group: Group, t: Transform): void {
   group.scale.set(...t.scale);
 }
 
+/** The transform a group has now (rotation in degrees), the inverse of `applyTransform`. */
+export function transformOf(group: Group): Transform {
+  const { position: p, rotation: r, scale: s } = group;
+  return { position: [p.x, p.y, p.z], rotation: [MathUtils.radToDeg(r.x), MathUtils.radToDeg(r.y), MathUtils.radToDeg(r.z)], scale: [s.x, s.y, s.z] };
+}
+
 /**
  * Tells the renderer that `root` and everything below it will not be drawn again. three keeps a render
  * object with GPU uniform buffers for every object it has drawn and frees it only when the object (or
@@ -116,6 +123,9 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
   }
   return box.isEmpty() ? null : box;
 }
+
+/** What is drawn for an object: its evaluated mesh, or the marker of an empty. */
+const shownMesh = (state: DocState, obj: SceneObject): PolyMesh => (obj.empty ? emptyMarker(obj.empty) : evaluateObject(state, obj.id).mesh);
 
 /**
  * The objects of one document as three.js content: `sync` mirrors a `DocState` into `content`, diffing
@@ -166,7 +176,7 @@ export class DocScene {
       }
 
       this.disposeEdit(entry);
-      const mesh = evaluateObject(state, id).mesh;
+      const mesh = shownMesh(state, obj);
       if (entry.geometry.mesh !== mesh || entry.geometry.smooth !== obj.smooth) this.swapGeometry(entry, mesh, obj.smooth);
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
       const highlight: Highlight = app.workspace === 'paint' ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
@@ -248,7 +258,7 @@ export class DocScene {
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 
   private createEntry(state: DocState, obj: SceneObject): Entry {
-    const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, obj.smooth);
+    const geometry = this.looks.geometries.acquire(shownMesh(state, obj), obj.smooth);
     const group = new Group();
     applyTransform(group, obj.transform);
     const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
@@ -302,7 +312,8 @@ export class DocScene {
     const { looks } = this;
     // Instance sets have no edge overlays (they would show one copy only); they stay solid in wireframe shading.
     const instanced = entry.solid instanceof InstancedMesh;
-    const wireframe = shading === 'wireframe' && !instanced;
+    // Empties are always drawn as lines, in the colours of the wireframe; their faces only catch clicks.
+    const wireframe = (shading === 'wireframe' || entry.obj.empty !== undefined) && !instanced;
     if (dim) highlight = 0;
     entry.solid.visible = !wireframe;
     // `surface`: the object's PBR material or the UV checker instead of the clay (see surfaces.ts).
@@ -327,7 +338,7 @@ export class DocScene {
     }
 
     // Wide lines along borders and creases of selected objects.
-    const outlineGeometry = highlight > 0 ? entry.geometry.outline : null;
+    const outlineGeometry = highlight > 0 && !entry.obj.empty ? entry.geometry.outline : null;
     if (outlineGeometry) {
       const material = looks.outlineMaterials[highlight - 1];
       if (!entry.outline) {

@@ -26,6 +26,8 @@ import { execute, selectDocState, useApp } from '../app/store';
 import { renderSettingsOf } from '../core/render';
 import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
+import { movedDescendants, parentedIds } from '../core/hierarchy';
+import { isAnimated } from '../core/parentKeys';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import type { Preferences } from '../core/preferences';
@@ -44,7 +46,7 @@ import type {
   ViewportService,
   ViewPreset,
 } from '../core/types';
-import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
+import { applyTransform, transformOf, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
 import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
@@ -278,7 +280,7 @@ export class ViewportEngine {
         const entry = this.entries.get(id);
         return entry && !entry.edit && entry.obj.visible ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
       },
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !entry.obj.empty).map((entry) => entry.solid),
       refresh: () => {
         this.needsSync = true;
         this.invalidate();
@@ -292,7 +294,7 @@ export class ViewportEngine {
       raycaster: this.raycaster,
       sync: () => this.syncIfNeeded(),
       target: () => null,
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !entry.obj.empty).map((entry) => entry.solid),
       objectIdOf: (solid) => {
         for (const [id, entry] of this.entries) if (entry.solid === solid) return id;
         return null;
@@ -458,7 +460,14 @@ export class ViewportEngine {
     camera.updateMatrixWorld();
     // The gizmo is drawn in the studio scene (its materials ignore depth, so it stays on top).
     const overlays = this.gizmo.object && this.gizmoHelper.visible ? [this.gizmoHelper] : [];
-    studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.worldBox(), accumulate: 1, overlays });
+    // A rendered look: without the markers of empties.
+    const empties = [...this.entries.values()].filter((entry) => entry.obj.empty && entry.group.visible);
+    for (const entry of empties) entry.group.visible = false;
+    try {
+      studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.worldBox(), accumulate: 1, overlays });
+    } finally {
+      for (const entry of empties) entry.group.visible = true;
+    }
     if (studio.isTemporal(settings) && ++this.studioFrames < studio.accumulationOf(settings) && !this.refineRequest) {
       this.refineRequest = requestAnimationFrame(() => {
         this.refineRequest = 0;
@@ -744,12 +753,12 @@ export class ViewportEngine {
   /**
    * Commits dragged transforms as one undo step. On animated objects the drag changed the pose at the
    * playhead: channels that have keys get a key on that frame with the resulting value, channels without
-   * keys change the static transform (anim.set_pose with autoKey). Without animated objects it is a plain
-   * scene.set_transform.
+   * keys change the static transform (anim.set_pose with autoKey). The same holds for a child whose parent is
+   * animated, which is not displayed at its static place either. Otherwise it is a plain scene.set_transform.
    */
   private commitTransforms(items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[]): void {
-    const tracks = this.docState()?.animation?.tracks;
-    const animated = tracks !== undefined && this.docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
+    const state = this.docState();
+    const animated = state !== undefined && this.docId !== null && items.some((item) => isAnimated(state, item.id));
     const run = animated ? execute('anim.set_pose', { frame: frameOf(this.docId!), items, autoKey: true }) : execute('scene.set_transform', { items });
     run.catch((error) => {
       console.error(error);
@@ -925,7 +934,7 @@ export class ViewportEngine {
     if (rect.width === 0 || rect.height === 0) return null;
     const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const targets: Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    for (const entry of this.entries.values()) if (entry.obj.visible && !entry.obj.empty) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
@@ -952,7 +961,7 @@ export class ViewportEngine {
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     if (onObjects) {
       const targets: Mesh[] = [];
-      for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+      for (const entry of this.entries.values()) if (entry.obj.visible && !entry.obj.empty) targets.push(entry.solid);
       const hit = this.raycaster.intersectObjects(targets, false)[0];
       if (hit) return [hit.point.x, hit.point.y, hit.point.z];
     }
@@ -983,7 +992,9 @@ export class ViewportEngine {
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     const targets: Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    // The studio renderer does not show empties, so there they cannot be clicked either.
+    const empties = !this.studioOnScreen();
+    for (const entry of this.entries.values()) if (entry.obj.visible && (empties || !entry.obj.empty)) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     // Objects are picked where they are displayed (the animated pose), through the camera that displays them.
     this.viewCamera.updateMatrixWorld();
@@ -1054,14 +1065,33 @@ export class ViewportEngine {
         const entry = this.entries.get(id);
         if (entry) applyTransform(entry.group, t);
       }
+      this.previewChildren(this.drag.start.keys());
       return;
     }
-    if (this.gizmo.mode !== 'translate') return;
-    const delta = active.position.clone().sub(this.drag.origin);
-    for (const [id, start] of this.drag.start) {
-      this.entries.get(id)?.group.position.copy(start).add(delta);
+    if (this.gizmo.mode === 'translate') {
+      const delta = active.position.clone().sub(this.drag.origin);
+      for (const [id, start] of this.drag.start) {
+        this.entries.get(id)?.group.position.copy(start).add(delta);
+      }
     }
+    const activeId = this.docState()?.activeId;
+    if (activeId) this.previewChildren([activeId, ...this.drag.start.keys()]);
   };
+
+  /** Moves everything below the dragged objects along: the scene is flat, and the document only changes when the drag ends. */
+  private previewChildren(dragged: Iterable<string>): void {
+    const doc = useApp.getState().docs[this.docId ?? ''];
+    if (!doc || parentedIds(doc.state.objects).length === 0) return;
+    const moved = new Map<string, Transform>();
+    for (const id of dragged) {
+      const group = this.entries.get(id)?.group;
+      if (group) moved.set(id, transformOf(group));
+    }
+    for (const [id, transform] of movedDescendants(this.displayed(doc), moved)) {
+      const entry = this.entries.get(id);
+      if (entry) applyTransform(entry.group, transform);
+    }
+  }
 
   /** Commits the dragged transform as one command, i.e. one undo step. */
   private endDrag(): void {
@@ -1356,7 +1386,8 @@ export class ViewportEngine {
       const shown: Entry[] = [];
       for (const [id, entry] of scene.entries) {
         if (!entry.obj.visible) continue;
-        const show = !hide.has(id) && (!only || only.has(id));
+        // Empties are helpers of the editor, not part of a picture.
+        const show = !entry.obj.empty && !hide.has(id) && (!only || only.has(id));
         entry.group.visible = show;
         if (show) shown.push(entry);
       }
