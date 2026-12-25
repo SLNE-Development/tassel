@@ -21,6 +21,7 @@
         "resizable": true,
         "decorations": false,
         "dragDropEnabled": false,
+        "browserAcceleratorKeys": false,
         "shadow": true,
         "fullscreen": false
       }
