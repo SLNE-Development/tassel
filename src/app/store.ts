@@ -63,10 +63,21 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
   const run = () => runCommandOn(def, ctx, params, options?.documentId);
-  const start = () => (options?.signal?.aborted ? Promise.reject(new Error(`"${id}" was withdrawn before it started`)) : (jobWrapper?.(id, params, options, run) ?? run()));
-  const result = tail ? tail.then(start) : start();
-  // A concurrent command (a render) runs beside the queue: nothing waits for it.
-  if (def.concurrent) return result;
+  const start = () => jobWrapper?.(id, params, options, run) ?? run();
+  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true);
+}
+
+/**
+ * Puts one entry on the command queue: `start` runs when everything queued before it has finished.
+ * Every runner that shares the queue goes through here, so an entry whose `signal` was aborted while
+ * it still waited (an MCP call that timed out, see src/bridge/mcp.ts) is dropped, whoever queued it:
+ * it rejects with "... was withdrawn before it started" and the queue goes on. Once started, an entry
+ * runs to its end. A concurrent entry (a render) starts after the queue too but nothing waits for it.
+ */
+function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false): Promise<T> {
+  const guarded = () => (signal?.aborted ? Promise.reject(new Error(`${what} was withdrawn before it started`)) : start());
+  const result = tail ? tail.then(guarded) : guarded();
+  if (concurrent) return result;
   const settled: Promise<void> = result.then(
     () => undefined,
     () => undefined,
