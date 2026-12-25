@@ -31,9 +31,13 @@ Do not bump the version in a regular pull request: a version bump on `master` pu
 ## Updating Tauri
 
 The npm packages (`@tauri-apps/api`, `@tauri-apps/plugin-*`) and their crates (`tauri`, `tauri-plugin-*`) must be on the
-same minor version, otherwise `tauri build` stops. Dependabot cannot raise both sides in one pull request without
-grouping all other dependencies with them, so it only proposes patch versions. Raise minor versions by hand, both sides
-in one pull request, and check them with `npm test` and `npx tauri build --debug --no-bundle`.
+same minor version, otherwise `tauri build` stops. Dependabot cannot keep the two sides together without putting all
+other dependencies into the same pull request, so its regular updates only propose patch versions for every `tauri*`
+crate and `@tauri-apps` package.
+
+Raise minor versions by hand, both sides in one pull request. If the new crates need a newer Rust, raise `rust-version`
+in `src-tauri/Cargo.toml` and in the README too: Cargo prefers versions that fit it and holds back the others. Check the
+result with `npm test` and `npx tauri build --debug --no-bundle`.
 
 ## Reporting bugs
 
