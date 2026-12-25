@@ -14,6 +14,10 @@ import type { MeshOpResult } from './types';
 //   r = 2   one point on each unbevelled edge; the face between them gains a vertex
 //   r >= 3  one point on the first and one on the last unbevelled edge; the vertex itself stays
 //           for the edges in between
+// At an inner corner (the angle of the face between the bevelled and the neighbouring unbevelled edge is
+// more than 180 degrees) that edge points away from the side the bevel is offset to. There the point
+// lies inside the face instead, straight away from the bevelled edge, and the vertex itself stays
+// because the unbevelled edge still ends in it: the sector is [point, vertex, point] for every r >= 1.
 // A bevelled edge's strip ends in the profile between the last point of the sector before it and
 // the first point of the sector after it. All points and profiles of a vertex, in fan order, form
 // its perimeter; whatever the strips and the rewritten faces leave open there is closed by cap faces.
@@ -102,6 +106,27 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
   /** Per face: the replacement for each corner (sparse, by position in the face loop). */
   const replacements = new Map<number, number[][]>();
 
+  // Largest width: where the first edge of a face would collapse or flip, or a point inside a face would leave it.
+  let limit = Infinity;
+  /** How far one can go from vertex v into face f in the unit direction d before reaching its outline. */
+  const room = (v: number, f: number, d: Vec3): number => {
+    const face = mesh.faces[f];
+    const side = cross(normalOf(f), d);
+    let nearest = Infinity;
+    face.forEach((a, i) => {
+      const b = face[(i + 1) % face.length];
+      if (a === v || b === v) return;
+      const ra = sub(point(a), point(v));
+      const rb = sub(point(b), point(v));
+      const ya = dot(ra, side);
+      const yb = dot(rb, side);
+      if (ya * yb > 0 || ya === yb) return;
+      const x = dot(ra, d) + ((dot(rb, d) - dot(ra, d)) * ya) / (ya - yb);
+      if (x > 0) nearest = Math.min(nearest, x);
+    });
+    return nearest;
+  };
+
   const plans: VertexPlan[] = [];
   for (const [v, list] of [...corners].sort(([a], [b]) => a - b)) {
     const fan = orderFan(v, list);
@@ -115,14 +140,29 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
     // In-face perpendiculars (pointing into fan face i) of the fan edges i and i + 1.
     const perpIn = fan.map((c, i) => normalize(cross(normalOf(c.face), scale(toPrev[i], -1))));
     const perpOut = fan.map((c, i) => normalize(cross(normalOf(c.face), toPrev[(i + 1) % k])));
-    /** How far a point has to slide along a neighbouring edge to be 1 away from the bevelled edge. */
-    const slide = (sine: number): number => {
-      if (sine < 1e-6) throw new Error(`Cannot bevel at vertex ${v}: a neighbouring edge is parallel to a bevelled edge or folds back over it.`);
-      return 1 / sine;
+    /**
+     * The offset of the point that is 1 away from a bevelled edge, in fan face i with the in-face
+     * perpendicular `perp`: along the neighbouring unbevelled edge `along` or, at an inner corner,
+     * where that edge points the other way, straight into the face.
+     */
+    const side = (i: number, along: Vec3, perp: Vec3) => {
+      const sine = dot(along, perp);
+      if (Math.abs(sine) < 1e-6) {
+        throw new Error(`Cannot bevel at vertex ${v}: a neighbouring edge runs straight on from a bevelled edge or folds back onto it.`);
+      }
+      const inner = sine < 0;
+      if (inner) limit = Math.min(limit, room(v, fan[i].face, perp));
+      return { inner, distance: 1 / sine, offset: inner ? perp : scale(along, 1 / sine) };
     };
 
-    const spans = bevelled.map((s, j) => ({ s, r: (m === 1 ? k : (bevelled[(j + 1) % m] - s + k) % k) - 1 }));
-    const kept = spans.some((span) => span.r >= 3);
+    const spans = bevelled.map((s, j) => {
+      const r = (m === 1 ? k : (bevelled[(j + 1) % m] - s + k) % k) - 1;
+      if (r === 0) return { s, r, ends: null };
+      const last = (s + r) % k; // fan face before the next bevelled edge
+      // The sides of the sector, at its first and its last unbevelled edge.
+      return { s, r, ends: [side(s, toPrev[(s + 1) % k], perpIn[s]), side(last, toPrev[last], perpOut[last])] as const };
+    });
+    const kept = spans.some(({ r, ends }) => r >= 3 || ends?.some((end) => end.inner));
     let reused = kept;
     const allocate = (o: Vec3): number => {
       if (!reused) {
@@ -141,9 +181,9 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       perFace[c.at] = by;
     };
 
-    const sectors = spans.map(({ s, r }) => {
+    const sectors = spans.map(({ s, r, ends }) => {
       const last = s + r; // fan face before the next bevelled edge
-      if (r === 0) {
+      if (!ends) {
         const d1 = perpIn[s];
         const d2 = perpOut[s];
         const denominator = 1 + dot(d1, d2);
@@ -152,26 +192,33 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
         replace(s, [q]);
         return [q];
       }
-      // Sliding distances on the first / last unbevelled edge of the sector.
-      const first = slide(dot(toPrev[(s + 1) % k], perpIn[s]));
-      const final = slide(dot(toPrev[last % k], perpOut[last % k]));
-      if (r === 1) {
+      const [first, final] = ends;
+      const inner = first.inner || final.inner;
+      if (r === 1 && !inner) {
         // One edge has to serve both sides; exact when it meets both bevelled edges at the same angle.
-        const q = allocate(scale(toPrev[(s + 1) % k], (first + final) / 2));
+        const q = allocate(scale(toPrev[(s + 1) % k], (first.distance + final.distance) / 2));
         replace(s, [q]);
         replace(s + 1, [q]);
         return [q];
       }
-      const a = allocate(scale(toPrev[(s + 1) % k], first));
-      const b = allocate(scale(toPrev[last % k], final));
-      replace(s, [a]);
-      replace(last, [b]);
-      if (r === 2) {
+      const a = allocate(first.offset);
+      const b = allocate(final.offset);
+      if (r === 2 && !inner) {
+        replace(s, [a]);
         replace(s + 1, [a, b]);
+        replace(last, [b]);
         return [a, b];
       }
-      replace(s + 1, [a, v]);
-      replace(last - 1, [v, b]);
+      /** The point on fan edge i: a or b where one of them has slid along it, else the vertex itself. */
+      const on = (i: number) => (i === s + 1 && !first.inner ? a : i === last && !final.inner ? b : v);
+      for (let i = s; i <= last; i++) {
+        if (i === s && !first.inner) replace(i, [a]);
+        else if (i === last && !final.inner) replace(i, [b]);
+        else {
+          const loop = [i === s ? a : on(i), v, i === last ? b : on(i + 1)];
+          replace(i, loop.filter((q, at) => q !== loop[at - 1]));
+        }
+      }
       return [a, v, b];
     });
     const angles = bevelled.map((i) => Math.acos(Math.max(-1, Math.min(1, dot(perpOut[(i + k - 1) % k], perpIn[i])))));
@@ -180,7 +227,6 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
 
   // Rewrite the faces and find the width at which the first edge of a face would collapse or flip.
   const faces: number[][] = mesh.faces.map((f) => [...f]);
-  let limit = Infinity;
   for (const [fi, perFace] of replacements) {
     const face = mesh.faces[fi];
     faces[fi] = face.flatMap((v, i) => perFace[i] ?? [v]);
@@ -274,7 +320,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
     const pb = profiles.get(`${b}>${a}`)!;
     for (let s = 0; s < segments; s++) faces.push([pa[s], pa[s + 1], pb[segments - s - 1], pb[segments - s]]);
   }
-  faces.push(...caps);
+  for (const cap of caps) faces.push(cap); // spreading a large list would overflow the call stack
   return { mesh: { positions, faces }, faces: Array.from({ length: faces.length - firstNew }, (_, i) => firstNew + i) };
 }
 
