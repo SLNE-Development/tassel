@@ -31,6 +31,9 @@ export const IMPLICIT_CLIP_ID = 'animation';
 /** The name of a clip; a clip without clip data is called "Animation". */
 export const clipName = (clip: Animation): string => clip.clip?.name ?? DEFAULT_CLIP_NAME;
 
+/** Whether the active clip loops: its own `loop` setting if it has one, else `fallback` (the timeline's loop button of a document without that setting). */
+export const clipLoops = (clip: Animation | undefined, fallback: boolean): boolean => clip?.clip?.loop ?? fallback;
+
 /** All clips in the order of the document (`clips.order`; the active clip is one of them), not active first as `allClips`. */
 export function orderedClips(state: ClipState): Animation[] {
   const active = state.animation;

@@ -217,6 +217,8 @@ const projectSchema = z.object({
   animation: animationSchema.optional(),
   // The clips next to the active one (`animation`), see core/clips.ts. Absent with one clip.
   clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string(), animationSchema).default({}) }).optional(),
+  // The object whose movement is the root motion of the clips (scene.set_root); read leniently, see `readRootObject`.
+  rootObject: z.unknown().optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -258,6 +260,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
     ...(doc.state.clips ? { clips: clipsForFile(doc.state.clips) } : {}),
+    ...(doc.state.rootObject ? { rootObject: doc.state.rootObject } : {}),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -356,12 +359,18 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       activeId: null,
       edit: null,
       ...animation,
+      ...readRootObject(parsed.data.rootObject, repaired.objects, minecraft),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/** The `rootObject` of a file as a state field: dropped when it is no object of the file or the document is a Minecraft one. */
+function readRootObject(value: unknown, objects: DocState['objects'], minecraft: boolean): Pick<DocState, 'rootObject'> {
+  return !minecraft && typeof value === 'string' && Object.hasOwn(objects, value) ? { rootObject: value } : {};
 }
 
 /** The `clips` entry of a file: the clips next to the active one, each written like `animation` (with its `version`). */

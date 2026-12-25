@@ -25,6 +25,7 @@ import { ancestorsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, loca
 import { own } from '../core/state';
 import type { Animation, DocState, ExportFormat, InstanceItem, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
 import type { NodeOptions, NodePlan, TesselNode } from './gltfNodes';
+import { removeHorizontalMotion, type RemovedMotion } from './gltfRootMotion';
 
 type Json = Record<string, unknown>;
 type Quat = [number, number, number, number];
@@ -256,7 +257,7 @@ interface Job {
  * Writes the animation of the document as a glTF animation for the nodes of `plan`: null if nothing in it moves. `add`
  * puts accessor data into the binary buffer. Things that cannot be written are added to `warnings`.
  */
-export function writeAnimation(source: DocState, animation: Animation, plan: NodePlan, add: AccessorSink, warnings: string[], name = 'Animation'): Json | null {
+export function writeAnimation(source: DocState, animation: Animation, plan: NodePlan, add: AccessorSink, warnings: string[], name = 'Animation', removeRootOf?: string): Json | null {
   const { tracks, frameCount: end, fps } = animation;
   const written: Written[] = [];
   const jobs: Job[] = [];
@@ -519,10 +520,15 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     }
   }
 
+  // --- Root motion: X and Z of the root object out of its translation (gltfRootMotion.ts) ------------------
+  const removed = removeRootOf === undefined ? null : takeOutRootMotion(source, plan, removeRootOf, written, warnings);
+
   // --- Accessors ----------------------------------------------------------------------------------------
   const samplers: Json[] = [];
   const channels: Json[] = [];
   const size = { translation: 3, rotation: 4, scale: 3 } as const;
+  const rootTimes: number[] = [];
+  const rootOffsets: [number, number][] = [];
   for (const w of written) {
     const per = size[w.path] * (w.interpolation === 'CUBICSPLINE' ? 3 : 1);
     // Seconds as float32 must still increase.
@@ -533,6 +539,10 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
       if (times.length > 0 && time <= times[times.length - 1]) return;
       times.push(time);
       values.push(...w.values.slice(i * per, (i + 1) * per));
+      if (removed && w === removed.channel) {
+        rootTimes.push(time);
+        rootOffsets.push(removed.motion.offsets[i]);
+      }
     });
     const input = add(new Float32Array(times), 'SCALAR', true);
     const output = add(new Float32Array(values), w.path === 'rotation' ? 'VEC4' : 'VEC3', false);
@@ -542,5 +552,26 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     if (Object.keys(tracks).length > 0) warnings.push('The animation has keys, but nothing in it moves a visible object, so no animation was written.');
     return null;
   }
-  return { name, samplers, channels };
+  const extras = removed ? { extras: { tessel: { rootMotion: { object: source.objects[removeRootOf!].name, axes: 'xz', times: rootTimes, offsets: rootOffsets } } } } : {};
+  return { name, samplers, channels, ...extras };
+}
+
+/**
+ * `rootMotion: 'remove'`: takes X and Z out of the translation channel of the root object's node, if it has one (a root
+ * that does not move writes nothing). Warns for a root that is not written or has a parent (not supported: its movement
+ * in the world is not its own translation). Returns the changed channel and what was removed.
+ */
+function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written: Written[], warnings: string[]): { channel: Written; motion: RemovedMotion } | null {
+  const on = plan.objects.get(id);
+  const obj = own(source.objects, id);
+  if (!on || !obj) {
+    warnings.push('rootMotion "remove": the root object is not part of the export, so the movement is written as animated.');
+    return null;
+  }
+  if (parentOf(source, id)) {
+    warnings.push(`rootMotion "remove": the root object "${obj.name}" has a parent; only a root without a parent is supported, so its movement is written as animated.`);
+    return null;
+  }
+  const channel = written.find((w) => w.node === on.node && w.path === 'translation');
+  return channel ? { channel, motion: removeHorizontalMotion(channel) } : null;
 }

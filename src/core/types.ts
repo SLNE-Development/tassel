@@ -460,8 +460,9 @@ export interface DocState {
    */
   readonly clips?: { readonly order: readonly string[]; readonly others: Readonly<Record<string, Animation>> };
   /**
-   * The object whose movement counts as root motion when the document has no armature. Absent = none. Not stored in
-   * files and not pruned when the object is deleted yet: whoever first sets it adds the file entry, the repair and the prune.
+   * The object whose movement counts as root motion when the document has no armature (`scene.set_root`). Absent = none.
+   * Stored in the file (`rootObject`), dropped on load when the object is unknown and in Minecraft documents, and
+   * cleared when the object is deleted (core/rootMotion.ts).
    */
   readonly rootObject?: string;
   /** How the document is rendered to pictures (render.* commands; see core/render.ts). Absent = the defaults. */
@@ -964,6 +965,15 @@ export interface Services {
   assetFiles?: AssetFileService | null;
   /** Lasting messages to the user from commands (src/ui/droppedNotice.ts; fakes in tests). */
   notices?: NoticeService | null;
+  /** The blend preview of two clips in the viewport (src/app/playback.ts); nothing of it is stored. */
+  clipPreview?: ClipPreviewService | null;
+}
+
+/** Shows a cross-fade of two clips of the visible document; changes no document. */
+export interface ClipPreviewService {
+  /** Starts it (replacing a running one): `from` fades into `to` over `duration` seconds, then `to` plays on until `stop`. */
+  start(from: Animation, to: Animation, duration: number): void;
+  stop(): void;
 }
 
 /** What a file lost when a command read it (core/droppedData.ts). */

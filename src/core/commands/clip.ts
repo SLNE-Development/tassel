@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME, animationChannels, countKeys, defaultAnimation } from '../animation';
 import { DEFAULT_CLIP_NAME, IMPLICIT_CLIP_ID, clipName, findClip, orderedClips } from '../clips';
 import { FREE_ONLY } from '../formats';
+import { resolveObjectId } from '../refs';
 import { newId, uniqueName } from '../state';
 import type { Animation, ClipInfo, DocState, Key, ObjectTrack } from '../types';
 import { defineCommand, docState, updateDocState, type AnyCommand } from './registry';
@@ -31,6 +32,11 @@ function write(state: DocState, clips: readonly Animation[], active: Animation):
   const others = Object.fromEntries(clips.filter((c) => c.clip!.id !== activeId).map((c) => [c.clip!.id, c]));
   if (clips.length === 1) return { ...rest, animation: active };
   return { ...rest, animation: active, clips: { order: clips.map((c) => c.clip!.id), others } };
+}
+
+function omitRoot(state: DocState): DocState {
+  const { rootObject: _root, ...rest } = state;
+  return rest;
 }
 
 const idOf = (clip: Animation) => clip.clip!.id;
@@ -247,11 +253,73 @@ export const clipCommands: AnyCommand[] = [
   }),
 
   defineCommand({
+    id: 'clip.preview_blend',
+    title: 'Clip-Überblendung ansehen',
+    description:
+      'PREVIEW only: cross-fade two clips in the viewport of the visible document, to see how a game engine would blend them (a transition from one animation into the next). ' +
+      'Both clips play from their first frame at their own fps and loop; the weight goes from 0 (all `from`) to 1 (all `to`) over `duration` seconds, then `to` plays on until clip.stop_preview, any change of the document, edit mode, another document or normal playback. ' +
+      'Positions and scales are mixed linearly, rotations by slerp (shortest way), per object. Nothing is stored, nothing is exported, the document and its undo history are not changed. ' +
+      'Example: { from: "Idle", to: "Walk", duration: 0.5 }. Returns `from`, `to` and `duration`. Needs the editor window.',
+    params: z.object({
+      from: refParam('The clip that fades out.'),
+      to: refParam('The clip that fades in.'),
+      duration: z.number().min(0).max(30).default(0.5).describe('Length of the cross-fade in seconds (0 = switch at once). Default 0.5.'),
+    }),
+    formats: FREE_ONLY,
+    history: false,
+    run(ctx, p) {
+      const preview = ctx.services.clipPreview;
+      if (!preview) throw new Error('The blend preview needs the editor window; it is not available here');
+      const { clips } = read(docState(ctx));
+      const from = findClip(clips, p.from);
+      const to = findClip(clips, p.to);
+      preview.start(from, to, p.duration);
+      return { from: nameOf(from), to: nameOf(to), duration: p.duration };
+    },
+  }),
+
+  defineCommand({
+    id: 'scene.set_root',
+    title: 'Root-Objekt setzen',
+    description:
+      'Set the ROOT OBJECT of the document, or clear it with `objectId: null`: the object whose horizontal movement counts as root motion, for clips with `rootMotion: "remove"` (clip.update). ' +
+      'In a glTF export such a clip takes the movement of this object in X and Z (world, since frame 0) out, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.tessel.rootMotion. ' +
+      'Only for an object without a parent. It is stored in the file and cleared by itself when the object is deleted. Example: { objectId: "Body" }. Returns `root` (name or null). One undo step.',
+    params: z.object({ objectId: z.string().min(1).nullable().describe('The object (id, exact name, or a glob that matches exactly one object), or null for none.') }),
+    formats: FREE_ONLY,
+    run(ctx, p) {
+      const state = docState(ctx);
+      if (p.objectId === null) {
+        if (state.rootObject !== undefined) updateDocState(ctx, (s) => omitRoot(s));
+        return { root: null };
+      }
+      const id = resolveObjectId(state, p.objectId);
+      const obj = state.objects[id];
+      if (obj.parentId !== undefined && state.objects[obj.parentId]) throw new Error(`"${obj.name}" has a parent object; only an object without a parent can be the root. Detach it first (scene.set_parent) or pick its parent`);
+      if (state.rootObject !== id) updateDocState(ctx, (s) => ({ ...s, rootObject: id }));
+      return { root: obj.name };
+    },
+  }),
+
+  defineCommand({
+    id: 'clip.stop_preview',
+    title: 'Clip-Überblendung beenden',
+    description: 'Stop the blend preview of clip.preview_blend and show the document at the playhead again. Changes nothing in the document. Returns `stopped` (whether a preview was running is not reported).',
+    params: z.object({}),
+    formats: FREE_ONLY,
+    history: false,
+    run(ctx) {
+      ctx.services.clipPreview?.stop();
+      return { stopped: true };
+    },
+  }),
+
+  defineCommand({
     id: 'clip.update',
     title: 'Clip-Einstellungen ändern',
     description:
-      'Change the settings of a clip. `loop` true = the clip plays in a loop (the timeline loop button writes this too), false = it plays once. ' +
-      "`rootMotion`: 'keep' (default) writes the movement of the root as it is; 'remove' is meant to take the horizontal movement (X and Z) of the root out of the glTF export, so the character stays in place. It is only STORED for now: the export does not apply it yet and warns for every written clip that has 'remove'. " +
+      'Change the settings of a clip. `loop` true = the clip plays in a loop (the timeline loop button writes this too), false = it plays once; a clip that was never given a setting follows the loop button of the timeline and is listed as loop false. ' +
+      "`rootMotion`: 'keep' (default) writes the movement of the root as it is; 'remove' takes the horizontal movement (X and Z in world, since frame 0) of the ROOT OBJECT (scene.set_root) out of the glTF export, so the character stays in place; height and rotation stay, and the removed movement is written into the glTF animation as extras.tessel.rootMotion. Without a root object the export warns and writes the movement as animated. " +
       'Example: { clip: "Walk", loop: true, rootMotion: "remove" }. Give at least one of loop and rootMotion. Returns `name`, `loop`, `rootMotion`. One undo step.',
     params: z.object({
       clip: refParam('Default: the active clip.').optional(),
@@ -265,7 +333,8 @@ export const clipCommands: AnyCommand[] = [
       const target = p.clip === undefined ? active : findClip(clips, p.clip);
       const changed = withInfo(target, { ...(p.loop !== undefined ? { loop: p.loop } : {}), ...(p.rootMotion !== undefined ? { rootMotion: p.rootMotion } : {}) });
       const list = clips.map((c) => (c === target ? changed : c));
-      const same = (changed.clip!.loop ?? false) === (target.clip!.loop ?? false) && (changed.clip!.rootMotion ?? 'keep') === (target.clip!.rootMotion ?? 'keep');
+      // `loop: false` on a clip without a setting is a change: the timeline's loop button decides for clips without one.
+      const same = changed.clip!.loop === target.clip!.loop &&(changed.clip!.rootMotion ?? 'keep') === (target.clip!.rootMotion ?? 'keep');
       if (!same) updateDocState(ctx, (s) => write(s, list, target === active ? changed : active));
       return { name: nameOf(changed), loop: changed.clip!.loop ?? false, rootMotion: changed.clip!.rootMotion ?? 'keep' };
     },

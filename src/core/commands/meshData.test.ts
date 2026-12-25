@@ -299,6 +299,7 @@ const others = ids(`
   app.get_state app.set_workspace app.version app.validate_commands app.capabilities
   area.define area.list area.delete
   clip.list clip.create clip.duplicate clip.rename clip.delete clip.reorder clip.activate clip.update
+  clip.preview_blend clip.stop_preview scene.set_root
   asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
   asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
   assets.get_minecraft assets.set_minecraft assets.detect_minecraft

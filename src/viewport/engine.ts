@@ -20,7 +20,7 @@ import {
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { frameOf, pause, usePlayback } from '../app/playback';
+import { blendPreviewState, frameOf, pause, usePlayback } from '../app/playback';
 import { getT } from '../i18n';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
@@ -540,6 +540,9 @@ export class ViewportEngine {
    */
   private displayed(doc: { id: string; state: DocState }): DocState {
     const state = doc.state;
+    // A running blend preview (clip.preview_blend) replaces the pose at the playhead.
+    const blended = state.animation ? blendPreviewState(doc.id, state) : null;
+    if (blended) return blended;
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }
 

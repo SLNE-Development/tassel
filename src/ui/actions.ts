@@ -15,6 +15,7 @@ import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
 import { paintActions } from './paint/paintActions';
 import { previewActions } from './preview/previewActions';
+import { clipActions } from './timeline/clipActions';
 import { timelineActions } from './timeline/timelineActions';
 import { notifyError, notifyInfo, notifySuccess } from './toast';
 import { useUi } from './uiStore';
@@ -262,6 +263,7 @@ export const actions: readonly Action[] = [
 
   // Animation
   ...timelineActions(action),
+  ...clipActions(action),
 
   // Hinzufügen
   action({ id: 'add.menu', title: (t) => t.actions.addMenu, group: 'add', keys: ['Shift+A'], hidden: true, run: () => useUi.setState({ addMenuOpen: true }) }),
