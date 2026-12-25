@@ -50,6 +50,11 @@ export async function changedOnDisk(docId: string, path: string): Promise<boolea
   return now !== null && now !== before.time;
 }
 
+/** Whether the file still has the time `entry` remembers: it was not written since. Unknown (either time) is false. */
+export async function unchangedSince(entry: Remembered): Promise<boolean> {
+  return entry.time !== null && (await diskTime(entry.path)) === entry.time;
+}
+
 /** What is remembered for a document, to carry it over to the document that replaces it (reopening a closed tab). */
 export function peekFileTime(docId: string): Remembered | undefined {
   return remembered.get(docId);

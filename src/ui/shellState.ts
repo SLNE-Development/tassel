@@ -3,7 +3,8 @@
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
 import { withoutHistory } from '../core/historyMemory';
-import { peekFileTime, restoreFileTime, type Remembered } from '../bridge/fileTimes';
+import { fileHolds } from '../bridge/fileHolds';
+import { peekFileTime, restoreFileTime, unchangedSince, type Remembered } from '../bridge/fileTimes';
 import { findOpenDoc } from '../bridge/openFile';
 import { projectToScene } from '../core/commands/importScene';
 import { objectClipboard, setObjectClipboard } from '../core/objectClipboard';
@@ -60,12 +61,22 @@ export async function reopenClosed(): Promise<void> {
   if (open && (!doc.dirty || sameFileContent(doc.state, open.state))) return void (await execute('document.switch', { id: open.id }));
   // Otherwise as a tab of its own that is not tied to the file, so that it cannot overwrite the open tab's file.
   const path = doc.filePath && !open ? { filePath: doc.filePath } : {};
-  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...path })) as { id: string };
+  // Unsaved until its file is known to hold it (also without a file). Nothing is awaited before this: quick presses keep their order.
+  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, unsaved: true, ...path })) as { id: string };
   // The file is as the closed tab last knew it, not as it is now: no fresh time.
   const time = closedTimes.get(doc);
   if (time && !open) restoreFileTime(opened.id, time);
-  // Not tied to a file and the only copy of what the closed tab held: closing it later must ask.
-  if (open && doc.dirty) useApp.setState((app) => (app.docs[opened.id] ? withDoc(app, { ...app.docs[opened.id]!, dirty: true }) : app));
+  const loaded = useApp.getState().docs[opened.id];
+  if (!loaded || open || !doc.filePath || doc.dirty) return;
+  // It was saved: still so if its file was not written since, or holds its content.
+  if (!((time && (await unchangedSince(time))) || (await fileHolds(doc)))) return;
+  useApp.setState((app) => {
+    const now = app.docs[opened.id];
+    // Only the tab as it was loaded: what happened to it since may not be in the file.
+    const untouched =
+      now && !now.savedState && now.name === loaded.name && now.filePath === loaded.filePath && now.past.length === 0 && now.future.length === 0 && sameFileContent(now.state, loaded.state);
+    return untouched ? withDoc(app, { ...now, dirty: false, savedState: now.state }) : app;
+  }, true);
 }
 
 /** Ctrl+C: keeps the selected objects of the active document as they are now. */
