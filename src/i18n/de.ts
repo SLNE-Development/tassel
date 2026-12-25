@@ -1188,6 +1188,13 @@ export const de = {
     replaceTitle: 'Datei ersetzen?',
     replaceText: (path: string) => `„${path}“ gibt es schon. Beim Ersetzen geht der bisherige Inhalt verloren.`,
     replace: 'Ersetzen',
+    unsavedTitle: 'Trotz ungespeicherter Änderungen fortfahren?',
+    unsavedBeforeGit: (names: readonly string[]) =>
+      `Ungespeicherte Änderungen: ${names.join(', ')}. Ändert sich dabei die Datei eines dieser Dokumente, wird es von ihr gelöst und du wählst beim Speichern einen Ort.`,
+    proceed: 'Fortfahren',
+    unlinkedTitle: 'Dokument von der Datei gelöst',
+    unlinkedText: (names: readonly string[]) =>
+      `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Die ungespeicherten Änderungen bleiben geöffnet; beim nächsten Speichern wählst du einen Ort.`,
     ok: 'OK',
     projectRoot: 'Projektordner',
     inFolder: (folder: string) => `In: ${folder}`,

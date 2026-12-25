@@ -1149,6 +1149,12 @@ export const en: Dictionary = {
     replaceTitle: 'Replace file?',
     replaceText: (path) => `“${path}” already exists. Replacing it discards its current content.`,
     replace: 'Replace',
+    unsavedTitle: 'Continue with unsaved changes?',
+    unsavedBeforeGit: (names) =>
+      `Unsaved changes: ${names.join(', ')}. If the file of one of these documents changes, the document is detached from it and you choose a location when you save.`,
+    proceed: 'Continue',
+    unlinkedTitle: 'Document detached from its file',
+    unlinkedText: (names) => `The file was changed or removed: ${names.join(', ')}. The unsaved changes stay open; you choose a location when you next save.`,
     ok: 'OK',
     projectRoot: 'project folder',
     inFolder: (folder) => `In: ${folder}`,

@@ -7,7 +7,7 @@ import { gitApi, type Branches } from '../../bridge/projects';
 import { notifyError } from '../toast';
 import { inputClass, labelClass, outlineButton, primaryButton, ProjectDialog, quietButton, dangerButton } from './dialogParts';
 import { nameProblem, stemOf } from './projectModel';
-import { activeProject, commit, confirmReplace, createFolder, dirtyProjectDocs, renameEntry, saveIntoProject, switchBranch, trashEntry, useProjects } from './projectsStore';
+import { activeProject, commit, confirmReplace, continueGit, createFolder, dirtyProjectDocs, renameEntry, saveIntoProject, switchBranch, trashEntry, useProjects } from './projectsStore';
 
 /** New folder, rename and "save into project": one name field. */
 function NamePromptDialog() {
@@ -121,6 +121,30 @@ function ReplaceDialog() {
             <AlertDialog.Close className={`${quietButton} mr-auto`}>{t.dialogs.cancel}</AlertDialog.Close>
             <button className={dangerButton} onClick={() => void confirmReplace()}>
               {t.projects.replace}
+            </button>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
+/** A pull or branch switch while project documents have unsaved changes. */
+function UnsavedDialog() {
+  const t = useT();
+  const names = useProjects((s) => s.unsaved?.names ?? null);
+  const close = () => useProjects.setState({ unsaved: null });
+  return (
+    <AlertDialog.Root open={names !== null} onOpenChange={(next) => !next && close()}>
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
+          <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.projects.unsavedTitle}</AlertDialog.Title>
+          <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.projects.unsavedBeforeGit(names ?? [])}</AlertDialog.Description>
+          <div className="mt-5 flex justify-end gap-2">
+            <AlertDialog.Close className={`${quietButton} mr-auto`}>{t.dialogs.cancel}</AlertDialog.Close>
+            <button className={dangerButton} onClick={() => void continueGit()}>
+              {t.projects.proceed}
             </button>
           </div>
         </AlertDialog.Popup>
@@ -293,6 +317,7 @@ export function ProjectDialogs() {
       <NamePromptDialog />
       <TrashDialog />
       <ReplaceDialog />
+      <UnsavedDialog />
       <CommitDialog />
       <BranchDialog />
     </>

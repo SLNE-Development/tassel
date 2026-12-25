@@ -2,10 +2,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
+import { getT } from '../../i18n';
+import { toastManager } from '../toast';
 
 const ROOT = 'C:\\Teams\\survival';
 let files: Record<string, string>;
 let writeError: string | null;
+/** What a pull or a branch switch does to the files. */
+let onGit: () => void;
+/** Runs before a file is read. */
+let onRead: () => unknown;
 let calls: { command: string; args: Record<string, unknown> }[];
 
 const project = { id: 'p1', name: 'Survival', path: ROOT, remote: 'https://github.com/team/survival.git', exists: true, isRepo: true, branch: 'main' };
@@ -30,8 +36,18 @@ vi.mock('@tauri-apps/api/core', () => ({
         return [project];
       case 'project_list_dir':
         return listDir(args.dir as string);
-      case 'project_read_text':
-        return files[args.path as string];
+      case 'project_read_text': {
+        await onRead();
+        const text = files[args.path as string];
+        if (text === undefined) throw 'Could not open the file';
+        return text;
+      }
+      case 'git_pull':
+        onGit();
+        return { result: 'fast-forward', branch: 'main', commit: 'def' };
+      case 'git_switch_branch':
+        onGit();
+        return args.branch;
       case 'project_write_text':
         // Like the desktop side: without overwrite an existing file is refused, errors arrive as plain strings.
         if (args.overwrite === false && (args.path as string) in files) throw `file-exists: "${args.path as string}" already exists`;
@@ -70,10 +86,131 @@ beforeEach(async () => {
   files = { 'models/chair.tessel': '' };
   calls = [];
   writeError = null;
-  useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null });
+  onGit = () => undefined;
+  onRead = () => undefined;
+  useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null, unsaved: null });
   // A real document file, so that opening it works.
   files['models/chair.tessel'] = ((await execute('document.serialize', {})) as { json: string }).json;
   await store.loadProjects();
+});
+
+const gitCalls = () => calls.filter((c) => c.command === 'git_pull' || c.command === 'git_switch_branch');
+/** A teammate's version of the chair: another object than the one added here. */
+async function remoteVersion(): Promise<string> {
+  const own = useApp.getState().activeDocId;
+  await execute('document.new', {});
+  await execute('scene.add_primitive', { type: 'uv_sphere' });
+  const { json } = (await execute('document.serialize', {})) as { json: string };
+  await execute('document.close', {});
+  await execute('document.switch', { id: own });
+  return json;
+}
+async function openChair(edit: boolean): Promise<string> {
+  await store.openEntry('models/chair.tessel');
+  if (edit) await execute('scene.add_primitive', { type: 'cube' });
+  return doc().id;
+}
+const objects = (id: string) => useApp.getState().docs[id]!.state.order.length;
+
+describe('git operations and open documents', () => {
+  let notices: { title?: unknown; description?: unknown }[];
+  beforeEach(() => {
+    notices = [];
+    vi.spyOn(toastManager, 'add').mockImplementation((toast) => {
+      notices.push(toast);
+      return '';
+    });
+  });
+  const unlinkNotices = () => notices.filter((n) => n.title === getT().projects.unlinkedTitle);
+
+  it('asks before a pull or a branch switch with unsaved documents, and does nothing on cancel', async () => {
+    await openChair(true);
+    await store.pull();
+    expect(gitCalls()).toEqual([]);
+    expect(useProjects.getState().unsaved).toMatchObject({ names: ['chair'] });
+    useProjects.setState({ unsaved: null });
+    await store.switchBranch('other');
+    expect(gitCalls()).toEqual([]);
+    await store.continueGit();
+    expect(gitCalls().map((c) => c.args)).toEqual([{ projectId: 'p1', branch: 'other' }]);
+  });
+
+  it('unlinks an unsaved document whose file the pull changed, so saving cannot overwrite it', async () => {
+    const id = await openChair(true);
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    await store.pull();
+    await store.continueGit();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+    expect(files['models/chair.tessel']).toBe(remote);
+    expect(unlinkNotices()).toHaveLength(1);
+    expect(unlinkNotices()[0]!.description).toContain('chair');
+  });
+
+  it('unlinks an unsaved document whose file is gone on the other branch', async () => {
+    const id = await openChair(true);
+    onGit = () => delete files['models/chair.tessel'];
+    await store.switchBranch('other');
+    await store.continueGit();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+  });
+
+  it('keeps an unsaved document tied to a file the pull did not touch', async () => {
+    const id = await openChair(true);
+    await store.pull();
+    await store.continueGit();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: true });
+    expect(unlinkNotices()).toEqual([]);
+  });
+
+  it('reloads a document without unsaved changes', async () => {
+    const id = await openChair(false);
+    const remote = await remoteVersion();
+    onGit = () => (files['models/chair.tessel'] = remote);
+    await store.pull();
+    expect(useApp.getState().docs[id]).toBeUndefined();
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
+  });
+
+  it('keeps edits made while the pull is reloading', async () => {
+    const id = await openChair(false);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      // The next read is the one after the pull: the user edits while it runs.
+      onRead = async () => {
+        onRead = () => undefined;
+        await execute('scene.add_primitive', { type: 'cube' });
+      };
+    };
+    await store.pull();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+  });
+
+  it('unlinks changed unsaved documents when the pull fails after writing', async () => {
+    const id = await openChair(true);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      throw 'merge failed';
+    };
+    await store.pull();
+    await store.continueGit();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+  });
+
+  it('treats an unsaved document as changed if its file could not be read before', async () => {
+    const id = await openChair(true);
+    onRead = () => {
+      onRead = () => undefined;
+      throw 'file is busy';
+    };
+    await store.pull();
+    await store.continueGit();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+  });
 });
 
 describe('projects panel', () => {

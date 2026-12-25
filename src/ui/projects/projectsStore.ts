@@ -3,9 +3,10 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { own, withDoc } from '../../core/state';
+import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
-import { notifyError, notifyInfo, notifySuccess } from '../toast';
+import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, stemOf, withExtension } from './projectModel';
 
 /** A dialog of the Projects panel that asks for a name. */
@@ -13,6 +14,9 @@ export type NamePrompt =
   | { kind: 'newFolder'; dir: string }
   | { kind: 'rename'; path: string; isDir: boolean }
   | { kind: 'saveInto'; dir: string };
+
+/** The git operations that rewrite project files. */
+type RewriteAction = { kind: 'pull' } | { kind: 'branch'; branch: string };
 
 export interface ProjectsState {
   panelOpen: boolean;
@@ -35,6 +39,8 @@ export interface ProjectsState {
   trashPath: string | null;
   /** A save into the project waiting for the confirmation to replace the file that is there. */
   replace: { projectId: string; docId: string; path: string } | null;
+  /** A pull or branch switch waiting for the confirmation to go on although documents are unsaved. */
+  unsaved: { projectId: string; names: string[]; action: RewriteAction } | null;
 }
 
 const PANEL_KEY = 'tessel.projects.open';
@@ -73,6 +79,7 @@ export const useProjects = create<ProjectsState>(() => ({
   prompt: null,
   trashPath: null,
   replace: null,
+  unsaved: null,
 }));
 
 const get = useProjects.getState;
@@ -414,11 +421,44 @@ export function dirtyProjectDocs(project: ProjectInfo | null = activeProject()):
 }
 
 export async function pull(): Promise<void> {
+  if (!askAboutUnsaved({ kind: 'pull' })) await runPull();
+}
+
+export async function switchBranch(branch: string): Promise<void> {
+  if (!askAboutUnsaved({ kind: 'branch', branch })) await runSwitchBranch(branch);
+}
+
+/** With unsaved project documents the user decides first; true if the operation waits for that. */
+function askAboutUnsaved(action: RewriteAction): boolean {
+  const project = requireProject();
+  const names = dirtyProjectDocs(project);
+  if (get().busy || names.length === 0) return false;
+  set({ unsaved: { projectId: project.id, names, action } });
+  return true;
+}
+
+/** The user wants the pull or branch switch although documents are unsaved. */
+export async function continueGit(): Promise<void> {
+  const request = get().unsaved;
+  set({ unsaved: null });
+  if (!request || activeProject()?.id !== request.projectId) return;
+  if (request.action.kind === 'pull') await runPull();
+  else await runSwitchBranch(request.action.branch);
+}
+
+async function runPull(): Promise<void> {
   const t = getT().projects;
-  const result = await gitOperation('pull', (project) => gitApi.pull(project.id));
-  if (!result) return;
-  notifySuccess(t.pulled[result.result], result.branch);
-  if (result.result !== 'up-to-date') await reloadOpenProjectDocs();
+  const result = await gitOperation('pull', (project) =>
+    rewritingFiles(project, () => gitApi.pull(project.id), (pulled) => pulled.result !== 'up-to-date'),
+  );
+  if (result) notifySuccess(t.pulled[result.result], result.branch);
+}
+
+async function runSwitchBranch(branch: string): Promise<void> {
+  const switched = await gitOperation('branch', (project) =>
+    rewritingFiles(project, () => gitApi.switchBranch(project.id, branch), () => true),
+  );
+  if (switched) notifySuccess(getT().projects.switched, switched);
 }
 
 export async function push(): Promise<void> {
@@ -434,32 +474,83 @@ export async function commit(message: string, files: string[] | undefined, andPu
   return true;
 }
 
-export async function switchBranch(branch: string): Promise<void> {
-  const switched = await gitOperation('branch', (project) => gitApi.switchBranch(project.id, branch));
-  if (!switched) return;
-  notifySuccess(getT().projects.switched, switched);
-  await reloadOpenProjectDocs();
+/** Open documents that have a file inside the project. */
+function projectDocs(project: ProjectInfo): { doc: Doc; relative: string }[] {
+  return Object.values(useApp.getState().docs).flatMap((doc) => {
+    const relative = doc.filePath ? relativeTo(project.path, doc.filePath) : null;
+    return relative === null ? [] : [{ doc, relative }];
+  });
+}
+
+/** What is on disk for each open document, by relative path; null where the file cannot be read. */
+async function readOpenFiles(project: ProjectInfo): Promise<Map<string, string | null>> {
+  const read = async ({ relative }: { relative: string }) => [relative, await projectsApi.readText(project.id, relative).catch(() => null)] as const;
+  return new Map(await Promise.all(projectDocs(project).map(read)));
 }
 
 /**
- * After a pull or a branch switch, documents of the project that are open without unsaved changes
- * show what is on disk now: they are closed and opened again from their file.
+ * Runs a git operation that may rewrite project files and brings the open documents in line with the
+ * disk afterwards, also after a failure: that can happen when files are already written.
  */
-async function reloadOpenProjectDocs(): Promise<void> {
-  const project = activeProject();
-  if (!project) return;
-  for (const doc of Object.values(useApp.getState().docs)) {
-    const relative = doc.filePath ? relativeTo(project.path, doc.filePath) : null;
-    if (relative === null || doc.dirty) continue;
+async function rewritingFiles<T>(project: ProjectInfo, run: () => Promise<T>, rewrote: (result: T) => boolean): Promise<T> {
+  const before = await readOpenFiles(project);
+  let reloadAll = false;
+  try {
+    const result = await run();
+    reloadAll = rewrote(result);
+    return result;
+  } finally {
+    await followFiles(project, before, reloadAll);
+  }
+}
+
+/**
+ * An unsaved document whose file changed or is gone is cut loose from it, so that the next save asks
+ * for a path instead of overwriting the new version. Documents without unsaved changes are closed and
+ * opened again from their file (all of them with `reloadAll`, otherwise those whose file changed).
+ */
+async function followFiles(project: ProjectInfo, before: Map<string, string | null>, reloadAll: boolean): Promise<void> {
+  const after = await readOpenFiles(project);
+  // A file that could not be read before counts as changed.
+  const changed = (relative: string) => typeof before.get(relative) !== 'string' || before.get(relative) !== after.get(relative);
+  const unlinked: string[] = [];
+  const unlink = (doc: Doc) => {
+    relocateDoc(doc.id, null);
+    unlinked.push(doc.name);
+  };
+  // Unsaved documents first and without waiting in between, so none of them can be saved meanwhile.
+  for (const { doc, relative } of projectDocs(project)) if (doc.dirty && changed(relative)) unlink(doc);
+
+  for (const { doc: { id }, relative } of projectDocs(project)) {
+    const doc = useApp.getState().docs[id];
+    const json = after.get(relative);
+    if (!doc) continue;
+    if (doc.dirty) {
+      if (changed(relative)) unlink(doc);
+      continue;
+    }
+    // A file that is gone on this branch: the document stays open as it is.
+    if (typeof json !== 'string' || !(reloadAll || changed(relative))) continue;
     try {
-      const json = await projectsApi.readText(project.id, relative);
-      const wasActive = useApp.getState().activeDocId === doc.id;
-      await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive });
-      await execute('document.close', { id: doc.id });
+      const wasActive = useApp.getState().activeDocId === id;
+      const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
+      // Edits may have arrived while loading: those are never closed away.
+      const old = useApp.getState().docs[id];
+      if (old && !old.dirty) await execute('document.close', { id });
+      else if (old && changed(relative)) unlink(old);
+      else {
+        await execute('document.close', { id: fresh.id });
+        if (old && wasActive) await execute('document.switch', { id });
+      }
     } catch {
-      // The file is gone on this branch: leave the document open as it is.
+      // Not a readable document any more: leave the open one as it is.
     }
   }
+
+  if (unlinked.length === 0) return;
+  const t = getT().projects;
+  // Stays until dismissed: the user has to know before saving.
+  toastManager.add({ type: 'info', title: t.unlinkedTitle, description: t.unlinkedText(unlinked), timeout: 0 });
 }
 
 // ---- GitHub --------------------------------------------------------------------------------------
