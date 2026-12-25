@@ -44,6 +44,16 @@ pub struct ProjectInfo {
   pub branch: Option<String>,
 }
 
+/// A freshly cloned project.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cloned {
+  #[serde(flatten)]
+  pub info: ProjectInfo,
+  /// The repository keeps files in Git LFS; here they are only pointers.
+  pub lfs: bool,
+}
+
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
   tokio::task::spawn_blocking(work).await.map_err(|e| format!("The operation was interrupted: {e}"))?
 }
@@ -72,11 +82,11 @@ impl Workspace {
   pub fn info(&self, project: Project) -> ProjectInfo {
     let root = Path::new(&project.path);
     let exists = root.is_dir();
-    let status = if exists { git::status(root).ok() } else { None };
+    let head = if exists { git::head_branch(root) } else { None };
     ProjectInfo {
       exists,
-      is_repo: status.as_ref().is_some_and(|s| s.is_repo),
-      branch: status.and_then(|s| s.branch),
+      is_repo: head.is_some(),
+      branch: head.flatten(),
       project,
     }
   }
@@ -91,10 +101,16 @@ impl Workspace {
     Ok(self.info(project))
   }
 
+  /// Entries of one folder of a project. No git status: the panel reads that once for the whole tree.
+  pub fn entries(&self, key: &str, dir: &str) -> Result<Vec<Entry>, String> {
+    let (_, root) = self.root(key)?;
+    projects::list_dir(&root, dir)
+  }
+
   /// Entries of one folder of a project, with their git status.
   pub fn list_dir(&self, key: &str, dir: &str) -> Result<Vec<Entry>, String> {
     let (_, root) = self.root(key)?;
-    let mut entries = projects::list_dir(&root, dir)?;
+    let mut entries = self.entries(key, dir)?;
     let status = git::status_map(&root);
     for entry in &mut entries {
       entry.git = status.get(&entry.path).cloned();
@@ -118,6 +134,14 @@ impl Workspace {
     let (project, root) = self.root(key)?;
     let relative = projects::to_relative(&root, path)?;
     Ok((project, root, relative))
+  }
+
+  /// The GitHub account as author where git names none; GitHub is only asked in that case.
+  async fn identity(&self, root: &Path) -> Option<git::Identity> {
+    if !git::has_identity(root) {
+      self.github.load_identity().await;
+    }
+    self.github.identity()
   }
 
   pub async fn git_status(&self, key: &str) -> Result<RepoStatus, String> {
@@ -146,14 +170,15 @@ impl Workspace {
   pub async fn git_commit(&self, key: &str, message: &str, files: Option<Vec<String>>) -> Result<CommitResult, String> {
     let (_, root) = self.root(key)?;
     let message = message.to_string();
-    let identity = self.github.identity();
+    let identity = self.identity(&root).await;
     blocking(move || git::commit(&root, &message, files.as_deref(), identity.as_ref())).await
   }
 
   pub async fn git_pull(&self, key: &str) -> Result<PullResult, String> {
     let (_, root) = self.root(key)?;
+    // Before the token is read: loading the account drops one that GitHub rejects.
+    let identity = self.identity(&root).await;
     let token = self.github.token();
-    let identity = self.github.identity();
     blocking(move || git::pull(&root, token.as_deref(), identity.as_ref())).await
   }
 
@@ -164,7 +189,7 @@ impl Workspace {
   }
 
   /// Clones a repository into `parent/name` and registers it as a project.
-  pub async fn clone_repo(&self, url: &str, parent: &str, name: &str) -> Result<ProjectInfo, String> {
+  pub async fn clone_repo(&self, url: &str, parent: &str, name: &str) -> Result<Cloned, String> {
     if !url.starts_with("https://") {
       return Err("Only https:// repository URLs can be cloned".into());
     }
@@ -179,9 +204,9 @@ impl Workspace {
     let destination = parent.join(name);
     let token = self.github.token();
     let (source, target) = (url.to_string(), destination.clone());
-    blocking(move || git::clone(&source, &target, token.as_deref())).await?;
+    let lfs = blocking(move || git::clone(&source, &target, token.as_deref())).await?;
     let project = self.projects.add(&destination.to_string_lossy(), Some(name), Some(url.to_string()))?;
-    Ok(self.info(project))
+    Ok(Cloned { info: self.info(project), lfs })
   }
 }
 
@@ -190,13 +215,15 @@ impl Workspace {
 type Ws<'a> = State<'a, Arc<Workspace>>;
 
 #[tauri::command]
-pub fn project_list(ws: Ws<'_>) -> Vec<ProjectInfo> {
-  ws.list()
+pub async fn project_list(ws: Ws<'_>) -> Result<Vec<ProjectInfo>, String> {
+  let ws = ws.inner().clone();
+  blocking(move || Ok(ws.list())).await
 }
 
 #[tauri::command]
-pub fn project_add(ws: Ws<'_>, path: String, name: Option<String>) -> Result<ProjectInfo, String> {
-  ws.add(&path, name.as_deref())
+pub async fn project_add(ws: Ws<'_>, path: String, name: Option<String>) -> Result<ProjectInfo, String> {
+  let ws = ws.inner().clone();
+  blocking(move || ws.add(&path, name.as_deref())).await
 }
 
 #[tauri::command]
@@ -205,15 +232,15 @@ pub fn project_remove(ws: Ws<'_>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn project_rename(ws: Ws<'_>, id: String, name: String) -> Result<ProjectInfo, String> {
-  let project = ws.projects.rename(&id, &name)?;
-  Ok(ws.info(project))
+pub async fn project_rename(ws: Ws<'_>, id: String, name: String) -> Result<ProjectInfo, String> {
+  let ws = ws.inner().clone();
+  blocking(move || Ok(ws.info(ws.projects.rename(&id, &name)?))).await
 }
 
 #[tauri::command]
 pub async fn project_list_dir(ws: Ws<'_>, project_id: String, dir: String) -> Result<Vec<Entry>, String> {
   let ws = ws.inner().clone();
-  blocking(move || ws.list_dir(&project_id, &dir)).await
+  blocking(move || ws.entries(&project_id, &dir)).await
 }
 
 #[tauri::command]
@@ -228,11 +255,17 @@ pub async fn project_read_binary(ws: Ws<'_>, project_id: String, path: String) -
   Ok(files::encode_base64(&projects::read_bytes(&root, &relative).await?))
 }
 
-/// Writes a text file into a project; returns its absolute path.
+/// Writes a text file into a project; returns its absolute path. With `overwrite: false` an existing
+/// file is left alone and reported as an error (see `projects::write_new_bytes`).
 #[tauri::command]
-pub async fn project_write_text(ws: Ws<'_>, project_id: String, path: String, contents: String) -> Result<String, String> {
+pub async fn project_write_text(ws: Ws<'_>, project_id: String, path: String, contents: String, overwrite: Option<bool>) -> Result<String, String> {
   let (_, root, relative) = ws.relative(&project_id, &path)?;
-  Ok(projects::write_bytes(&root, &relative, contents.as_bytes()).await?.to_string_lossy().into_owned())
+  let written = if overwrite.unwrap_or(true) {
+    projects::write_bytes(&root, &relative, contents.as_bytes()).await?
+  } else {
+    projects::write_new_bytes(&root, &relative, contents.as_bytes()).await?
+  };
+  Ok(written.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -357,7 +390,7 @@ pub async fn github_create_repo(
 }
 
 #[tauri::command]
-pub async fn github_clone(ws: Ws<'_>, clone_url: String, parent: String, name: String) -> Result<ProjectInfo, String> {
+pub async fn github_clone(ws: Ws<'_>, clone_url: String, parent: String, name: String) -> Result<Cloned, String> {
   ws.clone_repo(&clone_url, &parent, &name).await
 }
 
@@ -373,3 +406,7 @@ pub fn project_reveal(app: AppHandle, ws: Ws<'_>, project_id: String, path: Opti
 pub fn to_json<T: Serialize>(value: &T) -> Value {
   serde_json::to_value(value).unwrap_or(Value::Null)
 }
+
+#[cfg(test)]
+#[path = "workspace_tests.rs"]
+mod tests;
