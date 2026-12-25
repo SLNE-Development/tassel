@@ -123,7 +123,7 @@ function neighbours(mesh: PolyMesh, faces: readonly number[]): Map<number, numbe
  * True if two triangles (flat [u0, v0, u1, v1, u2, v2, then their bounds minU, maxU, minV, maxV, ...]) reach into
  * each other by more than `eps`; a common edge or corner does not count.
  */
-function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
+export function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
   // Most pairs are apart already by their bounding rectangles.
   if (a[7] <= b[6] + eps || b[7] <= a[6] + eps || a[9] <= b[8] + eps || b[9] <= a[8] + eps) return false;
   // Separating axis test: they are apart if their projections onto the normal of some side do not overlap.
@@ -455,6 +455,9 @@ function convexHull(points: readonly number[], order = Array.from({ length: poin
 const LINEAR_HULL = 48;
 const HULL_LEAF = 8;
 
+/** For tests: how many hull points `supportOf` has looked at so far. */
+export const hullWork = { looked: 0 };
+
 /**
  * For points that follow each other along a convex hull: the largest `x * a + y * b` among them, with exactly the
  * result of trying every point. Runs of points are kept in a binary tree with their bounding rectangles. No point
@@ -467,6 +470,7 @@ function supportOf(hull: readonly number[]): (a: number, b: number) => number {
   if (count <= LINEAR_HULL || !hull.every(Number.isFinite)) {
     return (a, b) => {
       best = -Infinity;
+      hullWork.looked += count;
       for (let i = 0; i < hull.length; i += 2) best = Math.max(best, hull[i] * a + hull[i + 1] * b);
       return best;
     };
@@ -498,6 +502,7 @@ function supportOf(hull: readonly number[]): (a: number, b: number) => number {
   const search = (k: number, a: number, b: number): void => {
     if (k >= leaves) {
       const end = Math.min(count, (k - leaves + 1) * HULL_LEAF);
+      hullWork.looked += end - (k - leaves) * HULL_LEAF;
       for (let i = (k - leaves) * HULL_LEAF; i < end; i++) best = Math.max(best, hull[i * 2] * a + hull[i * 2 + 1] * b);
       return;
     }
