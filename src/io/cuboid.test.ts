@@ -179,3 +179,23 @@ describe('sidedness of exported faces', () => {
     }
   });
 });
+
+describe('exports without a single face', () => {
+  const formats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz'] as const;
+
+  it('are refused in every 3D format, but not as a Java model', async () => {
+    const t = await minecraftApp();
+    const { id } = await t.run('cuboid.add', {});
+    await t.run('cuboid.set_face', { ids: [id], faces: ['north', 'south', 'east', 'west', 'up', 'down'], enabled: false });
+    for (const format of formats) {
+      await expect(exporter.export(t.state(), { format }), format).rejects.toThrow('Nothing to export: none of the visible objects has a face to write');
+    }
+    const model = (await exporter.export(t.state(), { format: 'json' })) as { text: string };
+    // The element has no face left, so the model has no elements.
+    expect(JSON.parse(model.text)).not.toHaveProperty('elements');
+
+    const empty = await minecraftApp();
+    for (const format of formats) await expect(exporter.export(empty.state(), { format }), format).rejects.toThrow('Nothing to export');
+    await expect(exporter.export(empty.state(), { format: 'json' })).resolves.toHaveProperty('text');
+  });
+});
