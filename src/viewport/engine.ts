@@ -99,13 +99,13 @@ const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
 
-/** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 /** How much the accent glows on the clay of [not selected, selected, active] objects (dark themes). */
 const GLOW = [0, 0.06, 0.1];
 /** How far the clay is mixed towards the accent for [not selected, selected, active] objects (light themes). */
 const LIGHT_SELECTION_MIX = [0, 0.35, 0.55];
 
-const plainLook =(app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
+/** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
+const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
 
 /**
  * The imperative three.js side of the viewport. It mirrors the active document into a three scene
