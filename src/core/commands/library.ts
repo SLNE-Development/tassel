@@ -338,12 +338,15 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
   return report;
 }
 
+/** Why a texture was not written, for the editor's own texts: the file has pixels the document does not know, the file is refused, a second texture on one file, or a library source is unavailable. */
+export type SkipCode = 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable';
+
 /** What writing the library files of a document's linked textures did. */
 export interface LibraryWrites {
   written: { textureId: string; location: string; file: string }[];
   failed: { textureId: string; location: string; error: string }[];
   /** Not written: the file is not what the document knows (`reason`), or cannot be used. `file` identifies the file's content. */
-  skipped?: { textureId: string; location: string; reason: string; file: string }[];
+  skipped?: { textureId: string; location: string; reason: string; code: SkipCode; file: string }[];
 }
 
 /**
@@ -391,8 +394,8 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
     ? [own(snapshot.textures, only)].filter((t): t is Texture => t !== undefined)
     : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && !unchanged(t));
   /** Not written: it stays unsaved only if the image is the document's own painting. */
-  const skip = (texture: Texture, location: string, reason: string, file: string) => {
-    skipped.push({ textureId: texture.id, location, reason, file });
+  const skip = (texture: Texture, location: string, code: SkipCode, reason: string, file: string) => {
+    skipped.push({ textureId: texture.id, location, reason, code, file });
     if (!memory.knows(doc.id, location, texture.data) && doc.savedState?.textures[texture.id]?.data !== texture.data) unsaved.push(texture.id);
   };
   // Each file is read once, all of them at the same time, before anything is written. Read-only entries are not read.
@@ -431,23 +434,23 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
         }
         if (wrote.has(location)) {
           // Two textures of one document on one file: the first one written wins.
-          if (texture.data !== wrote.get(location)) skip(texture, location, 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
+          if (texture.data !== wrote.get(location)) skip(texture, location, 'sameFile', 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
           continue;
         }
         if (file) {
           const size = checkPng(file.data);
           if (size instanceof RefusedImage) {
-            skip(texture, location, `The library file cannot be used as an image and is not overwritten: ${size.message}`, fileFingerprint);
+            skip(texture, location, 'refused', `The library file cannot be used as an image and is not overwritten: ${size.message}`, fileFingerprint);
             continue;
           }
           if (!mayOverwrite(memory, doc.id, location, baseImage(memory, doc.id, texture, history), file.data)) {
-            skip(texture, location, 'The library file has pixels this document did not load or write itself, so it was not overwritten', fileFingerprint);
+            skip(texture, location, 'differs', 'The library file has pixels this document did not load or write itself, so it was not overwritten', fileFingerprint);
             continue;
           }
           // A file that is gone is only written again if the document knew it, and not while a source is unavailable (the write would go to the project).
         } else if (!mayOverwrite(memory, doc.id, location, undefined, null)) continue;
         else if (!(await allSourcesUp())) {
-          skip(texture, location, 'A library source is unavailable, so the file was not written', '');
+          skip(texture, location, 'sourceUnavailable', 'A library source is unavailable, so the file was not written', '');
           continue;
         }
       }

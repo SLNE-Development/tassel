@@ -255,7 +255,7 @@ describe('keeping linked textures in step', () => {
     expect(t.app().docs[first].state.textures[a].data).toBe(PAINTED_AGAIN);
     expect(t.app().docs[first].dirty).toBe(true);
     // Changed on purpose: the serialized copy of the texture is named as not written (it used to be left out silently as having nothing to write).
-    expect(saved.library).toEqual({ written: [], failed: [], skipped: [{ textureId: a, location: 'surf_textures:block/rock', reason: expect.stringMatching(/./), file: expect.stringMatching(/./) }] });
+    expect(saved.library).toEqual({ written: [], failed: [], skipped: [{ textureId: a, location: 'surf_textures:block/rock', reason: expect.stringMatching(/./), code: 'differs', file: expect.stringMatching(/./) }] });
   });
 
   // Changed on purpose: the file got newer pixels from outside (not from the document's own explicit write, which is its own).
@@ -271,7 +271,7 @@ describe('keeping linked textures in step', () => {
     const saved = await t.run('document.mark_saved', { revision });
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
     expect(t.app().docs[docId].dirty).toBe(true);
-    expect(saved.library).toEqual({ written: [], failed: [], skipped: [{ textureId: id, location: 'surf_textures:block/rock', reason: expect.stringMatching(/did not load or write/), file: expect.stringMatching(/./) }] });
+    expect(saved.library).toEqual({ written: [], failed: [], skipped: [{ textureId: id, location: 'surf_textures:block/rock', reason: expect.stringMatching(/did not load or write/), code: 'differs', file: expect.stringMatching(/./) }] });
   });
 
   // Changed on purpose: a file that changed outside is not overwritten by the next save either; library.save_texture writes it. The
@@ -1194,7 +1194,7 @@ describe.each([
     await paint(t, id, PAINTED);
     const saved = await save(t);
     expect(file()).toBe(NEW);
-    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/./), file: expect.stringMatching(/./) }]);
+    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/./), code: 'differs', file: expect.stringMatching(/./) }]);
     expect(saved.unsavedChanges).toBe(true);
   });
 
@@ -1494,7 +1494,7 @@ describe('a library file that cannot be used is never written automatically', ()
     lib.put(location, png(20000, 16, 4));
     patchTexture(t, id, { data: PAINTED });
     const saved = await t.run('document.mark_saved', {});
-    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/limit of a texture/), file: expect.stringMatching(/./) }]);
+    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/limit of a texture/), code: 'refused', file: expect.stringMatching(/./) }]);
     expect(file()).toBe(png(20000, 16, 4));
     await t.run('library.save_texture', { id });
     expect(file()).toBe(PAINTED);
@@ -1523,7 +1523,7 @@ describe('saving textures that have nothing to write', () => {
     lib.files.delete(location);
     lib.sources = async () => [{ id: 'folder:f', kind: 'folder' as const, name: 'F', readOnly: false, available: false }];
     const saved = await t.run('document.mark_saved', {});
-    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/source is unavailable/), file: '' }]);
+    expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/source is unavailable/), code: 'sourceUnavailable', file: '' }]);
     expect(saved.unsavedChanges).toBe(true);
     expect(lib.files.has(location)).toBe(false);
   });

@@ -1450,6 +1450,9 @@ export const de = {
     notWrittenTitle: 'Nicht in die Bibliothek geschrieben',
     notWritten: (items: readonly { location: string; error?: string }[]) =>
       `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. Eine Bibliotheksdatei wird nur überschrieben, wenn das Dokument ihren Inhalt selbst geladen oder geschrieben hat und die Datei benutzbar ist. Neben der Textur kannst du die Bibliotheksversion übernehmen oder dein Bild in die Datei schreiben.`,
+    sourceDownTitle: 'Bibliotheksquelle nicht verfügbar',
+    sourceDown: (items: readonly { location: string }[]) =>
+      `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben, weil eine Bibliotheksquelle nicht verfügbar ist: ${items.map((i) => i.location).join('; ')}. Verbinde die Bibliotheksquelle wieder und speichere erneut. Schreibe sie jetzt nicht mit „In die Bibliotheksdatei schreiben“: Das würde sie stattdessen ins Projekt legen.`,
     onlyPng: 'Nur PNG-Texturen können in die Bibliothek.',
     fromLibrary: 'Aus Bibliothek…',
     linkAll: 'Mit Bibliothek verknüpfen',

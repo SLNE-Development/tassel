@@ -53,7 +53,7 @@ function copyPath(path: string): string {
 export interface LibrarySaveReport {
   written: { textureId: string; location: string }[];
   failed: { textureId: string; location: string; error: string }[];
-  skipped?: { textureId: string; location: string; reason: string; file: string }[];
+  skipped?: { textureId: string; location: string; reason: string; code: 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable'; file: string }[];
 }
 
 /**

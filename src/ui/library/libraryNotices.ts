@@ -32,11 +32,14 @@ export function notifyDiffers(differs: SyncReport['differs']): void {
 }
 
 /** Files a save did not overwrite. (Writes that failed are named by the toast of the save itself.) */
-export function notifyNotWritten(documentId: string, library: { skipped?: readonly { textureId: string; location: string; file: string }[] }): void {
-  const items = fresh(library.skipped ?? [], (s) => `skipped\n${documentId}\n${s.textureId}\n${s.file}`)
-    .map((s) => ({ location: s.location }))
+export function notifyNotWritten(documentId: string, library: { skipped?: readonly { textureId: string; location: string; code: string; file: string }[] }): void {
+  const items = fresh(library.skipped ?? [], (s) => `skipped\n${documentId}\n${s.textureId}\n${s.code}\n${s.file}`)
+    .map((s) => ({ location: s.location, code: s.code }))
     .sort((a, b) => a.location.localeCompare(b.location));
-  if (items.length === 0) return;
   const t = getT().library;
-  notifyInfo(t.notWrittenTitle, t.notWritten(items), 0);
+  // A source that is down has its own advice: an explicit write would go into the project instead.
+  const down = items.filter((i) => i.code === 'sourceUnavailable');
+  const others = items.filter((i) => i.code !== 'sourceUnavailable');
+  if (down.length > 0) notifyInfo(t.sourceDownTitle, t.sourceDown(down), 0);
+  if (others.length > 0) notifyInfo(t.notWrittenTitle, t.notWritten(others), 0);
 }

@@ -1358,6 +1358,9 @@ export const en: Dictionary = {
     notWrittenTitle: 'Not written to the library',
     notWritten: (items: readonly { location: string; error?: string }[]) =>
       `The document was saved, but these library textures were not written: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. A library file is only overwritten if the document loaded or wrote its content itself and the file can be used. Next to the texture you can take the library version or write your image to the file.`,
+    sourceDownTitle: 'Library source not available',
+    sourceDown: (items: readonly { location: string }[]) =>
+      `The document was saved, but these library textures were not written because a library source is not available: ${items.map((i) => i.location).join('; ')}. Reconnect the library source and save again. Do not write them with "Write to the library file" now: that would put them into the project instead.`,
     onlyPng: 'Only PNG textures can go into the library.',
     fromLibrary: 'From library…',
     linkAll: 'Link to library',
