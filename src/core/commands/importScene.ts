@@ -4,7 +4,7 @@
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
-import { textureNames as textureVariables } from '../minecraft/textures';
+import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
 import { placeObject, placementMatrix, type Placement } from '../placement';
 import { globMatcher } from '../refs';
@@ -69,13 +69,6 @@ export function sameMaterial(a: Material, b: Material, textures: Readonly<Record
 }
 
 type Brief = { id: string; name: string; reused: boolean };
-
-/** Every variable that textures, references and faces of a Minecraft document use. */
-function usedVariables(state: DocState): Set<string> {
-  const refs = Object.entries(state.java?.textureRefs ?? {});
-  const faces = Object.values(state.objects).flatMap((o) => Object.values(o.cuboid?.faces ?? {}).flatMap((f) => f.variable ?? []));
-  return new Set(['particle', ...textureVariables(state.textures).keys(), ...refs.flatMap(([name, value]) => [name, value.replace(/^#/, '')]), ...faces]);
-}
 
 /** The location with variables not yet in `taken`, which gets them. */
 function freeVariables(java: JavaTextureRef = { namespace: 'minecraft', folder: 'block', key: '0' }, taken: Set<string>): JavaTextureRef {

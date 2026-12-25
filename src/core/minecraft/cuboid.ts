@@ -3,7 +3,7 @@ import { isMinecraft } from '../formats';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, JavaModelSettings, PolyMesh, SceneObject, Texture, Vec3 } from '../types';
 import { PX, addVec, tidy, worldToModel } from './space';
-import { particleTexture, textureNames, variablePath, variableTexture } from './textures';
+import { particleTexture, textureNames, usedVariables, variablePath, variableTexture } from './textures';
 
 export const DEFAULT_UV_SIZE: readonly [number, number] = [16, 16];
 
@@ -198,7 +198,7 @@ export function syncCuboids(before: DocState, after: DocState): DocState {
   const texturesChanged = before.textures !== after.textures;
   if (before.objects === after.objects && before.java === after.java && !texturesChanged) return after;
   const size = uvSize(after);
-  let textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after.textures, after.java?.textureRefs) : after.textures;
+  let textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after) : after.textures;
   let java = after.java;
   // Painting a face can matter too: the texture keyed "particle" may only be used by faces that say so.
   if (java && (texturesChanged || java !== before.java || Object.values(textures).some((t) => t.java?.key === 'particle'))) {
@@ -298,7 +298,7 @@ function withUniqueVariables(textures: DocState['textures'], java: JavaModelSett
     const painted = Object.values(objects).some((o) => cuboidFaces.some((f) => o.cuboid?.faces[f].texture === texture.id && o.cuboid.faces[f].variable === undefined));
     if (texture.id === particle && !painted) continue;
     const aliases = [...(texture.java.aliases ?? [])];
-    change(texture, aliases.shift() ?? freeName('particle_texture', new Set([...taken, ...Object.keys(refs)])), aliases);
+    change(texture, aliases.shift() ?? freeName('particle_texture', usedVariables({ textures: next ?? textures, objects, java: { ...java, textureRefs: refs } })), aliases);
   }
 
   if (particle === java.particle && shadowed.length === 0) return { textures: next ?? textures, java };
@@ -314,10 +314,11 @@ export function freeName(name: string, taken: ReadonlySet<string>): string {
 }
 
 /** Gives every texture of a Minecraft document a resource location: minecraft:block/<name>, variable "0", "1", ... */
-export function withJavaRefs(textures: DocState['textures'], refs: Readonly<Record<string, string>> = {}): DocState['textures'] {
+export function withJavaRefs(state: Pick<DocState, 'textures' | 'objects' | 'java'>): DocState['textures'] {
+  const { textures } = state;
   const missing = Object.values(textures).filter((t) => !t.java);
   if (missing.length === 0) return textures;
-  const taken = new Set([...textureNames(textures).keys(), ...Object.keys(refs)]);
+  const taken = usedVariables(state);
   const next = { ...textures };
   let n = 0;
   for (const texture of missing) {

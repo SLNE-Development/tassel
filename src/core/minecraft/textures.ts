@@ -1,5 +1,6 @@
 // Texture variables of a Minecraft Java model, as the importer, the parent chain and the document know them.
-import type { JavaModelSettings, Texture } from '../types';
+import { cuboidFaces } from '../types';
+import type { DocState, JavaModelSettings, Texture } from '../types';
 
 /** Follows `#var` references; returns the final value, or the last `#var` if the chain leads nowhere. */
 export function followVariable(textures: Readonly<Record<string, string>>, value: string): string {
@@ -25,6 +26,31 @@ export function textureNames(textures: Readonly<Record<string, Texture>>, partic
   for (const t of all) for (const alias of t.java?.aliases ?? []) if (!out.has(alias)) out.set(alias, t.id);
   if (particle !== null && Object.hasOwn(textures, particle)) out.set('particle', particle);
   return out;
+}
+
+/**
+ * Every variable that textures, references and faces of a Minecraft document or its shown parent use, defined or
+ * not. A name chosen automatically must be none of them, or what waits for it would show the new texture.
+ */
+export function usedVariables(state: Pick<DocState, 'textures' | 'objects' | 'java'>): Set<string> {
+  const used = new Set(['particle', 'missing', ...textureNames(state.textures).keys()]);
+  for (const [name, value] of Object.entries(state.java?.textureRefs ?? {})) used.add(name).add(value.replace(/^#/, ''));
+  for (const object of Object.values(state.objects)) {
+    for (const face of Object.values(object.cuboid?.faces ?? {})) if (face.variable !== undefined) used.add(face.variable);
+  }
+  const inherited = state.java?.inherited;
+  for (const [name, value] of Object.entries(inherited?.textures ?? {})) {
+    used.add(name);
+    if (value.startsWith('#')) used.add(value.slice(1));
+  }
+  // The parent's elements are the JSON of its file.
+  for (const element of (inherited?.elements ?? []) as readonly { faces?: Record<string, { texture?: unknown } | null> }[]) {
+    for (const face of cuboidFaces) {
+      const texture = element?.faces?.[face]?.texture;
+      if (typeof texture === 'string') used.add(texture.replace(/^#/, ''));
+    }
+  }
+  return used;
 }
 
 /** The names a variable goes through by the references of `refs`, ending at the first one a texture has. */

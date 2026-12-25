@@ -3,7 +3,7 @@
 // every other model format becomes a free document with the group rotations baked into the objects.
 import { imageSize } from '../imageInfo';
 import { defaultMaterial } from '../materials';
-import { cuboidMesh, syncCuboidObject } from '../minecraft/cuboid';
+import { cuboidMesh, freeName, syncCuboidObject } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG, importJavaModel } from '../minecraft/javaImport';
 import { emptyDocState, newId, uniqueName } from '../state';
 import { cuboidFaces } from '../types';
@@ -147,6 +147,12 @@ function resolveFaceTexture(face: unknown, textures: readonly BbTexture[], warn:
     return { kind: 'blank' };
   }
   return { kind: 'texture', index: found.index };
+}
+
+/** The variables ("#name") the faces of a cube name. */
+function faceVariables(element: Json): string[] {
+  const faces = isObject(element.faces) ? Object.values(element.faces) : [];
+  return faces.flatMap((f) => (isObject(f) && typeof f.texture === 'string' && f.texture.startsWith('#') ? [f.texture.slice(1)] : []));
 }
 
 function readTree(root: Json, elements: readonly BbElement[], ignored: ReadonlySet<string>, warnings: string[]): TreeNode[] {
@@ -297,13 +303,14 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
   const usedKeys = new Set<string>();
   const usedLocations = new Set<string>();
   let particleKey: string | null = null;
+  // Names a repeated key must not be renamed to: other textures' and the variables faces name.
+  const named = [...textures.map((t) => t.id), ...cubes.flatMap(({ e }) => faceVariables(e.raw))];
   for (const t of textures) {
     let key = t.id || String(t.index);
     if (usedKeys.has(key)) {
-      let n = 2;
-      while (usedKeys.has(`${key}_${n}`)) n++;
-      warnings.push(`Texture variable "${key}" is used twice; "${t.name}" is renamed to "${key}_${n}"`);
-      key = `${key}_${n}`;
+      const renamed = freeName(key, new Set([key, ...usedKeys, ...named]));
+      warnings.push(`Texture variable "${key}" is used twice; "${t.name}" is renamed to "${renamed}"`);
+      key = renamed;
     }
     usedKeys.add(key);
     const baseName = t.name.replace(/\.png$/i, '').trim().replace(/\s+/g, '_') || `texture_${t.index}`;
