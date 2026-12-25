@@ -17,7 +17,7 @@ export function registerAnimToolsPanel(): void {
     width: 300,
     open: false,
     // In the Animation work area it is the front tab of the inspector group, not a column of its own.
-    areas: { animation: { open: true, active: true, column: 'sidebar', group: 'inspector', side: 'right', order: 46, weight: 3 } },
+    areas: { animation: { open: true, active: true, column: 'sidebar', group: 'inspector', side: 'right', order: 46, weight: 3, width: 360 } },
     shortcutAction: 'animtools.toggle',
     // Keyframe animation exists in free documents only.
     when: (c) => c.format === 'free',

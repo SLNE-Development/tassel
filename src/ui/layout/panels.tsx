@@ -125,7 +125,8 @@ export function registerBuiltInPanels(): void {
     icon: Aperture,
     component: RenderPanel,
     when: (c) => free(c) && inspecting(c),
-    areas: { render: { active: true } },
+    // The settings need room; the column is wider in the Render work area.
+    areas: { render: { active: true, width: 360 } },
   });
   registerPanel({ ...right, id: 'paint', order: 43, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => c.workspace === 'paint' && !minecraft(c) });
   registerPanel({ ...right, id: 'pixel', order: 44, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });

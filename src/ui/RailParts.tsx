@@ -28,8 +28,11 @@ export function railButtonClass(active: boolean, { vertical, labels }: RailLook,
   return `rail-button ${labels ? 'rail-labelled' : ''} relative flex shrink-0 items-center rounded-md ${layout} ${look}`;
 }
 
-/** The icon of a rail button, with the tool's name when labels are on. */
-export function RailContent({ icon: Icon, label, size = 17, fill }: { icon: LucideIcon; label: string; size?: number; fill?: string }) {
+/**
+ * The icon of a rail button, with the tool's name when labels are on. `fill` defaults to "none" on purpose: passing
+ * `fill={undefined}` to a lucide icon replaces its own `fill="none"` with nothing, and the browser fills the shapes black.
+ */
+export function RailContent({ icon: Icon, label, size = 17, fill = 'none' }:{ icon: LucideIcon; label: string; size?: number; fill?: string }) {
   const { labels, vertical } = useRailLook();
   return (
     <>
