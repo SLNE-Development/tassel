@@ -5,6 +5,8 @@ import { activeDoc, createAppState } from '../core/state';
 import type { DocState } from '../core/types';
 import { en } from '../i18n/en';
 import { de } from '../i18n/de';
+import { paintSession } from '../ui/paint/session';
+import { pixelTools } from '../ui/pixel/pixelTools';
 import { notifyError } from '../ui/toast';
 import { ViewportEngine } from './engine';
 
@@ -291,5 +293,50 @@ describe('group gizmo drag', () => {
 
     expect(state()).toBe(before);
     expect(activeDoc(useApp.getState()).past).toHaveLength(steps);
+  });
+});
+
+describe('disposal in the middle of a drag or stroke', () => {
+  const steps = () => activeDoc(useApp.getState()).past.length;
+
+  it('commits an object drag once, as far as it got', async () => {
+    const { id } = await run('scene.add_primitive', { type: 'cube' });
+    const x = state().objects[id].transform.position[0];
+    const before = steps();
+    startDrag();
+    moveGizmo(1);
+    engine.dispose();
+    // A disposed gizmo hears no more pointer events.
+    await settle();
+
+    expect(state().objects[id].transform.position[0]).toBe(x + 1);
+    expect(steps()).toBe(before + 1);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('commits an edit mode drag once', async () => {
+    const { id } = await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    await run('mesh.select', { indices: [0] });
+    const x = state().objects[id].mesh.positions[0];
+    const before = steps();
+    startDrag();
+    moveGizmo(1);
+    engine.dispose();
+    await settle();
+
+    expect(state().objects[id].mesh.positions[0]).toBeCloseTo(x + 1);
+    expect(steps()).toBe(before + 1);
+  });
+
+  it('ends a running paint stroke, smooth or pixel', () => {
+    const end = vi.spyOn(paintSession, 'end').mockImplementation(() => {});
+    const up = vi.spyOn(pixelTools, 'up').mockImplementation(() => {});
+    inside.paintView.painting = true;
+    inside.pixelPaintView.dragging = true;
+    engine.dispose();
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
   });
 });

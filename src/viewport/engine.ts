@@ -381,6 +381,13 @@ export class ViewportEngine {
 
   dispose(): void {
     if (this.disposed) return;
+    // A lost device or a rebuild can end the engine in the middle of a drag: commit what the user sees.
+    // (The paint views do the same for a stroke when they are disposed below.)
+    try {
+      this.endDrag();
+    } catch (error) {
+      console.error('Viewport: the running drag could not be committed', error);
+    }
     this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
     cancelAnimationFrame(this.refineRequest);
