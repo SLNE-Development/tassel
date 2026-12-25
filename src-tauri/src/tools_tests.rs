@@ -516,16 +516,32 @@ fn file_open_reports_a_project_that_was_open_already() {
   let dir = TempDir::new("open-activated");
   let file = dir.file("a.tessel", "{}");
   let mock = Mock::with(|command, _| {
-    (command == "files.open_project").then(|| Ok(json!({ "id": "doc3", "name": "a", "active": true, "activated": true })))
+    (command == "files.open_project")
+      .then(|| Ok(json!({ "id": "doc3", "name": "a", "active": true, "activated": true, "changedOnDisk": true })))
   });
   let output = call(&mock, "file_open", json!({ "path": file, "locked": true }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(output.value["opened"], json!(false));
   assert_eq!(output.value["activated"], json!(true));
+  assert_eq!(output.value["changedOnDisk"], json!(true));
   assert_eq!(output.value["id"], "doc3");
-  // Nothing was loaded; the lock still goes to the document that was found.
+  // Nothing was loaded, and a tab that was open already is not locked for the agent.
   assert!(mock.calls_of("document.load").is_empty());
-  assert_eq!(params_of(&mock, "document.lock"), json!({ "id": "doc3", "locked": true }));
+  assert!(mock.calls_of("document.lock").is_empty());
+  assert_eq!(output.value["lockSkipped"], json!(true));
+  assert!(output.value.get("locked").is_none());
+}
+
+#[test]
+fn file_save_warns_when_the_editor_could_not_note_the_time() {
+  let dir = TempDir::new("save-note");
+  let path = dir.path("Model.tessel");
+  let mock = Mock::with(|command, _| (command == "files.saved").then(|| Err("boom".to_string())));
+  let output = call(&mock, "file_save", json!({ "path": path }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(output.value["saved"], json!(true));
+  assert!(output.value["warning"].as_str().unwrap().contains("overwrite: true"), "{}", output.value);
+  assert_eq!(params_of(&mock, "files.saved"), json!({ "path": path, "id": "doc1" }));
 }
 
 #[test]

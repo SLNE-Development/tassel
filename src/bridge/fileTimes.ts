@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useApp } from '../app/store';
 import { samePath } from '../ui/projects/projectModel';
 
-interface Remembered {
+export interface Remembered {
   path: string;
   /** Milliseconds since 1970; null: not known (missing file, network path the user did not choose, no desktop app). */
   time: number | null;
@@ -48,4 +48,14 @@ export async function changedOnDisk(docId: string, path: string): Promise<boolea
   if (!before || before.time === null || !samePath(before.path, path)) return false;
   const now = await diskTime(path);
   return now !== null && now !== before.time;
+}
+
+/** What is remembered for a document, to carry it over to the document that replaces it (reopening a closed tab). */
+export function peekFileTime(docId: string): Remembered | undefined {
+  return remembered.get(docId);
+}
+
+/** Remembers what `peekFileTime` returned, for another document. */
+export function restoreFileTime(docId: string, entry: Remembered): void {
+  rememberFileTime(docId, entry.path, entry.time);
 }

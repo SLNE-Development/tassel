@@ -99,7 +99,9 @@ pub fn native_tools() -> Vec<NativeTool> {
       description: "Open a Tessel project file (.tessel), a Minecraft Java block/item model (.json) or a Blockbench \
         project (.bbmodel) from disk in a new document tab. A .tessel project that is open in a tab already is \
         not loaded a second time: that tab is shown (unless activate is false) and the result says \
-        activated: true, opened: false and gives its id. A .json model becomes a Minecraft Java document; its \
+        activated: true, opened: false and gives its id; its content is what the tab holds (the user may have \
+        unsaved changes), and changedOnDisk: true says that the file on disk was changed since the tab read or \
+        wrote it. Such a tab is not locked by locked: true (the result says lockSkipped: true). A .json model becomes a Minecraft Java document; its \
         textures are read from the resource pack it is in (assets/<namespace>/textures/...), from next to the file, \
         the active project or the vanilla assets, and textures that are not found get a placeholder (listed in \
         warnings). Its parent model chain is found the same way and shown read-only (see minecraft_get_parent, \
@@ -125,9 +127,9 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "locked": {
             "type": "boolean",
-            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }."
+            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }. Not applied to a project that was open in a tab already (lockSkipped: true): lock it with document_lock if you want that."
           },
-          "documentId": { "type": "string", "description": "Accepted for uniformity; opening always creates a new document." }
+          "documentId": { "type": "string", "description": "Accepted for uniformity and ignored: opening never works in an existing document." }
         },
         "required": ["path"],
         "additionalProperties": false
@@ -904,6 +906,21 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
     result["objectCount"] = info.object_count;
   }
   add_replaced(&mut result, replaced);
+  // The editor notes the time of the file it now holds; if that fails, the next save may be refused for nothing.
+  let mut noted = json!({ "path": path });
+  if let Some(id) = id {
+    noted["id"] = json!(id);
+  }
+  if let Err(e) = frontend.call("files.saved", noted, CALL_TIMEOUT).await {
+    let reason = if e.contains(NO_ANSWER) { EDITOR_BUSY.to_string() } else { e };
+    let note = format!(
+      "The editor could not note the time of the written file ({reason}); the next file_save of this document may be refused as changed on disk. Pass overwrite: true then."
+    );
+    result["warning"] = match result["warning"].as_str() {
+      Some(warning) => json!(format!("{warning} {note}")),
+      None => json!(note),
+    };
+  }
   Ok(result)
 }
 
@@ -991,7 +1008,10 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
   // A project that was open already is shown, not loaded again: nothing was opened.
   let activated = opened.get("activated").and_then(Value::as_bool) == Some(true);
   let mut result = merged(json!({ "opened": !activated, "path": path }), &opened);
-  if locked == Some(true)
+  if locked == Some(true) && activated {
+    // The tab was somebody's before: it is not locked for the agent behind the user's back.
+    result["lockSkipped"] = json!(true);
+  } else if locked == Some(true)
     && let Some(id) = opened.get("id").and_then(Value::as_str)
   {
     frontend.call("document.lock", json!({ "id": id, "locked": true }), CALL_TIMEOUT).await?;

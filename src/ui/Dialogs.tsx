@@ -1,12 +1,11 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { execute, useApp } from '../app/store';
 import { documentName, useT } from '../i18n';
 import { useJobs } from '../app/jobs';
 import { isFinished } from '../core/jobs';
-import { answerDiskChange } from '../bridge/saveGuard';
+import { answerDiskChange, registerDiskDialog, usePendingDiskChange } from '../bridge/saveGuard';
 import { requestCloseDoc, saveActiveDoc } from './actions';
-import { ChangedOnDiskDialog } from './ChangedOnDiskDialog';
 import { dirtyDocNames, quitNow } from './closeGuard';
 import { DialogErrorBoundary } from './ErrorFallbacks';
 import { notifyError } from './toast';
@@ -147,6 +146,33 @@ function LockedCloseDialog() {
       }
     >
       {t.shell.lockedText(name ?? '', work)}
+    </Confirm>
+  );
+}
+
+/** Saving a document whose file was changed by somebody else since it was opened or last saved: overwrite, save as, or cancel. */
+function ChangedOnDiskDialog() {
+  const t = useT();
+  const name = usePendingDiskChange((s) => s.name);
+  // Saving only asks while a dialog is there to ask (not in the crash screen).
+  useEffect(() => registerDiskDialog(), []);
+  return (
+    <Confirm
+      open={name !== null}
+      onClose={() => answerDiskChange('cancel')}
+      title={t.dialogs.changedOnDiskTitle}
+      actions={
+        <>
+          <button className={quietButton} onClick={() => answerDiskChange('saveAs')}>
+            {t.dialogs.saveAsOther}
+          </button>
+          <button className={dangerButton} onClick={() => answerDiskChange('overwrite')}>
+            {t.dialogs.overwrite}
+          </button>
+        </>
+      }
+    >
+      {t.dialogs.changedOnDiskText(name ?? '')}
     </Confirm>
   );
 }

@@ -5,7 +5,7 @@ import { execute, useApp } from '../app/store';
 import { noteAgentActivity } from '../app/agentActivity';
 import type { Doc } from '../core/types';
 import { samePath } from '../ui/projects/projectModel';
-import { diskTime, rememberFileTime } from './fileTimes';
+import { changedOnDisk, diskTime, rememberFileTime } from './fileTimes';
 
 export interface OpenedProject {
   id: string;
@@ -13,6 +13,8 @@ export interface OpenedProject {
   active: boolean;
   /** true: the file was open already and its tab was shown; nothing was loaded. */
   activated?: true;
+  /** With `activated`: the file on disk is newer than what that tab holds. */
+  changedOnDisk?: true;
   [key: string]: unknown;
 }
 
@@ -52,5 +54,7 @@ export async function openOrActivate(path: string, read: () => Promise<string>, 
 export async function agentOpenProject({ json, path, name, activate }: { json: string; path: string; name: string; activate?: boolean }): Promise<OpenedProject> {
   const opened = await openOrActivate(path, async () => json, { name, activate, agent: true });
   noteAgentActivity(opened.id);
+  // A tab that was open already may hold an older version of the file than the one on disk.
+  if (opened.activated && (await changedOnDisk(opened.id, path))) opened.changedOnDisk = true;
   return opened;
 }

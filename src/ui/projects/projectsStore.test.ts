@@ -552,7 +552,7 @@ describe('git and file tools of AI clients', () => {
     await execute('document.new', {});
     const writer = useApp.getState().activeDocId;
     useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[writer]!, filePath: CHAIR }));
-    const answer = await store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
+    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
     expect(answer).toEqual({ detached: [{ id: other, name: 'chair' }] });
     expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
     expect(useApp.getState().docs[writer]!.filePath).toBe(CHAIR);
@@ -707,7 +707,8 @@ describe('projects panel', () => {
   });
 
   it('asks before it saves over the own file that changed on disk, and remembers the time it wrote', async () => {
-    const { answerDiskChange, usePendingDiskChange } = await import('../../bridge/saveGuard');
+    const { answerDiskChange, registerDiskDialog, usePendingDiskChange } = await import('../../bridge/saveGuard');
+    const unregister = registerDiskDialog();
     const { changedOnDisk } = await import('../../bridge/fileTimes');
     const path = `${ROOT}\\models\\chair.tessel`;
     times[path] = 100;
@@ -731,16 +732,17 @@ describe('projects panel', () => {
     expect(await changedOnDisk(id, path)).toBe(true);
     times[path] = 200;
     expect(await changedOnDisk(id, path)).toBe(false);
+    unregister();
   });
 
   it('remembers the time of a file an AI client wrote for the document, and refuses to save over a changed one', async () => {
-    const { agentBeforeSave } = await import('../../bridge/saveGuard');
+    const { agentBeforeSave, agentRememberTime } = await import('../../bridge/saveGuard');
     const path = `${ROOT}\\models\\chair.tessel`;
     times[path] = 100;
     const id = await openChair(false);
     times[path] = 150;
     await expect(agentBeforeSave({ id, path })).rejects.toThrow(/changed on disk/);
-    await store.agentFilesReplaced({ paths: [path], writerId: id });
+    await agentRememberTime({ id, path });
     await expect(agentBeforeSave({ id, path })).resolves.toEqual({});
   });
 

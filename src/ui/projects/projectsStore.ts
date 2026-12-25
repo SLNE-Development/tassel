@@ -5,7 +5,7 @@ import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { own, withDoc } from '../../core/state';
 import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type PullResult, type RepoStatus } from '../../bridge/projects';
-import { rememberDiskTime } from '../../bridge/fileTimes';
+import { diskTime, rememberDiskTime, rememberFileTime } from '../../bridge/fileTimes';
 import { openOrActivate } from '../../bridge/openFile';
 import { confirmSaveOver } from '../../bridge/saveGuard';
 import { getT } from '../../i18n';
@@ -587,12 +587,8 @@ export function agentBeforeWrite({ paths }: { paths: string[] }): Record<string,
 }
 
 /** A file tool has written these files: other open tabs of them are detached, like after a save in the panel. */
-export async function agentFilesReplaced({ paths, writerId }: { paths: string[]; writerId?: string }): Promise<{ detached: DocRef[] }> {
-  const writer = writerId ?? useApp.getState().activeDocId;
-  const detached = detachReplaced(paths, writer);
-  // The writer now has the file as it is on disk: a later save only asks if somebody else changes it again.
-  for (const path of paths) if (extensionOf(path) === 'tessel' && writer in useApp.getState().docs) await rememberDiskTime(writer, path);
-  return { detached };
+export function agentFilesReplaced({ paths, writerId }: { paths: string[]; writerId?: string }): { detached: DocRef[] } {
+  return { detached: detachReplaced(paths, writerId ?? useApp.getState().activeDocId) };
 }
 
 export async function push(): Promise<void> {
@@ -672,6 +668,8 @@ const closeSaved = (id: string) =>
  * one whose changed file cannot be opened that way is cut loose as well.
  */
 async function followFiles(project: ProjectRef, before: Map<string, string | null>, reloadAll: boolean, changes: OpenDocChanges): Promise<void> {
+  // The times come before the texts: a change in between then shows up as changed, never as unchanged.
+  const times = new Map(await Promise.all(projectDocs(project).map(async ({ doc }) => [doc.filePath!, await diskTime(doc.filePath!)] as const)));
   const after = await readOpenFiles(project);
   // A file that could not be read before counts as changed.
   const changed = (relative: string) => typeof before.get(relative) !== 'string' || before.get(relative) !== after.get(relative);
@@ -701,7 +699,7 @@ async function followFiles(project: ProjectRef, before: Map<string, string | nul
       const wasActive = useApp.getState().activeDocId === id;
       const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
       // The reloaded document starts from the file as it is now.
-      await rememberDiskTime(fresh.id, doc.filePath!);
+      rememberFileTime(fresh.id, doc.filePath!, times.get(doc.filePath!) ?? null);
       // Edits may have arrived while loading, or still be queued: those are never closed away.
       const { locked } = useApp.getState().docs[id] ?? {};
       if (await closeSaved(id)) {

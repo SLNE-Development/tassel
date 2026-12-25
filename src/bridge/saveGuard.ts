@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { useApp } from '../app/store';
 import { documentName, getT } from '../i18n';
-import { changedOnDisk } from './fileTimes';
+import { changedOnDisk, rememberDiskTime } from './fileTimes';
 
 /** What the user decided: write over the file, choose another file, or leave everything as it is. */
 export type DiskChoice = 'overwrite' | 'saveAs' | 'cancel';
@@ -24,9 +24,20 @@ export function answerDiskChange(choice: DiskChoice): void {
   answer?.(choice);
 }
 
+/** How many dialogs that show the question are mounted (none in a crashed editor). */
+let dialogs = 0;
+
+/** The dialog calls this while it is mounted; returns the function that undoes it. */
+export function registerDiskDialog(): () => void {
+  dialogs++;
+  return () => {
+    dialogs--;
+  };
+}
+
 function ask(name: string): Promise<DiskChoice> {
-  // Only one question at a time: a second save while one is open does nothing.
-  if (usePendingDiskChange.getState().answer) return Promise.resolve('cancel');
+  // Nobody to ask (the editor crashed and only offers Save All), or a question is open already: nothing is written.
+  if (dialogs === 0 || usePendingDiskChange.getState().answer) return Promise.resolve('cancel');
   return new Promise((resolve) => usePendingDiskChange.setState({ name, answer: resolve }));
 }
 
@@ -38,6 +49,14 @@ export async function confirmSaveOver(docId: string, path: string): Promise<Disk
   if (!(await changedOnDisk(docId, path))) return 'overwrite';
   const doc = useApp.getState().docs[docId];
   return ask(doc ? documentName(doc, getT()) : path);
+}
+
+/** The editor side of `files.saved`: an AI client wrote the document's file, which is now the state the document knows. */
+export async function agentRememberTime({ id, path }: { id?: string; path: string }): Promise<Record<string, never>> {
+  const app = useApp.getState();
+  const docId = id ?? app.activeDocId;
+  if (docId in app.docs) await rememberDiskTime(docId, path);
+  return {};
 }
 
 /** The editor side of the MCP tools file_save and project_save without `overwrite`: throws if the file changed. */

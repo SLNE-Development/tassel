@@ -10,7 +10,7 @@ import { own } from '../core/state';
 import type { AppState } from '../core/types';
 import { agentBeforeWrite, agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
 import { agentOpenProject } from './openFile';
-import { agentBeforeSave } from './saveGuard';
+import { agentBeforeSave, agentRememberTime } from './saveGuard';
 
 export interface McpStatus {
   running: boolean;
@@ -117,6 +117,7 @@ const INTERNAL_CALLS = new Map<string, (params: never) => unknown>([
   ['projects.before_write', agentBeforeWrite],
   ['projects.files_replaced', agentFilesReplaced],
   ['files.before_save', agentBeforeSave],
+  ['files.saved', agentRememberTime],
   ['files.open_project', agentOpenProject],
 ]);
 

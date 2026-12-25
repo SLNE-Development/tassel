@@ -39,7 +39,9 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 const { openProject, saveProject } = await import('./files');
 const { openFiles } = await import('./startupFiles');
 const { agentOpenProject } = await import('./openFile');
-const { agentBeforeSave, answerDiskChange, usePendingDiskChange } = await import('./saveGuard');
+const { agentBeforeSave, answerDiskChange, registerDiskDialog, usePendingDiskChange } = await import('./saveGuard');
+/** The dialog is mounted. */
+let unregister = registerDiskDialog();
 const { changedOnDisk } = await import('./fileTimes');
 
 const FILE = 'C:/models/house.tessel';
@@ -104,6 +106,57 @@ describe('opening a file that is open already', () => {
     const background = await agentOpenProject({ json: disk.get(FILE)!.text, path: FILE, name: 'house', activate: false });
     expect(background).toMatchObject({ id: opened.id, activated: true, active: false });
     expect(active().id).toBe(visible);
+  });
+});
+
+describe('the other ways to open a project file', () => {
+  it('opening by path (drop, model dialog) shows the open tab', async () => {
+    const { openModelPaths } = await import('../ui/modelImport/modelImportFlows');
+    await openFiles([FILE]);
+    const first = active().id;
+    await execute('document.new', {});
+    await openModelPaths(['c:\\Models\\house.TESSEL']);
+    expect(active().id).toBe(first);
+    expect(docs().filter((doc) => doc.filePath !== null)).toHaveLength(1);
+  });
+
+  it('reopening a closed tab shows the tab of its file if that is open again, else keeps the time the closed tab knew', async () => {
+    const { installShellWatch, reopenClosed } = await import('../ui/shellState');
+    installShellWatch();
+    await openFiles([FILE]);
+    const closedId = active().id;
+    await execute('document.close', { id: closedId });
+    // Somebody changed the file while the tab was closed.
+    disk.get(FILE)!.time = 900;
+    await reopenClosed();
+    const reopened = active();
+    expect(reopened.filePath).toBe(FILE);
+    // The time is the one from before it was closed: the change is still noticed.
+    expect(await changedOnDisk(reopened.id, FILE)).toBe(true);
+
+    await execute('document.new', {});
+    await openFiles([FILE]);
+    expect(docs().filter((doc) => doc.filePath === FILE)).toHaveLength(1);
+  });
+
+  it('file_open says when the tab it shows is older than the file', async () => {
+    const text = disk.get(FILE)!.text;
+    await agentOpenProject({ json: text, path: FILE, name: 'house' });
+    expect((await agentOpenProject({ json: text, path: FILE, name: 'house' })).changedOnDisk).toBeUndefined();
+    disk.get(FILE)!.time = 900;
+    expect(await agentOpenProject({ json: text, path: FILE, name: 'house' })).toMatchObject({ activated: true, changedOnDisk: true });
+  });
+});
+
+describe('without a dialog to ask in', () => {
+  it('cancels the save instead of waiting forever (the crash screen)', async () => {
+    picked = FILE;
+    await openProject();
+    disk.get(FILE)!.time = 900;
+    unregister();
+    await expect(saveProject()).resolves.toBe(false);
+    expect(writes).toEqual([]);
+    unregister = registerDiskDialog();
   });
 });
 
