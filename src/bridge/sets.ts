@@ -13,11 +13,15 @@ import { getT } from '../i18n';
 
 let installed = false;
 
+/** GeoJSON files chosen in the dialog; every other path the set reader gets may stand in a file. */
+const picked = new Set<string>();
+
 /** Plugs file reading into the set library and keeps included sets fresh. Call once at startup. */
 export function installSets(): void {
   if (installed) return;
   installed = true;
-  if (isTauri()) setLibrary.reader = (path) => invoke<string>('read_text_file', { path });
+  // Sets are included by the path stored in a document, which must not reach a network location.
+  if (isTauri()) setLibrary.reader = (path) => invoke<string>(picked.has(path) ? 'read_text_file' : 'read_linked_text_file', { path });
   // A set arrived or changed: everything that shows sets draws again.
   setLibrary.subscribe(() => useApp.setState((app) => ({ ...app })));
   useApp.subscribe((app, previous) => {
@@ -81,5 +85,7 @@ export async function pickSetFile(): Promise<string | null> {
 export async function pickGeoJsonFile(): Promise<string | null> {
   requireDesktop();
   const path = await open({ multiple: false, directory: false, filters: [{ name: getT().sets.geojsonFilter, extensions: ['geojson', 'json'] }] });
-  return typeof path === 'string' ? path : null;
+  if (typeof path !== 'string') return null;
+  picked.add(path);
+  return path;
 }

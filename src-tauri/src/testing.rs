@@ -224,3 +224,9 @@ impl Drop for TempDir {
     let _ = std::fs::remove_dir_all(&self.0);
   }
 }
+
+/// A spelling of the absolute local `path` that `files::is_remote_path` refuses but that still leads to the local
+/// file (device namespace on Windows, a doubled slash elsewhere), so tests never touch the network.
+pub fn refused_spelling(path: &str) -> String {
+  if cfg!(windows) { format!(r"\\.\{path}") } else { format!("/{path}") }
+}
