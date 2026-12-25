@@ -3,7 +3,7 @@
 //!
 //! Everything here works against the `Frontend` trait, so it is tested without the app.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -35,6 +35,14 @@ const MAX_REPORTED_ERRORS: usize = 100;
 /// What a reference is replaced by when params are only validated.
 const PLACEHOLDER: &str = "reference";
 const VALIDATE_TOOL: &str = "app_validate_commands";
+/// Commands sent to the editor per validation call (it accepts at most 100,000 per call).
+const VALIDATE_CHUNK: usize = 50_000;
+/// A result is kept whole in the checkpoint (for `$label.path` references) up to this size ...
+const MAX_SAVED_RESULT_BYTES: usize = 256 * 1024;
+/// ... and until the whole checkpoint has grown to about this size.
+const MAX_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
+/// The result in the end event of a job (what `job_status` shows) is cut down beyond this size.
+const MAX_EVENT_RESULT_BYTES: usize = 256 * 1024;
 
 const OPTIONS: [&str; 10] = [
   "commands",
@@ -644,11 +652,37 @@ fn parse_command(
 
 // ---- running ---------------------------------------------------------------------------------
 
+/// A batch that was read and checked and is ready to execute.
+pub struct Plan {
+  options: Options,
+  commands: Vec<Command>,
+  labels: HashMap<String, usize>,
+  checkpoint: Option<String>,
+  /// Commands whose result is read by a later `$label.path` reference.
+  path_referenced: HashSet<usize>,
+}
+
 /// The `batch` tool.
 pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
+  match prepare(frontend, args).await {
+    Ok(plan) => run_plan(frontend, plan).await,
+    Err(output) => output,
+  }
+}
+
+/// Executes a prepared batch.
+pub async fn run_plan<F: Frontend>(frontend: &F, plan: Plan) -> ToolOutput {
+  let Plan { options, commands, labels, checkpoint, path_referenced } = plan;
+  execute(frontend, &options, commands, &labels, checkpoint.as_deref(), &path_referenced).await
+}
+
+/// Everything that can go wrong before the first command: arguments, files, the checks of
+/// `check_commands`. `Err` is the finished answer (also for `validateOnly`); nothing has run then.
+/// Async batches call this before they start in the background, so such problems reach the caller.
+pub async fn prepare<F: Frontend>(frontend: &F, args: Value) -> Result<Plan, ToolOutput> {
   let (options, source) = match parse_args(args) {
     Ok(parsed) => parsed,
-    Err(message) => return ToolOutput::error(message),
+    Err(message) => return Err(ToolOutput::error(message)),
   };
   let first_file = match &source {
     Source::Files(paths) => paths.first().cloned(),
@@ -685,9 +719,9 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
     Ok(raw) => raw,
     Err(message) if options.validate_only => {
       let value = json!({ "valid": false, "commands": 0, "errors": [{ "message": message }], "paramsValidated": false });
-      return ToolOutput { value, is_error: true, images: Vec::new() };
+      return Err(ToolOutput { value, is_error: true, images: Vec::new() });
     }
-    Err(message) => return ToolOutput::error(message),
+    Err(message) => return Err(ToolOutput::error(message)),
   };
 
   let total = raw.len();
@@ -698,7 +732,7 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
   let checked = check_commands(raw, &tool_problem);
 
   if options.validate_only {
-    return validate(frontend, total, checked, options.document_id.as_deref()).await;
+    return Err(validate(frontend, total, checked, options.document_id.as_deref()).await);
   }
   if !checked.problems.is_empty() {
     let count = checked.problems.len();
@@ -714,41 +748,109 @@ pub async fn run<F: Frontend>(frontend: &F, args: Value) -> ToolOutput {
     value.insert("completed".into(), json!(0));
     value.insert("failed".into(), json!(count));
     insert_errors(&mut value, "errors", &checked.problems);
-    return ToolOutput { value: Value::Object(value), is_error: true, images: Vec::new() };
+    return Err(ToolOutput { value: Value::Object(value), is_error: true, images: Vec::new() });
   }
   if options.resume_from >= total {
-    return ToolOutput::error(format!(
+    return Err(ToolOutput::error(format!(
       "\"resumeFrom\" is {} but the batch has only {total} commands (0 .. {})",
       options.resume_from,
       total - 1
-    ));
+    )));
   }
+  let path_referenced = path_referenced(&checked);
   let commands: Vec<Command> = checked.commands.into_iter().flatten().collect();
   let checkpoint = first_file.as_deref().map(checkpoint_path);
-  execute(frontend, &options, commands, &checked.labels, checkpoint.as_deref()).await
+  Ok(Plan { options, commands, labels: checked.labels, checkpoint, path_referenced })
+}
+
+/// Indices of the commands whose result a later command reads by path (`$label.path`): their
+/// results are kept whole in the checkpoint, the others only by their identifying fields.
+fn path_referenced(checked: &Checked) -> HashSet<usize> {
+  let total = checked.commands.len();
+  let mut found = HashSet::new();
+  for (index, command) in checked.commands.iter().enumerate() {
+    let Some(command) = command else { continue };
+    let mut note = |text: &str| {
+      if let Ok(Parsed::Reference { target, path }) = parse_reference(text)
+        && !path.is_empty()
+        && let Ok(target) = target_index(&target, index, total, &checked.labels)
+      {
+        found.insert(target);
+      }
+      Ok(())
+    };
+    let _ = command.params.values().try_for_each(|value| visit_strings(value, 1, &mut note));
+  }
+  found
 }
 
 enum Slot {
   NotRun,
   Done(Value),
   Failed(String),
-  /// Before `resumeFrom` and not in the checkpoint: done in an earlier run, result unknown.
+  /// Done in an earlier run and not in the checkpoint (or before `resumeFrom`): result unknown.
   Skipped,
+  /// Done in an earlier run; the result comes from the checkpoint, which may keep less than the original.
+  Restored(Value),
 }
 
-/// Results of earlier runs of the same batch file, by command index (written as the batch goes).
-async fn read_checkpoint(path: &str) -> HashMap<usize, Value> {
-  let Ok(text) = files::read_text(path).await else { return HashMap::new() };
-  let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(&text) else { return HashMap::new() };
-  let Some(Value::Object(results)) = root.remove("results") else { return HashMap::new() };
-  results.into_iter().filter_map(|(index, result)| index.parse::<usize>().ok().map(|index| (index, result))).collect()
+/// What an earlier run of the same batch file left behind (written as the batch goes).
+#[derive(Default)]
+struct Checkpoint {
+  /// Results by command index.
+  results: HashMap<usize, Value>,
+  /// Every command before this index has been tried ...
+  reached: usize,
+  /// ... and these of them failed; all others before `reached` are done.
+  failed: BTreeSet<usize>,
 }
 
-async fn write_checkpoint(path: &str, total: usize, next: usize, results: &Map<String, Value>) {
+async fn read_checkpoint(path: &str) -> Checkpoint {
+  let Ok(text) = files::read_text(path).await else { return Checkpoint::default() };
+  let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(&text) else { return Checkpoint::default() };
+  let indices = |value: Option<Value>| -> BTreeSet<usize> {
+    value
+      .and_then(|value| match value {
+        Value::Array(items) => Some(items.iter().filter_map(|item| item.as_u64().and_then(|n| usize::try_from(n).ok())).collect()),
+        _ => None,
+      })
+      .unwrap_or_default()
+  };
+  let results = match root.remove("results") {
+    Some(Value::Object(results)) => {
+      results.into_iter().filter_map(|(index, result)| index.parse::<usize>().ok().map(|index| (index, result))).collect()
+    }
+    _ => HashMap::new(),
+  };
+  // A checkpoint of an older version has neither: it only knows what ran before "resumeFrom".
+  let reached = root
+    .remove("reached")
+    .and_then(|value| value.as_u64())
+    .and_then(|n| usize::try_from(n).ok())
+    .unwrap_or(0);
+  Checkpoint { results, reached, failed: indices(root.remove("failed")) }
+}
+
+/// What is kept of a result for later `$label.path` references.
+fn saved_result(result: &Value, whole: bool, budget: &mut usize) -> Option<Value> {
+  if whole {
+    let size = result.to_string().len();
+    if size <= MAX_SAVED_RESULT_BYTES && size <= *budget {
+      *budget -= size;
+      return Some(result.clone());
+    }
+  }
+  let identifying = identifying_fields(result);
+  (!identifying.is_empty()).then(|| Value::Object(identifying))
+}
+
+async fn write_checkpoint(path: &str, total: usize, next: usize, reached: usize, failed: &BTreeSet<usize>, results: &Map<String, Value>) {
   let content = json!({
-    "note": "Written by Tessel while a batch runs. Run the batch again with resumeFrom to continue; references to earlier commands use these results.",
+    "note": "Written by Tessel while a batch runs. Run the batch again with resumeFrom to continue; commands that succeeded are not repeated, and references to earlier commands use these results.",
     "total": total,
     "resumeFrom": next,
+    "reached": reached,
+    "failed": failed,
     "results": results,
   });
   if let Err(e) = files::write_bytes(path, content.to_string().as_bytes()).await {
@@ -772,6 +874,7 @@ async fn execute<F: Frontend>(
   mut commands: Vec<Command>,
   labels: &HashMap<String, usize>,
   checkpoint: Option<&str>,
+  path_referenced: &HashSet<usize>,
 ) -> ToolOutput {
   let total = commands.len();
   let job_id = options.job_id.as_str();
@@ -785,21 +888,24 @@ async fn execute<F: Frontend>(
   );
 
   let mut slots: Vec<Slot> = Vec::with_capacity(total);
-  // Results so far by index (identifying fields only), for the checkpoint file.
+  // Results so far by index (what later references need), for the checkpoint file.
   let mut saved: Map<String, Value> = Map::new();
-  if options.resume_from > 0 {
-    let earlier = match checkpoint {
-      Some(path) => read_checkpoint(path).await,
-      None => HashMap::new(),
-    };
-    for index in 0..options.resume_from {
-      match earlier.get(&index) {
-        Some(result) => {
-          saved.insert(index.to_string(), result.clone());
-          slots.push(Slot::Done(result.clone()));
-        }
-        None => slots.push(Slot::Skipped),
+  let mut saved_budget = MAX_CHECKPOINT_BYTES;
+  let earlier = match checkpoint {
+    Some(path) if options.resume_from > 0 => read_checkpoint(path).await,
+    _ => Checkpoint::default(),
+  };
+  // Commands that failed (or are still to be retried) in this and the earlier runs.
+  let mut failed: BTreeSet<usize> = earlier.failed.range(options.resume_from..).copied().collect();
+  // Everything before this index has been tried, in this or an earlier run.
+  let mut reached = earlier.reached;
+  for index in 0..options.resume_from {
+    match earlier.results.get(&index) {
+      Some(result) => {
+        saved.insert(index.to_string(), result.clone());
+        slots.push(Slot::Restored(result.clone()));
       }
+      None => slots.push(Slot::Skipped),
     }
   }
 
@@ -814,14 +920,26 @@ async fn execute<F: Frontend>(
   let mut images: Vec<(usize, Image)> = Vec::new();
   let mut stopped_at = None;
   let mut cancelled: Option<String> = None;
-  // The first command that did not run successfully: where a rerun with resumeFrom should start.
-  let mut resume_at: Option<usize> = None;
+  // Where the batch was cancelled.
+  let mut cancelled_at: Option<usize> = None;
   let mut last_report = Instant::now();
+  let mut executed = 0usize;
 
   for index in options.resume_from..total {
+    // Done by an earlier run (resumeFrom after continueOnError): not repeated.
+    if index < earlier.reached && !earlier.failed.contains(&index) {
+      match earlier.results.get(&index) {
+        Some(result) => {
+          saved.insert(index.to_string(), result.clone());
+          slots.push(Slot::Restored(result.clone()));
+        }
+        None => slots.push(Slot::Skipped),
+      }
+      continue;
+    }
     if let Some(reason) = jobs::cancel_reason(job_id) {
       cancelled = Some(reason);
-      resume_at = Some(index);
+      cancelled_at = Some(index);
       break;
     }
     if last_report.elapsed() >= PROGRESS_INTERVAL {
@@ -832,11 +950,13 @@ async fn execute<F: Frontend>(
       );
     }
     if let Some(path) = checkpoint
-      && index > options.resume_from
-      && (index - options.resume_from).is_multiple_of(CHECKPOINT_EVERY)
+      && executed > 0
+      && executed.is_multiple_of(CHECKPOINT_EVERY)
     {
-      write_checkpoint(path, total, index, &saved).await;
+      let next = failed.first().map_or(index, |first| (*first).min(index));
+      write_checkpoint(path, total, next, reached, &failed, &saved).await;
     }
+    executed += 1;
     let mut params = Value::Object(std::mem::take(&mut commands[index].params));
     let resolved = {
       let mut resolve = |text: &str| match parse_reference(text)? {
@@ -852,9 +972,8 @@ async fn execute<F: Frontend>(
     let outcome = match resolved {
       Err(reason) => Err(format!("{}: {reason}", capitalized(describe(index, &command.tool, command.label.as_deref())))),
       Ok(()) => {
-        if let (Some(id), Some(params)) = (&options.document_id, params.as_object_mut()) {
-          // A command may still name its own document.
-          params.entry("documentId").or_insert_with(|| json!(id));
+        if let Some(id) = &options.document_id {
+          add_document_id(&command.tool, &mut params, id);
         }
         tools::call_single(frontend, &command.tool, params).await
       }
@@ -868,17 +987,19 @@ async fn execute<F: Frontend>(
           }
           images.push((index, image));
         }
-        if checkpoint.is_some() {
-          let identifying = identifying_fields(&result);
-          if !identifying.is_empty() {
-            saved.insert(index.to_string(), Value::Object(identifying));
-          }
+        if checkpoint.is_some()
+          && let Some(kept) = saved_result(&result, path_referenced.contains(&index), &mut saved_budget)
+        {
+          saved.insert(index.to_string(), kept);
         }
+        failed.remove(&index);
+        reached = reached.max(index + 1);
         slots.push(Slot::Done(result));
       }
       Err(message) => {
         slots.push(Slot::Failed(message));
-        resume_at.get_or_insert(index);
+        failed.insert(index);
+        reached = reached.max(index + 1);
         if !options.continue_on_error {
           stopped_at = Some(index);
           break;
@@ -902,9 +1023,11 @@ async fn execute<F: Frontend>(
   };
 
   // The checkpoint stays while there is something left to resume; a complete run removes it.
+  // The first command that did not succeed: where a rerun with resumeFrom starts.
+  let resume_at = failed.first().copied().into_iter().chain(cancelled_at).min();
   if let Some(path) = checkpoint {
     match resume_at {
-      Some(next) if !options.transaction => write_checkpoint(path, total, next, &saved).await,
+      Some(next) if !options.transaction => write_checkpoint(path, total, next, reached, &failed, &saved).await,
       _ => {
         let _ = tokio::fs::remove_file(path).await;
       }
@@ -915,7 +1038,7 @@ async fn execute<F: Frontend>(
   let mut completed = 0;
   for (index, slot) in slots.iter().enumerate() {
     match slot {
-      Slot::Done(_) | Slot::Skipped => completed += 1,
+      Slot::Done(_) | Slot::Skipped | Slot::Restored(_) => completed += 1,
       Slot::Failed(message) => errors.push(Problem {
         index: Some(index),
         tool: Some(commands[index].tool.clone()),
@@ -951,21 +1074,36 @@ async fn execute<F: Frontend>(
     value.insert("transaction".into(), outcome.clone());
   }
   if let Some(next) = resume_at.filter(|_| !options.transaction) {
-    value.insert("resumeFrom".into(), json!(next));
-    if let Some(path) = checkpoint {
-      value.insert("checkpoint".into(), json!(path));
+    // Without a checkpoint nothing says which later commands succeeded, so resuming would repeat them.
+    let would_repeat = checkpoint.is_none()
+      && slots.iter().enumerate().any(|(index, slot)| index > next && matches!(slot, Slot::Done(_)));
+    if would_repeat {
+      value.insert(
+        "resumeHint".into(),
+        json!("Fix the failed commands and run only those again. \"resumeFrom\" is not offered: this batch has no checkpoint file (only file batches have one), so it would also repeat the later commands that succeeded."),
+      );
+    } else {
+      value.insert("resumeFrom".into(), json!(next));
+      if let Some(path) = checkpoint {
+        value.insert("checkpoint".into(), json!(path));
+      }
+      let skipping = if checkpoint.is_some() && options.continue_on_error {
+        " Commands that already succeeded are skipped according to the checkpoint."
+      } else {
+        ""
+      };
+      value.insert(
+        "resumeHint".into(),
+        json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint.{skipping}")),
+      );
     }
-    value.insert(
-      "resumeHint".into(),
-      json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint.")),
-    );
   }
 
   let label_ids: Map<String, Value> = labels
     .iter()
     .map(|(label, index)| {
       let id = match &slots[*index] {
-        Slot::Done(result) => result.get("id").cloned().unwrap_or(Value::Null),
+        Slot::Done(result) | Slot::Restored(result) => result.get("id").cloned().unwrap_or(Value::Null),
         _ => Value::Null,
       };
       (label.clone(), id)
@@ -986,7 +1124,7 @@ async fn execute<F: Frontend>(
       }
       match (slot, options.mode) {
         (Slot::NotRun | Slot::Skipped, _) => continue,
-        (Slot::Done(mut result), ResultMode::Full) => {
+        (Slot::Done(mut result) | Slot::Restored(mut result), ResultMode::Full) => {
           if let (Some(note), Some(fields)) = (image_note(index), result.as_object_mut()) {
             fields.insert("image".into(), note);
           }
@@ -997,7 +1135,7 @@ async fn execute<F: Frontend>(
           entry.insert("tool".into(), json!(command.tool));
           entry.insert("error".into(), json!(message));
         }
-        (Slot::Done(result), _) => {
+        (Slot::Done(result) | Slot::Restored(result), _) => {
           let mut identifying = identifying_fields(&result);
           if let Some(note) = image_note(index) {
             identifying.insert("image".into(), note);
@@ -1042,7 +1180,7 @@ async fn execute<F: Frontend>(
     json!({
       "jobId": job_id, "phase": "end", "status": status, "done": completed, "total": total,
       "errors": listed, "error": cancelled, "seconds": started.elapsed().as_secs_f64(),
-      "result": { "completed": completed, "failed": errors.len(), "resumeFrom": value.get("resumeFrom"), "transaction": transaction_outcome },
+      "result": event_result(&value),
     }),
   );
   jobs::forget(job_id);
@@ -1063,12 +1201,49 @@ fn lookup(
   let source = describe(found, &commands[found].tool, commands[found].label.as_deref());
   match slots.get(found) {
     Some(Slot::Done(result)) => read_path(result, path, &source),
+    Some(Slot::Restored(result)) => read_path(result, path, &source).map_err(|reason| {
+      format!("{reason} (the result comes from the checkpoint of an earlier run, which keeps only ids and small results; run from an earlier command or give the value directly)")
+    }),
     Some(Slot::Failed(_)) => Err(format!("{source} failed, so it has no result")),
     Some(Slot::Skipped) => Err(format!(
       "{source} was skipped by resumeFrom and the checkpoint file has no result for it; resume from an earlier command or give the value directly"
     )),
     _ => Err(format!("{source} was not executed")),
   }
+}
+
+/// Whether a tool takes a `documentId`: the editor's tools and the native file tools do; project and
+/// git tools work on the workspace and reject it (except `project_save`, which saves a document).
+fn accepts_document_id(tool: &str) -> bool {
+  !crate::workspace_tools::is_workspace_tool(tool) || tool == "project_save"
+}
+
+/// Adds the batch's `documentId` to the params of a command that targets a document; a command may
+/// still name its own. Used by the run and by validation alike.
+fn add_document_id(tool: &str, params: &mut Value, id: &str) {
+  if !accepts_document_id(tool) {
+    return;
+  }
+  if let Some(params) = params.as_object_mut() {
+    params.entry("documentId").or_insert_with(|| json!(id));
+  }
+}
+
+/// The batch result as the job list keeps it (`job_status`): the whole result unless it is large,
+/// then the per-command results go first, and the labels if even those are too many.
+fn event_result(value: &Map<String, Value>) -> Value {
+  let size = |map: &Map<String, Value>| Value::Object(map.clone()).to_string().len();
+  let mut result = value.clone();
+  if size(&result) <= MAX_EVENT_RESULT_BYTES {
+    return Value::Object(result);
+  }
+  if result.remove("results").is_some() {
+    result.insert("resultsOmitted".into(), json!("too large for the job list; run the batch with resultMode \"summary\" or read the checkpoint"));
+  }
+  if size(&result) > MAX_EVENT_RESULT_BYTES && result.remove("labels").is_some() {
+    result.insert("labelsOmitted".into(), json!(true));
+  }
+  Value::Object(result)
 }
 
 /// The fields of a result that say what was made or touched.
@@ -1146,6 +1321,10 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, doc
     let _ = substitute(&mut params, 0, &mut placeholder);
 
     if tools::is_native(&tool) {
+      // The same params the run will pass on.
+      if let Some(id) = document_id {
+        add_document_id(&tool, &mut params, id);
+      }
       if let Err(message) = tools::check_native(&tool, &params) {
         let problem = Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message };
         if typed_reference { warnings.push(problem) } else { problems.push(problem) }
@@ -1168,20 +1347,26 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, doc
             .to_string(),
         );
       }
-      Some(command) => match frontend.call(&command, validate_params(frontend_commands, document_id), tools::FILE_TIMEOUT).await {
+      // The editor takes a limited number of commands per call, so large batches go in chunks.
+      Some(command) => {
+        params_validated = true;
+        for (chunk_number, chunk) in frontend_commands.chunks(VALIDATE_CHUNK).enumerate() {
+          let offset = chunk_number * VALIDATE_CHUNK;
+          match frontend.call(&command, validate_params(chunk.to_vec(), document_id), tools::FILE_TIMEOUT).await {
         Err(message) => {
+          params_validated = false;
           note = Some(format!(
             "The params of the commands were NOT validated against their schemas: {message}. Shape, tool names, \
              labels and references were checked."
           ));
+          break;
         }
         Ok(report) => {
-          params_validated = true;
           let reported = report.get("errors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
           let mut understood = 0;
           for error in reported {
             let position = error.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
-            let Some(&(index, typed_reference)) = position.and_then(|position| frontend_indices.get(position)) else {
+            let Some(&(index, typed_reference)) = position.and_then(|position| frontend_indices.get(offset + position)) else {
               continue;
             };
             understood += 1;
@@ -1197,7 +1382,7 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, doc
           // Uncertain findings of the editor (e.g. a name that may come from a later reference) are warnings.
           for warning in report.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
             let position = warning.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
-            let Some(&(index, _)) = position.and_then(|position| frontend_indices.get(position)) else { continue };
+            let Some(&(index, _)) = position.and_then(|position| frontend_indices.get(offset + position)) else { continue };
             let (tool, label) = &identities[index];
             let message = warning.get("message").and_then(Value::as_str).unwrap_or("check this command").to_string();
             warnings.push(Problem { index: Some(index), tool: Some(tool.clone()), label: label.clone(), message });
@@ -1211,7 +1396,9 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, doc
             });
           }
         }
-      },
+          }
+        }
+      }
     }
   } else {
     // Nothing for the frontend to look at.
@@ -1220,7 +1407,8 @@ async fn validate<F: Frontend>(frontend: &F, total: usize, checked: Checked, doc
   problems.sort_by_key(|problem| problem.index);
   warnings.sort_by_key(|problem| problem.index);
 
-  let valid = problems.is_empty();
+  // Params that could not be checked are no verdict: the batch is not reported as valid.
+  let valid = problems.is_empty() && params_validated;
   let mut value = Map::new();
   value.insert("valid".into(), json!(valid));
   value.insert("commands".into(), json!(total));

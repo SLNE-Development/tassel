@@ -247,7 +247,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         batch { \"file\": \"C:\\\\work\\\\build.json\" }; nothing has to be typed into the conversation and hundreds of \
         commands run in about a second. A .json file contains an array of commands or { \"commands\": [...] }; a \
         .ndjson / .jsonl file one command per line; any of them may be gzipped (.json.gz, .ndjson.gz). At most \
-        256 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
+        64 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
         batch (labels work across them). Alternatively pass the commands inline. \
         transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
         batch is undone, and on success the whole batch is ONE undo step. \
