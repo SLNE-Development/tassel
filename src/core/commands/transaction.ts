@@ -5,9 +5,9 @@ import { defineCommand } from './registry';
 
 /**
  * Undo brackets for `batch { transaction: true }`: begin remembers every open document as it is, commit folds
- * every change since then into ONE undo step per changed document, rollback puts all documents back as they
- * were (documents opened since then are closed again). The backend calls them around the batch; they are not
- * meant to be called by hand.
+ * the batch's changes into ONE undo step per changed document, rollback puts the documents the batch changed
+ * back as they were (documents the batch opened are closed again). The backend calls them around the batch;
+ * they are not meant to be called by hand.
  */
 interface Snapshot {
   /** The document the batch was started for (its documentId, or the active one). */
@@ -17,21 +17,23 @@ interface Snapshot {
 }
 
 /**
- * Who changed what while a transaction is open. Fed by `noteAgentCallStart` / `noteAgentCallEnd`, which the MCP
- * bridge calls around every command it executes (commands run one at a time): a document that differs from how
- * the last agent call left it was changed by someone else (the user, the editor), a document that appeared
- * outside an agent call was opened by someone else. Without those hooks (`tracking` stays false) nothing is
- * known and every difference counts as the batch's own work.
+ * Who changed what while a transaction is open. Fed by `startEntry`, which the command queue (src/app/store.ts)
+ * calls when an entry really starts and when it settles. The queue runs one entry at a time, so whatever
+ * changed between the start and the settle of an entry is that entry's work; it is the batch's own when the
+ * entry carries the transaction's label (the backend tags every command of a transaction batch). Whatever
+ * changed outside such a window (the user in the editor, a second MCP client, a script, a render) is somebody
+ * else's. Without the label on the begin call (direct command calls, tests) nothing is known (`tracking` stays
+ * false) and every difference counts as the batch's own work.
  */
 interface Tracker {
-  /** False until the end of the begin call itself: from then on the bridge reports the calls. */
+  /** True when the begin call carried the label: from then on the entries are reported. */
   tracking: boolean;
-  /** The documents as the last agent call (or the last check) left them. */
+  /** The documents as the last entry (or the last check) left them. */
   seen: Readonly<Record<string, Doc>>;
-  /** How many agent calls are running right now (MCP clients may overlap their calls). */
-  depth: number;
-  /** Documents that appeared during agent calls: the batch opened them. */
+  /** Documents opened by the batch's own commands. */
   agentCreated: Set<string>;
+  /** Documents changed by the batch's own commands. */
+  agentChanged: Set<string>;
   /** Documents opened by someone else meanwhile. */
   foreignCreated: Set<string>;
   /** Documents someone else edited meanwhile. */
@@ -43,45 +45,37 @@ interface Open extends Snapshot {
 }
 
 const open = new Map<string, Open>();
+/** The queue entry that is running now (null when idle): the begin call reads its label to switch tracking on. */
+let running: { tag: string | undefined } | null = null;
 
 const labelParam = z.string().min(1).max(200).default('transaction').describe('Name of the transaction (the batch job id).');
 
-/** Notes what happened outside agent calls since the last check. */
-function noteForeign(tracker: Tracker, docs: Readonly<Record<string, Doc>>): void {
+/** Attributes what differs from what the tracker has seen to the batch (`own`) or to somebody else. */
+function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolean): void {
+  const created = own ? tracker.agentCreated : tracker.foreignCreated;
+  const changed = own ? tracker.agentChanged : tracker.foreignChanged;
   for (const [id, doc] of Object.entries(docs)) {
-    if (!Object.hasOwn(tracker.seen, id)) tracker.foreignCreated.add(id);
+    if (!Object.hasOwn(tracker.seen, id)) created.add(id);
     // The content counts, not the Doc object: a rename, a save or a lock makes a new object but no edit.
-    else if (tracker.seen[id].state !== doc.state) tracker.foreignChanged.add(id);
+    else if (tracker.seen[id].state !== doc.state) changed.add(id);
   }
   tracker.seen = docs;
 }
 
-/** The bridge is about to execute a command of an MCP client: whatever changed since the last one is not from the batch. */
-export function noteAgentCallStart(app: AppState): void {
-  for (const tx of open.values()) {
-    if (!tx.tracker.tracking) continue;
-    // While another agent call is running its partial writes are not foreign: check only when none is.
-    if (tx.tracker.depth === 0) noteForeign(tx.tracker, app.docs);
-    tx.tracker.depth++;
-  }
-}
-
-/** The bridge executed a command of an MCP client (also when it failed). The end of `begin` itself starts the tracking. */
-export function noteAgentCallEnd(app: AppState): void {
-  for (const tx of open.values()) {
-    const tracker = tx.tracker;
-    if (!tracker.tracking) {
-      // The begin call itself (it came through the bridge) ends: from here on the calls are reported. Without
-      // the bridge (direct command calls, tests) this never happens and every change counts as the batch's own.
-      tracker.tracking = true;
-      tracker.seen = app.docs;
-      continue;
-    }
-    if (tracker.depth === 0) continue;
-    tracker.depth--;
-    for (const id of Object.keys(app.docs)) if (!Object.hasOwn(tracker.seen, id)) tracker.agentCreated.add(id);
-    if (tracker.depth === 0) tracker.seen = app.docs;
-  }
+/**
+ * A command queue entry starts now; returns the function to call when it has settled (also when it failed).
+ * `tag` is the label of the transaction the entry belongs to (see `ExecuteOptions.transaction`), if any.
+ * Everything that changed since the last settle was not done by this entry and is noted as somebody else's.
+ * Not for concurrent entries (renders): they never write to the state, so they open no window.
+ */
+export function startEntry(app: AppState, tag?: string): (app: AppState) => void {
+  for (const tx of open.values()) if (tx.tracker.tracking) note(tx.tracker, app.docs, false);
+  const entry = { tag };
+  running = entry;
+  return (after) => {
+    if (running === entry) running = null;
+    for (const [label, tx] of open) if (tx.tracker.tracking) note(tx.tracker, after.docs, tag === label);
+  };
 }
 
 function take(label: string): Open {
@@ -104,13 +98,15 @@ export interface Restored {
  * history) back, documents created since are closed. A document closed since stays closed. `keepRedo` keeps
  * what is discarded as the one redo step of a restored document, so edits made by someone else meanwhile are
  * not lost for good (a set names the documents that get one). `close` limits which new documents are closed
- * (default: all of them). A document keeps its current name, file path and agent lock.
+ * (default: all of them), `only` which documents are restored (default: all of them). A document keeps its
+ * current name, file path and agent lock.
  */
 export function restoreDocuments(
   app: AppState,
   before: Pick<Snapshot, 'docs' | 'activeDocId'>,
   keepRedo: boolean | ReadonlySet<string>,
   close?: ReadonlySet<string>,
+  only?: ReadonlySet<string>,
 ): { app: AppState; summary: Restored } {
   const summary: Restored = { restored: 0, closed: 0 };
   const docs: Record<string, Doc> = {};
@@ -121,7 +117,7 @@ export function restoreDocuments(
       continue;
     }
     const { locked: _earlierLock, ...earlier } = before.docs[id];
-    if (current.state === earlier.state) {
+    if (current.state === earlier.state || (only && !only.has(id))) {
       docs[id] = current;
       continue;
     }
@@ -146,13 +142,15 @@ export const transactionCommands = [
     internal: true,
     title: 'Transaktion beginnen',
     description:
-      'Start an all-or-nothing change (used by batch { transaction: true }): remembers every open document as it is now. End it with history_commit_transaction (all changes since then become one undo step per document) or history_rollback_transaction (they are undone, documents opened since then are closed).',
+      'Start an all-or-nothing change (used by batch { transaction: true }): remembers every open document as it is now. End it with history_commit_transaction (the batch\'s changes become one undo step per document) or history_rollback_transaction (they are undone, documents the batch opened are closed). Only the commands of the batch itself count (the backend labels them); edits of the user in the editor and calls of other MCP clients meanwhile are not part of it.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
       const app = ctx.get();
       const doc = activeDoc(app);
-      const tracker: Tracker = { tracking: false, seen: app.docs, depth: 0, agentCreated: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
+      // The backend labels the begin call too: only then are the later entries told apart.
+      const tracking = running?.tag === p.label;
+      const tracker: Tracker = { tracking, seen: app.docs, agentCreated: new Set(), agentChanged: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
       open.set(p.label, { docId: doc.id, docs: app.docs, activeDocId: app.activeDocId, tracker });
       return { label: p.label, documentId: doc.id };
     },
@@ -161,24 +159,21 @@ export const transactionCommands = [
     id: 'history.commit_transaction',
     internal: true,
     title: 'Batch-Transaktion',
-    description: 'End a transaction started with history_begin_transaction: every change since then becomes ONE undo step per changed document (a document somebody else - the user in the editor - edited meanwhile is left as it is, without folding, so their edits do not join the batch step; calls of another MCP client count as the batch\'s own).',
+    description:
+      'End a transaction started with history_begin_transaction: the changes of the batch\'s own commands become ONE undo step per changed document. A document somebody else (the user in the editor, another MCP client) edited meanwhile is left as it is, without folding, so their edits do not join the batch step; documents only they changed are not touched. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
       const snapshot = take(p.label);
       const { docs: earlier, tracker } = snapshot;
       // Documents somebody else edited meanwhile keep their steps as they are (not folded, so their edits do not join the batch's undo step).
-      let others: ReadonlySet<string> = new Set();
-      if (tracker.tracking) {
-        noteForeign(tracker, ctx.get().docs);
-        others = tracker.foreignChanged;
-      }
+      const others: ReadonlySet<string> = tracker.tracking ? tracker.foreignChanged : new Set();
       let changed = false;
       ctx.set((app) => {
         let next = app;
         for (const [id, before] of Object.entries(earlier)) {
           const current = Object.hasOwn(next.docs, id) ? next.docs[id] : undefined;
-          if (!current || current.state === before.state || others.has(id)) continue;
+          if (!current || current.state === before.state || others.has(id) || (tracker.tracking && !tracker.agentChanged.has(id))) continue;
           changed = true;
           next = withDoc(next, {
             ...current,
@@ -199,18 +194,24 @@ export const transactionCommands = [
     internal: true,
     title: 'Transaktion zurücknehmen',
     description:
-      'End a transaction started with history_begin_transaction by undoing every change since then in EVERY document: changed documents are exactly as before (including their undo history), documents opened since then are closed. ' +
-      'Commands executed through MCP count as the batch, whatever the client (so the calls of a second MCP client in parallel are rolled back and closed with it; do not run such work in parallel). Edits made in the editor meanwhile are told apart: documents the user opened since the start stay open, and a document the user edited meanwhile is also restored but keeps the discarded state as one redo step (which brings back the batch result too); other documents get no redo step.',
+      'End a transaction started with history_begin_transaction by undoing what the batch\'s own commands did: documents they changed are exactly as before (including their undo history), documents they opened are closed. ' +
+      'Everything else is left alone, including its undo history: documents the user opened or edited in the editor meanwhile, and the calls of another MCP client (only commands labelled with the transaction by the backend count as the batch). ' +
+      'A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
       const snapshot = take(p.label);
       const { tracker } = snapshot;
-      if (tracker.tracking) noteForeign(tracker, ctx.get().docs);
       let summary: Restored = { restored: 0, closed: 0 };
       ctx.set((app) => {
-        // Known who did what: only the batch's own documents are closed, a redo step only where somebody else edited.
-        const result = tracker.tracking ? restoreDocuments(app, snapshot, tracker.foreignChanged, tracker.agentCreated) : restoreDocuments(app, snapshot, true);
+        if (!tracker.tracking) {
+          const result = restoreDocuments(app, snapshot, true);
+          summary = result.summary;
+          return result.app;
+        }
+        // Known who did what: only the batch's own work is undone. A batch document somebody else edited stays open.
+        const close = new Set([...tracker.agentCreated].filter((id) => !tracker.foreignChanged.has(id)));
+        const result = restoreDocuments(app, snapshot, tracker.foreignChanged, close, tracker.agentChanged);
         summary = result.summary;
         return result.app;
       });

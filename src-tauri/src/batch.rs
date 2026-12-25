@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Frontend;
+use crate::bridge::{Frontend, Reply};
 use crate::files;
 use crate::jobs;
 use crate::tools::{self, Image, ToolOutput, short};
@@ -858,6 +858,39 @@ async fn write_checkpoint(path: &str, total: usize, next: usize, reached: usize,
   }
 }
 
+/// Reserved field the frontend takes out of the params of a command (src/bridge/mcp.ts): it names the
+/// transaction the command belongs to, so the editor tells the batch's own commands from the user's edits
+/// and from the calls of another MCP client while the transaction is open.
+const TRANSACTION_FIELD: &str = "transactionLabel";
+
+/// The editor as seen by the commands of a transaction batch: every command it forwards carries the label.
+/// Native tools that make several frontend calls (file_open, ...) tag all of them.
+struct Tagged<'a, F> {
+  inner: &'a F,
+  label: &'a str,
+}
+
+impl<F: Frontend> Frontend for Tagged<'_, F> {
+  fn command_id(&self, tool: &str) -> Option<String> {
+    self.inner.command_id(tool)
+  }
+
+  fn is_ready(&self) -> bool {
+    self.inner.is_ready()
+  }
+
+  fn call(&self, command: &str, mut params: Value, timeout: Duration) -> impl Future<Output = Reply> + Send {
+    if let Value::Object(map) = &mut params {
+      map.insert(TRANSACTION_FIELD.into(), json!(self.label));
+    }
+    self.inner.call(command, params, timeout)
+  }
+
+  fn notify(&self, event: &str, payload: Value) {
+    self.inner.notify(event, payload);
+  }
+}
+
 /// Undo bracket around a transaction batch (history.begin_transaction / commit / rollback in the frontend).
 async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Options) -> Result<Value, String> {
   let mut params = Map::new();
@@ -865,6 +898,7 @@ async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Op
     params.insert("documentId".into(), json!(id));
   }
   params.insert("label".into(), json!(options.job_id));
+  params.insert(TRANSACTION_FIELD.into(), json!(options.job_id));
   frontend.call(command, Value::Object(params), tools::FILE_TIMEOUT).await
 }
 
@@ -975,7 +1009,11 @@ async fn execute<F: Frontend>(
         if let Some(id) = &options.document_id {
           add_document_id(&command.tool, &mut params, id);
         }
-        tools::call_single(frontend, &command.tool, params).await
+        if options.transaction {
+          tools::call_single(&Tagged { inner: frontend, label: job_id }, &command.tool, params).await
+        } else {
+          tools::call_single(frontend, &command.tool, params).await
+        }
       }
     };
     match outcome {

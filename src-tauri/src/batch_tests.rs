@@ -1012,6 +1012,25 @@ fn a_transaction_commits_or_rolls_back_everything() {
 }
 
 #[test]
+fn a_transaction_labels_its_commands_so_the_editor_can_tell_them_from_other_edits() {
+  let mock = Mock::new();
+  let done = batch(&mock, json!({ "transaction": true, "jobId": "tx-1", "commands": [add("a"), { "tool": "scene_transform" }] }));
+  assert!(!done.is_error, "{}", done.value);
+  for command in ["history.begin_transaction", "scene.add_primitive", "scene.transform", "history.commit_transaction"] {
+    let calls = mock.calls_of(command);
+    assert_eq!(calls.len(), 1, "{command}");
+    assert_eq!(calls[0]["transactionLabel"], "tx-1", "{command}");
+  }
+  // The label of begin / commit / rollback is the transaction's name, as before.
+  assert_eq!(mock.calls_of("history.begin_transaction")[0]["label"], "tx-1");
+
+  // A batch without a transaction sends no label.
+  let mock = Mock::new();
+  batch(&mock, json!({ "commands": [add("a")] }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+}
+
+#[test]
 fn a_stopped_file_batch_resumes_with_the_results_of_the_checkpoint() {
   let mock = Mock::new();
   let dir = TempDir::new("batch-v2-resume");
