@@ -14,7 +14,7 @@ const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-
 /** For the updater: false if cancelled. What is only still unsaved stops it there, with the names. */
 async function saveAll(): Promise<boolean> {
   const result = await saveAllDocuments();
-  if (result.status !== 'saved' && result.failed.length > 0) throw new Error(describeSaveResult(result, getT().crash));
+  if (result.status !== 'saved' && result.failed.length + result.textures.length > 0) throw new Error(describeSaveResult(result, getT().crash));
   return result.status !== 'cancelled';
 }
 

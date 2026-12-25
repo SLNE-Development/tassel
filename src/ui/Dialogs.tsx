@@ -120,7 +120,8 @@ function QuitDialog() {
     setOutcome(null);
     let message: string;
     try {
-      const result = await saveAllDocuments();
+      // Cancel and Escape stop it after the current document.
+      const result = await saveAllDocuments(() => attempt.current !== mine);
       if (attempt.current !== mine) return;
       if (mayQuitAfterSave(result, named, busyIds(busyWork()))) {
         close();

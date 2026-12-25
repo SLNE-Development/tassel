@@ -59,7 +59,7 @@ describe('saveAllDocuments', () => {
       if (app().activeDocId === a) throw new Error('disk full');
       return saveIt();
     });
-    await expect(saveAllDocuments()).resolves.toEqual({ status: 'incomplete', failed: [{ name: 'Broken', message: 'disk full' }], unsaved: [] });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'incomplete', failed: [{ name: 'Broken', message: 'disk full' }], unsaved: [], textures: [] });
     expect(saved).toEqual([c]);
     expect(app().activeDocId).toBe(b);
   });
@@ -76,11 +76,46 @@ describe('saveAllDocuments', () => {
     const { a, c } = await documents();
     rename(c, 'Textured');
     save.mockImplementation(async () => {
-      // A library texture that is not written keeps the document unsaved.
+      // A texture whose library file has newer pixels keeps the document unsaved.
       if (app().activeDocId === c) return (saved.push(c), true);
       return saveIt();
     });
-    await expect(saveAllDocuments()).resolves.toEqual({ status: 'incomplete', failed: [], unsaved: ['Textured'] });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'incomplete', failed: [], unsaved: ['Textured'], textures: [] });
     expect(saved).toEqual([a, c, c]);
+  });
+
+  it('does not report saved when a library texture was not written, although the document is saved', async () => {
+    const { a, c } = await documents();
+    save.mockImplementation(async (_saveAs?: boolean, onNotWritten?: (textures: string[]) => void) => {
+      if (app().activeDocId === c) onNotWritten?.(['Rock', 'Moss']);
+      return saveIt();
+    });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'incomplete', failed: [], unsaved: [], textures: ['Rock', 'Moss'] });
+    expect(saved).toEqual([a, c]);
+  });
+
+  it('saves the others when a document is closed while it is saved', async () => {
+    const { a, c } = await documents();
+    rename(a, 'Gone');
+    save.mockImplementation(async () => {
+      if (app().activeDocId !== a) return saveIt();
+      await execute('document.close', { id: a });
+      throw new Error('closed');
+    });
+    await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'incomplete', failed: [{ name: 'Gone', message: 'closed' }] });
+    expect(saved).toEqual([c]);
+  });
+
+  it('opens no further save dialog once told to stop', async () => {
+    const { a, b, c } = await documents();
+    rename(c, 'Later');
+    let stopped = false;
+    save.mockImplementation(async () => {
+      stopped = true;
+      return saveIt();
+    });
+    await expect(saveAllDocuments(() => stopped)).resolves.toMatchObject({ status: 'cancelled', unsaved: ['Later'] });
+    expect(saved).toEqual([a]);
+    expect(app().activeDocId).toBe(b);
   });
 });

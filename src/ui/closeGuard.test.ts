@@ -40,8 +40,8 @@ describe('mayQuitAfterSave', () => {
   });
 
   it('does not quit when something was not saved', () => {
-    expect(mayQuitAfterSave({ status: 'incomplete', failed: [], unsaved: ['a'] }, [], [])).toBe(false);
-    expect(mayQuitAfterSave({ status: 'cancelled', failed: [], unsaved: ['a'] }, [], [])).toBe(false);
+    expect(mayQuitAfterSave({ status: 'incomplete', failed: [], unsaved: ['a'], textures: [] }, [], [])).toBe(false);
+    expect(mayQuitAfterSave({ status: 'cancelled', failed: [], unsaved: ['a'], textures: [] }, [], [])).toBe(false);
   });
 
   it('does not quit when work started that the dialog did not name', () => {

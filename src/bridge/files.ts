@@ -41,7 +41,7 @@ export async function openProject(): Promise<void> {
 }
 
 /** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
-export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean> {
+export async function saveProject(opts?: { saveAs?: boolean; onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void }): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
   // A path set over MCP may name another file (a model .json, a .gltf): never write over that with project text.
@@ -61,7 +61,8 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
   assertNotRewriting([path]);
   await invoke('write_text_file', { path, contents: doc.json });
   // With the revision, what changed while the file was written stays unsaved.
-  await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision });
+  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: { failed: { textureId: string; location: string }[] } };
+  if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
   return true;
 }
 

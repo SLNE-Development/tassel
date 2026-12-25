@@ -163,11 +163,17 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   return execute('document.close', { id });
 }
 
-export async function saveActiveDoc(saveAs = false): Promise<boolean> {
+/** `onNotWritten` gets the names of the linked textures whose library file could not be written. */
+export async function saveActiveDoc(saveAs = false, onNotWritten?: (textures: string[]) => void): Promise<boolean> {
   const id = useApp.getState().activeDocId;
-  const saved = await saveProject({ saveAs });
+  let failed: { textureId: string; location: string }[] = [];
+  const saved = await saveProject({ saveAs, onLibraryFailed: (list) => (failed = list) });
   const doc = useApp.getState().docs[id];
-  if (saved && doc?.dirty) notifyInfo(getT().toasts.savedStillUnsaved, doc.name);
+  const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
+  if (notWritten.length > 0) {
+    onNotWritten?.(notWritten);
+    notifyInfo(getT().toasts.savedTexturesNotWritten(notWritten), doc?.name);
+  } else if (saved && doc?.dirty) notifyInfo(getT().toasts.savedStillUnsaved, doc.name);
   else if (saved) notifySuccess(getT().toasts.saved, doc?.name);
   return saved;
 }

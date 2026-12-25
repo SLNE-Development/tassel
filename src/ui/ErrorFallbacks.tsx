@@ -125,6 +125,7 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
   const leave = { reload: reloadNow, quit: quitNow };
   // Checked again at the click: the screen may not have caught up yet.
   const request = (kind: 'reload' | 'quit') => (currentCloseDecision(true) === 'close' ? leave[kind]() : setConfirm(kind));
+  const quitLabel = maybeUnsaved ? t.quitWithoutSaving : atRisk ? texts.quitAnyway : texts.quit;
   const closeRequests = useCrashState((s) => s.closeRequests);
   // Toasts are part of the crashed tree, so the outcome of saving is shown here.
   const [saveResult, setSaveResult] = useState<string | null>(null);
@@ -162,7 +163,7 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
               {t.reloadCancel}
             </button>
             <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={leave[confirm]}>
-              {confirm === 'reload' ? t.reload : t.quitWithoutSaving}
+              {confirm === 'reload' ? t.reload : quitLabel}
             </button>
           </div>
         )}
@@ -172,7 +173,7 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
           </button>
           {isTauri() && (
             <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={() => request('quit')}>
-              {t.quitWithoutSaving}
+              {quitLabel}
             </button>
           )}
           <button
@@ -198,8 +199,10 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
 function CrashScreenFailure() {
   const [armed, setArmed] = useState(false);
   let t = en.crash;
+  let texts = en.dialogs;
   try {
     t = getT().crash;
+    texts = getT().dialogs;
   } catch {
     // The language setting itself is broken.
   }
@@ -220,7 +223,7 @@ function CrashScreenFailure() {
         </button>
         {isTauri() ? (
           <button type="button" className={`${smallButton} text-danger`} onClick={quit}>
-            {t.quitWithoutSaving}
+            {maybeDirty(safeDirtyNames(dirtyDocNames)) ? t.quitWithoutSaving : currentCloseDecision(true) === 'close' ? texts.quit : texts.quitAnyway}
           </button>
         ) : (
           // The browser asks by itself before it drops unsaved work (closeGuard.ts).

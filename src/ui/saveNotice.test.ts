@@ -29,4 +29,31 @@ describe('saveActiveDoc', () => {
     await actions.saveActiveDoc();
     expect(toasts.notifySuccess).toHaveBeenCalledWith(getT().toasts.saved, 'b');
   });
+
+  it('names the textures that were not written to the library instead of "saved"', async () => {
+    const { parseTextureLocation } = await import('../core/textureLibrary');
+    toasts.notifyInfo.mockClear();
+    toasts.notifySuccess.mockClear();
+    store.services.textureLibrary = {
+      baseline: () => 'old',
+      entries: async () => [],
+      isMarkedOutdated: () => false,
+      write: async () => {
+        throw new Error('read-only');
+      },
+    } as unknown as NonNullable<typeof store.services.textureLibrary>;
+    const texture = { id: 't', name: 'Rock', mimeType: 'image/png', data: 'new', width: 16, height: 16, link: parseTextureLocation('ns:block/rock') };
+    store.useApp.setState((app) => {
+      const doc = app.docs[app.activeDocId];
+      return { docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { t: texture as never } } } } };
+    });
+    const notWritten = vi.fn();
+    await actions.saveActiveDoc(false, notWritten);
+    expect(notWritten).toHaveBeenCalledWith(['Rock']);
+    expect(toasts.notifyInfo).toHaveBeenCalledWith(getT().toasts.savedTexturesNotWritten(['Rock']), 'b');
+    expect(toasts.notifySuccess).not.toHaveBeenCalled();
+    // Saved all the same: a read-only library must not keep the document unsaved for ever.
+    expect(store.useApp.getState().docs[store.useApp.getState().activeDocId].dirty).toBe(false);
+    store.services.textureLibrary = undefined;
+  });
 });

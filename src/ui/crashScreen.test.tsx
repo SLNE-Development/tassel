@@ -87,8 +87,8 @@ describe('the crash screen', () => {
     const { container } = await crash();
     const leave = kind === 'reload' ? reload : mocks.destroy;
     const label = kind === 'reload' ? t.crash.reload : t.crash.quitWithoutSaving;
-    // Without act: the screen has not rendered again when the button is pressed.
-    const trigger = button(container, label);
+    // Without act: the screen has not rendered again when the button is pressed. Until then nothing is unsaved.
+    const trigger = button(container, kind === 'reload' ? t.crash.reload : t.dialogs.quit);
     markDirty();
     await act(async () => fire(trigger, 'onClick'));
     expect(leave).not.toHaveBeenCalled();
@@ -106,7 +106,7 @@ describe('the crash screen', () => {
     const { t, jobs } = modules;
     const { container } = await crash();
     const leave = kind === 'reload' ? reload : mocks.destroy;
-    const label = kind === 'reload' ? t.crash.reload : t.crash.quitWithoutSaving;
+    const label = kind === 'reload' ? t.crash.reload : t.dialogs.quitAnyway;
     await act(async () => void jobs.startJob({ kind: 'render', title: 'Turntable video', total: null }));
     expect(container.textContent).toContain('Turntable video');
     await act(async () => fire(button(container, label), 'onClick'));
@@ -121,7 +121,7 @@ describe('the crash screen', () => {
     const { t, jobs } = modules;
     const { container } = await crash();
     const leave = kind === 'reload' ? reload : mocks.destroy;
-    const label = kind === 'reload' ? t.crash.reload : t.crash.quitWithoutSaving;
+    const label = kind === 'reload' ? t.crash.reload : t.dialogs.quitAnyway;
     await act(async () => jobs.useJobs.setState({ jobs: null as never }));
     await act(async () => fire(button(container, label), 'onClick'));
     expect(leave).not.toHaveBeenCalled();
@@ -129,15 +129,24 @@ describe('the crash screen', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it('does not call quitting "without saving" while only jobs run', async () => {
+    const { t, jobs } = modules;
+    const { container } = await crash();
+    await act(async () => void jobs.startJob({ kind: 'render', title: 'Video', total: null }));
+    expect(container.textContent).toContain(t.dialogs.quitAnyway);
+    expect(container.textContent).not.toContain(t.crash.quitWithoutSaving);
+  });
+
   it('names the documents that could not be saved', async () => {
     const { t } = modules;
     markDirty();
-    mocks.saveAll.mockResolvedValueOnce({ status: 'incomplete', failed: [{ name: 'Chair', message: 'disk full' }], unsaved: ['Table'] } as never);
+    mocks.saveAll.mockResolvedValueOnce({ status: 'incomplete', failed: [{ name: 'Chair', message: 'disk full' }], unsaved: ['Table'], textures: ['Rock'] } as never);
     const { container } = await crash();
     await act(async () => fire(button(container, t.crash.saveAll), 'onClick'));
     expect(container.textContent).toContain('Chair');
     expect(container.textContent).toContain('disk full');
     expect(container.textContent).toContain('Table');
+    expect(container.textContent).toContain('Rock');
     expect(container.textContent).not.toContain(t.crash.saved);
   });
 

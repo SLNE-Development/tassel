@@ -13,6 +13,8 @@ export type SaveAllResult =
       failed: { name: string; message: string }[];
       /** The other documents that are still unsaved. */
       unsaved: string[];
+      /** Linked textures whose library file was not written; their documents count as saved all the same. */
+      textures: string[];
     };
 
 const isDirty = (id: string): boolean => useApp.getState().docs[id]?.dirty === true;
@@ -29,23 +31,31 @@ function nameOf(id: string): string {
 
 /**
  * Saves every document with unsaved changes (asking for a path where there is none). One that fails does not
- * stop the others. 'saved' only when no document is unsaved afterwards.
+ * stop the others. 'saved' only when no document is unsaved afterwards and every linked texture reached its
+ * library file. `stop` is asked before each save; once true, no further one starts (no more save dialogs).
  */
-export async function saveAllDocuments(): Promise<SaveAllResult> {
+export async function saveAllDocuments(stop: () => boolean = () => false): Promise<SaveAllResult> {
   const app = useApp.getState();
   const previous = app.activeDocId;
   const failed = new Map<string, { name: string; message: string }>();
+  const notWritten = new Map<string, string[]>();
   let cancelled = false;
   try {
     for (const id of app.docOrder) {
+      if (!isDirty(id)) continue;
+      // Taken now: the document may be closed while it is saved.
+      const name = nameOf(id);
       try {
         // Once more if it is still unsaved: it changed while the file was written.
         for (let attempt = 0; attempt < 2 && !cancelled && isDirty(id); attempt++) {
+          cancelled = stop();
+          if (cancelled) break;
           await execute('document.switch', { id });
-          cancelled = !(await saveActiveDoc());
+          notWritten.delete(id);
+          cancelled = !(await saveActiveDoc(false, (textures) => notWritten.set(id, textures)));
         }
       } catch (error) {
-        failed.set(id, { name: nameOf(id), message: describeError(error) });
+        failed.set(id, { name, message: describeError(error) });
       }
       if (cancelled) break;
     }
@@ -58,8 +68,9 @@ export async function saveAllDocuments(): Promise<SaveAllResult> {
     .getState()
     .docOrder.filter((id) => isDirty(id) && !failed.has(id))
     .map(nameOf);
-  if (!cancelled && failed.size === 0 && unsaved.length === 0) return { status: 'saved' };
-  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved };
+  const textures = [...notWritten.values()].flat();
+  if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved' };
+  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures };
 }
 
 /** What happened, for the places that show it themselves (crash screen, Quit and update dialog). */
@@ -69,6 +80,7 @@ export function describeSaveResult(result: SaveAllResult, t: typeof en.crash): s
     result.status === 'cancelled' ? t.saveCancelled : '',
     result.failed.length > 0 ? t.saveError(result.failed.map(({ name, message }) => `${name} (${message})`).join(', ')) : '',
     result.unsaved.length > 0 ? t.stillUnsaved(result.unsaved) : '',
+    result.textures.length > 0 ? t.texturesNotWritten(result.textures) : '',
   ]
     .filter(Boolean)
     .join(' ');
