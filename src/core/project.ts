@@ -8,8 +8,7 @@ import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecr
 import { isMinecraftFormat } from './formats';
 import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
-import { base64ImageSize } from './imageInfo';
-import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
+import { materialFields, repairMaterials, textureProblem } from './materials';
 import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
 import { newId, reserveIds } from './state';
@@ -62,39 +61,8 @@ const textureSchema = z
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
   })
   .superRefine((texture, ctx) => {
-    const fail = (message: string) => ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${message}` });
-    const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
-    if (!validSize(texture.width) || !validSize(texture.height)) {
-      fail(`width and height must be integers from 1 to ${MAX_TEXTURE_SIZE}`);
-    }
-    const problem = textureDataProblem(texture.mimeType, texture.data);
-    if (problem === 'empty') fail('has no image data');
-    else if (problem === 'tooLarge') fail('image data is larger than 64 MB');
-    else if (problem === 'notBase64') fail('image data is not valid base64');
-    else if (problem === 'signature') fail(`image data is not an image of type ${texture.mimeType}`);
-    // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
-    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
-    else {
-      const header = textureSizeProblem(texture.data, texture.width, texture.height);
-      if (header && header !== 'unreadable') {
-        fail(`is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`);
-      }
-    }
-    if (texture.animation && texture.height % texture.width !== 0) {
-      fail(`is animated, so its height (${texture.height}) must be a whole number of square frames of its width (${texture.width})`);
-    }
-    if (!texture.layers) return;
-    // Layers are PNGs of exactly the texture's size, and the texture's own image is then the flattened PNG.
-    if (texture.layers.length === 0) fail('has an empty list of paint layers');
-    if (texture.mimeType !== 'image/png') fail('has paint layers but its image is not a PNG');
-    if (new Set(texture.layers.map((layer) => layer.id)).size !== texture.layers.length) fail('has two paint layers with the same id');
-    for (const layer of texture.layers) {
-      const size = textureDataProblem('image/png', layer.data) ? null : base64ImageSize(layer.data);
-      if (!size) fail(`paint layer "${layer.name}" is not a valid PNG image`);
-      else if (size.width !== texture.width || size.height !== texture.height) {
-        fail(`paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`);
-      }
-    }
+    const problem = textureProblem(texture);
+    if (problem) ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${problem}` });
   });
 
 const materialSchema = z.object({

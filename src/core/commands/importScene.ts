@@ -1,7 +1,7 @@
 // Adding what an importer (or another project file) holds to a document: fresh ids, unique names,
 // references rewired, materials and textures reused where the document already has the same ones,
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
-import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
+import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, imageDimensions, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
@@ -95,7 +95,8 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
   // Minecraft documents: an added texture gets variables nothing in the document uses, so that no face changes.
   const variables = state.java ? usedVariables(state) : null;
   // Textures: the same rules as texture.add; one that breaks them is left out.
-  const textureIds = scene.textures.map((texture) => {
+  const textureIds = scene.textures.map((given) => {
+    const texture = { ...given, ...imageDimensions(given.data, given.width, given.height) };
     const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
     const problem = !textureMimeTypes.includes(texture.mimeType)
       ? 'unsupported image type'

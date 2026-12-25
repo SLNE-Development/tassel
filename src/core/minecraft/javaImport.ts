@@ -4,6 +4,7 @@
 // key is read without touching older versions. Unknown root keys are kept (JavaModelSettings.extra) and
 // written back on export. "parent" is kept as text; resolving the parent chain is parents.ts' job, which can
 // hand the variables and textures the parents provide in through the options.
+import { imageDimensions } from '../materials';
 import { emptyDocState, newId, uniqueName } from '../state';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSettings, SceneObject, Texture, Vec3 } from '../types';
@@ -278,8 +279,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
         name: parsed.name,
         mimeType: 'image/png',
         data: image?.data ?? MISSING_TEXTURE_PNG,
-        width: image?.width ?? 16,
-        height: image?.height ?? 16,
+        ...(image ? imageDimensions(image.data, image.width, image.height) : { width: 16, height: 16 }),
         java: { namespace: parsed.namespace, folder: parsed.folder, key, ...(extra ? { extra } : {}) },
       };
       byLocation.set(signature, id);

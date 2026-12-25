@@ -9,6 +9,14 @@ const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 // A 1 x 1 PNG stands in for the baked image; the real baker is tested in src/bake.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+/** The PNG with its header saying this size: commands refuse an image of another size than the texture's. */
+function sized(width: number, height = width): string {
+  const bytes = Buffer.from(PNG, 'base64');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes.toString('base64');
+}
+
 let app: AppState;
 let requests: BakeRequest[];
 /** Runs while the fake bake is "computing". */
@@ -25,7 +33,7 @@ const ctx: CommandContext = {
       async bake(_state, request) {
         requests.push(request);
         await during?.();
-        return { data: PNG, coverage: 0.75, distance: request.type === 'normal' ? (request.maxDistance ?? 0.123) : (request.distance ?? 0.456) };
+        return { data: sized(request.size), coverage: 0.75, distance: request.type === 'normal' ? (request.maxDistance ?? 0.123) : (request.distance ?? 0.456) };
       },
     },
   },
@@ -59,7 +67,7 @@ describe('bake.normal', () => {
     const result = await run('bake.normal', { targetId: low, sourceIds: [high, high], size: 256 });
     expect(requests).toEqual([{ type: 'normal', targetId: low, sourceIds: [high], size: 256, maxDistance: undefined }]);
     expect(result).toEqual({ textureId: expect.any(String), name: 'Low Normal', materialId: expect.any(String), coverage: 0.75, maxDistance: 0.123 });
-    expect(state().textures[result.textureId]).toEqual({ id: result.textureId, name: 'Low Normal', mimeType: 'image/png', data: PNG, width: 256, height: 256 });
+    expect(state().textures[result.textureId]).toEqual({ id: result.textureId, name: 'Low Normal', mimeType: 'image/png', data: sized(256), width: 256, height: 256 });
     const material = state().materials[result.materialId];
     expect(material).toMatchObject({ name: 'Low', baseColor: '#b9b5ae', roughness: 0.6, maps: { normal: result.textureId } });
     expect(state().objects[low].materialId).toBe(result.materialId);
