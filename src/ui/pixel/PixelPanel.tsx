@@ -13,6 +13,7 @@ import { ColorPanel } from './ColorPanel';
 import { ImageMenu } from './ImageMenu';
 import { addPixelLayer, flattenPixelLayers, mergePixelLayerDown, removePixelLayer, selectPixelLayer, updatePixelLayer } from './pixelActions';
 import { pixelLayer, usePixel, usePixelTexture } from './pixelStore';
+import { selectNone } from './pixelTools';
 
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 const sectionTitle = 'text-[calc(12px*var(--font-scale))] font-semibold text-dim';
@@ -40,7 +41,10 @@ function TextureRow({ texture, active }: { texture: Texture; active: boolean }) 
       <button
         aria-current={active}
         className={`flex h-9 w-full items-center gap-2 rounded-md pr-2 pl-1 text-left ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
-        onClick={() => usePixel.setState({ textureId: texture.id, frame: 0, playing: false, selection: null })}
+        onClick={() => {
+          selectNone();
+          usePixel.setState({ textureId: texture.id, frame: 0, playing: false });
+        }}
       >
         <Thumb url={thumbnail} />
         <span className="min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] text-text">{texture.name}</span>
