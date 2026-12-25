@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { linkLocation, type LibraryEntry, type TextureLink } from '../../core/textureLibrary';
 import type { CuboidFaceName, Texture, TextureSlot } from '../../core/types';
-import { librarySnapshot, onLibraryChange, readLibraryImage, resolveCached, textureLibrary } from '../../texlib';
+import { libraryProject, librarySnapshot, onLibraryChange, readLibraryImage, resolveCached, textureLibrary } from '../../texlib';
 import { notifyError } from '../toast';
 
 // UI state of the Textures library panel, thumbnails, link status and drag and drop of library textures.
@@ -181,13 +181,17 @@ export function useLibraryThumbnail(entry: LibraryEntry, visible: boolean): stri
 
 // ---- actions ------------------------------------------------------------------------------------
 
-/** Adds a library texture to the active document (linked) and assigns it where given. */
+/**
+ * Adds a library texture (linked) to the document that is active when this is called (or to `documentId`)
+ * and assigns it where given. The command may have to wait for others, and the tab may change meanwhile.
+ */
 export async function addLibraryTexture(
   dragged: DraggedTexture,
   target: { objects?: string[]; faces?: CuboidFaceName[]; materialId?: string; slot?: TextureSlot } = {},
+  documentId = useApp.getState().activeDocId,
 ): Promise<string | null> {
   try {
-    const result = (await execute('texture.add_from_library', { location: dragged.location, ...(dragged.source ? { source: dragged.source } : {}), ...target })) as { id: string };
+    const result = (await execute('texture.add_from_library', { location: dragged.location, ...(dragged.source ? { source: dragged.source } : {}), ...target }, { documentId })) as { id: string };
     return result.id;
   } catch (error) {
     notifyError(error);
@@ -210,6 +214,30 @@ export async function applyLibraryEntry(entry: LibraryEntry): Promise<void> {
   const state = selectDocState(useApp.getState());
   const elements = isMinecraft(state) ? state.selection.filter((id) => state.objects[id]?.cuboid) : [];
   await addLibraryTexture({ location: entry.location, source: entry.source }, elements.length > 0 ? { objects: elements } : {});
+}
+
+/**
+ * Writes the files into the library one after the other and returns how many made it; a failure becomes a
+ * toast. `data` reads a file as base64 PNG.
+ * The library's project follows the active document. If the tab changes between two files, the later ones
+ * name the project the import started in, so they fail there rather than land in another one.
+ */
+export async function importIntoLibrary(files: readonly { name: string; data(): Promise<string> }[], namespace: string, folder: string): Promise<number> {
+  const { activeDocId } = useApp.getState();
+  const project = await libraryProject();
+  let imported = 0;
+  for (const file of files) {
+    try {
+      const data = await file.data();
+      // Only then: naming the source also changes which existing files count as a clash.
+      const pinned = project && useApp.getState().activeDocId !== activeDocId ? { source: `project:${project.id}` } : {};
+      await execute('library.import', { name: file.name, data, namespace, folder, ...pinned });
+      imported++;
+    } catch (error) {
+      notifyError(error);
+    }
+  }
+  return imported;
 }
 
 export function locationOf(link: TextureLink): string {
