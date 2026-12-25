@@ -248,13 +248,14 @@ pub fn native_tools() -> Vec<NativeTool> {
         batch { \"file\": \"C:\\\\work\\\\build.json\" }; nothing has to be typed into the conversation and hundreds of \
         commands run in about a second. A .json file contains an array of commands or { \"commands\": [...] }; a \
         .ndjson / .jsonl file one command per line; any of them may be gzipped (.json.gz, .ndjson.gz). At most \
-        256 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
+        64 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
         batch (labels work across them). Alternatively pass the commands inline. \
         transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
         batch is undone, and on success the whole batch is ONE undo step. \
         RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
         the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
-        $label references are taken from the checkpoint. \
+        $label references are taken from the checkpoint. Commands the checkpoint says succeeded are never run \
+        again, also after resumeFrom (the result lists them as notRepeated); to repeat them delete the checkpoint and run from the start (without it, resumeFrom loses the earlier results). \
         async: true returns { jobId } at once and runs in the background (progress in the editor's activity \
         list; poll job_status { jobId }, stop with job_cancel). Every batch shows up in the activity list, and the \
         user can cancel it there (the result then has cancelled: reason). \
@@ -319,7 +320,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           "resumeFrom": {
             "type": "integer",
             "minimum": 0,
-            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run."
+            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run. Commands from this index on that the checkpoint says succeeded are NOT run again (the result lists them as notRepeated); to repeat them, delete the checkpoint file and run from the start (without it, resumeFrom loses the earlier results)."
           },
           "async": {
             "type": "boolean",
@@ -422,7 +423,11 @@ pub fn native_tools() -> Vec<NativeTool> {
 }
 
 /// Runs any tool by its MCP name.
-pub async fn call<F: Frontend>(frontend: &F, tool: &str, args: Value) -> ToolOutput {
+pub async fn call<F: Frontend>(frontend: &F, tool: &str, mut args: Value) -> ToolOutput {
+  // Only a transaction batch labels its commands as its own (batch::TRANSACTION_FIELD): never take a client's value.
+  if let Value::Object(map) = &mut args {
+    map.remove(batch::TRANSACTION_FIELD);
+  }
   if tool == "batch" {
     return batch::run(frontend, args).await;
   }
