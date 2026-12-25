@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_TEXTURE_BASE64, textureBytes, textureDataProblem } from '../materials';
-import { flattenAssets } from '../assets/model';
+import { flattenAssets, materialsOf } from '../assets/model';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import { textureSlots } from '../types';
@@ -538,6 +538,43 @@ describe('materials of placed assets', () => {
     const { id, mats } = await placed('Holz', 'Glas');
     const list = (await run('material.list')).materials as { id: string; objectIds: string[] }[];
     for (const mat of mats) expect(list.find((m) => m.id === mat)!.objectIds).toEqual([id]);
+  });
+
+  it('materialsOf: plain object, part materials, "*" override, part override and instance set', async () => {
+    const plain = await add();
+    expect(materialsOf(state(), state().objects[plain])).toEqual(new Set());
+    const m = await material({ name: 'Eins' });
+    await run('material.assign', { ids: [plain], materialId: m });
+    expect(materialsOf(state(), state().objects[plain])).toEqual(new Set([m]));
+
+    const { asset, id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const set = (await run('instances.add', { asset, items: [{ position: [2, 0, 0] }] })).id;
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([wood, glass]));
+    expect(materialsOf(state(), state().objects[set])).toEqual(new Set([wood, glass]));
+    const red = await material({ name: 'Rot' });
+    await run('asset.set_overrides', { ids: [id], overrides: { Holz: red } });
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([red, glass]));
+    await run('asset.set_overrides', { ids: [id, set], overrides: { '*': red } });
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([red]));
+    expect(materialsOf(state(), state().objects[set])).toEqual(new Set([red]));
+  });
+
+  it('scene.select_by and scene.query by material see the parts and overrides of placed assets', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const bare = await add({ name: 'Bare' });
+    const red = await material({ name: 'Rot' });
+    await run('asset.set_overrides', { ids: [id], overrides: { Holz: red } });
+    const ids = async (materialId: string | null) => (await run('scene.select_by', { materialId })).matched as string[];
+    expect(await ids(red)).toEqual([id]);
+    expect(await ids(glass)).toEqual([id]);
+    expect(await ids(wood)).toEqual([]);
+    expect(await ids(null)).toEqual([bare]);
+    const queried = async (materialId: string) => ((await run('scene.query', { where: { materialId } })).objects as { id: string }[]).map((o) => o.id);
+    expect(await queried(red)).toEqual([id]);
+    expect(await queried(glass)).toEqual([id]);
+    expect(await queried(wood)).toEqual([]);
   });
 
   it('a library texture assigned to a placed asset reaches every part', async () => {

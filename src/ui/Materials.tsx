@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { Check, ChevronsUpDown, Copy, ImagePlus, Link2, Plus, Trash2, Unlink, X } from 'lucide-react';
 import { useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { execute, selectDocState, useApp } from '../app/store';
+import { materialsOf } from '../core/assets/model';
 import { textureSlots, type Material, type Texture, type TextureSlot } from '../core/types';
 import { useT } from '../i18n';
 import { dispatch, runAction } from './actions';
@@ -26,7 +27,8 @@ const selection = () => selectDocState(useApp.getState()).selection;
  * switches the viewport to material shading, so that the result is visible.
  */
 async function assigning(run: () => Promise<unknown>): Promise<void> {
-  const first = !Object.values(selectDocState(useApp.getState()).objects).some((o) => o.materialId !== null);
+  const state = selectDocState(useApp.getState());
+  const first = !Object.values(state.objects).some((o) => materialsOf(state, o).size > 0);
   try {
     await run();
     if (first && useApp.getState().shading !== 'material') await execute('view.set_shading', { shading: 'material' });
@@ -83,14 +85,20 @@ function DeleteDialog({ material, others, onClose }: { material: Material | null
 function Picker({ material }: { material: Material | undefined }) {
   const materials = useApp((s) => selectDocState(s).materials);
   const objects = useApp((s) => selectDocState(s).objects);
+  const assets = useApp((s) => selectDocState(s).assets);
   const t = useT().materials;
   const [deleting, setDeleting] = useState<{ material: Material; others: number } | null>(null);
 
+  // Placed assets use the materials of their parts and overrides, not just their own `materialId`.
+  const used = useMemo(() => {
+    const state = { ...selectDocState(useApp.getState()), objects, assets };
+    return new Map(Object.values(objects).map((obj) => [obj.id, materialsOf(state, obj)]));
+  }, [objects, assets]);
   const users = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const obj of Object.values(objects)) if (obj.materialId) counts.set(obj.materialId, (counts.get(obj.materialId) ?? 0) + 1);
+    for (const ids of used.values()) for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
     return counts;
-  }, [objects]);
+  }, [used]);
   const sorted = useMemo(() => Object.values(materials).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })), [materials]);
 
   const create = () => void assigning(() => execute('material.create', { name: t.title, assignTo: selection() }));
@@ -106,7 +114,7 @@ function Picker({ material }: { material: Material | undefined }) {
   };
   const remove = (target: Material) => {
     const selected = new Set(selection());
-    const others = Object.values(objects).filter((o) => o.materialId === target.id && !selected.has(o.id)).length;
+    const others = Object.values(objects).filter((o) => used.get(o.id)?.has(target.id) && !selected.has(o.id)).length;
     if (others > 0) setDeleting({ material: target, others });
     else void dispatch('material.delete', { id: target.id });
   };

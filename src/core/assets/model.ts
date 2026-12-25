@@ -181,6 +181,21 @@ export function partMaterial(part: AssetPart, overrides: Readonly<Record<string,
   return part.materialId;
 }
 
+/**
+ * The material of every part of a placed asset (or instance set), else the object's one material. A placed
+ * asset takes its materials from the asset's parts and its own `asset.overrides`; its `materialId` only
+ * follows from the first part, so it must not be used to ask what the object shows.
+ */
+export function shownMaterials(state: DocState, obj: SceneObject): (string | null)[] {
+  const asset = obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
+  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : [obj.materialId];
+}
+
+/** The ids of the materials an object actually uses (placed assets and instance sets: those of their parts). */
+export function materialsOf(state: DocState, obj: SceneObject): Set<string> {
+  return new Set(shownMaterials(state, obj).filter((id): id is string => id !== null));
+}
+
 /** The object as an instance of `asset`: its mesh, smooth flag and (first part's) material follow the asset. */
 export function syncInstance(obj: SceneObject, asset: AssetDef): SceneObject {
   const materialId = asset.parts.length > 0 ? partMaterial(asset.parts[0], obj.asset?.overrides) : null;
@@ -213,6 +228,14 @@ export function assetUsers(state: DocState, assetId: string): string[] {
   return state.order.filter((id) => state.objects[id]?.asset?.id === assetId);
 }
 
+/** The object without overrides for parts the asset does not have (any more) or for materials that do not exist ('*' stays a valid key). */
+function withoutStaleOverrides(obj: SceneObject, asset: AssetDef, materials: Readonly<Record<string, Material>>): SceneObject {
+  const entries = Object.entries(obj.asset?.overrides ?? {});
+  const kept = entries.filter(([part, id]) => (part === '*' || asset.parts.some((p) => p.name === part)) && own(materials, id));
+  if (kept.length === entries.length) return obj;
+  return { ...obj, asset: { id: asset.id, ...(kept.length > 0 ? { overrides: Object.fromEntries(kept) } : {}) } };
+}
+
 /**
  * The state with the asset added or replaced (with the materials and textures it brought) and every object
  * that places it updated: all instances of an asset change in this one step.
@@ -237,7 +260,7 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   for (const id of state.order) {
     const obj = state.objects[id];
     if (obj?.asset?.id !== asset.id) continue;
-    const next = syncInstance(obj, asset);
+    const next = syncInstance(withoutStaleOverrides(obj, asset, materials), asset);
     if (next === obj) continue;
     objects ??= { ...state.objects };
     objects[id] = next;

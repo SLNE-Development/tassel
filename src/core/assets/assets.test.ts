@@ -40,7 +40,7 @@ async function run(id: string, params?: unknown): Promise<any> {
 const state = (): DocState => activeDoc(app).state;
 
 /** A .tessel file with a window: a frame (2 quads, material "Rahmen") and a pane (1 quad, material "Glas"). */
-function windowFile(paneZ = 0.01, frameColor = '#ffffff'): string {
+function windowFile(paneZ = 0.01, frameColor = '#ffffff', withPane = true): string {
   const material = (id: string, name: string, baseColor: string): Material => ({ id, name, baseColor, metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
   const quad = (z: number, x0 = 0) => ({ positions: [x0, 0, z, x0 + 1, 0, z, x0 + 1, 1, z, x0, 1, z], faces: [[0, 1, 2, 3]] });
   const obj = (id: string, name: string, mesh: SceneObject['mesh'], materialId: string): SceneObject => ({
@@ -57,8 +57,8 @@ function windowFile(paneZ = 0.01, frameColor = '#ffffff'): string {
   const frame = { positions: [...quad(0).positions, ...quad(0, 2).positions], faces: [[0, 1, 2, 3], [4, 5, 6, 7]] };
   const doc = createDoc('Fenster', {
     ...emptyDocState,
-    objects: { f: obj('f', 'Rahmen', frame, 'mr'), g: obj('g', 'Glas', quad(paneZ), 'mg') },
-    order: ['f', 'g'],
+    objects: { f: obj('f', 'Rahmen', frame, 'mr'), ...(withPane ? { g: obj('g', 'Glas', quad(paneZ), 'mg') } : {}) },
+    order: withPane ? ['f', 'g'] : ['f'],
     materials: { mr: material('mr', 'Rahmen', frameColor), mg: material('mg', 'Glas', '#88aaff') },
   });
   return serializeProject(doc);
@@ -105,6 +105,34 @@ describe('assets (prefabs)', () => {
     await run('history.undo');
     expect(ids.every((id) => state().objects[id].mesh === state().assets![assetId].mesh)).toBe(true);
     expect(state().assets![assetId].revision).toBe(1);
+  });
+
+  it('reload drops overrides for parts that are gone and for materials that do not exist, and keeps the others', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const red = (await run('material.create', { name: 'Rot' })).id as string;
+    const placed = (await run('asset.place', { asset: 'fenster', overrides: { Glas: red, Rahmen: red } })).id as string;
+    const kept = (await run('asset.place', { asset: 'fenster', overrides: { '*': red } })).id as string;
+    // Hand-made damage: an override for a material that is not in the document.
+    const dangling = (await run('asset.place', { asset: 'fenster', overrides: { Rahmen: red } })).id as string;
+    app = {
+      ...app,
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: { ...state(), objects: { ...state().objects, [dangling]: { ...state().objects[dangling], asset: { id: assetId, overrides: { Rahmen: 'gone' } } } } },
+        },
+      },
+    };
+
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().objects[placed].asset!.overrides).toEqual({ Rahmen: red });
+    expect(state().objects[kept].asset!.overrides).toEqual({ '*': red });
+    expect(state().objects[dangling].asset).not.toHaveProperty('overrides');
+    for (const obj of Object.values(state().objects)) for (const mat of Object.values(obj.asset?.overrides ?? {})) expect(state().materials[mat]).toBeDefined();
+    await run('history.undo');
+    expect(state().objects[placed].asset!.overrides).toEqual({ Glas: red, Rahmen: red });
   });
 
   it('keeps the link and the geometry when the file cannot be read', async () => {

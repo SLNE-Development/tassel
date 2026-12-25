@@ -8,6 +8,7 @@ import { objectWorldBounds } from '../bounds';
 import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
+import { materialsOf } from '../assets/model';
 import { nameAllocator, newId, uniqueName } from '../state';
 import type { DocState, SceneObject } from '../types';
 import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
@@ -73,7 +74,7 @@ const objectFilters = {
     .min(1)
     .optional()
     .describe('Only objects whose name matches this glob (* = any run of characters, ? = one character; case-sensitive, whole name), e.g. "Belt *".'),
-  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name); null = only objects without a material.'),
+  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name; placed assets when one of their parts shows it); null = only objects without a material.'),
   groupId: z
     .string()
     .nullable()
@@ -96,7 +97,7 @@ function filterObjects(state: DocState, filter: ObjectFilter): string[] {
   return state.order.filter((id) => {
     const obj = state.objects[id];
     if (matchesName && !matchesName(obj.name)) return false;
-    if (materialId !== undefined && obj.materialId !== materialId) return false;
+    if (materialId !== undefined && !(materialId === null ? materialsOf(state, obj).size === 0 : materialsOf(state, obj).has(materialId))) return false;
     if (filter.groupId === null && obj.groupId !== null) return false;
     if (groups && (obj.groupId === null || !groups.has(obj.groupId))) return false;
     if (filter.visible !== undefined && obj.visible !== filter.visible) return false;
@@ -391,7 +392,7 @@ export const sceneCommands = [
     id: 'scene.select_by',
     title: 'Nach Eigenschaft auswählen',
     description:
-      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
+      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material, placed assets when one of their parts shows it; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
     params: z.object({ ...objectFilters, mode: selectMode }),
     history: false,
     run(ctx, p) {
