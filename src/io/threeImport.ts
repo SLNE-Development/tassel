@@ -33,6 +33,8 @@ export function decomposeMatrix(matrix: Matrix4): Transform | null {
   const quaternion = new Quaternion();
   const scale = new Vector3();
   matrix.decompose(position, quaternion, scale);
+  // The length of a huge axis is Infinity.
+  if (![...scale.toArray(), ...quaternion.toArray()].every(Number.isFinite)) return null;
   const back = new Matrix4().compose(position, quaternion, scale);
   const size = Math.max(...matrix.elements.map(Math.abs));
   if (!Number.isFinite(size)) return null;

@@ -25,7 +25,7 @@ type Json = Record<string, unknown>;
 
 /** `extras.tessel` of a node. All fields are optional; other applications ignore them. */
 export interface TesselNode {
-  /** The name in the document, if it had to change to stay unique. The written name starts with it. */
+  /** The name in the document, if it had to change to stay unique. The written one is this one with a number (`_1`), and `_mesh` before it on a mesh node. */
   name?: string;
   /** `group`: a group of the document. `mesh`: the geometry and scale of the object one node up. Absent: an object. */
   kind?: 'group' | 'mesh';
@@ -59,7 +59,7 @@ export class LoaderNames {
   }
 
   private numbered(name: string, free: (candidate: string) => boolean): string {
-    for (let n = this.next.get(name) ?? 2; ; n++) {
+    for (let n = this.next.get(name) ?? 1; ; n++) {
       const candidate = `${name}_${n}`;
       if (!free(candidate)) continue;
       this.next.set(name, n + 1);
@@ -300,8 +300,10 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
 
   // --- Names and notes -------------------------------------------------------------------------------------------
   const loader = new LoaderNames();
-  // Inner mesh nodes last: they never take a name from an object.
-  const order = names.map((_, i) => i).sort((a, b) => Number(notes[a].kind === 'mesh') - Number(notes[b].kind === 'mesh') || a - b);
+  // Objects first, then groups, then inner mesh nodes: an object keeps its name if one of the others has the same.
+  const groupNodes = new Set(groupNode.values());
+  const ranks = notes.map((note, i) => (groupNodes.has(i) ? 1 : note.kind === 'mesh' ? 2 : 0));
+  const order = names.map((_, i) => i).sort((a, b) => ranks[a] - ranks[b] || a - b);
   const unique = loader.nodes(order.map((i) => names[i]));
   order.forEach((i, n) => {
     const note = unique[n] === names[i] ? notes[i] : { name: names[i], ...notes[i] };

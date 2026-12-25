@@ -1,16 +1,17 @@
 // Parents, empties and names in glTF files: written files are loaded with three's GLTFLoader, as another application
 // would, and every node is compared with the document; then they are imported again.
-import { Matrix4, type Object3D } from 'three';
+import { Matrix4, Vector3, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { flattenAssets, type FlatObject } from '../core/assets/model';
 import { commandsById } from '../core/commands';
 import { runCommand, type CommandContext } from '../core/commands/registry';
 import { ancestorsOf, composeTransform, isUniformScale, localOf, parentOf } from '../core/hierarchy';
+import { parseProject, serializeProject } from '../core/project';
 import { activeDoc, createAppState } from '../core/state';
 import type { AppState, DocState, SceneObject, Transform, Vec3 } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
-import { signedTransform } from './gltfHierarchy';
+import { notedName, signedTransform } from './gltfHierarchy';
 import { LoaderNames, planNodes } from './gltfNodes';
 import { packGlb } from './gltfWrite';
 import { createExporter, createImporter } from './index';
@@ -386,6 +387,7 @@ describe('names in glTF files', () => {
     expect(new Set(names).size).toBe(names.length);
     expect(file.scene.name).toBe('Scene');
     for (const mesh of file.json.meshes) expect(file.json.meshes.filter((m: any) => m.name === mesh.name)).toHaveLength(1);
+    // Objects come before groups, and numbers start at 1 as in three.
     const objects = file.json.nodes.filter((n: any) => !['group', 'mesh'].includes(n.extras?.tessel?.kind));
     expect(objects.map(documentName).sort()).toEqual([...odd, 'Kasten'].sort());
     // Names that are unique anyway are not touched.
@@ -420,13 +422,28 @@ describe('names in glTF files', () => {
     expect(names.mesh('Holz', 1)).toBe('Holz');
   });
 
+  it('gives an object its name before a group of the same name, and numbers from 1', async () => {
+    const [a, b] = [await cube('Tank'), await cube('B')];
+    patch(b, { name: 'Tank' });
+    await run('group.create', { ids: [a], name: 'Tank' });
+    const { json } = await load();
+    expect(json.nodes.map((n: any) => [n.name, documentName(n)])).toEqual([['Tank_2', 'Tank'], ['Tank', 'Tank'], ['Tank_1', 'Tank']]);
+  });
+
+  it('believes only names the exporter can have written', () => {
+    const noted = (written: string, name: string, kind?: string) => notedName({ name: written, extras: { tessel: { name, kind } } });
+    expect(['A_1', 'A_23', 'A'].map((written) => noted(written, 'A'))).toEqual(['A', 'A', 'A']);
+    expect(['Anker', 'A_b', 'A_1x', 'A_mesh', 'A_'].map((written) => noted(written, 'A'))).toEqual(['', '', '', '', '']);
+    expect(['A_mesh', 'A_mesh_1', 'A_mesh1'].map((written) => noted(written, 'A', 'mesh'))).toEqual(['A', 'A', '']);
+  });
+
   it('believes a name another application gave', async () => {
     const [a, b] = [await cube('A'), await cube('B')];
     patch(b, { name: 'A' });
     expect(a).toBeTruthy();
     const { json } = await load();
     const text = (await run('export.file', { format: 'gltf' })).text;
-    expect(json.nodes[1]).toMatchObject({ name: 'A_2', extras: { tessel: { name: 'A' } } });
+    expect(json.nodes[1]).toMatchObject({ name: 'A_1', extras: { tessel: { name: 'A' } } });
     const renamed = JSON.parse(text);
     renamed.nodes[1].name = 'Tor';
     const scene = await createImporter().import({ format: 'gltf', name: 'x.gltf', text: JSON.stringify(renamed) });
@@ -534,6 +551,88 @@ describe('import.file hierarchy', () => {
     expect(child.groupId).toBe(result.groupId);
     child.transform.position.forEach((v, i) => expect(v).toBeCloseTo([0, 4, 3][i], 6));
     same(transformMatrix(localOf(s, child)), transformMatrix(t([0, 2, 0])), 'local');
+  });
+
+  it('reads the chosen scene of a file with several', async () => {
+    const nodes = [{ name: 'A', mesh: 0 }, { name: 'B', children: [2] }, { name: 'C.1', mesh: 0 }];
+    const animations = [{ channels: [], samplers: [] }];
+    const names = async (parts: Record<string, unknown>, params = {}) => Object.keys(facts((await importText(foreign(nodes, { animations, ...parts }), params)).s));
+    const scenes = [{ nodes: [0] }, { nodes: [1] }];
+    expect(await names({ scenes, scene: 0 })).toEqual(['A']);
+    expect(await names({ scenes, scene: 1 })).toEqual(['B', 'C.1']);
+    expect(await names({ scenes, scene: 1 }, { hierarchy: 'groups' })).toEqual(['C.1']);
+    expect(await names({ scenes, scene: undefined })).toEqual(['A']);
+    // A scene that does not exist: the first one. No scenes at all: every node that is nobody's child.
+    expect(await names({ scenes, scene: 7 })).toEqual(['A']);
+    expect(await names({ scenes: undefined, scene: undefined })).toEqual(['A', 'B', 'C.1']);
+    expect(await names({ scenes: undefined, scene: 0 }, { hierarchy: 'groups' })).toEqual(['A', 'C.1']);
+  });
+
+  it('keeps huge scales out of the document, so that it can be saved and opened', async () => {
+    const huge = [
+      [{ name: 'A', mesh: 0, scale: [1e200, 1e200, 1e200], children: [1] }, { name: 'B', mesh: 0, translation: [1, 0, 0] }],
+      [{ name: 'A', scale: [1e10, 1e10, 1e10], children: [1], extras: { tessel: { scale: [1e308, 1, 1] } } }, { name: 'B', mesh: 0 }],
+      [{ name: 'A', scale: [1e200, 1e200, 1e200], children: [1] }, { name: 'B', mesh: 0, scale: [1e200, 1, 1], translation: [1e200, 0, 0] }, { name: 'C', mesh: 0 }],
+    ];
+    for (const nodes of huge) {
+      for (const hierarchy of ['objects', 'groups']) {
+        const { s } = await importText(foreign(nodes, { scenes: [{ nodes: nodes.length === 3 ? [0, 2] : [0] }] }), { hierarchy });
+        for (const obj of Object.values(s.objects)) expect(Object.values(obj.transform).flat().every(Number.isFinite), JSON.stringify(obj.transform)).toBe(true);
+        expect(parseProject(serializeProject(activeDoc(app))).state.order).toHaveLength(s.order.length);
+      }
+    }
+  });
+
+  it('keeps the mesh of a node that is marked as a group', async () => {
+    const nodes = [{ name: 'G', mesh: 0, children: [1], extras: { tessel: { kind: 'group' } } }, { name: 'K', mesh: 0 }];
+    expect(facts((await importText(foreign(nodes), { hierarchy: 'objects' })).s)).toMatchObject({ G: { faces: 1, group: '' }, K: { faces: 1, parent: 'G' } });
+  });
+
+  it('recognises our files by the notes on nodes when the note on the file is lost', async () => {
+    const handle = await empty('Griff');
+    await parent(await cube('Kind'), handle);
+    const json = JSON.parse((await run('export.file', { format: 'gltf' })).text);
+    delete json.asset.extras;
+    expect(facts((await importText(JSON.stringify(json))).s).Kind.parent).toBe('Griff');
+    // Changed names alone say nothing about parents.
+    const renamed = foreign([{ name: 'A_1', children: [1], extras: { tessel: { name: 'A' } } }, { name: 'B', mesh: 0 }]);
+    expect((await importText(renamed)).result.groups.map((g: any) => g.name)).toEqual(['A']);
+  });
+
+  it('says that lines and points are left out', async () => {
+    const meshes = [{ primitives: [{ attributes: { POSITION: 0 } }] }, { name: 'Draht', primitives: [{ attributes: { POSITION: 0 }, mode: 1 }] }, { name: 'Wolke', primitives: [{ attributes: { POSITION: 0 }, mode: 0 }] }];
+    for (const hierarchy of ['objects', 'groups']) {
+      const { result } = await importText(foreign([{ mesh: 0, children: [1, 2] }, { name: 'D', mesh: 1 }, { name: 'W', mesh: 2 }], { meshes }), { hierarchy });
+      expect(result.warnings).toEqual(['Skipped the lines and points of 2 mesh(es), only triangles can be imported: Draht, Wolke']);
+    }
+  });
+
+  it('keeps the origin of placed parents and children, mirrored or not', async () => {
+    const [tower, barrel] = [await cube('Turm', t([1, 0, 0], [0, 0, 0], [-1, 1, 1])), await cube('Rohr', t([1, 0, 2], [0, 30, 0]))];
+    await parent(barrel, tower);
+    await cube('Allein', t([0, 0, 5], [0, 0, 0], [-1, 1, 1]));
+    const before = state();
+    const { base64 } = await load();
+    const placed = async (params: Record<string, unknown>) => {
+      const { s } = await reimport(base64, params);
+      return { s, of: (name: string) => Object.values(s.objects).find((o) => o.name === name)! };
+    };
+    const moved = await placed({ position: [10, 0, 0] });
+    expect(moved.of('Turm').transform).toEqual(t([11, 0, 0], [0, 0, 0], [-1, 1, 1]));
+    same(transformMatrix(localOf(moved.s, moved.of('Rohr'))), transformMatrix(localOf(before, before.objects[barrel])), 'local');
+    // An object that is attached to nothing is baked as ever.
+    expect(moved.of('Allein').transform).toEqual(t());
+    const mirrored = await placed({ position: [10, 0, 0], rotation: [0, 90, 0], scale: [2, -2, 2] });
+    same(transformMatrix(localOf(mirrored.s, mirrored.of('Rohr'))), transformMatrix(localOf(before, before.objects[barrel])), 'mirrored local');
+    // The turned child would be sheared: only that is baked, about its origin.
+    const stretched = await placed({ scale: [3, 1, 1], position: [0, 1, 0] });
+    expect(stretched.of('Turm').transform).toEqual(t([3, 1, 0], [0, 0, 0], [-3, 1, 1]));
+    expect(stretched.of('Rohr').transform).toEqual(t([3, 1, 2]));
+    const matrix = new Matrix4().makeScale(3, 1, 1).setPosition(0, 1, 0).multiply(transformMatrix(before.objects[barrel].transform));
+    const { positions } = stretched.of('Rohr').mesh;
+    const source = before.objects[barrel].mesh.positions;
+    const corners = (p: readonly number[], m: Matrix4) => Array.from({ length: p.length / 3 }, (_, i) => new Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]).applyMatrix4(m).toArray().map((v) => (Math.round(v * 1e4) / 1e4 + 0).toFixed(4)).join()).sort();
+    expect(corners(positions, transformMatrix(stretched.of('Rohr').transform))).toEqual(corners(source, matrix));
   });
 
   it('ignores broken notes', async () => {

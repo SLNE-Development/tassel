@@ -14,30 +14,39 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 /** Whether the nodes of the file become objects with parents (true) or groups. */
 export function readsObjects(json: Json, hierarchy: ImportHierarchy = 'auto'): boolean {
   if (hierarchy !== 'auto') return hierarchy === 'objects';
-  return json.asset?.extras?.tessel?.hierarchy === true || list(json.skins).length > 0 || list(json.animations).length > 0;
+  if (json.asset?.extras?.tessel?.hierarchy === true || list(json.skins).length > 0 || list(json.animations).length > 0) return true;
+  // Other programs may drop what is noted on the file, but keep the notes on nodes. Changed names say nothing about parents.
+  return list(json.nodes).some((node) => {
+    const note = node?.extras?.tessel;
+    return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'inheritScale', 'group'].some((key) => key in note);
+  });
 }
 
 /** The name in the document of a node whose written name had to be changed, unless another application renamed it since. */
 export function notedName(node: Json | undefined): string {
-  const name = node?.extras?.tessel?.name;
-  return typeof name === 'string' && typeof node?.name === 'string' && node.name.startsWith(name) ? name : '';
+  const { name, kind } = node?.extras?.tessel ?? {};
+  if (typeof name !== 'string' || typeof node?.name !== 'string' || !node.name.startsWith(name)) return '';
+  // Only what the exporter adds, see `TesselNode`.
+  return (kind === 'mesh' ? /^_mesh(_\d+)?$/ : /^(_\d+)?$/).test(node.name.slice(name.length)) ? name : '';
 }
 
 const DEFAULT_EMPTY: EmptyDisplay = { display: 'axes', size: 1 };
 const sign = (s: Vec3): Vec3 => [s[0] < 0 ? -1 : 1, s[1] < 0 ? -1 : 1, s[2] < 0 ? -1 : 1];
 const times = (a: Vec3, b: Vec3): Vec3 => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+const isFinite3 = (...vectors: readonly Vec3[]) => vectors.every((v) => v.every(Number.isFinite));
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
 /**
  * The matrix as position / rotation / scale with the given signs of the scale, or null if it has no such form (shear,
- * a scale of 0). A mirroring matrix does not say which axes are mirrored; the scales of the nodes do.
+ * a scale of 0, numbers beyond the range). A mirroring matrix does not say which axes are mirrored; the scales of the nodes do.
  */
 export function signedTransform(matrix: Matrix4, signs: Vec3): Transform | null {
   const e = matrix.elements;
   const axes = [0, 4, 8].map((i) => new Vector3(e[i], e[i + 1], e[i + 2]));
   const lengths = axes.map((axis) => axis.length());
-  if (!e.every(Number.isFinite) || lengths.some((length) => length === 0)) return null;
-  axes.forEach((axis, i) => axis.multiplyScalar(signs[i] / lengths[i]));
+  // The length of a huge axis is Infinity, that of a tiny one 0.
+  if (!e.every(Number.isFinite) || !lengths.every((length) => length > 0 && length < Infinity)) return null;
+  axes.forEach((axis, i) => axis.divideScalar(lengths[i]).multiplyScalar(signs[i]));
   const [x, y, z] = axes;
   if (Math.max(Math.abs(x.dot(y)), Math.abs(x.dot(z)), Math.abs(y.dot(z))) > 1e-6 || x.clone().cross(y).dot(z) < 0) return null;
   const rotation = new Euler().setFromRotationMatrix(new Matrix4().makeBasis(x, y, z), 'XYZ');
@@ -49,7 +58,8 @@ function closestTransform(matrix: Matrix4): Transform {
   const [position, quaternion, scale] = [new Vector3(), new Quaternion(), new Vector3()];
   matrix.decompose(position, quaternion, scale);
   const closest = roundedTransform(position, new Euler().setFromQuaternion(quaternion, 'XYZ'), scale);
-  return [...closest.rotation, ...closest.scale].every(Number.isFinite) ? closest : { position: closest.position, rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const at: Vec3 = isFinite3(closest.position) ? closest.position : [0, 0, 0];
+  return isFinite3(closest.rotation, closest.scale) ? { ...closest, position: at } : { position: at, rotation: [0, 0, 0], scale: [1, 1, 1] };
 }
 
 /** Walks the tree of a glTF file (see `convertTree`) and adds an object for every node, linked by `key` and `parentKey`. */
@@ -89,7 +99,8 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
     };
     const visitGroups = (node: Object3D, path: string[], parent: number | null) => {
       for (const child of below(node)) {
-        if (noteOf(child).kind !== 'group') continue;
+        // A mesh there is worth more than the group.
+        if (noteOf(child).kind !== 'group' || isMesh(child) || primitives(child).length > 0) continue;
         const own = [...path, nameOf(child)];
         const index = addGroup(own, parent);
         groupOfNode.set(child, index);
@@ -144,13 +155,14 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
       }
       if (!object) {
         const transform = signedTransform(node.matrixWorld, signs) ?? closestTransform(node.matrixWorld);
+        const noted = isVec3(note.scale) ? times(transform.scale, note.scale) : transform.scale;
         const { display, size } = note.empty ?? {};
         const empty = emptyDisplays.includes(display) && Number.isFinite(size) && size > 0 ? { display, size } : DEFAULT_EMPTY;
         object = link(
           {
             name: nameOf(node),
             mesh: { positions: [], faces: [] },
-            transform: isVec3(note.scale) ? { ...transform, scale: times(transform.scale, note.scale) } : transform,
+            transform: isFinite3(noted) ? { ...transform, scale: noted } : transform,
             smooth: false,
             material: null,
             group: ownGroup,
