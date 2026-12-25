@@ -1,16 +1,11 @@
 // Schemas of the set data in project files (files are untrusted input) and the defaults of new sets.
 import { z } from 'zod';
-import { keyInterpolations } from '../types';
 import {
-  emitterShapes,
   mapFeatureKinds,
   mapStyles,
-  particleKinds,
   setParamTypes,
   setRuleActions,
   setTransitions,
-  type ParticleKind,
-  type ParticleSystem,
   type SetSettings,
 } from './types';
 
@@ -90,30 +85,4 @@ export const zoomChainSchema = z.object({
   shotIds: z.array(z.string()).default([]),
 });
 
-export const particleSystemSchema = z.object({
-  kind: z.enum(particleKinds),
-  emitter: z.object({ shape: z.enum(emitterShapes), size: vec3 }),
-  rate: z.number().min(0).max(10000),
-  rateKeys: z.array(z.object({ frame: z.number().int().min(0), value: z.number().min(0).max(10000), interpolation: z.enum(keyInterpolations) })).default([]),
-  lifetime: z.number().positive().max(600),
-  size: z.number().positive().max(1000),
-  speed: z.number().min(0).max(1000),
-  wind: vec3,
-  seed: z.number().int(),
-  maxParticles: z.number().int().min(1).max(100000),
-  startFrame: z.number().int().min(0).default(0),
-});
-
 export const defaultSetSettings: SetSettings = { unitMeters: 1, params: [], cameras: [], anchors: [], clips: [], rules: [] };
-
-/** What each kind of particle looks and moves like by default. */
-export const particleDefaults: Record<ParticleKind, Omit<ParticleSystem, 'kind' | 'seed' | 'rateKeys'> & { color: string; emissive: number }> = {
-  // Falling leaves: slow, swaying, spinning, from a wide area above.
-  laub: { emitter: { shape: 'box', size: [6, 0.5, 6] }, rate: 12, lifetime: 6, size: 0.14, speed: 0.6, wind: [0.4, 0, 0], maxParticles: 2000, startFrame: 0, color: '#c8742a', emissive: 0 },
-  // Rain: fast straight streaks from a wide area above.
-  regen: { emitter: { shape: 'box', size: [10, 0.2, 10] }, rate: 400, lifetime: 1.2, size: 0.25, speed: 9, wind: [0.5, 0, 0], maxParticles: 5000, startFrame: 0, color: '#9fb4c8', emissive: 0 },
-  // Sparks: a burst upward and out from a point, falling back under gravity.
-  funken: { emitter: { shape: 'point', size: [0, 0, 0] }, rate: 60, lifetime: 1.4, size: 0.04, speed: 4, wind: [0, 0, 0], maxParticles: 2000, startFrame: 0, color: '#ffb347', emissive: 4 },
-  // Smoke: rising slowly from a disc, growing and drifting with the wind.
-  rauch: { emitter: { shape: 'disc', size: [0.6, 0, 0.6] }, rate: 8, lifetime: 5, size: 0.5, speed: 0.8, wind: [0.3, 0, 0], maxParticles: 500, startFrame: 0, color: '#8a8a8a', emissive: 0 },
-};

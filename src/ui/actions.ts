@@ -290,7 +290,7 @@ export const actions: readonly Action[] = [
   ...modelImportActions(action),
   ...itemActions(action),
 
-  // Figures and the asset generator
+  // Asset generator
   ...studioActions(action),
 
   // Ansicht
@@ -379,7 +379,7 @@ export const actions: readonly Action[] = [
 
   // Agent tools: script console, scene check, survey and gallery.
   ...agentToolActions(action),
-  // Sets, maps and particles
+  // Sets and maps
   ...setActions(action),
   // Assets, instance sets, areas and scatter (ui/scene).
   ...sceneActions(action),

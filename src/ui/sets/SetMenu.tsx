@@ -1,14 +1,13 @@
 import { Menu } from '@base-ui/react/menu';
-import { ChevronRight, Globe, Layers, Map as MapIcon, Sparkles, Upload } from 'lucide-react';
+import { ChevronRight, Globe, Layers, Map as MapIcon, Upload } from 'lucide-react';
 import { selectActiveDoc, useApp } from '../../app/store';
 import { useSetLibrary } from '../../bridge/sets';
-import { particleKinds } from '../../core/sets/types';
 import { setLibrary } from '../../core/sets/library';
 import { documentName, useT } from '../../i18n';
 import { dispatch } from '../actions';
-import { ActionItem, MenuPopup, MenuSeparator, Submenu } from '../menu';
+import { ActionItem, MenuPopup, MenuSeparator } from '../menu';
 
-/** The "Set" menu of the menu bar: new sets and maps, inserting and editing sets, GeoJSON, particles, the browser. */
+/** The "Set" menu of the menu bar: new sets and maps, inserting and editing sets, GeoJSON, the browser. */
 export function SetMenu() {
   const t = useT();
   return (
@@ -27,26 +26,15 @@ export function SetMenu() {
         <MenuSeparator />
         <ActionItem id="map.import_file" />
         <MenuSeparator />
-        <Submenu title={t.sets.particles} icon={Sparkles}>
-          <SetAddItems particlesOnly />
-        </Submenu>
-        <MenuSeparator />
         <ActionItem id="set.browser" />
       </MenuPopup>
     </Menu.Root>
   );
 }
 
-/** Entries of the Add menu: insert a set, add particles. */
-export function SetAddItems({ particlesOnly = false }: { particlesOnly?: boolean }) {
-  return (
-    <>
-      {!particlesOnly && <ActionItem id="set.insert_file" icon={Layers} />}
-      {particleKinds.map((kind) => (
-        <ActionItem key={kind} id={`particles.add_${kind}`} icon={particlesOnly ? undefined : Sparkles} />
-      ))}
-    </>
-  );
+/** Entries of the Add menu: insert a set. */
+export function SetAddItems() {
+  return <ActionItem id="set.insert_file" icon={Layers} />;
 }
 
 /** "Stadt › Karte NRW" over the viewport when a set was opened from another document; the first part goes back. */

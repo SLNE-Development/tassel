@@ -1,7 +1,7 @@
-// Data model of sets (sub-scenes in their own files), maps (geo sets), zoom chains and particle systems.
+// Data model of sets (sub-scenes in their own files), maps (geo sets) and zoom chains.
 // DOM-free and immutable like the rest of core. The fields that hang on `DocState` / `SceneObject` are
 // all optional, so files written before sets existed load unchanged.
-import type { KeyInterpolation, Vec3 } from '../types';
+import type { Vec3 } from '../types';
 
 /** A value of a set parameter: scalars and lists of strings (e.g. region names). */
 export type SetParamValue = string | number | boolean | readonly string[];
@@ -161,46 +161,4 @@ export interface ZoomChain {
   readonly tilt: number;
   /** Ids of the set shots the chain wrote (replaced when it is generated again). */
   readonly shotIds: readonly string[];
-}
-
-// --------------------------------------------------------------------------------------------- particles
-
-export const particleKinds = ['laub', 'regen', 'funken', 'rauch'] as const;
-export type ParticleKind = (typeof particleKinds)[number];
-
-export const emitterShapes = ['point', 'box', 'disc'] as const;
-export type EmitterShape = (typeof emitterShapes)[number];
-
-/** A keyframe of the emission rate (particles per second). */
-export interface RateKey {
-  readonly frame: number;
-  readonly value: number;
-  readonly interpolation: KeyInterpolation;
-}
-
-/**
- * A particle system: the object's mesh is replaced by its particles at the displayed frame. Deterministic:
- * the particles at a frame depend only on these settings, the frame and the fps (core/particles).
- * Positions are in the object's local space (the emitter sits at its origin).
- */
-export interface ParticleSystem {
-  readonly kind: ParticleKind;
-  readonly emitter: { readonly shape: EmitterShape; readonly size: Vec3 };
-  /** Particles per second (when `rateKeys` is empty). */
-  readonly rate: number;
-  /** Keyframed rate; overrides `rate` when it has keys. */
-  readonly rateKeys: readonly RateKey[];
-  /** Seconds a particle lives. */
-  readonly lifetime: number;
-  /** Edge length of one particle in metres. */
-  readonly size: number;
-  /** Start speed in m/s (direction by kind). */
-  readonly speed: number;
-  /** Wind velocity in m/s, along the particle object's own axes. */
-  readonly wind: Vec3;
-  readonly seed: number;
-  /** No more particles than this are drawn at one time (the oldest are left out). */
-  readonly maxParticles: number;
-  /** First frame particles are emitted at; earlier frames show none. */
-  readonly startFrame: number;
 }

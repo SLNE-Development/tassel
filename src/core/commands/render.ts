@@ -139,7 +139,7 @@ export const renderCommands = [
       const app = ctx.get();
       const doc = activeDoc(app);
       // At a frame of the animation: the document as it looks there, and by default through its animated camera.
-      // Set inclusions, particles and set shots resolved (core/sets/compose.ts): a set shot renders with that set's sky and light.
+      // Set inclusions and set shots resolved (core/sets/compose.ts): a set shot renders with that set's sky and light.
       const state: DocState = hasReferences(doc.state) ? sceneAt(doc.state, p.frame ?? 0, { animate: p.frame !== undefined, shots: p.frame !== undefined }) : p.frame === undefined ? doc.state : animatedState(doc.state, p.frame);
       const animated = pictureCamera(doc.state.animation, p.frame, p.useAnimationCamera, p.view !== undefined || p.camera !== undefined);
       const stored = renderSettingsOf(state);

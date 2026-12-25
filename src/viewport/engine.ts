@@ -533,7 +533,7 @@ export class ViewportEngine {
     // Item definitions have no scene: they show the models picked for the editor's test inputs.
     if (doc.state.format === 'minecraft_item') return itemPreviewScene(doc.id) ?? doc.state;
     const state = doc.state;
-    // Set inclusions and particles are resolved (core/sets/compose.ts); set shots only show through the camera view.
+    // Set inclusions are resolved (core/sets/compose.ts); set shots only show through the camera view.
     if (hasReferences(state)) return sceneAt(state, frameOf(doc.id), { animate: !state.edit, shots: !state.edit && usePlayback.getState().cameraView });
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }

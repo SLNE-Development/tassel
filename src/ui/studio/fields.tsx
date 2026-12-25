@@ -1,32 +1,7 @@
 // Small form controls of the studio panels, on top of the shared ones.
-import type { Vec3 } from '../../core/types';
-import { ScrubField } from '../ScrubField';
 import { FieldRow, TextField } from '../minecraft/fields';
 
-export { FieldRow, SectionTitle, smallButton } from '../minecraft/fields';
-
-const axes = ['X', 'Y', 'Z'] as const;
-const axisColors = ['var(--axis-x, #e5484d)', 'var(--axis-y, #46a758)', 'var(--axis-z, #3e63dd)'];
-
-export function Vec3Row({ label, value, step = 0.1, onCommit }: { label: string; value: Vec3; step?: number; onCommit(value: Vec3): void }) {
-  return (
-    <FieldRow title={label}>
-      <div className="grid grid-cols-3 gap-1">
-        {axes.map((axis, i) => (
-          <ScrubField
-            key={axis}
-            label={axis}
-            ariaLabel={`${label} ${axis}`}
-            color={axisColors[i]}
-            value={value[i]}
-            step={step}
-            onCommit={(v) => onCommit(value.map((x, j) => (j === i ? v : x)) as Vec3)}
-          />
-        ))}
-      </div>
-    </FieldRow>
-  );
-}
+export { FieldRow, smallButton } from '../minecraft/fields';
 
 /** Colour with optional alpha (#rrggbb or #rrggbbaa); the alpha part is kept when the colour is picked. */
 export function ColorRow({ label, value, onCommit }: { label: string; value: string; onCommit(value: string): void }) {

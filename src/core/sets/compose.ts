@@ -1,14 +1,13 @@
 // What a document shows at a frame once its references are resolved: set inclusions replaced by the set's
-// content (with the inclusion's parameters, transform and the set's own animation), particle objects by
-// their particles, and - inside a set shot - the whole picture by the shot's set with its own sky and light.
+// content (with the inclusion's parameters, transform and the set's own animation), and - inside a set
+// shot - the whole picture by the shot's set with its own sky and light.
 //
 // RENDER SERVICE: `sceneAt(state, frame)` is the one function to call before handing a document's state to the
 // viewport (`ViewportService.screenshot`) or to the path tracer (`RenderService`): it returns a plain
 // DocState of the picture at that frame, with the `render` settings (environment, sun, ground) of whatever set is
 // on screen. `setFrameState(path, frame, params)` gives one set on its own, and `renderSetFrame`
 // (core/sets/render.ts, MCP `set_render_frame`) renders it through a camera.
-import { animatedState, DEFAULT_FPS } from '../animation';
-import { particleMesh } from '../particles/particles';
+import { animatedState } from '../animation';
 import { eulerMatrix, rotateAbout, scaleAbout } from '../transformMath';
 import type { DocState, Material, Modifier, SceneObject, Texture, Transform } from '../types';
 import { setKey, setLibrary, type SetLibrary } from './library';
@@ -51,7 +50,7 @@ export function hasReferences(state: DocState): boolean {
   if (state.setShots && state.setShots.length > 0) return true;
   for (const id of state.order) {
     const obj = state.objects[id];
-    if (obj && (obj.setRef || obj.particles)) return true;
+    if (obj?.setRef) return true;
   }
   return false;
 }
@@ -93,9 +92,9 @@ export function sceneAt(state: DocState, frame: number, options: ComposeOptions 
           ...(state.animation ? { animation: { ...state.animation, tracks: {} } } : {}),
           setShots: undefined,
         }
-      : expand(base, frame, library, [], state);
+      : expand(base, frame, library, []);
   } else {
-    result = expand(base, frame, library, [], state);
+    result = expand(base, frame, library, []);
   }
   composed.add(result);
   lastResult.set(state, { frame, version: library.version, shots, animate, result });
@@ -104,7 +103,7 @@ export function sceneAt(state: DocState, frame: number, options: ComposeOptions 
 
 /**
  * One set on its own at a frame of its own timeline, with parameter values: its objects animated, its
- * parameter rules applied, its inclusions and particles resolved. Null if the set is not loaded (it is then
+ * parameter rules applied, its inclusions resolved. Null if the set is not loaded (it is then
  * asked for). The result carries the set's own render settings (sky, sun, ground).
  */
 export function setFrameState(path: string, frame: number, params: ParamValues | undefined, library: SetLibrary = setLibrary): DocState | null {
@@ -119,27 +118,20 @@ export function setFrameState(path: string, frame: number, params: ParamValues |
 function setContent(set: DocState, frame: number, params: ParamValues | undefined, library: SetLibrary, stack: readonly string[]): DocState {
   const values = resolveParams(set.set?.params ?? [], params);
   const animated = applySetParams(animatedState(set, Math.max(0, frame)), values);
-  return expand(animated, frame, library, stack, set);
+  return expand(animated, frame, library, stack);
 }
 
-/** `base` with inclusions expanded and particles turned into meshes. `source` is the un-animated state. */
-function expand(base: DocState, frame: number, library: SetLibrary, stack: readonly string[], source: DocState): DocState {
+/** `base` with inclusions expanded. */
+function expand(base: DocState, frame: number, library: SetLibrary, stack: readonly string[]): DocState {
   let objects: Record<string, SceneObject> | null = null;
   let order: string[] | null = null;
   let materials: Record<string, Material> = base.materials as Record<string, Material>;
   let textures: Record<string, Texture> = base.textures as Record<string, Texture>;
-  const fps = source.animation?.fps ?? DEFAULT_FPS;
   for (let n = 0; n < base.order.length; n++) {
     const id = base.order[n];
     const obj = base.objects[id];
     if (order) order.push(id);
     if (!obj) continue;
-    if (obj.particles) {
-      objects ??= { ...base.objects };
-      const { particles, ...rest } = obj;
-      objects[id] = { ...rest, mesh: particleMesh(particles, frame, fps) };
-      continue;
-    }
     if (!obj.setRef) continue;
     const key = setKey(obj.setRef.path);
     if (stack.includes(key) || stack.length >= MAX_DEPTH) continue;
@@ -175,7 +167,7 @@ function placeChild(ref: SceneObject, child: SceneObject, refId: string): SceneO
   const modifiers: readonly Modifier[] = child.modifiers.some((m) => m.type === 'boolean' && m.targetId)
     ? child.modifiers.map((m) => (m.type === 'boolean' && m.targetId ? { ...m, targetId: `${refId}${SET_CHILD_SEPARATOR}${m.targetId}` } : m))
     : child.modifiers;
-  const { setRef: _setRef, particles: _particles, ...plain } = child;
+  const { setRef: _setRef, ...plain } = child;
   const result: SceneObject = {
     ...plain,
     id,

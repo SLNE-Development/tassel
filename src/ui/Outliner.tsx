@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Eye, EyeOff, Folder, FolderOpen, Layers, Sparkles } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, Folder, FolderOpen, Layers } from 'lucide-react';
 import { filteredObjects, InstanceChildren, ObjectKindIcon, OutlinerFilter } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
 import { Fragment, memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -114,13 +114,12 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
-  // Set inclusions open their set on double-click (renaming stays in the context menu and F2); particles get their own icon.
-  const kind = useApp((s) => (selectDocState(s).objects[id]?.setRef ? 'set' : selectDocState(s).objects[id]?.particles ? 'particles' : 'object'));
+  // Set inclusions open their set on double-click (renaming stays in the context menu and F2).
+  const kind = useApp((s) => (selectDocState(s).objects[id]?.setRef ? 'set' : 'object'));
   const t = useT();
 
   const select = (e: MouseEvent | KeyboardEvent) =>
     void dispatch('scene.select', { ids: [id], mode: e.ctrlKey || e.metaKey || e.shiftKey ? 'toggle' : 'replace' });
-  const RowIcon = kind === 'set' ? Layers : kind === 'particles' ? Sparkles : Box;
 
   return (
     <div
@@ -142,9 +141,9 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
     >
       {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-      {/* Set inclusions and particles have their own icon; otherwise a box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
-      {kind === 'set' || kind === 'particles' ? (
-        <RowIcon size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
+      {/* Set inclusions have their own icon; otherwise a box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
+      {kind === 'set' ? (
+        <Layers size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
       ) : (
         <ObjectKindIcon id={id} selected={selected} visible={visible} />
       )}

@@ -1,4 +1,4 @@
-// Small pure helpers the set, map and particle commands share for adding things to a document state.
+// Small pure helpers the set and map commands share for adding things to a document state.
 import { newId, uniqueName } from '../state';
 import type { DocState, Group, Material, PolyMesh, SceneObject, Transform } from '../types';
 
