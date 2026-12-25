@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Frontend;
+use crate::bridge::{Frontend, NO_ANSWER};
 use crate::tools::{self, NativeTool, short};
 use crate::workspace::{self, Workspace, to_json};
 
@@ -117,8 +117,9 @@ pub fn tools() -> Vec<NativeTool> {
         when uncommitted changes would be overwritten, and when open documents of the project have unsaved changes \
         (the error names them; save them first or pass continueWithUnsaved). Open documents follow the files as in \
         the Projects panel, and the user sees the same notices: saved .tessel documents are opened again under a NEW \
-        id (documents.reloaded: [{ previousId, id, name }]); unsaved documents, and other documents whose file \
-        changed, are detached from it and stay open (documents.detached: [{ id, name }]). Returns \
+        id (documents.reloaded: [{ previousId, id, name }]); unsaved documents whose file changed or is gone, and \
+        other documents whose changed file cannot be opened again, are detached from it and stay open \
+        (documents.detached: [{ id, name }]). Returns \
         { branch, documents }.",
       input_schema: only_project(json!({ "branch": { "type": "string" }, "continueWithUnsaved": unsaved_schema() })),
     },
@@ -139,8 +140,9 @@ pub fn tools() -> Vec<NativeTool> {
         nothing changes and the error names the files. Also refused when open documents of the project have unsaved \
         changes (the error names them; save them first or pass continueWithUnsaved). Open documents follow the files \
         as in the Projects panel, and the user sees the same notices: after new commits, saved .tessel documents are \
-        opened again under a NEW id (documents.reloaded: [{ previousId, id, name }]); unsaved documents, and other \
-        documents, whose file changed are detached from it and stay open (documents.detached: [{ id, name }]). \
+        opened again under a NEW id (documents.reloaded: [{ previousId, id, name }]); unsaved documents whose file \
+        changed or is gone, and other documents whose changed file cannot be opened again, are detached from it and \
+        stay open (documents.detached: [{ id, name }]). \
         Returns { result (up-to-date | fast-forward | merged), branch, commit, documents }.",
       input_schema: only_project(json!({ "continueWithUnsaved": unsaved_schema() })),
     },
@@ -282,7 +284,17 @@ pub async fn call_with<F: Frontend>(ws: &Workspace, frontend: &F, tool: &str, ar
         "branch": text(&map, "branch", false)?,
         "continueWithUnsaved": flag(&map, "continueWithUnsaved")?.unwrap_or(false),
       });
-      let mut reply = frontend.call("projects.agent_git", params, GIT_TIMEOUT).await?;
+      let mut reply = frontend.call("projects.agent_git", params, GIT_TIMEOUT).await.map_err(|error| {
+        if !error.contains(NO_ANSWER) {
+          return error;
+        }
+        format!(
+          "{tool} did not finish within {} minutes. It may still finish: the editor keeps working on it and then \
+           updates the open documents. Check with git_status before trying again. A remote that stops answering keeps \
+           Tessel busy with it until the app is restarted.",
+          GIT_TIMEOUT.as_secs() / 60
+        )
+      })?;
       let mut result = if pull { reply["result"].take() } else { json!({ "branch": reply["result"].take() }) };
       result["documents"] = reply["documents"].take();
       Ok(with_project(result))
@@ -479,6 +491,38 @@ mod tests {
     for path in ["../evil.txt", " ../evil.txt", outside.as_str()] {
       assert!(commit(&[path]).unwrap_err().contains("not among the changes"), "{path}");
     }
+  }
+
+  #[test]
+  fn a_git_call_without_an_answer_says_it_may_still_finish() {
+    let (_config, _project, ws) = setup("ws-timeout");
+    let mock = Mock::with(|command, _| {
+      (command == "projects.agent_git").then(|| Err(format!("The editor {} \"projects.agent_git\" within 600 seconds.", NO_ANSWER)))
+    });
+    let error = block_on(call_with(&ws, &mock, "git_pull", json!({ "project": "Survival" }))).unwrap_err();
+    assert!(error.contains("may still finish") && error.contains("git_status"), "{error}");
+    assert!(!error.contains("agent_git"), "{error}");
+  }
+
+  #[test]
+  fn writing_tools_ask_before_they_write() {
+    let (_config, project, ws) = setup("ws-busy");
+    let mock = Mock::with(|command, _| (command == "projects.before_write").then(|| Err("A pull is running".into())));
+    let saved = block_on(call_with(&ws, &mock, "project_save", json!({ "project": "Survival", "path": "lamp.tessel" })));
+    assert_eq!(saved.unwrap_err(), "A pull is running");
+    let path = project.0.join("item.json").to_string_lossy().into_owned();
+    assert_eq!(block_on(tools::call_single(&mock, "file_export", json!({ "path": path }))).unwrap_err(), "A pull is running");
+    assert!(!project.0.join("lamp.tessel").exists() && !project.0.join("item.json").exists());
+  }
+
+  #[test]
+  fn an_export_without_document_id_names_the_document_it_started_with() {
+    let (_config, project, _ws) = setup("ws-writer");
+    let mock = Mock::new();
+    let path = project.0.join("item.json").to_string_lossy().into_owned();
+    block_on(tools::call_single(&mock, "file_export", json!({ "path": path }))).unwrap();
+    assert_eq!(mock.calls_of("export.file")[0]["documentId"], "doc1");
+    assert_eq!(mock.calls_of("projects.files_replaced")[0]["writerId"], "doc1");
   }
 
   #[test]

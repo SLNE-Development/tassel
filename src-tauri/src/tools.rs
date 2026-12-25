@@ -847,6 +847,7 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
 
   let json = field(&doc, "json", "document.serialize")?;
   let bytes = files::encode_project(json);
+  before_write(frontend, &path).await?;
   files::write_bytes(&path, &bytes).await?;
 
   let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
@@ -887,6 +888,11 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   }
   add_replaced(&mut result, replaced);
   Ok(result)
+}
+
+/// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
+async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
+  frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await.map(drop)
 }
 
 /// Tells the editor that `path` was just written: other open tabs of that file are detached from it, as
@@ -961,8 +967,17 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let ExportArgs { path, format, selection_only, document_id } = ExportArgs::parse(args)?;
 
+  // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
+  let active = match document_id {
+    None if format == "json" => document_info(frontend, None).await.and_then(|info| info.id.as_str().map(str::to_string)),
+    _ => None,
+  };
+  let document_id = document_id.or(active.as_deref());
   let params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
+  if format == "json" {
+    before_write(frontend, path).await?;
+  }
 
   let mut written = vec![path.to_string()];
   let bytes = if format == "obj" {
@@ -1001,7 +1016,6 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     "files": written,
     "selectionOnly": selection_only
   });
-  // A Minecraft model may be open as a document; without a documentId the active one was exported.
   if format == "json" {
     add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
   }

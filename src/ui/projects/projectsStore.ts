@@ -268,7 +268,7 @@ export async function openEntry(path: string): Promise<void> {
     switch (fileKind(name)) {
       case 'tessel': {
         const app = useApp.getState();
-        const open = Object.values(app.docs).find((doc) => doc.filePath === file);
+        const open = Object.values(app.docs).find((doc) => doc.filePath !== null && samePath(doc.filePath, file));
         if (open) {
           await execute('document.switch', { id: open.id });
           return;
@@ -419,6 +419,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
     const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string; revision: string };
     let filePath: string;
     try {
+      assertNotRewriting([absolutePath(project.path, path)]);
       filePath = await projectsApi.writeText(project.id, path, doc.json, overwrite);
     } catch (error) {
       if (!isFileExists(error)) throw error;
@@ -540,7 +541,11 @@ export async function agentGit({
     throw new Error(
       `Nothing was changed: open documents of the project "${project.name}" have unsaved changes: ${listed(unsaved)}. ` +
         'Save them first (file_save with documentId), or pass continueWithUnsaved: true. Then an unsaved document whose ' +
-        'file changes is detached from it and stays open with its changes.',
+        'file changes is detached from it and stays open with its changes.' +
+        (unsaved.some((doc) => extensionOf(doc.filePath!) !== 'tessel')
+          ? ' file_save only writes .tessel files: a Minecraft model (.json) is written with file_export to its own path ' +
+            'and still counts as unsaved afterwards, so it needs continueWithUnsaved: true.'
+          : ''),
     );
   }
   const documents: OpenDocChanges = { reloaded: [], detached: [] };
@@ -560,6 +565,14 @@ export async function agentGit({
     if (documents.reloaded.length > 0) notes.push(`Reloaded with new ids: ${listed(documents.reloaded)}.`);
     throw new Error(notes.join(' '));
   }
+}
+
+/** A file tool is about to write these files. */
+export function agentBeforeWrite({ paths }: { paths: string[] }): Record<string, never> {
+  if (rewrites(paths)) {
+    throw new Error('Nothing was written: a pull or branch switch is running in this project. Try again when it has finished (see git_status).');
+  }
+  return {};
 }
 
 /** A file tool has written these files: other open tabs of them are detached, like after a save in the panel. */
@@ -595,6 +608,19 @@ async function readOpenFiles(project: ProjectRef): Promise<Map<string, string | 
   return new Map(await Promise.all(projectDocs(project).map(read)));
 }
 
+/** The folder of the project whose files a pull or branch switch is rewriting right now. */
+let rewriting: string | null = null;
+
+const rewrites = (paths: string[]) => paths.some((path) => rewriting !== null && relativeTo(rewriting, path) !== null);
+
+/**
+ * Throws while one of these files may be replaced by a pull or branch switch: saving an open document then,
+ * before it was followed, would overwrite the new version.
+ */
+export function assertNotRewriting(paths: string[]): void {
+  if (rewrites(paths)) throw new Error(getT().projects.rewriting);
+}
+
 /**
  * Runs a git operation that may rewrite project files and brings the open documents in line with the
  * disk afterwards, also after a failure: that can happen when files are already written.
@@ -607,14 +633,22 @@ async function rewritingFiles<T>(
 ): Promise<T> {
   const before = await readOpenFiles(project);
   let reloadAll = false;
+  rewriting = project.path;
   try {
     const result = await run();
     reloadAll = rewrote(result);
     return result;
   } finally {
-    await followFiles(project, before, reloadAll, changes);
+    await followFiles(project, before, reloadAll, changes).finally(() => (rewriting = null));
   }
 }
+
+/** Closes a document, unless it has unsaved changes by the time the command runs or is gone already. */
+const closeSaved = (id: string) =>
+  execute('document.close', { id, onlySaved: true }).then(
+    () => true,
+    () => false,
+  );
 
 /**
  * An unsaved document whose file changed or is gone is cut loose from it, so that the next save asks
@@ -651,17 +685,19 @@ async function followFiles(project: ProjectRef, before: Map<string, string | nul
     try {
       const wasActive = useApp.getState().activeDocId === id;
       const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
-      // Edits may have arrived while loading: those are never closed away.
-      const old = useApp.getState().docs[id];
-      if (old && !old.dirty) {
-        await execute('document.close', { id });
+      // Edits may have arrived while loading, or still be queued: those are never closed away.
+      const { locked } = useApp.getState().docs[id] ?? {};
+      if (await closeSaved(id)) {
         // An agent's lock stays with the document.
-        if (old.locked) useApp.setState((s) => (own(s.docs, fresh.id) ? withDoc(s, { ...s.docs[fresh.id]!, locked: old.locked }) : s));
-        changes.reloaded.push({ previousId: id, id: fresh.id, name: old.name });
-      } else if (old && changed(relative)) unlink(old);
-      else {
-        await execute('document.close', { id: fresh.id });
-        if (old && wasActive) await execute('document.switch', { id });
+        if (locked) useApp.setState((s) => (own(s.docs, fresh.id) ? withDoc(s, { ...s.docs[fresh.id]!, locked }) : s));
+        changes.reloaded.push({ previousId: id, id: fresh.id, name: doc.name });
+      } else {
+        const old = useApp.getState().docs[id];
+        if (old && changed(relative)) unlink(old);
+        else {
+          await closeSaved(fresh.id);
+          if (old && wasActive) await execute('document.switch', { id });
+        }
       }
     } catch {
       // Not a readable document any more.

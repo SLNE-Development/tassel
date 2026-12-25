@@ -1062,3 +1062,16 @@ fn a_batch_reports_to_the_activity_list_and_can_be_cancelled() {
   // The request is forgotten once the batch ended.
   assert!(jobs::cancel_reason(job).is_none());
 }
+
+#[test]
+fn a_transaction_that_could_not_be_undone_or_recorded_says_so() {
+  for (fail, command, answer, expected) in [
+    (true, "history.rollback_transaction", json!({ "rolledBack": false, "reason": "the document was closed" }), "not rolled back: the document was closed"),
+    (false, "history.commit_transaction", json!({ "committed": false, "reason": "the document was closed" }), "not committed: the document was closed"),
+  ] {
+    let mock = Mock::with(move |name, _| (name == command).then(|| Ok(answer.clone())));
+    let commands = if fail { json!([{ "tool": "scene_fail" }]) } else { json!([{ "tool": "scene_transform" }]) };
+    let output = call(&mock, "batch", json!({ "transaction": true, "commands": commands }));
+    assert_eq!(output.value["transaction"], expected);
+  }
+}

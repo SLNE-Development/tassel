@@ -5,6 +5,7 @@ import { factoryModelName } from '../core/modelFiles';
 import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
+import { assertNotRewriting } from '../ui/projects/projectsStore';
 import { suggestedFileName } from './fileNames';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
@@ -57,6 +58,7 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
   // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.
   const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string; revision: string };
+  assertNotRewriting([path]);
   await invoke('write_text_file', { path, contents: doc.json });
   // With the revision, what changed while the file was written stays unsaved.
   await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision });

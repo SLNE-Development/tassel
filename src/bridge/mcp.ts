@@ -8,7 +8,7 @@ import { documentIdDescription, documentTargeting } from '../core/commands/targe
 import { formatNote } from '../core/formats';
 import { own } from '../core/state';
 import type { AppState } from '../core/types';
-import { agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
+import { agentBeforeWrite, agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
 
 export interface McpStatus {
   running: boolean;
@@ -112,6 +112,7 @@ function errorMessage(error: unknown): string {
  */
 const INTERNAL_CALLS = new Map<string, (params: never) => unknown>([
   ['projects.agent_git', agentGit],
+  ['projects.before_write', agentBeforeWrite],
   ['projects.files_replaced', agentFilesReplaced],
 ]);
 

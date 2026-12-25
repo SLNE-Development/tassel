@@ -370,6 +370,72 @@ describe('git and file tools of AI clients', () => {
     expect(buildManifest().map((entry) => entry.id)).not.toContain('projects.agent_git');
   });
 
+  for (const spelled of ['models\\..\\models\\chair.tessel', '\\models\\chair.tessel']) {
+    for (const [prefix, label] of [['', spelled], ['\\\\?\\', `verbatim ${spelled}`]]) {
+      it(`follows a document opened as ${label}`, async () => {
+        const id = await openDocument(true);
+        useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${prefix}${ROOT}\\${spelled}` }));
+        await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/unsaved changes: chair/);
+        const remote = await remoteVersion();
+        onGit = () => (files['models/chair.tessel'] = remote);
+        await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
+        expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+      });
+    }
+  }
+
+  it('keeps an edit that was queued while the document was reloaded', async () => {
+    const id = await openDocument(false);
+    const remote = await remoteVersion();
+    let edit: Promise<unknown> | undefined;
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      const count = Object.keys(useApp.getState().docs).length;
+      const stop = useApp.subscribe((app) => {
+        if (Object.keys(app.docs).length === count) return;
+        stop();
+        // After the loading command has its place in the queue, before the old tab is closed.
+        queueMicrotask(() => (edit = execute('scene.add_primitive', { type: 'cube' }, { documentId: id })));
+      });
+    };
+    const answer = await store.agentGit({ project: target, action: 'pull' });
+    await edit;
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+    expect(objects(id)).toBe(1);
+    expect(answer.documents.detached).toEqual([{ id, name: 'chair' }]);
+  });
+
+  it('says how to save a Minecraft model that has unsaved changes', async () => {
+    const id = await openDocument(true);
+    useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${ROOT}\\items\\sword.json` }));
+    await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/\.json.*file_export.*continueWithUnsaved/);
+  });
+
+  it('does not let anything be saved into a project while its files are being rewritten', async () => {
+    const id = await openDocument(false);
+    const written = `${ROOT}\\models\\chair.tessel`;
+    let during: unknown[] = [];
+    onGit = () => {
+      const attempt = (run: () => unknown) => {
+        try {
+          run();
+          return null;
+        } catch (error) {
+          return String(error);
+        }
+      };
+      during = [
+        attempt(() => store.assertNotRewriting([written])),
+        attempt(() => store.agentBeforeWrite({ paths: [`\\\\?\\${written}`] })),
+        attempt(() => store.assertNotRewriting(['C:\\elsewhere\\chair.tessel'])),
+      ];
+    };
+    await store.agentGit({ project: target, action: 'pull' });
+    expect(during).toEqual([expect.stringContaining(getT().projects.rewriting), expect.stringContaining('pull or branch switch'), null]);
+    expect(() => store.assertNotRewriting([written])).not.toThrow();
+    expect(useApp.getState().docs[id]).toBeUndefined();
+  });
+
   it('refuses while another git operation runs', async () => {
     useProjects.setState({ busy: 'push' });
     await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/another git operation/);

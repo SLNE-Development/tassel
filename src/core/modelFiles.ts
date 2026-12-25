@@ -98,10 +98,11 @@ export function relativePath(root: string, path: string): string | null {
 
 /**
  * An absolute path spelled one way, for comparing: '/' as the separator, no ".", ".." or repeated
- * separators. A drive ("C:") or share ("//host/share") stays, and ".." does not climb above it.
+ * separators. A drive ("C:") or share ("//host/share") stays, and ".." does not climb above it. The verbatim
+ * prefixes of Windows ("\\?\C:", "\\?\UNC\host") are dropped.
  */
 export function normalisePath(path: string): string {
-  const slashed = path.replace(/\\/g, '/');
+  const slashed = path.replace(/\\/g, '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\/(?=[a-z]:)/i, '');
   const prefix = /^(\/\/[^/]+\/+[^/]+|[a-z]:|)/i.exec(slashed)![0];
   const parts: string[] = [];
   for (const part of slashed.slice(prefix.length).split('/')) {
