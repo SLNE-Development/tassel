@@ -1,4 +1,4 @@
-import { execute, selectDocState, useApp } from '../../app/store';
+import { execute, useApp } from '../../app/store';
 import type { PaintBrush, StrokePoint, Texture } from '../../core/types';
 import { beginStrokePreview, compositeTexture, type StrokePreview } from '../../imaging';
 import { notifyError } from '../toast';
@@ -9,8 +9,10 @@ const BREAK = null;
 
 /** A stroke between pointer down and pointer up: one preview, one `paint.stroke`, however often it breaks at UV seams. */
 interface Stroke {
+  /** The document it began in: the tab may change before it ends, and texture ids repeat across documents. */
+  docId: string;
   textureId: string;
-  /** The layer it paints on, known once the preview has started. */
+  /** The layer it paints on: the one selected when it began, else known once the preview has started. */
   layerId: string | null;
   brush: PaintBrush;
   /** Set by the first point: only then does the stroke touch the document. */
@@ -19,7 +21,12 @@ interface Stroke {
   waiting: (StrokePoint | typeof BREAK)[];
   preview: StrokePreview | null;
   failed: boolean;
+  /** The tab changed: what the pointer does from now on belongs to another view. */
+  left: boolean;
 }
+
+/** The texture as its document has it now, whether or not that document is visible. */
+const textureIn = (docId: string, textureId: string): Texture | undefined => useApp.getState().docs[docId]?.state.textures[textureId];
 
 /**
  * The pixels of the texture being painted, as the viewport shows them: the document texture's
@@ -36,6 +43,8 @@ class PaintSession {
   height = 0;
   /** The document texture `pixels` shows (while a stroke runs: the one it started from). */
   shown: Texture | null = null;
+  /** The document `pixels` belongs to. */
+  private shownDoc: string | null = null;
 
   private stroke: Stroke | null = null;
   /** Previews and commits run strictly one after the other: a preview needs the texture its predecessor committed. */
@@ -61,7 +70,8 @@ class PaintSession {
     for (const listener of this.listeners) listener();
   }
 
-  private show(texture: Texture, pixels: Uint8ClampedArray, width: number, height: number): void {
+  private show(docId: string, texture: Texture, pixels: Uint8ClampedArray, width: number, height: number): void {
+    this.shownDoc = docId;
     this.shown = texture;
     this.pixels = pixels;
     this.width = width;
@@ -71,8 +81,14 @@ class PaintSession {
 
   /** Follows the document and the paint target, unless a stroke of our own is under way. */
   private sync(): void {
-    if (this.busy > 0) return;
     const app = useApp.getState();
+    if (this.stroke && this.stroke.docId !== app.activeDocId) this.stroke.left = true;
+    // Another document may use the same texture ids: nothing of this one's picture may stand in there, not even while a stroke is committed.
+    if (this.shownDoc !== null && this.shownDoc !== app.activeDocId) {
+      this.shownDoc = this.textureId = this.shown = this.pixels = this.loading = null;
+      this.changed();
+    }
+    if (this.busy > 0) return;
     const target = app.workspace === 'paint' ? currentTarget() : null;
     const texture = target && !target.problem ? target.texture : undefined;
     if (!texture) {
@@ -91,11 +107,12 @@ class PaintSession {
     if (texture === this.shown && this.pixels) return;
     if (texture === this.loading) return;
     this.loading = texture;
+    const docId = app.activeDocId;
     compositeTexture(texture).then(
       ({ width, height, pixels }) => {
         if (this.loading !== texture) return;
         this.loading = null;
-        if (this.busy === 0) this.show(texture, pixels, width, height);
+        if (this.busy === 0) this.show(docId, texture, pixels, width, height);
       },
       (error) => {
         if (this.loading === texture) this.loading = null;
@@ -132,7 +149,8 @@ class PaintSession {
   begin(brush: PaintBrush): boolean {
     const target = currentTarget();
     if (target.problem || !target.texture) return false;
-    const stroke: Stroke = { textureId: target.texture.id, layerId: null, brush, waiting: [], started: false, preview: null, failed: false };
+    const docId = useApp.getState().activeDocId;
+    const stroke: Stroke = { docId, textureId: target.texture.id, layerId: target.layer?.id ?? null, brush, waiting: [], started: false, preview: null, failed: false, left: false };
     this.stroke = stroke;
     return true;
   }
@@ -140,22 +158,27 @@ class PaintSession {
   private prepare(stroke: Stroke): void {
     this.enqueue(async () => {
       try {
-        let texture = selectDocState(useApp.getState()).textures[stroke.textureId];
+        const { docId, textureId } = stroke;
+        // Closed meanwhile: nothing left to paint on.
+        if (!useApp.getState().docs[docId]) return;
+        let texture = textureIn(docId, textureId);
         if (!texture) throw new Error('The texture no longer exists');
         // An image without layers (imported, generated) gets them on the first stroke.
-        if (!texture.layers?.length) {
-          const { layerId } = (await execute('paint.add_layer', { textureId: texture.id })) as { layerId: string };
-          usePaint.setState((s) => ({ activeLayer: { ...s.activeLayer, [stroke.textureId]: layerId } }));
-          texture = selectDocState(useApp.getState()).textures[stroke.textureId];
+        if (!stroke.layerId && !texture.layers?.length) {
+          const { layerId } = (await execute('paint.add_layer', { textureId }, { documentId: docId })) as { layerId: string };
+          usePaint.setState((s) => ({ activeLayer: { ...s.activeLayer, [textureId]: layerId } }));
+          texture = textureIn(docId, textureId)!;
         }
-        const layer = activeLayerOf(texture);
+        const layer = stroke.layerId ? texture.layers?.find((l) => l.id === stroke.layerId) : activeLayerOf(texture);
         if (!layer) throw new Error('The texture has no layer to paint on');
         const preview = await beginStrokePreview(texture, layer.id, stroke.brush);
         stroke.preview = preview;
         stroke.layerId = layer.id;
-        this.loading = null;
-        this.textureId = texture.id;
-        this.show(texture, preview.pixels, preview.width, preview.height);
+        if (useApp.getState().activeDocId === docId) {
+          this.loading = null;
+          this.textureId = textureId;
+          this.show(docId, texture, preview.pixels, preview.width, preview.height);
+        }
         this.flush(stroke);
       } catch (error) {
         stroke.failed = true;
@@ -190,7 +213,7 @@ class PaintSession {
   /** Continues the stroke with more UV points. */
   add(points: readonly StrokePoint[]): void {
     const stroke = this.stroke;
-    if (!stroke || stroke.failed || points.length === 0) return;
+    if (!stroke || stroke.failed || stroke.left || points.length === 0) return;
     stroke.waiting.push(...points);
     if (stroke.started) return this.flush(stroke);
     stroke.started = true;
@@ -203,7 +226,7 @@ class PaintSession {
    */
   split(): void {
     const stroke = this.stroke;
-    if (!stroke || stroke.failed) return;
+    if (!stroke || stroke.failed || stroke.left) return;
     stroke.waiting.push(BREAK);
     this.flush(stroke);
   }
@@ -218,16 +241,15 @@ class PaintSession {
       const preview = stroke.preview;
       if (stroke.failed || !preview) return;
       this.flush(stroke);
-      if (preview.points.length === 0) return;
-      await execute('paint.stroke', {
-        textureId: stroke.textureId,
-        layerId: stroke.layerId,
-        points: preview.points,
-        ...(preview.breaks.length > 0 ? { breaks: preview.breaks } : {}),
-        ...stroke.brush,
-      });
+      const { docId, textureId } = stroke;
+      if (preview.points.length === 0 || !useApp.getState().docs[docId]) return;
+      await execute(
+        'paint.stroke',
+        { textureId, layerId: stroke.layerId, points: preview.points, ...(preview.breaks.length > 0 ? { breaks: preview.breaks } : {}), ...stroke.brush },
+        { documentId: docId },
+      );
       // From here on the picture is the committed texture itself (the service has it at hand: no decoding).
-      const texture = selectDocState(useApp.getState()).textures[stroke.textureId];
+      const texture = textureIn(docId, textureId);
       if (!texture) return;
       const { width, height, pixels } = await compositeTexture(texture);
       if (import.meta.env.DEV) {
@@ -237,7 +259,7 @@ class PaintSession {
         this.previewMismatch = differing;
         if (differing > 0) console.warn(`Paint: the committed stroke differs from its preview in ${differing} bytes`);
       }
-      this.show(texture, pixels, width, height);
+      if (useApp.getState().activeDocId === docId) this.show(docId, texture, pixels, width, height);
     });
   }
 
