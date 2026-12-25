@@ -1,6 +1,7 @@
 import { Toast } from '@base-ui/react/toast';
 import { Tooltip } from '@base-ui/react/tooltip';
 import { useApp } from '../app/store';
+import { densityValues } from '../core/appearance';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
@@ -38,13 +39,15 @@ export function App() {
   useFormatGuards();
   const rail = useApp((s) => s.preferences.toolRail);
   const statusBar = useApp((s) => s.preferences.statusBar);
+  // Surfaces that nearly touch get an edge line of their own (see index.css).
+  const tight = useApp((s) => densityValues(s.preferences).panelGap < 2);
   return (
     <Toast.Provider toastManager={toastManager} limit={4}>
       <Tooltip.Provider delay={450} closeDelay={0}>
         <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden bg-ink">
           <TopBar />
           {/* The surfaces (rail, panel groups, centre) lie on the ink with the panel gap between them and at the edges. */}
-          <div data-dock-shell className="flex min-h-0 flex-col gap-(--panel-gap) p-(--panel-gap) pt-0">
+          <div data-dock-shell data-tight={tight || undefined} className="flex min-h-0 flex-col gap-(--panel-gap) p-(--panel-gap) pt-0">
             {rail === 'top' && <ToolRail position="top" />}
             <div className="flex min-h-0 flex-1 gap-(--panel-gap)">
               {rail === 'left' && <ToolRail position="left" />}

@@ -37,7 +37,7 @@ export const workbenchDe = {
     toolLabels: 'Werkzeugnamen anzeigen',
     statusBar: 'Statusleiste anzeigen',
     colouredAxes: 'Zahlenfelder nach Achsen einfärben',
-    add: 'Neu',
+    add: 'Hinzufügen',
     menu: 'Menü',
     searchCommands: 'Befehl suchen',
   },

@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
 import { useT } from '../../i18n';
+import { shortcutLabel } from '../actions';
+import { useKeymap } from '../keymap';
 import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
@@ -39,7 +41,7 @@ interface DockUi {
   menu: { panelId: string; groupId: string; x: number; y: number } | null;
 }
 
-const useDockUi = create<DockUi>(() => ({ drag: null, menu: null }));
+export const useDockUi = create<DockUi>(() => ({ drag: null, menu: null }));
 
 /** What decides which panels have something to show right now. */
 export function usePanelContext(): PanelContext {
@@ -399,7 +401,6 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
  */
 function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels: readonly PanelDef[]; active: PanelDef; onSlot: (element: HTMLElement | null) => void }) {
   const t = useT();
-  const context = usePanelContext();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number) => {
     const next = event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1 : null;
     if (next !== null) {
@@ -410,17 +411,30 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
     else return;
     event.preventDefault();
   };
+  const context = usePanelContext();
   const activeTitle = active.title(t, context);
+  // The close tooltips name the panels' shortcuts: render again when the keys or the preset change.
+  useKeymap((s) => s.overrides);
+  useKeymap((s) => s.preset);
+  const slot = useRef<HTMLElement | null>(null);
+  // Controls in the slot are not React children of the strip, so their right click is caught on the element: it opens the panel menu, as the old header did.
+  useEffect(() => {
+    const element = slot.current;
+    if (!element?.addEventListener) return;
+    const open = (event: MouseEvent) => {
+      event.preventDefault();
+      useDockUi.setState({ menu: { panelId: active.id, groupId: group.id, x: event.clientX, y: event.clientY } });
+    };
+    element.addEventListener('contextmenu', open);
+    return () => element.removeEventListener('contextmenu', open);
+  }, [active.id, group.id]);
   return (
     <div
       data-dock-strip
       className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch gap-1 bg-raised"
-      onPointerDown={(e) => {
-        // The empty part of the strip drags the panel in front.
-        if (!(e.target as Element).closest('[role="tab"], [data-dock-slot]')) pressPanel(e, active.id, activeTitle, e.currentTarget);
-      }}
-      onDoubleClick={(e) => !(e.target as Element).closest('[data-dock-slot]') && setCollapsed(group.id, !group.collapsed)}
-      onContextMenu={(e) => !(e.target as Element).closest('[data-dock-slot]') && openMenu(e, active.id, group.id)}
+      // (What a panel renders into the slot is a portal: its events reach React parents of the panel, not these.)
+      onDoubleClick={() => setCollapsed(group.id, !group.collapsed)}
+      onContextMenu={(e) => openMenu(e, active.id, group.id)}
     >
       <div role="tablist" aria-label={t.layout.tabs} className="no-scrollbar flex min-w-0 shrink items-stretch overflow-x-auto pl-1">
         {panels.map((panel, index) => {
@@ -434,11 +448,11 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
               aria-selected={selected}
               tabIndex={selected ? 0 : -1}
               title={title}
+              aria-keyshortcuts="Delete"
               className={`group/tab flex min-w-0 shrink-0 cursor-default items-center gap-1.5 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] outline-none select-none focus-visible:bg-line focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset ${
                 selected ? 'font-semibold text-text shadow-[inset_0_-2px_0_var(--accent)]' : 'text-dim hover:text-text'
               }`}
               onPointerDown={(e) => {
-                if ((e.target as Element).closest('button')) return;
                 openPanel(panel.id);
                 pressPanel(e, panel.id, title, e.currentTarget);
               }}
@@ -450,8 +464,12 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
               <button
                 type="button"
                 aria-label={t.layout.closeNamed(title)}
+                // Closing from the keyboard: Delete on the focused tab; the shortcut that toggles the panel is named here.
+                title={closeTitle(t.layout.closeNamed(title), panel.shortcutAction)}
                 tabIndex={-1}
                 className="flex size-4.5 shrink-0 items-center justify-center rounded text-faint opacity-0 group-hover/tab:opacity-100 group-focus-visible/tab:opacity-100 hover:bg-line-strong hover:text-text focus-visible:opacity-100"
+                // A press on it is no start of a drag of the tab.
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => closePanel(panel.id)}
               >
                 <X size={12} strokeWidth={2} />
@@ -460,10 +478,24 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
           );
         })}
       </div>
-      <div className="min-w-0 flex-1" />
-      <div ref={onSlot} data-dock-slot className={`shrink-0 items-center gap-0.5 pr-1.5 ${group.collapsed ? 'hidden' : 'flex'}`} />
+      {/* The empty part of the strip drags the panel in front. */}
+      <div data-dock-filler className="min-w-0 flex-1" onPointerDown={(e) => pressPanel(e, active.id, activeTitle, e.currentTarget)} />
+      <div
+        ref={(element) => {
+          slot.current = element;
+          onSlot(element);
+        }}
+        data-dock-slot
+        className={`shrink-0 items-center gap-0.5 pr-1.5 ${group.collapsed ? 'hidden' : 'flex'}`}
+      />
     </div>
   );
+}
+
+/** The tooltip of a tab's close button: its name, and the key that toggles the panel, if it has one. */
+function closeTitle(name: string, shortcutAction: string | undefined): string {
+  const key = shortcutAction ? shortcutLabel(shortcutAction) : undefined;
+  return key ? `${name} (${key})` : name;
 }
 
 /** A panel's content. Memoised: the dock re-renders on every size step, the panels only for their own state. */
@@ -482,6 +514,7 @@ function GroupView({ group, column, visible, scale }: { group: DockGroup; column
   return (
     <div
       data-dock-group={group.id}
+      data-surface
       data-dock-column-id={column.id}
       // A surface of its own: panel colour, rounded, its content clipped.
       className={`flex min-h-0 flex-col overflow-hidden rounded-md bg-panel ${bottom ? 'min-w-40' : 'min-w-0'}`}
@@ -602,7 +635,16 @@ function GroupSlot({
 // ---- bottom zone ---------------------------------------------------------------------------------
 
 /** The CSS twin of `model.shownBottomHeight`, against the height of the centre. */
-const BOTTOM_MAX_HEIGHT = `max(0px, min(${model.MAX_BOTTOM_SHARE * 100}%, calc(100% - ${model.MIN_VIEWS_HEIGHT}px)))`;
+const BOTTOM_MAX_HEIGHT = `max(0px, min(${model.MAX_BOTTOM_SHARE * 100}%, calc(100% - ${model.MIN_VIEWS_HEIGHT}px - var(--row-h) - 6px - var(--panel-gap))))`;
+
+/** What the centre spends on its tab strip and the gap above the bottom zone (the `reserved` of `shownBottomHeight`). */
+function reservedInCentre(centre: HTMLElement): number {
+  // (Not in the small test DOM.)
+  if (typeof centre.querySelector !== 'function' || typeof getComputedStyle === 'undefined') return 0;
+  const strip = centre.querySelector<HTMLElement>('[data-doc-strip]')?.offsetHeight ?? 0;
+  const gap = Number.parseFloat(getComputedStyle(centre).rowGap) || 0;
+  return strip + gap;
+}
 
 /** The top edge of the bottom zone: drags its height. */
 function BottomHandle({ height }: { height: number }) {
@@ -613,7 +655,7 @@ function BottomHandle({ height }: { height: number }) {
   const measure = (handle: HTMLElement) => {
     const zone = handle.parentElement!;
     const shown = zone.offsetHeight;
-    return { zone, shown, limit: Math.max(shown, model.shownBottomHeight(model.MAX_BOTTOM_HEIGHT, zone.parentElement!.offsetHeight)) };
+    return { zone, shown, limit: Math.max(shown, model.shownBottomHeight(model.MAX_BOTTOM_HEIGHT, zone.parentElement!.offsetHeight, reservedInCentre(zone.parentElement!))) };
   };
   // What assistive technology hears: the height on screen and how far it can go in this window.
   const [range, setRange] = useState({ shown: height, limit: model.MAX_BOTTOM_HEIGHT });

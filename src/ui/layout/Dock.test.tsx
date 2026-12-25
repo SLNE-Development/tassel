@@ -17,7 +17,8 @@ async function mount() {
   const store = await import('./layoutStore');
   const registry = await import('./registry');
   const { createRoot } = await import('react-dom/client');
-  const { DockBottom, DockSide } = await import('./Dock');
+  const dockModule = await import('./Dock');
+  const { DockBottom, DockSide } = dockModule;
   const { PanelHeader } = await import('./PanelHeader');
   const renders: Record<string, number> = {};
   const register = (id: string, side: 'left' | 'right' | 'bottom', column: string) =>
@@ -52,7 +53,13 @@ async function mount() {
   );
   const separator = (orientation: string) => elements(box, 'div').find((e) => e.getAttribute('role') === 'separator' && e.getAttribute('aria-orientation') === orientation)!;
   const strips = () => elements(box, 'div').filter((e) => e.hasAttribute('data-dock-strip'));
-  return { store, renders, separator, strips, box, unmount: () => act(async () => root.unmount()) };
+  /** Adds a second panel to the outliner's group, so that its strip has two tabs. */
+  const addNotes = async () => {
+    registry.registerPanel({ id: 'notes', side: 'right', column: 'sidebar', group: 'outliner', order: 2, title: () => 'notes', icon: (() => null) as never, component: () => null });
+    store.useLayout.setState({ layout: (await import('./model')).defaultLayout(registry.getPanels()) });
+    await act(async () => {});
+  };
+  return { store, renders, separator, strips, box, addNotes, ui: dockModule.useDockUi, unmount: () => act(async () => root.unmount()) };
 }
 
 /** Gives the zone under a handle and the centre around it a size, and records the handle's drag listeners. */
@@ -62,9 +69,10 @@ function size(handle: TestElement, shown: number, centre: number) {
     setPointerCapture: () => {},
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     removeEventListener: (type: string) => listeners.delete(type),
-    parentElement: handle.parentNode,
   });
-  Object.assign(handle.parentNode!, { offsetHeight: shown, offsetWidth: 100, getBoundingClientRect: () => ({ width: 100 }), parentElement: { offsetHeight: centre } });
+  // `parentElement` is a getter of the fake DOM: the handle's already returns its parent; the zone's is overridden.
+  Object.assign(handle.parentNode!, { offsetHeight: shown, offsetWidth: 100, getBoundingClientRect: () => ({ width: 100 }) });
+  Object.defineProperty(handle.parentNode!, 'parentElement', { value: { offsetHeight: centre }, configurable: true });
   return listeners;
 }
 
@@ -120,7 +128,7 @@ describe('dock dividers', () => {
 
 describe('group tab strips', () => {
   const tabs = (strip: TestElement) => elements(strip, 'div').filter((e) => e.getAttribute('role') === 'tab');
-  const empty = { target: { closest: () => null } };
+  const empty = {};
 
   it('shows a strip on every group, also with a single panel', async () => {
     const { strips, unmount } = await mount();
@@ -149,10 +157,59 @@ describe('group tab strips', () => {
     expect(collapsed()).toBe(true);
     await act(async () => fire(strip, 'onDoubleClick', empty));
     expect(collapsed()).toBe(false);
-    // A double click on what a panel put into its strip is that control's own business.
-    const slot = { target: { closest: (selector: string) => (selector === '[data-dock-slot]' ? {} : null) } };
-    await act(async () => fire(strip, 'onDoubleClick', slot));
-    expect(collapsed()).toBe(false);
+    await unmount();
+  });
+
+  /** The window-level pointer events the drag handling listens to; `document` has no geometry here, so nothing can be dropped. */
+  const pointer = (type: string, clientX: number, clientY: number) => window.dispatchEvent(Object.assign(new Event(type), { clientX, clientY }));
+  const box = { getBoundingClientRect: () => ({ width: 1 }), offsetWidth: 1 };
+  const noGeometry = () => Object.assign(document, { querySelectorAll: () => [], querySelector: () => null });
+
+  it('drags the panel in front when the empty part of the strip is pressed', async () => {
+    noGeometry();
+    const { addNotes, strips, ui, unmount } = await mount();
+    await addNotes();
+    const strip = strips().find((s) => tabs(s).some((t) => t.getAttribute('title') === 'outliner'))!;
+    const filler = elements(strip, 'div').find((e) => e.hasAttribute('data-dock-filler'))!;
+    Object.assign(filler, box); fire(filler, 'onPointerDown', { button: 0, clientX: 10, clientY: 10 });
+    pointer('pointermove', 60, 60);
+    expect(ui.getState().drag?.panelId).toBe('outliner');
+    pointer('pointerup', 60, 60);
+    expect(ui.getState().drag).toBeNull();
+    await unmount();
+  });
+
+  it('drags the tab that is pressed, and brings it to the front', async () => {
+    noGeometry();
+    const { addNotes, store, strips, ui, unmount } = await mount();
+    await addNotes();
+    const strip = strips().find((s) => tabs(s).some((t) => t.getAttribute('title') === 'outliner'))!;
+    const notes = tabs(strip).find((t) => t.getAttribute('title') === 'notes')!;
+    Object.assign(notes, box); fire(notes, 'onPointerDown', { button: 0, clientX: 10, clientY: 10 });
+    pointer('pointermove', 60, 60);
+    expect(ui.getState().drag?.panelId).toBe('notes');
+    expect(store.useLayout.getState().layout.right[0].groups[0].active).toBe('notes');
+    pointer('pointerup', 60, 60);
+    await unmount();
+  });
+
+  it('opens the panel menu for the tab that was right-clicked, not the one in front', async () => {
+    const { addNotes, strips, ui, unmount } = await mount();
+    await addNotes();
+    const strip = strips().find((s) => tabs(s).some((t) => t.getAttribute('title') === 'outliner'))!;
+    const [front, other] = tabs(strip);
+    expect([front.getAttribute('aria-selected'), other.getAttribute('aria-selected')]).toEqual(['true', 'false']);
+    await act(async () => fire(other, 'onContextMenu', { clientX: 5, clientY: 5 }));
+    expect(ui.getState().menu?.panelId).toBe(other.getAttribute('title'));
+    // The empty part of the strip belongs to the panel in front.
+    await act(async () => fire(strip, 'onContextMenu', { clientX: 5, clientY: 5 }));
+    expect(ui.getState().menu?.panelId).toBe(front.getAttribute('title'));
+    await unmount();
+  });
+
+  it('tells the Delete key on every tab', async () => {
+    const { strips, unmount } = await mount();
+    for (const strip of strips()) expect(tabs(strip)[0].getAttribute('aria-keyshortcuts')).toBe('Delete');
     await unmount();
   });
 

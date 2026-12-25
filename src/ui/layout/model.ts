@@ -101,9 +101,12 @@ export const MIN_VIEWS_HEIGHT = 200;
 export const clampBottomHeight = (height: number): number =>
   Math.round(Math.min(MAX_BOTTOM_HEIGHT, Math.max(MIN_BOTTOM_HEIGHT, Number.isFinite(height) ? height : DEFAULT_BOTTOM_HEIGHT)));
 
-/** The height the bottom zone is shown with in a centre of that height (the stored one stays). */
-export const shownBottomHeight = (height: number, centreHeight: number): number =>
-  Math.max(0, Math.floor(Math.min(height, centreHeight * MAX_BOTTOM_SHARE, centreHeight - MIN_VIEWS_HEIGHT)));
+/**
+ * The height the bottom zone is shown with in a centre of that height (the stored one stays). `reserved` is
+ * what the centre spends besides the views and the zone: the document tab strip and the gap between them.
+ */
+export const shownBottomHeight = (height: number, centreHeight: number, reserved = 0): number =>
+  Math.max(0, Math.floor(Math.min(height, centreHeight * MAX_BOTTOM_SHARE, centreHeight - reserved - MIN_VIEWS_HEIGHT)));
 
 /** The centre keeps at least this width (CSS px) next to the sidebars. */
 export const MIN_CENTRE_WIDTH = 320;

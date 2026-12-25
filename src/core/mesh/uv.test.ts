@@ -15,6 +15,7 @@ import { loopCut } from './ops/loops';
 import { mergeByDistance, mergeVertices } from './ops/merge';
 import { subdivideFaces } from './ops/subdivide';
 import { transformVertices } from './ops/transform';
+import { carried, type MeshOpResult } from './ops/types';
 import { faceArea } from './ops/util';
 import { edges, polyMeshSchema, triangulate } from './polymesh';
 import { createPrimitive } from './primitives';
@@ -731,95 +732,98 @@ describe('mesh operations and UVs', () => {
     const someFaces = mesh.faces.map((_, i) => i).filter((i) => i % 3 === 0);
     const edge = edges(mesh)[0] as Edge;
 
-    it('operations that change the topology drop the UVs', () => {
-      const results = [
-        extrudeFaces(mesh, [0], 0.3),
-        insetFaces(mesh, [0], 0.05, 0, false),
-        insetFaces(mesh, someFaces, 0.01, 0.1, true),
-        subdivideFaces(mesh, someFaces, 2),
-        bevelEdges(mesh, [edge], 0.05, 2),
-        fillFace(deleteElements(mesh, { faces: [0] }).mesh, mesh.faces[0], null),
+    it('operations build bare meshes; carried, every face has its UVs', () => {
+      const open = carried(mesh, deleteElements(mesh, { faces: [0] }));
+      const results: [PolyMesh, MeshOpResult][] = [
+        [mesh, extrudeFaces(mesh, [0], 0.3)],
+        [mesh, insetFaces(mesh, [0], 0.05, 0, false)],
+        [mesh, insetFaces(mesh, someFaces, 0.01, 0.1, true)],
+        [mesh, subdivideFaces(mesh, someFaces, 2)],
+        [mesh, bevelEdges(mesh, [edge], 0.05, 2)],
+        [open, fillFace(open, mesh.faces[0], null)],
       ];
       // Loop cuts need a quad.
       const quad = mesh.faces.find((face) => face.length === 4);
       expect(quad === undefined).toBe(name === 'ico_sphere');
-      if (quad) results.push(loopCut(mesh, [Math.min(quad[0], quad[1]), Math.max(quad[0], quad[1])], 2));
-      for (const result of results) {
-        expect(result.mesh.uvs).toBeUndefined();
+      if (quad) results.push([mesh, loopCut(mesh, [Math.min(quad[0], quad[1]), Math.max(quad[0], quad[1])], 2)]);
+      for (const [before, result] of results) {
         expect('uvs' in result.mesh).toBe(false);
+        const after = carried(before, result);
+        expect(after.uvs).toBeDefined();
+        expectAligned(after);
       }
     });
 
     it('transform keeps the UVs', () => {
-      const result = transformVertices(mesh, mesh.faces[0], { translate: [0, 1, 0], rotate: [10, 20, 30], scale: [2, 1, 1] });
-      expect(result.mesh.uvs).toBe(mesh.uvs);
-      expectAligned(result.mesh);
+      const result = carried(mesh, transformVertices(mesh, mesh.faces[0], { translate: [0, 1, 0], rotate: [10, 20, 30], scale: [2, 1, 1] }));
+      expect(result.uvs).toBe(mesh.uvs);
+      expectAligned(result);
     });
 
     it('flip keeps every corner on its UV', () => {
-      const result = flipFaces(mesh, someFaces);
-      expectAligned(result.mesh);
+      const result = carried(mesh, flipFaces(mesh, someFaces));
+      expectAligned(result);
       mesh.faces.forEach((_, f) => {
-        expect(cornerUvs(result.mesh, f)).toEqual(cornerUvs(mesh, f));
+        expect(cornerUvs(result, f)).toEqual(cornerUvs(mesh, f));
         if (someFaces.includes(f)) {
-          expect(result.mesh.faces[f]).not.toEqual(mesh.faces[f]);
-          expect(uvArea(result.mesh.uvs![f])).toBeCloseTo(-uvArea(mesh.uvs![f]), 9);
-        } else expect(result.mesh.uvs![f]).toBe(mesh.uvs![f]);
+          expect(result.faces[f]).not.toEqual(mesh.faces[f]);
+          expect(uvArea(result.uvs![f])).toBeCloseTo(-uvArea(mesh.uvs![f]), 9);
+        } else expect(result.uvs![f]).toBe(mesh.uvs![f]);
       });
     });
 
     it('delete keeps the UVs of the remaining faces exactly', () => {
-      const byFaces = deleteElements(mesh, { faces: someFaces }).mesh;
+      const byFaces = carried(mesh, deleteElements(mesh, { faces: someFaces }));
       expectAligned(byFaces);
       expect(byFaces.uvs).toEqual(mesh.uvs!.filter((_, f) => !someFaces.includes(f)));
 
       const vertex = mesh.faces[0][0];
-      const byVertex = deleteElements(mesh, { vertices: [vertex] }).mesh;
+      const byVertex = carried(mesh, deleteElements(mesh, { vertices: [vertex] }));
       expectAligned(byVertex);
       expect(byVertex.uvs).toEqual(mesh.uvs!.filter((_, f) => !mesh.faces[f].includes(vertex)));
 
-      const byEdge = deleteElements(mesh, { edges: [edge] }).mesh;
+      const byEdge = carried(mesh, deleteElements(mesh, { edges: [edge] }));
       expectAligned(byEdge);
       const gone = edgeFaces(mesh).get(`${edge[0]}:${edge[1]}`)!;
       expect(byEdge.uvs).toEqual(mesh.uvs!.filter((_, f) => !gone.includes(f)));
 
-      const nothing = deleteElements(mesh, { faces: mesh.faces.map((_, f) => f) }).mesh;
+      const nothing = carried(mesh, deleteElements(mesh, { faces: mesh.faces.map((_, f) => f) }));
       expect(nothing.uvs).toEqual([]);
     });
 
     it('merge keeps the UVs aligned with the surviving faces', () => {
       for (const at of ['center', 'first', 'last'] as const) {
         for (const vertices of [mesh.faces[0], [...edge], mesh.faces[0].slice(0, 3)]) {
-          const result = mergeVertices(mesh, vertices, at).mesh;
+          const result = carried(mesh, mergeVertices(mesh, vertices, at));
           expect(result.uvs).toBeDefined();
           expectAligned(result);
           expect(result.faces.length).toBeLessThan(mesh.faces.length + 1);
         }
       }
       // Faces that are not touched keep their UVs: every UV list of the result that still has its length is an old one.
-      const result = mergeVertices(mesh, [...edge], 'center').mesh;
+      const result = carried(mesh, mergeVertices(mesh, [...edge], 'center'));
       const old = new Set(mesh.uvs!.map((uv) => uv.join(',')));
       const untouched = result.uvs!.filter((uv) => old.has(uv.join(','))).length;
       expect(untouched).toBeGreaterThanOrEqual(result.faces.length - 8);
     });
 
     it('merge by distance keeps the UVs aligned', () => {
-      const nothing = mergeByDistance(mesh, null, 1e-6).mesh;
+      const nothing = carried(mesh, mergeByDistance(mesh, null, 1e-6));
       expect(nothing.uvs).toEqual(mesh.uvs);
       for (const distance of [0.3, 0.8, 5]) {
-        const result = mergeByDistance(mesh, null, distance).mesh;
+        const result = carried(mesh, mergeByDistance(mesh, null, distance));
         expectAligned(result);
         if (result.faces.length > 0) expect(result.uvs).toBeDefined();
       }
-      expectAligned(mergeByDistance(mesh, mesh.faces[0], 10).mesh);
-      expectAligned(mergeByDistance(mesh, allVertices(mesh), 0.5).mesh);
+      expectAligned(carried(mesh, mergeByDistance(mesh, mesh.faces[0], 10)));
+      expectAligned(carried(mesh, mergeByDistance(mesh, allVertices(mesh), 0.5)));
     });
 
     it('chains stay aligned', () => {
-      let current = mergeVertices(mesh, [...edge], 'first').mesh;
-      current = flipFaces(current, [0, 1]).mesh;
-      current = deleteElements(current, { faces: [2] }).mesh;
-      current = transformVertices(current, [0, 1, 2], { scale: [2, 2, 2] }).mesh;
+      let current = carried(mesh, mergeVertices(mesh, [...edge], 'first'));
+      current = carried(current, flipFaces(current, [0, 1]));
+      current = carried(current, deleteElements(current, { faces: [2] }));
+      current = carried(current, transformVertices(current, [0, 1, 2], { scale: [2, 2, 2] }));
       expectAligned(current);
       expect(current.uvs).toBeDefined();
       expectAligned(packUvs(current, 0.02).mesh);
@@ -829,7 +833,7 @@ describe('mesh operations and UVs', () => {
 
   it('merging the top of a cube: the sides become triangles that keep their bottom UVs', () => {
     const mesh = withUvs.cube;
-    const result = mergeVertices(mesh, cube.faces[4], 'center').mesh;
+    const result = carried(mesh, mergeVertices(mesh, cube.faces[4], 'center'));
     expect(result.faces.length).toBe(5);
     expect(result.uvs!.map((uv) => uv.length).sort()).toEqual([6, 6, 6, 6, 8]);
     // Face 0 (+Z [4,5,6,7]) lost one of its top corners; 4 and 5 are where they were.
@@ -847,7 +851,7 @@ describe('mesh operations and UVs', () => {
       faces: [[0, 1, 2, 3], [4, 5, 6, 7]],
       uvs: [[0, 0, 0.4, 0, 0.4, 0.4, 0, 0.4], [0.6, 0.6, 1, 0.6, 1, 1, 0.6, 1]],
     };
-    const result = mergeByDistance(mesh, null, 0.001).mesh;
+    const result = carried(mesh, mergeByDistance(mesh, null, 0.001));
     expect(result.positions.length).toBe(18);
     expect(result.uvs).toEqual(mesh.uvs);
     expect(uvCharts(result).length).toBe(2);
@@ -977,7 +981,7 @@ describe('modifiers and UVs', () => {
       for (const uv of mesh.uvs!) for (const x of uv) expect(x >= 0 && x <= 1).toBe(true);
     });
 
-    it('boolean results have no UVs', () => {
+    it('boolean results keep the UVs', () => {
       const a = unwrap(cube, { method: 'smart' }).mesh;
       const b = unwrap(createPrimitive('cube', { size: 1 }), { method: 'smart' }).mesh;
       const target = { ...object('b', b), transform: { position: [1, 1, 1], rotation: [0, 0, 0], scale: [1, 1, 1] } } as SceneObject;
@@ -986,8 +990,8 @@ describe('modifiers and UVs', () => {
         const { mesh, errors } = evaluateObject(scene(object('a', a, [modifier]), target), 'a');
         expect(errors).toEqual({});
         expect(mesh.faces.length).toBeGreaterThan(6);
-        expect(mesh.uvs).toBeUndefined();
-        expect(triangulate(mesh).uvs).toBeUndefined();
+        expectAligned(mesh);
+        expect(triangulate(mesh).uvs).toBeDefined();
       }
     });
   });

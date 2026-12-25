@@ -110,7 +110,7 @@ export function DocTabs() {
   const docOrder = useApp((s) => s.docOrder);
   const t = useT();
   return (
-    <div className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch bg-raised">
+    <div data-doc-strip className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch bg-raised">
       <div role="tablist" aria-label={t.topBar.documents} className="no-scrollbar flex min-w-0 items-stretch overflow-x-auto">
         {docOrder.map((id) => (
           <DocTab key={id} id={id} />

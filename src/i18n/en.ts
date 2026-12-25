@@ -40,7 +40,6 @@ export const en: Dictionary = {
   activity: {
     title: 'Activity',
     toggle: 'Activity / Renders',
-    close: 'Close activity',
     empty: 'Nothing is running. Renders, batches, checks and imports - also those of the agent - show up here with their progress.',
     clearFinished: 'Remove finished',
     kinds: { render: 'Render', batch: 'Batch', generator: 'Generator', check: 'Check', import: 'Import', save: 'Save', update: 'Update', other: 'Task' },
@@ -645,8 +644,8 @@ export const en: Dictionary = {
     lostUvs: (name) => `“${name}” lost its UVs`,
     unwrapHint: 'Adjust method, angle and margin afterwards under “Last Operation”.',
     noUvsChip: 'No UVs',
-    dropped: 'UVs removed by a mesh edit',
-    droppedTip: 'A mesh operation changed the topology, which discarded the UVs. Unwrap the mesh again.',
+    dropped: 'UVs removed with the old mesh',
+    droppedTip: 'The mesh was replaced by one without UVs. Unwrap the mesh again.',
     charts: (n) => `${num(n)} ${n === 1 ? 'island' : 'islands'}`,
     coverage: (percent) => `${num(percent)}% used`,
     clickToEdit: 'Click a face to select it',
@@ -1116,7 +1115,6 @@ export const en: Dictionary = {
   projects: {
     title: 'Projects',
     togglePanel: 'Show/Hide Projects',
-    close: 'Hide projects',
     github: 'GitHub…',
     githubTitle: 'GitHub',
     choose: 'Choose project',
@@ -1246,7 +1244,6 @@ export const en: Dictionary = {
   history: {
     title: 'History',
     togglePanel: 'Show/Hide History',
-    close: 'Hide history',
     newDocument: 'New document',
     opened: 'Opened',
     unknown: 'Change',
@@ -1258,7 +1255,6 @@ export const en: Dictionary = {
   library: {
     title: 'Texture library',
     togglePanel: 'Show/Hide Texture Library',
-    close: 'Hide texture library',
     import: 'Import images…',
     addFolder: 'Add library folder…',
     chooseFolder: 'Choose a resource pack or assets folder',
@@ -1701,7 +1697,6 @@ export const en: Dictionary = {
   animTools: {
     title: 'Animation',
     toggle: 'Animation Tools',
-    close: 'Close animation tools',
     tabs: { presets: 'Presets', dope: 'Dope Sheet', checks: 'Checks' },
     presets: { fall: 'Fall', topple: 'Topple', pop: 'Pop', bounce: 'Bounce', wobble: 'Wobble', float: 'Float' },
     presetHints: {

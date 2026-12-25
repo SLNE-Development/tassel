@@ -23,6 +23,35 @@ export function edgeFaces(mesh: PolyMesh): Map<string, number[]> {
   return map;
 }
 
+/** The marked edges of a mesh (PolyMesh.seams and .sharp). */
+export type EdgeMarks = Pick<PolyMesh, 'seams' | 'sharp'>;
+
+export const markNames = ['seams', 'sharp'] as const;
+
+/**
+ * `marks` as a mesh with these faces stores them: only pairs that are edges of a face, [low, high], unique,
+ * sorted. Empty lists are left out, so the result can be spread into a mesh.
+ */
+export function markedEdges(faces: PolyMesh['faces'], marks: EdgeMarks): { seams?: Edge[]; sharp?: Edge[] } {
+  const out: { seams?: Edge[]; sharp?: Edge[] } = {};
+  if (!marks.seams?.length && !marks.sharp?.length) return out;
+  const real = new Set<string>();
+  for (const face of faces) for (let i = 0; i < face.length; i++) real.add(edgeKey(face[i], face[(i + 1) % face.length]));
+  for (const name of markNames) {
+    const unique = new Map<string, Edge>();
+    for (const [a, b] of marks[name] ?? []) if (a !== b && real.has(edgeKey(a, b))) unique.set(edgeKey(a, b), makeEdge(a, b));
+    if (unique.size > 0) out[name] = [...unique.values()].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  }
+  return out;
+}
+
+/** The marked edges of `mesh` under new vertex indices (`remap[old]`, -1 = gone), for the given new faces. */
+export function renumberedMarks(mesh: PolyMesh, faces: PolyMesh['faces'], remap: ArrayLike<number>): { seams?: Edge[]; sharp?: Edge[] } {
+  const moved = (list: readonly Edge[] | undefined) =>
+    list?.flatMap(([a, b]): Edge[] => (remap[a] >= 0 && remap[b] >= 0 ? [[remap[a], remap[b]]] : []));
+  return markedEdges(faces, { seams: moved(mesh.seams), sharp: moved(mesh.sharp) });
+}
+
 /** Drops vertices no face uses (faces and their UVs stay as they are). `remap[old]` is the new index, or -1 for removed vertices. */
 export function compact(mesh: PolyMesh): { mesh: PolyMesh; remap: Int32Array } {
   const count = mesh.positions.length / 3;
@@ -37,5 +66,6 @@ export function compact(mesh: PolyMesh): { mesh: PolyMesh; remap: Int32Array } {
     }
   }
   const faces = mesh.faces.map((f) => f.map((v) => remap[v]));
-  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs } : { positions, faces }, remap };
+  const marks = renumberedMarks(mesh, faces, remap);
+  return { mesh: mesh.uvs ? { positions, faces, uvs: mesh.uvs, ...marks } : { positions, faces, ...marks }, remap };
 }

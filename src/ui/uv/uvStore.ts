@@ -34,8 +34,8 @@ export function uvObject(state: DocState): SceneObject | undefined {
   return id ? state.objects[id] : undefined;
 }
 
-// A mesh operation that changes the topology replaces the faces and drops the UVs. Clearing them
-// (or undoing an unwrap) keeps the very same faces array, so the two can be told apart.
+// Mesh operations keep the UVs, but a mesh replaced from data (scene.upsert_mesh, group.sync) may come without
+// them. Clearing them (or undoing an unwrap) keeps the very same faces array, so the two can be told apart.
 useApp.subscribe((app, previous) => {
   const [now, before] = [selectDocState(app), selectDocState(previous)];
   if (now.objects === before.objects || app.activeDocId !== previous.activeDocId) return;
