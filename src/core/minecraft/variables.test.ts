@@ -10,6 +10,7 @@ import { importJavaModel } from './javaImport';
 import { openJavaModelWithParents } from './openModel';
 import { effectiveTextures, generatedLayers } from './parents';
 import { addTexture, minecraftApp } from './testing';
+import { validateJavaModel } from './validate';
 
 type Json = Record<string, unknown>;
 
@@ -244,5 +245,84 @@ describe('variables that share an image', () => {
       textures: [{ name: 'stone.png', id: '0', folder: 'block', particle: true }],
     };
     expect(JSON.parse(exportJavaModel(importBbmodel(JSON.stringify(bbmodel)).state)).textures).toEqual({ '0': 'block/stone', particle: 'block/stone' });
+  });
+});
+
+describe('a face only changes when its variable or itself is changed', () => {
+  const shown = (t: Awaited<ReturnType<typeof open>>, face: CuboidFaceName = 'north') => t.cuboid().faces[face].texture;
+
+  it('keeps the particle and its faces when a variable is renamed behind a shadowed reference', async () => {
+    const m = await open({ textures: { particle: '#all', all: 'block/s', x: '#up', q: 'block/q' }, elements: [element({ north: 'particle' })] });
+    const [s, q] = m.textures().map((t) => t.id);
+    await m.t.run('minecraft.set_texture', { texture: q, key: 'up' });
+    await m.t.run('minecraft.set_texture', { texture: q, key: 'a' });
+    await m.t.run('minecraft.set_texture', { texture: s, key: 'x' });
+    expect([m.t.state().java!.particle, shown(m)]).toEqual([s, s]);
+    expect(m.exported().textures).toEqual({ x: 'block/s', a: 'block/q', particle: '#x' });
+  });
+
+  it('gives imported textures free variables', async () => {
+    const source = await open({ textures: { a: 'block/other', side: 'block/other', t: 'block/more', particle: 'block/dust' } });
+    const project = serializeProject(activeDoc(source.t.app()));
+    const m = await open({ textures: { x: 'block/dirt', a: 'block/dirt', particle: '#x', s: '#side' }, elements: [element({ north: 'a', up: 't', down: 'x' })] });
+    const faces = m.cuboid().faces;
+    const before = m.exported();
+    await m.t.run('import.file', { format: 'tessel', name: 'other.tessel', text: project.replace('"objects":[]', `"objects":${JSON.stringify(JSON.parse(serializeProject(activeDoc((await open()).t.app()))).objects)}`) });
+    expect(m.t.state().objects[m.id].cuboid!.faces).toEqual(faces);
+    expect(m.exported().textures).toMatchObject(before.textures as Json);
+    const names = m.textures().flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])]);
+    expect(new Set([...names, 's']).size).toBe(names.length + 1);
+    expect(names).not.toContain('side');
+    expect(names).not.toContain('t');
+  });
+
+  it('keeps a painted face when the particle is set, and moves the "#particle" faces', async () => {
+    const m = await open({ textures: { particle: 'block/stone', a: 'block/dirt' }, elements: [element({ north: 'a', up: 'particle' })] });
+    const [stone, dirt] = [shown(m, 'up')!, shown(m, 'north')!];
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['north'], texture: stone });
+    // A child overriding "particle" must not change the painted face.
+    expect(faceRefs(m.exported())).toEqual({ north: '#particle_texture', up: '#particle' });
+    await m.t.run('minecraft.set_settings', { particle: dirt });
+    expect([shown(m, 'north'), shown(m, 'up')]).toEqual([stone, dirt]);
+  });
+
+  it('keeps a painted face when the particle it shares is set to another texture', async () => {
+    const m = await open({ textures: { particle: 'block/stone', s: 'block/stone', a: 'block/dirt' }, elements: [element({ north: 's', up: 'particle' })] });
+    const stone = shown(m)!;
+    await m.t.run('minecraft.set_settings', { particle: 'a' });
+    expect(shown(m)).toBe(stone);
+    expect(shown(m, 'up')).not.toBe(stone);
+  });
+
+  it('does not list an alias twice', async () => {
+    const m = await open({ textures: { a: 'block/x', b: 'block/x', c: 'block/x' } });
+    await m.t.run('minecraft.set_texture', { texture: 'b', key: 'c' });
+    expect(m.textures()[0].java).toMatchObject({ key: 'a', aliases: ['c'] });
+  });
+
+  it('names a face by the alias its texture is assigned with', async () => {
+    const m = await open();
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['down'], texture: 'side' });
+    expect(faceRefs(m.exported()).down).toBe('#side');
+    const { id } = await m.t.run('cuboid.add', { texture: 'top' });
+    expect(m.t.state().objects[id].cuboid!.faces.up.variable).toBe('top');
+  });
+
+  it('reports variables that lead nowhere once their texture is removed', async () => {
+    const m = await open({ textures: { all: 'block/stone', side: '#all', particle: '#all' }, elements: [element({ north: 'side' })] });
+    const open_ = () => validateJavaModel(m.t.state()).filter((i) => i.code === 'undefined_variable');
+    expect(open_()).toEqual([]);
+    await m.t.run('texture.remove', { id: m.textures()[0].id });
+    expect(open_().map((i) => i.message.split('"')[1])).toEqual(['#all']);
+    await m.t.run('minecraft.set_settings', { parent: 'block/cube_all' });
+    expect(open_()).toEqual([]);
+  });
+
+  it('treats a location with and without "minecraft:" as one texture', () => {
+    const { state } = importJavaModel(JSON.stringify({ textures: { a: 'minecraft:block/x', b: 'block/x' } }), {
+      images: { 'block/x': { data: 'AAAA', width: 16, height: 16 } },
+    });
+    expect(Object.values(state.textures).map((t) => [t.java!.key, t.java!.aliases, t.data])).toEqual([['a', ['b'], 'AAAA']]);
+    expect(JSON.parse(exportJavaModel(state)).textures).toEqual({ a: 'block/x', b: 'block/x' });
   });
 });

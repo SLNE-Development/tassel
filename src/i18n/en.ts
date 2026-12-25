@@ -1482,6 +1482,7 @@ export const en: Dictionary = {
       out_of_range: 'The element is outside the allowed range (−16 to 32 px).',
       rotation: 'The target version cannot express this rotation.',
       missing_texture: 'A face has no texture.',
+      undefined_variable: 'A texture variable is not defined; it shows as missing unless a child model defines it.',
       generated_with_elements: 'The parent model “generated” ignores elements.',
     },
 

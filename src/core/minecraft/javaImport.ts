@@ -113,8 +113,9 @@ function readFace(raw: unknown, name: CuboidFaceName, draft: ElementDraft, ctx: 
   const texture = variable === null ? null : (ctx.textureIds.get(variable) ?? null);
   // A variable the model does not define (a template's) is kept, so that export can write it back.
   const undefinedVariable = texture === null && variable && variable !== 'missing' ? variable : null;
-  // So is the name of a texture that is not its own variable (an alias or a reference).
-  const otherName = texture !== null && ctx.textures[texture].java!.key !== variable ? variable : null;
+  // So is the name of a texture that is not its own variable (an alias or a reference), and "#particle", which
+  // follows the particle setting where a face painted with the texture does not.
+  const otherName = texture !== null && (ctx.textures[texture].java!.key !== variable || variable === 'particle') ? variable : null;
   const kept = undefinedVariable ?? otherName;
   if (undefinedVariable !== null && !ctx.inherited?.has(undefinedVariable)) {
     const warning = `Face texture "#${undefinedVariable}" is not defined in "textures"; the reference is kept`;
@@ -224,6 +225,12 @@ function readGroups(raw: unknown, warnings: string[]) {
   return { groups, elementGroup };
 }
 
+/** `locationKey` of a location as written: "minecraft:block/x" and "block/x" are the same. */
+function signatureOf(location: string, extra?: Readonly<Record<string, unknown>>): string {
+  const { namespace, folder, name } = parseLocation(location);
+  return locationKey(`${namespace}:${folder}/${name}`, extra);
+}
+
 /** What makes two texture variables the same texture: the location and the extra fields. */
 function locationKey(location: string, extra: Readonly<Record<string, unknown>> = {}): string {
   return JSON.stringify([location, Object.keys(extra).sort().map((key) => [key, extra[key]])]);
@@ -257,12 +264,14 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
   let particle: string | null = null;
   /** Makes `key` refer to the texture of this location and these extra fields. */
   const define = (key: string, location: string, extra: TextureEntry['extra']): string => {
-    const signature = locationKey(location, extra);
+    const signature = signatureOf(location, extra);
     let id = byLocation.get(signature);
     if (!id) {
       id = newId();
       const parsed = parseLocation(location);
-      const image = opts.images?.[location];
+      // The model may spell the same location with and without "minecraft:".
+      const bare = location.replace(/^minecraft:/, '');
+      const image = opts.images?.[location] ?? opts.images?.[bare] ?? opts.images?.[`minecraft:${bare}`];
       if (!image) warnings.push(`Texture "${location}" was not found; a placeholder is shown instead`);
       textures[id] = {
         id,

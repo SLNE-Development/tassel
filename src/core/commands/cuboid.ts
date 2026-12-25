@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize, withFaceTexture } from '../minecraft/cuboid';
 import { direction, pxVec3, uvRect, uvRotation } from '../minecraft/schema';
-import { textureNames, variableTexture } from '../minecraft/textures';
+import { textureNames } from '../minecraft/textures';
 import { MODEL_ORIGIN_PX, addVec, modelToWorld, subVec, tidy, worldToModel } from '../minecraft/space';
 import { apply, eulerMatrix, mapDirection, mapFaces, matrixEuler, mirrorMatrix, multiply, quarterTurn, transpose, type Mat3 } from '../minecraft/transforms';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
@@ -25,11 +25,18 @@ export function elementInfo(obj: CuboidObject) {
 /** The texture for an id or exact name. */
 export function resolveTextureId(state: DocState, ref: string): string {
   if (own(state.textures, ref)) return ref;
-  const variable = variableTexture(textureNames(state.textures, state.java?.particle), state.java?.textureRefs ?? {}, ref);
+  const variable = textureNames(state.textures, state.java?.particle).get(ref);
   const byName = Object.values(state.textures).filter((t) => t.name === ref || t.id === variable);
   if (byName.length === 1) return byName[0].id;
   if (byName.length > 1) throw new Error(`Texture name "${ref}" is ambiguous; use its id`);
   throw new Error(`Texture "${ref}" does not exist (see texture_list)`);
+}
+
+/** The texture for `ref`, and the variable a face names it by if `ref` is one other than the texture's own. */
+function faceTexture(state: DocState, ref: string): { id: string; variable?: string } {
+  const id = resolveTextureId(state, ref);
+  const other = !own(state.textures, ref) && (state.textures[id].java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id));
+  return { id, ...(other ? { variable: ref } : {}) };
 }
 
 /** Cuboid elements for explicit refs, or the selected elements; non-elements in the selection are skipped. */
@@ -132,9 +139,12 @@ export const cuboidCommands = [
     }),
     run(ctx, p) {
       const state = docState(ctx);
-      const texture = p.texture === null ? null : p.texture !== undefined ? resolveTextureId(state, p.texture) : (firstTexture(state)?.id ?? null);
+      const named = typeof p.texture === 'string' ? faceTexture(state, p.texture) : null;
+      const texture = p.texture === null ? null : (named?.id ?? firstTexture(state)?.id ?? null);
       const origin = p.origin ?? ([0, 1, 2].map((i) => tidy((p.from[i] + p.to[i]) / 2)) as Vec3);
-      const cuboid = createCuboid(subVec(p.from, origin), subVec(p.to, origin), texture, uvSize(state));
+      let cuboid = createCuboid(subVec(p.from, origin), subVec(p.to, origin), texture, uvSize(state));
+      const variable = named?.variable;
+      if (variable !== undefined) cuboid = { ...cuboid, faces: Object.fromEntries(cuboidFaces.map((f) => [f, { ...cuboid.faces[f], variable }])) as Cuboid['faces'] };
       const obj: SceneObject = {
         id: newId(),
         name: uniqueName(
@@ -337,12 +347,13 @@ export const cuboidCommands = [
       const elements = targetElements(state, p.ids);
       const patch: { -readonly [K in keyof CuboidFace]?: CuboidFace[K] } = {};
       if (p.enabled !== undefined) patch.enabled = p.enabled;
-      const texture = p.texture === undefined || p.texture === null ? p.texture : resolveTextureId(state, p.texture);
+      const named = typeof p.texture === 'string' ? faceTexture(state, p.texture) : null;
+      const texture = p.texture === null ? null : named?.id;
       if (p.uv) patch.uv = p.uv;
       if (p.rotation !== undefined) patch.rotation = p.rotation;
       if (p.tintIndex !== undefined) patch.tintIndex = p.tintIndex;
       if (p.cullface !== undefined) patch.cullface = p.cullface;
-      const change = (face: CuboidFace) => ({ ...(texture === undefined ? face : withFaceTexture(face, texture)), ...patch });
+      const change = (face: CuboidFace) => ({ ...(texture === undefined ? face : withFaceTexture(face, texture, named?.variable)), ...patch });
       return store(ctx, elements.map((obj) => withFaces(obj, p.faces ?? cuboidFaces, change)));
     },
   }),

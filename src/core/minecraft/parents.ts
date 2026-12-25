@@ -400,7 +400,7 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
         keys.add(name);
       }
     }
-    return withFaceTexture(face, id, textures[id].java!.key === variable ? undefined : variable);
+    return withFaceTexture(face, id, textures[id].java!.key === variable && variable !== 'particle' ? undefined : variable);
   };
   const remap = new Map<string, string>();
   for (const t of Object.values(preview?.textures ?? {})) remap.set(t.id, add(t, t.java!.key));

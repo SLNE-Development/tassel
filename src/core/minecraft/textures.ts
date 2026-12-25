@@ -1,5 +1,5 @@
 // Texture variables of a Minecraft Java model, as the importer, the parent chain and the document know them.
-import type { Texture } from '../types';
+import type { JavaModelSettings, Texture } from '../types';
 
 /** Follows `#var` references; returns the final value, or the last `#var` if the chain leads nowhere. */
 export function followVariable(textures: Readonly<Record<string, string>>, value: string): string {
@@ -23,13 +23,32 @@ export function textureNames(textures: Readonly<Record<string, Texture>>, partic
   const all = Object.values(textures);
   for (const t of all) if (t.java) out.set(t.java.key, t.id);
   for (const t of all) for (const alias of t.java?.aliases ?? []) if (!out.has(alias)) out.set(alias, t.id);
-  if (particle !== null && Object.hasOwn(textures, particle) && !out.has('particle')) out.set('particle', particle);
+  if (particle !== null && Object.hasOwn(textures, particle)) out.set('particle', particle);
   return out;
+}
+
+/** The names a variable goes through by the references of `refs`, ending at the first one a texture has. */
+export function variablePath(names: ReadonlyMap<string, string>, refs: Readonly<Record<string, string>>, variable: string): string[] {
+  const path = [variable];
+  let name = variable;
+  while (!names.has(name) && Object.hasOwn(refs, name)) {
+    name = refs[name].replace(/^#/, '');
+    if (path.includes(name)) break;
+    path.push(name);
+  }
+  return path;
 }
 
 /** The texture a variable shows, by name or through the references ("#var") of `refs`. */
 export function variableTexture(names: ReadonlyMap<string, string>, refs: Readonly<Record<string, string>>, variable: string): string | undefined {
-  return names.get(variable) ?? names.get(followVariable(refs, `#${variable}`).replace(/^#/, ''));
+  return names.get(variablePath(names, refs, variable).at(-1)!);
+}
+
+/** The particle texture: the one the particle's reference leads to, if it is one, else the one that was set. */
+export function particleTexture(textures: Readonly<Record<string, Texture>>, java: Pick<JavaModelSettings, 'particle' | 'textureRefs'>): string | null {
+  const ref = java.textureRefs?.particle;
+  if (ref !== undefined) return variableTexture(textureNames(textures), java.textureRefs!, ref.replace(/^#/, '')) ?? null;
+  return java.particle !== null && Object.hasOwn(textures, java.particle) ? java.particle : null;
 }
 
 export interface TextureEntry {
