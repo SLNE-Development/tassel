@@ -164,11 +164,18 @@ function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts:
 /** The union of copies of `mesh`, one per matrix. */
 function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonly Mat[], what: string): Manifold {
   if (matrices.length === 1) return toManifold(m, mesh, matrices[0], what);
+  // One solid, placed by the library: much cheaper than building it anew for every copy. It also turns
+  // mirrored copies right side out.
+  const solid = toManifold(m, mesh, null, what);
   const copies: Manifold[] = [];
   try {
-    for (const matrix of matrices) copies.push(toManifold(m, mesh, matrix, what));
+    for (const t of matrices) {
+      // Column-major 4x4.
+      copies.push(solid.transform([t[0], t[4], t[8], 0, t[1], t[5], t[9], 0, t[2], t[6], t[10], 0, t[3], t[7], t[11], 1]));
+    }
     return m.Manifold.union(copies);
   } finally {
+    solid.delete();
     for (const copy of copies) copy.delete();
   }
 }
