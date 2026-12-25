@@ -4,7 +4,7 @@ import { defineCommand, runCommand, updateDocState } from './registry';
 import type { SyncReport } from './library';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
-import { parseProject } from '../project';
+import { parseProject, serializeProject } from '../project';
 import type { Texture } from '../types';
 import {
   defaultProjectConfig,
@@ -162,7 +162,7 @@ describe('linking Minecraft textures', () => {
     const b = (await t.run('texture.add', { name: 'gone', mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 })).id;
     const c = (await t.run('texture.add', { name: 'embedded', mimeType: 'image/png', data: png(16, 16, 8), width: 16, height: 16 })).id;
     const result = await t.run('library.link_all', {});
-    expect(result).toEqual({ linked: [a], missing: [b] });
+    expect(result).toEqual({ linked: [a], missing: [b], refused: [] });
     expect(t.state().textures[a].data).toBe(ROCK);
     expect(t.state().textures[b].link).toEqual({ namespace: 'minecraft', path: 'block/gone' });
     expect(t.state().textures[c].link).toBeUndefined();
@@ -1044,7 +1044,7 @@ describe('a library file that is too large for a document', () => {
     const id = (await t.run('texture.add_from_library', { location })).id;
     lib.put(location, HUGE);
     const report = (await t.run('library.refresh', {})) as SyncReport;
-    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location }]);
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason: 'tooLarge' }]);
     expect(report.missing).toEqual([]);
     await savesKeepTheFile(t, HUGE);
   });
@@ -1105,5 +1105,46 @@ describe('a command that fails after it wrote a library file', () => {
     expect(t.app().docs[first].state.textures[a].data).toBe(ROCK_V2);
     await t.run('document.mark_saved', { id: first });
     expect(lib.files.get(location)!.data).toBe(ROCK_V2);
+  });
+});
+
+/** The PNG signature alone: no size to read. */
+const SIGNATURE_ONLY = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+describe('a library file that is no usable PNG', () => {
+  const location = 'surf_textures:block/rock';
+
+  it.each([
+    ['notPng', Buffer.from('this is not an image at all').toString('base64')],
+    ['damaged', Buffer.from(SIGNATURE_ONLY).toString('base64')],
+    ['tooLarge', png(20000, 16, 4)],
+  ])('is not taken by a refresh and reported as %s', async (reason, content) => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, content);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason }]);
+    expect(t.state().textures[id].data).toBe(ROCK);
+    expect(parseProject(serializeProject(activeDoc(t), { compact: true })).state.textures[id].data).toBe(ROCK);
+  });
+
+  it('is named by the error of a command that refuses it', async () => {
+    const t = await mcApp();
+    lib.put(location, Buffer.from('this is not an image at all').toString('base64'));
+    await expect(t.run('texture.add_from_library', { location })).rejects.toThrow(`${location}: `);
+  });
+
+  it('is listed by library.link_all, which links the other textures', async () => {
+    lib.put('surf_textures:block/other', ROCK_V2);
+    const t = await mcApp();
+    const rock = (await t.run('texture.add_from_library', { location })).id;
+    const other = (await t.run('texture.add_from_library', { location: 'surf_textures:block/other' })).id;
+    await t.run('texture.unlink', { id: rock });
+    await t.run('texture.unlink', { id: other });
+    lib.put(location, png(20000, 16, 4));
+    const result = await t.run('library.link_all', {});
+    expect(result).toEqual({ linked: [other], missing: [], refused: [{ id: rock, name: 'rock', location, reason: 'tooLarge' }] });
+    expect(t.state().textures[other].link).toBeDefined();
+    expect(t.state().textures[rock].link).toBeUndefined();
   });
 });

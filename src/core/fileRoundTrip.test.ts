@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { commands } from './commands/index';
 import { runCommand, type AnyCommand, type CommandContext } from './commands/registry';
 import { MAX_KEY_FRAME } from './animation';
-import { importJavaModel } from './minecraft/javaImport';
+import { importJavaModel, MISSING_TEXTURE_PNG } from './minecraft/javaImport';
 import { parseProject, serializeProject } from './project';
 import { activeDoc, createAppState, createDoc } from './state';
 import type { AppState, DocState, Vec3 } from './types';
@@ -169,5 +169,67 @@ describe('limits of commands and file schema (#145)', () => {
     const { id } = await run('texture.add', { name: 'strip', mimeType: 'image/png', data: PNG, width: 2, height: 3 });
     const loaded = loadEdited((file) => (file.textures[0].animation = { frametime: 1, interpolate: false }));
     expect(loaded.textures[id].animation).toBeUndefined();
+  });
+});
+
+describe('repairs are reported', () => {
+  /** The warnings of a file as an earlier version could have written it. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function warningsOf(edit: (file: any) => void, compact = false) {
+    const file = JSON.parse(serializeProject(activeDoc(app), { compact }));
+    edit(file);
+    return parseProject(JSON.stringify(file));
+  }
+
+  it('says nothing about a file that lost nothing', async () => {
+    await cube();
+    const result = warningsOf((file) => {
+      delete file.objects[0].smooth;
+      file.objects[0].transform.position = [-0, 0, 0];
+    });
+    expect(result.dropped).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('counts the numbers that became 0 or 1, one line for all', async () => {
+    await cube();
+    await cube();
+    const result = warningsOf((file) => {
+      file.objects[0].transform.position = [null, null, null];
+      file.objects[1].transform.scale = [null, 1, 1];
+    });
+    expect(result.dropped).toEqual([{ kind: 'repaired', what: 'numbers', count: 4 }]);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatch(/^4 /);
+  });
+
+  it('counts coordinates of compact meshes', async () => {
+    await cube();
+    const result = warningsOf((file) => {
+      const bytes = Buffer.from(file.objects[0].mesh.p, 'base64');
+      bytes.writeFloatLE(Infinity, 0);
+      file.objects[0].mesh.p = bytes.toString('base64');
+    }, true);
+    expect(result.dropped).toEqual([{ kind: 'repaired', what: 'numbers', count: 1 }]);
+  });
+
+  it('reports instance keys, flipbooks and long texts', async () => {
+    const id = await cube();
+    await run('texture.add', { name: 'a', mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 });
+    await run('anim.add_motion', { ids: [id], fromFrame: 0, toFrame: 10, scale: 2 });
+    const result = warningsOf((file) => {
+      const key = (frame: number) => ({ frame, value: [0, 0, 0] });
+      file.objects[0].instances = { items: [{ id: 'i', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }], tracks: { i: { position: [key(MAX_KEY_FRAME + 1), key(MAX_KEY_FRAME + 2)] } } };
+      file.textures[0].height = 24;
+      file.textures[0].animation = { frametime: 1, interpolate: false };
+      // The image header must agree with the size.
+      file.textures[0].data = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
+      file.animation.writes[0].by = 'x'.repeat(201);
+    });
+    expect(result.dropped).toEqual([
+      { kind: 'repaired', what: 'instance_keys', count: 2 },
+      { kind: 'repaired', what: 'flipbooks', count: 1 },
+      { kind: 'repaired', what: 'texts', count: 1 },
+    ]);
   });
 });

@@ -7,6 +7,7 @@ import { execute, services, useApp } from '../../app/store';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { factorySidecarByName, modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
+import { linkAllTextures } from '../library/libraryUi';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 
 const PARENT_MODE_KEY = 'tessel.parentMode';
@@ -74,7 +75,7 @@ interface OpenedResult {
 
 /** Textures that live in the texture library are linked to their files instead of staying copies. */
 async function linkLibrary(documentId: string): Promise<void> {
-  if (services.textureLibrary) await execute('library.link_all', {}, { documentId }).catch(() => undefined);
+  if (services.textureLibrary) await linkAllTextures(documentId).catch(() => undefined);
 }
 
 /** Notes, and for Java models with inherited elements the parent question. */

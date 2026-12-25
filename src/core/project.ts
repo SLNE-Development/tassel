@@ -6,14 +6,14 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
 import { newId, reserveIds } from './state';
-import { repairFileValues } from './fileRepair';
+import { noRepairs, repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
 import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
@@ -274,13 +274,14 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   assertNoRemovedFeatures(raw);
   const kept = dropRemovedData(raw);
   raw = kept.raw;
+  const repairs = noRepairs();
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
-    raw = expandCompact(raw);
+    raw = expandCompact(raw, repairs);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  repairFileValues(raw);
+  repairFileValues(raw, repairs);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -331,9 +332,10 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const dropped = [...kept.dropped, ...repairedData(repairs)];
   return {
     name: parsed.data.name,
-    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
+    dropped, warnings: dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,

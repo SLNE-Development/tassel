@@ -18,6 +18,16 @@ const droppedObjectsDe = {
 /** What was dropped from a file, in German (the English wording is `describeDropped` in core). */
 function describeDroppedDe(entry: DroppedData): string {
   switch (entry.kind) {
+    case 'repaired': {
+      const one = entry.count === 1;
+      const n = num(entry.count);
+      return {
+        numbers: `${n} ${one ? 'nicht endliche Zahl wurde' : 'nicht endliche Zahlen wurden'} zu 0 (bei Skalierungen 1).`,
+        instance_keys: `${n} ${one ? 'Instanz-Key hinter dem letzten Frame wurde' : 'Instanz-Keys hinter dem letzten Frame wurden'} dorthin verschoben oder verworfen.`,
+        flipbooks: `${n} ${one ? 'Texturanimation wurde' : 'Texturanimationen wurden'} verworfen: Das Bild ist kein Streifen quadratischer Frames.`,
+        texts: `${n} ${one ? 'zu langer Text des Änderungsprotokolls wurde' : 'zu lange Texte des Änderungsprotokolls wurden'} gekürzt.`,
+      }[entry.what];
+    }
     case 'factory_model':
       return 'Diese Datei ist ein Minecraft-Factory-Modell. Sie wurde als gewöhnliches Minecraft-Java-Modell geöffnet; die Maschinendaten (Anschlüsse, Grundfläche, Ausrichtungen) wurden verworfen: Tessel unterstützt keine Factory-Modelle mehr.';
     case 'shot_list':
@@ -988,6 +998,9 @@ export const de = {
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
     droppedTitle: (name: string) => `„${name}“: Inhalte nicht übernommen`,
+    repairedTitle: (name: string) => `„${name}“ wurde beim Öffnen repariert`,
+    repairedHint: 'Beim Speichern werden die reparierten Werte endgültig in die Datei geschrieben.',
+    repairedHintUnchanged: 'Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
     dropped: (entry: DroppedData): string => describeDroppedDe(entry),
     droppedHint: 'Das Dokument enthielt Inhalte, die Tessel nicht mehr unterstützt. Beim Speichern werden sie endgültig aus der Datei entfernt.',
     droppedHintUnchanged: 'Die Datei enthält Inhalte, die Tessel nicht mehr unterstützt. Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
@@ -1374,10 +1387,12 @@ export const de = {
     outdated: (location: string) => `Die Bibliotheksdatei hat ein anderes Bild: ${location}. Beim Speichern des Dokuments wird dieses nicht geschrieben.`,
     takeLibraryVersion: 'Bibliotheksversion übernehmen (verwirft die Malebenen, rückgängig machbar)',
     outdatedTitle: 'Textur weicht von der Bibliothek ab',
-    outdatedKept: (locations: string) => `${locations} hat in der Bibliothek ein anderes Bild. Wegen der Malebenen, oder weil die Datei zu groß für ein Dokument ist, wurde nichts ersetzt, und beim Speichern des Dokuments wird dein Bild nicht geschrieben. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Malst du weiter und speicherst, wird die Datei ebenfalls überschrieben.`,
+    outdatedKept: (locations: string) => `${locations} hat in der Bibliothek ein anderes Bild. Wegen der Malebenen, oder weil die Datei kein PNG, beschädigt oder zu groß für ein Dokument ist, wurde nichts ersetzt, und beim Speichern des Dokuments wird dein Bild nicht geschrieben. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Malst du weiter und speicherst, wird die Datei ebenfalls überschrieben.`,
     onlyPng: 'Nur PNG-Texturen können in die Bibliothek.',
     fromLibrary: 'Aus Bibliothek…',
     linkAll: 'Mit Bibliothek verknüpfen',
+    linkRefused: (textures: { location: string; reason: 'tooLarge' | 'notPng' | 'damaged' }[]) =>
+      `Nicht verknüpft: ${textures.map((t) => `${t.location} (${{ tooLarge: 'zu groß', notPng: 'kein PNG', damaged: 'beschädigt' }[t.reason]})`).join(', ')}.`,
     dropHint: 'Texturen aus der Bibliothek hierher oder auf eine Würfelfläche ziehen.',
   },
   mcp: {
