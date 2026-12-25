@@ -18,6 +18,11 @@ export interface ExportItem {
   material: Material;
   /** Pixel art (the texture of cuboid faces): sampled nearest-neighbour, transparent pixels cut out. */
   pixelated?: boolean;
+  /**
+   * A face of a cuboid element: seen from its front only, as the game draws it (the opposite face, if
+   * enabled, is the back). Everything else is seen from both sides, as in the editor.
+   */
+  oneSided?: boolean;
   groupId: string | null;
 }
 
@@ -73,12 +78,12 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     if (!own) parts.set(obj.cuboid, (own = cuboidParts(state, obj.cuboid, mesh)));
     for (const [texture, part] of own) {
       if (!texture) {
-        items.push({ ...item, mesh: part, material: fallbackMaterial });
+        items.push({ ...item, mesh: part, material: fallbackMaterial, oneSided: true });
         continue;
       }
       let material = faceMaterials.get(texture);
       if (!material) faceMaterials.set(texture, (material = faceMaterial(texture)));
-      items.push({ ...item, mesh: part, material, pixelated: true });
+      items.push({ ...item, mesh: part, material, pixelated: true, oneSided: true });
     }
   }
   return items;
