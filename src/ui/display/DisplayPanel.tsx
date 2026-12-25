@@ -30,8 +30,9 @@ import { FieldRow, smallButton } from '../minecraft/fields';
 import { useMinecraftAssetsStatus } from '../preview/previewActions';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
-import { notifyError, notifySuccess } from '../toast';
+import { notifySuccess } from '../toast';
 import { useDisplayUi } from './displayStore';
+import { savePreset, toggleSlot } from './presetDialog';
 
 const text = 'text-[calc(12.5px*var(--font-scale))]';
 const setView = (changes: Record<string, unknown>) => void dispatch('display.set_view', changes);
@@ -300,15 +301,7 @@ function PresetDialog() {
   const [name, setName] = useState('');
   const [slots, setSlots] = useState<DisplaySlot[]>([]);
   const close = () => useDisplayUi.setState({ presetDialog: false });
-  const save = async () => {
-    try {
-      await dispatch('display.save_preset', { name, slots });
-      notifySuccess(name);
-      close();
-    } catch (error) {
-      notifyError(error);
-    }
-  };
+  const save = () => savePreset(name, slots, close);
   return (
     <Dialog.Root
       open={open}
@@ -351,7 +344,7 @@ function PresetDialog() {
                     type="checkbox"
                     className="accent-[var(--accent)]"
                     checked={slots.includes(slot)}
-                    onChange={(e) => setSlots((list) => (e.currentTarget.checked ? [...list, slot] : list.filter((s) => s !== slot)))}
+                    onChange={(e) => toggleSlot(e, slot, setSlots)}
                   />
                   {t.slots[slot]}
                 </label>

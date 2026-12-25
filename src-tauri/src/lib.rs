@@ -76,6 +76,7 @@ pub fn run() {
       updater::update_rollback,
       updater::startup_files,
       files::read_text_file,
+      files::read_linked_text_file,
       files::read_java_model_file,
       files::read_binary_file,
       files::write_text_file,

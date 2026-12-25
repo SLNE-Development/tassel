@@ -9,10 +9,11 @@ import { notifyError, notifyInfo } from '../ui/toast';
 
 const POLL_MS = 2500;
 
-/** Reads .tessel files through the backend (which also unpacks compressed ones). Null outside the desktop app. */
+/** Reads .tessel files through the backend (which also unpacks compressed ones and refuses network paths, as
+ * asset paths are stored in documents). Null outside the desktop app. */
 export function createAssetFileService(): AssetFileService | null {
   if (!isTauri()) return null;
-  return { read: (path) => invoke<string>('read_text_file', { path }) };
+  return { read: (path) => invoke<string>('read_linked_text_file', { path }) };
 }
 
 /** Every asset with a file in the open documents: path -> [document id, asset id] pairs. */

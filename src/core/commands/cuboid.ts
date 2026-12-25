@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize } from '../minecraft/cuboid';
+import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize, withFaceTexture } from '../minecraft/cuboid';
 import { direction, pxVec3, uvRect, uvRotation } from '../minecraft/schema';
 import { MODEL_ORIGIN_PX, addVec, modelToWorld, subVec, tidy, worldToModel } from '../minecraft/space';
 import { apply, eulerMatrix, mapDirection, mapFaces, matrixEuler, mirrorMatrix, multiply, quarterTurn, transpose, type Mat3 } from '../minecraft/transforms';
@@ -91,6 +91,8 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
   const moved = placed(obj, map(from), map(to), map(origin));
   // The element's own rotation is conjugated: geometry = origin + R p becomes M origin + (M R M^T) (M p).
   const rotation = matrixEuler(multiply(multiply(m, eulerMatrix(obj.transform.rotation)), transpose(m)));
+  // Swapped corners belong to an axis, which a quarter turn moves (a mirror keeps it).
+  const swapped = obj.cuboid.swapped && (apply(m, obj.cuboid.swapped.map(Number) as [number, number, number]).map((v) => Math.abs(v) > 0.5) as [boolean, boolean, boolean]);
   return {
     ...moved,
     transform: { ...moved.transform, rotation },
@@ -98,6 +100,7 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
       ...moved.cuboid,
       faces: mapFaces(obj.cuboid, m),
       shadeDirectionOverride: mapDirection(m, obj.cuboid.shadeDirectionOverride),
+      ...(swapped ? { swapped } : {}),
     },
   };
 }
@@ -316,7 +319,7 @@ export const cuboidCommands = [
     id: 'cuboid.set_face',
     title: 'Flächen ändern',
     description:
-      'Change faces of cuboid elements: enabled (false removes the face from the model), texture (id, name or texture variable; null = none), uv [x1, y1, x2, y2] in UV pixels (the document texture size; x1 > x2 mirrors), rotation (0/90/180/270, clockwise), tintIndex (integer; null = no tint) and cullface (north/east/south/west/up/down; null = none). Only the given fields change, on the given faces (default: all six).',
+      'Change faces of cuboid elements: enabled (false removes the face from the model), texture (id, name or texture variable; null = none, which also drops a kept undefined "variable"), uv [x1, y1, x2, y2] in UV pixels (the document texture size; x1 > x2 mirrors), rotation (0/90/180/270, clockwise), tintIndex (integer; null = no tint) and cullface (north/east/south/west/up/down; null = none). Only the given fields change, on the given faces (default: all six).',
     params: z.object({
       ids: idsParam,
       faces: facesParam,
@@ -332,12 +335,13 @@ export const cuboidCommands = [
       const elements = targetElements(state, p.ids);
       const patch: { -readonly [K in keyof CuboidFace]?: CuboidFace[K] } = {};
       if (p.enabled !== undefined) patch.enabled = p.enabled;
-      if (p.texture !== undefined) patch.texture = p.texture === null ? null : resolveTextureId(state, p.texture);
+      const texture = p.texture === undefined || p.texture === null ? p.texture : resolveTextureId(state, p.texture);
       if (p.uv) patch.uv = p.uv;
       if (p.rotation !== undefined) patch.rotation = p.rotation;
       if (p.tintIndex !== undefined) patch.tintIndex = p.tintIndex;
       if (p.cullface !== undefined) patch.cullface = p.cullface;
-      return store(ctx, elements.map((obj) => withFaces(obj, p.faces ?? cuboidFaces, (face) => ({ ...face, ...patch }))));
+      const change = (face: CuboidFace) => ({ ...(texture === undefined ? face : withFaceTexture(face, texture)), ...patch });
+      return store(ctx, elements.map((obj) => withFaces(obj, p.faces ?? cuboidFaces, change)));
     },
   }),
 
@@ -377,7 +381,7 @@ export const cuboidCommands = [
               case 'clear_rotation':
                 return { ...face, rotation: 0 };
               default:
-                return { ...face, uv: src!.uv, rotation: src!.rotation, texture: src!.texture };
+                return { ...withFaceTexture(face, src!.texture, src!.variable), uv: src!.uv, rotation: src!.rotation };
             }
           });
         }),
@@ -417,7 +421,7 @@ export const cuboidCommands = [
     id: 'cuboid.remove_blank_faces',
     title: 'Leere Flächen entfernen',
     description:
-      'Disable the faces of cuboid elements that would show nothing: faces without a texture, faces whose UV rectangle has no area, and faces whose texture is fully transparent inside their UV rectangle. Returns the number of faces removed.',
+      'Disable the faces of cuboid elements that would show nothing: faces without a texture (unless they name a texture variable for child models), faces whose UV rectangle has no area, and faces whose texture is fully transparent inside their UV rectangle. Returns the number of faces removed.',
     params: z.object({ ids: idsParam }),
     async run(ctx, p) {
       const state = docState(ctx);
@@ -428,7 +432,8 @@ export const cuboidCommands = [
         const set = new Set<CuboidFaceName>();
         for (const name of cuboidFaces) {
           const face = obj.cuboid.faces[name];
-          if (!face.enabled) continue;
+          // A variable the model leaves to its child models is not blank.
+          if (!face.enabled || face.variable !== undefined) continue;
           const [x1, y1, x2, y2] = face.uv;
           const texture: Texture | undefined = face.texture === null ? undefined : own(state.textures, face.texture);
           if (!texture || x1 === x2 || y1 === y2) set.add(name);
