@@ -122,7 +122,7 @@ describe('an adjustment of an animated texture', () => {
     const preview = dialog(gone);
     preview.limit(undefined);
     await outside[0][1](id);
-    await settled(id).catch(() => {});
+    await vi.waitFor(() => expect(pixelSession.texture).toBe(state().textures[id])); // not settled(): the preview keeps the session busy
     expect(gone).not.toHaveBeenCalled();
     preview.limit(shapes);
     expect(gone).toHaveBeenCalledOnce();
@@ -135,7 +135,7 @@ describe('an adjustment of an animated texture', () => {
     const preview = dialog(gone);
     if (!atOnce) {
       await stroke;
-      await settled(id).catch(() => {});
+      await vi.waitFor(() => expect(pixelSession.texture).toBe(state().textures[id])); // not settled(): the preview keeps the session busy
       expect(gone).not.toHaveBeenCalled();
     }
     await preview.commit();
