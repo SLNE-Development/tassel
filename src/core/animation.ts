@@ -24,8 +24,13 @@
 // "invisible" key at second 20 hides the object from second 20 on, not from frame 0. Project files
 // written before this rule (no `animation.version`) are migrated on load so that they keep their look
 // (repairAnimation sets holdBefore.visible = true on exactly the tracks whose look would change).
+//
+// Objects with a parent (core/hierarchy.ts): their keys and the static value of a channel without keys are in the
+// space of the parent. At a frame the own channels are evaluated first, then composed with the parent as it is there.
 import { z } from 'zod';
+import { inheritsScale, localOf, moveChild, parentedIds, parentOf, same3 } from './hierarchy';
 import { withAnimatedInstanceSets } from './instances/animate';
+import { instanceKeyCount } from './instances/model';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
 import { keyInterpolations } from './types';
@@ -37,8 +42,8 @@ export const MAX_FPS = 120;
 export const MAX_FRAME_COUNT = 100_000;
 /** Largest frame a key may be on (keys may lie beyond `frameCount`; they are just not played). */
 export const MAX_KEY_FRAME = 1_000_000;
-/** Largest number of keys (all channels of all objects plus camera keys) in one document. */
-export const MAX_KEYS = 200_000;
+/** Largest number of keys (all channels of all objects and instances plus camera keys) in one document. */
+export const MAX_KEYS = 1_000_000;
 export const DEFAULT_CAMERA_FOV = 40;
 
 export const animationChannels = ['position', 'rotation', 'scale', 'visible'] as const;
@@ -197,8 +202,6 @@ export function visibleAt(keys: readonly Key<boolean>[], frame: number, hold = f
 const staticBefore = (track: ObjectTrack, channel: AnimationChannel, keys: readonly { readonly frame: number }[], frame: number) =>
   frame < keys[0].frame && !holdsBefore(track, channel);
 
-const same3 = (a: Vec3, b: Vec3) => a === b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
-
 /**
  * The transform of an object with this track at a (possibly fractional) frame: `transform` itself when
  * nothing differs from it, and the static arrays for channels that have no keys or equal the static value.
@@ -235,6 +238,23 @@ export function evaluateTrack(track: ObjectTrack, transform: Transform, visible:
   return { transform: transformAt(track, transform, frame), visible: trackVisible(track, visible, frame) };
 }
 
+/** World transform of a child at a frame, its parent being at `parentNow` there; its static `transform` itself when nothing differs. */
+function childTransformAt(state: DocState, obj: SceneObject, track: ObjectTrack | undefined, parentNow: Transform, frame: number): Transform {
+  const parent = parentOf(state, obj.id)!.transform;
+  if (parent === parentNow && !track) return obj.transform;
+  const rest = localOf(state, obj);
+  return moveChild(obj.transform, parent, rest, parentNow, track ? transformAt(track, rest, frame) : rest, inheritsScale(obj));
+}
+
+/** World transform of one object at a (possibly fractional) frame, without evaluating the rest of the document. */
+export function worldTransformAt(state: DocState, id: string, frame: number): Transform {
+  const obj = state.objects[id];
+  const track = own(state.animation?.tracks ?? {}, id);
+  const parent = parentOf(state, id);
+  if (parent) return childTransformAt(state, obj, track, worldTransformAt(state, parent.id, frame), frame);
+  return track ? transformAt(track, obj.transform, frame) : obj.transform;
+}
+
 /**
  * The object as it is shown with an animated transform. A world-space array offset is given for the static
  * transform, and the row of copies belongs to the object: when the animated rotation or scale differs from
@@ -257,11 +277,13 @@ const trackIds = new WeakMap<object, string[]>();
  * The document as it looks at a frame (may be fractional): objects with tracks get their evaluated
  * `transform` and `visible`, everything else is untouched - except that world-space array offsets of an
  * object shown with another rotation or scale than its static one are given in local form (see `turned`).
+ * Children of an object that is shown elsewhere move with it, whether they have a track or not.
  *
  * Identity guarantees (caches in the viewport and in evaluateObject rely on them):
  * - no animation, no tracks, or no object differs from its static values at this frame: returns `state` itself;
- * - objects without a track, and animated objects whose evaluated values equal their static ones, are the same objects as in `state`;
+ * - objects without a track whose parents rest, and animated objects whose evaluated values equal their static ones, are the same objects as in `state`;
  * - an animated object whose values did not change since the previous call for this state (it rests) is the same object as returned by that call;
+ * - a child whose parent only travels keeps the `rotation` and `scale` arrays of its static transform (and so its modifiers);
  * - calling again with the same state and frame returns the same result object.
  * `selection`, `edit`, `animation` etc. are passed through, so the result is a complete DocState.
  */
@@ -283,6 +305,8 @@ export function animatedState(state: DocState, frame: number): DocState {
     const obj = statics[id];
     // Not there, or something inherited from Object.prototype (an id such as "toString").
     if (obj === undefined || obj.id !== id) continue;
+    // Children come below, after their parents.
+    if (obj.parentId !== undefined && parentOf(state, id)) continue;
     const track = tracks[id];
     const transform = transformAt(track, obj.transform, frame);
     const visible = trackVisible(track, obj.visible, frame);
@@ -292,6 +316,24 @@ export function animatedState(state: DocState, frame: number): DocState {
     objects[id] =
       previous &&
       previous.visible === visible &&
+      same3(previous.transform.position, transform.position) &&
+      same3(previous.transform.rotation, transform.rotation) &&
+      same3(previous.transform.scale, transform.scale)
+        ? previous
+        : turned(obj, transform, visible);
+  }
+  for (const id of parentedIds(statics)) {
+    const obj = statics[id];
+    const track = own(tracks, id);
+    const transform = childTransformAt(state, obj, track, (objects ?? statics)[obj.parentId!].transform, frame);
+    const visible = track ? trackVisible(track, obj.visible, frame) : obj.visible;
+    if (transform === obj.transform && visible === obj.visible) continue;
+    const previous = before ? before[id] : undefined;
+    objects ??= { ...statics };
+    objects[id] =
+      previous &&
+      previous.visible === visible &&
+      previous.instances === obj.instances &&
       same3(previous.transform.position, transform.position) &&
       same3(previous.transform.rotation, transform.rotation) &&
       same3(previous.transform.scale, transform.scale)
@@ -331,12 +373,29 @@ export function countKeys(animation: Animation): number {
   return n;
 }
 
+/** Number of keys in the document: those of `countKeys` plus the keys of single instances of instance sets. */
+export function countAllKeys(state: Pick<DocState, 'animation' | 'objects'>): number {
+  let n = state.animation ? countKeys(state.animation) : 0;
+  for (const obj of Object.values(state.objects)) if (obj.instances?.tracks) n += instanceKeyCount(obj.instances);
+  return n;
+}
+
+const tooManyKeys = (count: number, hint: string) => new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
+
+/**
+ * Throws if a change takes the document (instances included) over MAX_KEYS. `updateDocState` checks this after every
+ * command; a document that already has more may still be edited and lose some.
+ */
+export function checkDocumentKeys(before: DocState, after: DocState): void {
+  if (before.animation === after.animation && before.objects === after.objects) return;
+  const count = countAllKeys(after);
+  if (count > MAX_KEYS && count > countAllKeys(before)) throw tooManyKeys(count, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
+}
+
 /** Throws when the animation holds more keys than a document may have (a file with more does not open again). */
 export function checkKeyLimit(animation: Animation, hint = 'Use fewer objects or remove keys with anim.clear.'): void {
   const count = countKeys(animation);
-  if (count > MAX_KEYS) {
-    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
-  }
+  if (count > MAX_KEYS) throw tooManyKeys(count, hint);
 }
 
 /** Ids of the objects that have a track, in outliner order. */
@@ -460,14 +519,14 @@ export function pruneAnimation(state: DocState): DocState {
 
 /**
  * The animation with the tracks of the source objects copied to their copies ([sourceId, copyId] pairs);
- * `offset` is added to the copied position keys (the copies were moved by it). Returns the same animation
- * (or undefined) when no source is animated. Throws when the copies take the animation over the key limit.
+ * `shared` is added to the copied position keys (the copies were moved by it); a pair can bring its own offset, in
+ * the space its keys are in. Returns the same animation (or undefined) when no source is animated. Throws when the copies take the animation over the key limit.
  */
-export function duplicateTracks(animation: Animation | undefined, pairs: readonly (readonly [string, string])[], offset: Vec3 = [0, 0, 0]): Animation | undefined {
+export function duplicateTracks(animation: Animation | undefined, pairs: readonly (readonly [source: string, copy: string, offset?: Vec3])[], shared: Vec3 = [0, 0, 0]): Animation | undefined {
   if (!animation) return animation;
   let tracks: Record<string, ObjectTrack> | null = null;
-  const moved = offset.some((v) => v !== 0);
-  for (const [source, copy] of pairs) {
+  for (const [source, copy, offset = shared] of pairs) {
+    const moved = offset.some((v) => v !== 0);
     const track = own(animation.tracks, source);
     if (!track) continue;
     tracks ??= { ...animation.tracks };
