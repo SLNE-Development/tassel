@@ -66,6 +66,8 @@ export function ripEdges(mesh: PolyMesh, cutEdges: readonly Edge[], region?: rea
     const keep = outside.length > 0 ? outside.reduce((a, b) => (lowest(b) < lowest(a) ? b : a)) : groups[0];
     for (const group of groups) {
       if (group === keep) continue;
+      // A wedge of unselected faces only (they touch the region at this vertex alone) keeps sharing the vertex.
+      if (inRegion.size > 0 && !group.some((f) => inRegion.has(f))) continue;
       const copy = positions.length / 3;
       positions.push(mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]);
       origins.push(v);
