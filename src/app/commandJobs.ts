@@ -1,6 +1,6 @@
 // Turns long commands into entries of the activity list (src/app/jobs.ts) without the commands knowing:
 // renders show up while they run, with their progress, and can be cancelled from the list.
-import { cancelRender, RENDER_CANCELLED, RENDER_SUPERSEDED, useRenderStatus } from '../render';
+import { cancelRender, onInteractiveDrop, RENDER_CANCELLED, RENDER_SUPERSEDED, useRenderStatus } from '../render';
 import { startJob } from './jobs';
 import { setLastRender } from './lastRender';
 import { setJobWrapper, useApp, type ExecuteOptions } from './store';
@@ -88,22 +88,45 @@ async function imageJob(params: unknown, options: ExecuteOptions | undefined, ru
   let endTurn!: () => void;
   const turn = new Promise<void>((resolve) => (endTurn = resolve));
   if (!interactive) imageTail = previous.then(() => turn);
+  // The dialog's cancel or stop reaches a dialog render that still waits here (the renderer does not know it yet).
+  const unsubscribeDrop = interactive
+    ? onInteractiveDrop(() => {
+        if (phase === 'waiting') {
+          phase = 'cancelled';
+          stopWaiting();
+        }
+      })
+    : () => undefined;
+  // The agent call was withdrawn (its backend timed it out) while the render still waits: it must not start later.
+  const signal = options?.signal;
+  let withdrawn = false;
+  const withdraw = () => {
+    if (phase !== 'waiting') return;
+    withdrawn = true;
+    phase = 'cancelled';
+    stopWaiting();
+  };
+  if (signal?.aborted) withdraw();
+  else signal?.addEventListener('abort', withdraw, { once: true });
   try {
     await Promise.race([previous, waitCancelled]);
     // `phase` may have been set by the cancel callback while waiting.
-    if ((phase as string) === 'cancelled') throw new Error(RENDER_CANCELLED);
+    if ((phase as string) === 'cancelled') throw new Error(withdrawn ? '"render.image" was withdrawn before it started' : RENDER_CANCELLED);
     phase = 'running';
     const result = await run();
     job.finish(brief(result));
     return result;
   } catch (error) {
     // A render that was cancelled, or that gave way to another one, is not a failure.
-    if (error instanceof Error && (error.message === RENDER_CANCELLED || error.message === RENDER_SUPERSEDED)) job.cancelled();
+    // (A withdrawn one never ran: listed as cancelled too.)
+    if (withdrawn || (error instanceof Error && (error.message === RENDER_CANCELLED || error.message === RENDER_SUPERSEDED))) job.cancelled();
     else job.fail(error);
     throw error;
   } finally {
     phase = 'cancelled';
     unsubscribe();
+    unsubscribeDrop();
+    signal?.removeEventListener('abort', withdraw);
     endTurn();
   }
 }

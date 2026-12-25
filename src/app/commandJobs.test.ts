@@ -20,8 +20,23 @@ const status = vi.hoisted(() => {
 });
 const store = vi.hoisted(() => ({ wrapper: null as null | ((id: string, params: unknown, options: unknown, run: () => Promise<unknown>) => Promise<unknown> | null) }));
 
+const drops = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    fire: () => {
+      for (const listener of [...listeners]) listener();
+    },
+  };
+});
+const dropInteractive = () => drops.fire();
+
 vi.mock('../render', () => ({
   cancelRender: render.cancelRender,
+  onInteractiveDrop: drops.subscribe,
   RENDER_CANCELLED: 'Rendering was cancelled',
   RENDER_SUPERSEDED: 'Rendering was interrupted by another render',
   useRenderStatus: { subscribe: status.subscribe, getState: status.getState },
@@ -138,6 +153,63 @@ describe('image render jobs', () => {
     expect(getJob('dlg')!.status).toBe('cancelled');
     first.resolve(1);
     await firstDone;
+  });
+
+  it('drops a dialog render that waits behind an agent render when the dialog cancels, and lists it as cancelled', async () => {
+    const first = deferred();
+    const dialogRun = vi.fn(() => Promise.resolve('dialog'));
+    const firstDone = startRender('a', () => first.promise);
+    const dialogDone = store.wrapper!('render.image', { jobId: 'dlg', interactive: true }, undefined, dialogRun)!;
+    await flush();
+    rendering(false);
+    // What `cancelRender('interactive')` / `stopRender('interactive')` of the renderer announce.
+    dropInteractive();
+    await expect(dialogDone).rejects.toThrow('Rendering was cancelled');
+    expect(dialogRun).not.toHaveBeenCalled();
+    expect(getJob('dlg')!.status).toBe('cancelled');
+    // The agent render is not touched.
+    expect(render.cancelRender).not.toHaveBeenCalled();
+    expect(getJob('a')!.status).toBe('running');
+    first.resolve(1);
+    await firstDone;
+    expect(getJob('a')!.status).toBe('done');
+    expect(dialogRun).not.toHaveBeenCalled();
+  });
+
+  it('does not run an agent render whose call was withdrawn while it waited', async () => {
+    const first = deferred();
+    const controller = new AbortController();
+    const secondRun = vi.fn(() => Promise.resolve('second'));
+    const firstDone = startRender('a', () => first.promise);
+    const secondDone = store.wrapper!('render.image', { jobId: 'b' }, { signal: controller.signal }, secondRun)!;
+    await flush();
+    controller.abort();
+    await expect(secondDone).rejects.toThrow('"render.image" was withdrawn before it started');
+    expect(secondRun).not.toHaveBeenCalled();
+    expect(getJob('b')!.status).toBe('cancelled');
+    first.resolve(1);
+    await firstDone;
+    expect(secondRun).not.toHaveBeenCalled();
+    expect(getJob('a')!.status).toBe('done');
+  });
+
+  it('does not run a render whose signal was already aborted when it was asked for', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const run = vi.fn(() => Promise.resolve('x'));
+    await expect(store.wrapper!('render.image', { jobId: 'c' }, { signal: controller.signal }, run)!).rejects.toThrow('withdrawn');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('keeps a running render going when its signal aborts', async () => {
+    const controller = new AbortController();
+    const running = deferred();
+    const done = store.wrapper!('render.image', { jobId: 'r' }, { signal: controller.signal }, () => running.promise)!;
+    await flush();
+    controller.abort();
+    running.resolve('ok');
+    await expect(done).resolves.toBe('ok');
+    expect(getJob('r')!.status).toBe('done');
   });
 
   it('does not hit the dialog render when cancelling an image render that has not begun, and cancels it once it does', async () => {
