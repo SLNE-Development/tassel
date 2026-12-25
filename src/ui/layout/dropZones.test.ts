@@ -56,3 +56,31 @@ describe('drop zones', () => {
     expect(dropAt(860, 420, geometry)?.highlight).toEqual(geometry.groups[2].rect);
   });
 });
+
+describe('bottom zone drop zones', () => {
+  // The views end at 450; below them a bottom zone with two groups.
+  const docked: DockGeometry = {
+    ...geometry,
+    centre: { left: 250, top: 0, width: 478, height: 450 },
+    bottom: { left: 250, top: 450, width: 478, height: 150 },
+    groups: [...geometry.groups, { id: 'b1', columnId: 'bottom', rect: { left: 250, top: 450, width: 278, height: 150 } }, { id: 'b2', columnId: 'bottom', rect: { left: 528, top: 450, width: 200, height: 150 } }],
+    bottomCount: 2,
+  };
+  const at = (x: number, y: number) => dropAt(x, y, docked)?.target ?? null;
+
+  it('docks at the bottom from the lower strip of the centre', () => {
+    expect(at(490, 420)).toEqual({ kind: 'bottom', index: 2 });
+    expect(at(490, 300)).toBeNull();
+    // The side strips win in the corners.
+    expect(at(260, 440)).toEqual({ kind: 'column', side: 'left', index: 1 });
+    expect(dropAt(490, 590, { ...geometry, bottomCount: 0 })?.target).toEqual({ kind: 'bottom', index: 0 });
+  });
+
+  it('adds tabs and splits sideways in the bottom zone', () => {
+    expect(at(390, 500)).toEqual({ kind: 'tab', groupId: 'b1' });
+    expect(at(260, 500)).toEqual({ kind: 'split', groupId: 'b1', edge: 'left' });
+    expect(at(520, 500)).toEqual({ kind: 'split', groupId: 'b1', edge: 'right' });
+    expect(at(540, 500)).toEqual({ kind: 'split', groupId: 'b2', edge: 'left' });
+    expect(dropAt(260, 500, docked)?.highlight).toEqual({ left: 250, top: 450, width: 139, height: 150 });
+  });
+});

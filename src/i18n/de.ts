@@ -380,6 +380,10 @@ export const de = {
     tabs: 'Bedienfelder dieser Gruppe',
     resizeColumn: 'Breite der Seitenleiste',
     resizeGroups: 'Höhe der Bedienfelder',
+    moveBottom: 'In den unteren Bereich',
+    bottomArea: 'Unterer Bereich',
+    resizeBottom: 'Höhe des unteren Bereichs',
+    resizeWidths: 'Panelbreite',
     resizeHint: 'Ziehen zum Anpassen, Doppelklick setzt zurück',
   },
 
