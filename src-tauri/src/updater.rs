@@ -266,7 +266,11 @@ pub fn update_install(app: AppHandle, state: State<'_, UpdaterState>) -> Result<
     let health = Health { from: Some(app.package_info().version.to_string()), to: Some(update.version.clone()), starts: 0 };
     write_health(&path, &health);
   }
-  update.install(bytes).map_err(|e| format!("The update could not be installed: {e}"))?;
+  if let Err(e) = update.install(&bytes) {
+    // Kept, so that installing can be tried again without downloading.
+    *state.bytes.lock().unwrap() = Some(bytes);
+    return Err(format!("The update could not be installed: {e}"));
+  }
   app.restart();
 }
 

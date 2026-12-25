@@ -1,8 +1,9 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Download, RotateCcw, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useApp } from '../app/store';
-import { deferUpdate, downloadUpdate, installUpdate, keepVersion, rollback, skipUpdate, useUpdater } from '../app/updater';
-import { documentName, useT } from '../i18n';
+import { deferUpdate, downloadUpdate, installUpdate, keepVersion, rollback, skipUpdate, unsavedDocuments, useUpdater } from '../app/updater';
+import { useT } from '../i18n';
 import { saveActiveDoc } from './actions';
 import { execute } from '../app/store';
 import { notifyError } from './toast';
@@ -31,19 +32,21 @@ function UpdateBody() {
   const available = useUpdater((s) => s.available);
   const current = useUpdater((s) => s.current);
   const rollbackTo = useUpdater((s) => s.rollbackTo);
-  const dirty = useApp((s) => s.docOrder.filter((id) => s.docs[id].dirty).map((id) => documentName(s.docs[id], t)));
+  // For the text only; the buttons look again when they are clicked.
+  const dirty = useApp(useShallow(unsavedDocuments));
 
   if (dialog === 'rollback') {
     return (
       <>
         <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{u.rollbackText(current, rollbackTo ?? '')}</p>
+        {dirty.length > 0 && <p className="mt-2 text-[calc(12.5px*var(--font-scale))] text-accent">{u.unsaved(dirty)}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <button className={`${quietButton} mr-auto`} onClick={keepVersion}>
             {u.keep}
           </button>
-          <button className={primaryButton} onClick={() => void rollback().catch(notifyError)}>
+          <button className={primaryButton} onClick={() => void rollback(saveAll).catch(notifyError)}>
             <RotateCcw size={13} className="mr-1.5 inline" />
-            {u.rollback(rollbackTo ?? '')}
+            {dirty.length > 0 ? u.saveAndRollback(rollbackTo ?? '') : u.rollback(rollbackTo ?? '')}
           </button>
         </div>
       </>
@@ -61,12 +64,7 @@ function UpdateBody() {
           </button>
           <button
             className={primaryButton}
-            onClick={() =>
-              void (async () => {
-                if (dirty.length > 0 && !(await saveAll())) return;
-                await installUpdate();
-              })().catch(notifyError)
-            }
+            onClick={() => void installUpdate(saveAll).catch(notifyError)}
           >
             {dirty.length > 0 ? u.saveAndRestart : u.restart}
           </button>

@@ -140,6 +140,10 @@ export const en: Dictionary = {
     rollbackText: (current, previous) => `Version ${current} failed to start properly several times after the update. Restore the previous version ${previous}?`,
     keep: 'Keep this version',
     rollback: (version) => `Restore version ${version}`,
+    saveAndRollback: (version) => `Save and restore version ${version}`,
+    busyJobs: 'A render or batch is still running. Wait for it to finish or cancel it, then try again.',
+    busyLocked: 'An agent has a document locked. Try again when it is done.',
+    stillUnsaved: (names) => `Still unsaved: ${names.join(', ')}. Nothing was started.`,
   },
 
   common: {

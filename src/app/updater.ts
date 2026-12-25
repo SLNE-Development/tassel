@@ -7,6 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import { isFinished } from '../core/jobs';
 import { compareVersions, updateChannels, type AvailableUpdate, type UpdateChannel, type UpdateService, type UpdateStatus } from '../core/update';
+import { documentName, getT } from '../i18n';
 import { startJob, useJobs } from './jobs';
 import { useApp } from './store';
 
@@ -173,9 +174,42 @@ export async function downloadUpdate(): Promise<void> {
   }
 }
 
+/** Names of the documents with unsaved changes, in tab order. */
+export function unsavedDocuments(app: { docs: Readonly<Record<string, { name: string; filePath: string | null; dirty: boolean }>>; docOrder: readonly string[] }): string[] {
+  return app.docOrder.filter((id) => app.docs[id].dirty).map((id) => documentName(app.docs[id]));
+}
+
+function assertIdle(): void {
+  const reason = busyReason();
+  if (reason) throw new Error(reason === 'jobs' ? getT().updates.busyJobs : getT().updates.busyLocked);
+}
+
+let closing = false;
+
+/**
+ * Runs `close`, which ends Tessel without asking: only while nothing runs, and only after `save` stored the
+ * unsaved documents. Looked up at the click and again after saving. Does nothing when saving is cancelled.
+ */
+async function closeSafely(save: () => Promise<boolean>, close: () => Promise<unknown>): Promise<void> {
+  if (closing) return;
+  closing = true;
+  try {
+    assertIdle();
+    if (unsavedDocuments(useApp.getState()).length > 0) {
+      if (!(await save())) return;
+      const left = unsavedDocuments(useApp.getState());
+      if (left.length > 0) throw new Error(getT().updates.stillUnsaved(left));
+      assertIdle();
+    }
+    await close();
+  } finally {
+    closing = false;
+  }
+}
+
 /** Installs the downloaded update; the app closes and the installer starts it again. */
-export async function installUpdate(): Promise<void> {
-  await invoke('update_install');
+export function installUpdate(save: () => Promise<boolean>): Promise<void> {
+  return closeSafely(save, () => invoke('update_install'));
 }
 
 export function skipUpdate(): void {
@@ -189,9 +223,10 @@ export function deferUpdate(): void {
   useUpdater.setState({ dialog: null });
 }
 
-export async function rollback(): Promise<void> {
+/** Puts the previous version back; the app closes and its installer runs. */
+export async function rollback(save: () => Promise<boolean>): Promise<void> {
   const version = useUpdater.getState().rollbackTo;
-  if (version) await invoke('update_rollback', { version });
+  if (version) await closeSafely(save, () => invoke('update_rollback', { version }));
 }
 
 /** Keeps the version that runs now: no rollback any more. */

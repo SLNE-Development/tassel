@@ -22,7 +22,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
 
-const { checkForUpdates, downloadUpdate, setUpdateSettings, useUpdater } = await import('./updater');
+const { checkForUpdates, downloadUpdate, installUpdate, rollback, setUpdateSettings, useUpdater } = await import('./updater');
+const { startJob, useJobs } = await import('./jobs');
 
 const count = (command: string) => calls.filter((c) => c === command).length;
 const release = async (command: string) => {
@@ -38,6 +39,7 @@ beforeEach(() => {
   hold.clear();
   newest = '0.4.0';
   useApp.setState(createAppState(), true);
+  useJobs.setState({ jobs: [] });
   setUpdateSettings({ channel: 'stable', skipped: null, deferred: null });
   useUpdater.setState({ phase: 'idle', dialog: null, available: null, rollbackTo: null });
 });
@@ -99,5 +101,84 @@ describe('checking for updates', () => {
     await Promise.all([check, ...downloads]);
     expect(count('update_download')).toBe(1);
     expect(useUpdater.getState().phase).toBe('ready');
+  });
+});
+
+function changeDocument(changes: { dirty?: boolean; locked?: { by: 'agent'; since: number } }): void {
+  const { docs, activeDocId } = useApp.getState();
+  useApp.setState({ docs: { ...docs, [activeDocId]: { ...docs[activeDocId], ...changes } } });
+}
+
+const saved = async () => {
+  changeDocument({ dirty: false });
+  return true;
+};
+
+describe.each([
+  ['installing', 'update_install', installUpdate],
+  ['restoring the previous version', 'update_rollback', rollback],
+])('%s', (_name, command, act) => {
+  beforeEach(() => useUpdater.setState({ rollbackTo: '0.2.1' }));
+
+  it('saves unsaved documents first', async () => {
+    changeDocument({ dirty: true });
+    const save = vi.fn(saved);
+    await act(save);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(count(command)).toBe(1);
+  });
+
+  it('does not ask to save when everything is saved', async () => {
+    const save = vi.fn(saved);
+    await act(save);
+    expect(save).not.toHaveBeenCalled();
+    expect(count(command)).toBe(1);
+  });
+
+  it('does nothing when saving is cancelled', async () => {
+    changeDocument({ dirty: true });
+    await act(async () => false);
+    expect(count(command)).toBe(0);
+  });
+
+  it('stops when a document is unsaved again after saving', async () => {
+    changeDocument({ dirty: true });
+    await expect(act(async () => true)).rejects.toThrow(/unsaved|ungespeichert/i);
+    expect(count(command)).toBe(0);
+  });
+
+  it('refuses while something runs or an agent holds a document', async () => {
+    const job = startJob({ kind: 'render', title: 'Still' });
+    const save = vi.fn(saved);
+    await expect(act(save)).rejects.toThrow(/render/i);
+    job.finish();
+    changeDocument({ locked: { by: 'agent', since: 0 } });
+    await expect(act(save)).rejects.toThrow(/agent/i);
+    expect(save).not.toHaveBeenCalled();
+    expect(count(command)).toBe(0);
+  });
+
+  it('looks again after saving', async () => {
+    changeDocument({ dirty: true });
+    await expect(
+      act(async () => {
+        await saved();
+        changeDocument({ locked: { by: 'agent', since: 0 } });
+        return true;
+      }),
+    ).rejects.toThrow(/agent/i);
+    expect(count(command)).toBe(0);
+  });
+
+  it('starts once on a double click, and again after a failed attempt', async () => {
+    hold.add(command);
+    const first = act(saved);
+    const second = act(saved);
+    await release(command);
+    await Promise.all([first, second]);
+    expect(count(command)).toBe(1);
+    hold.clear();
+    await act(saved);
+    expect(count(command)).toBe(2);
   });
 });
