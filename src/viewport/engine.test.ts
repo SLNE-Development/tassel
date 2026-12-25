@@ -1,5 +1,5 @@
 // The engine itself in node: three's controls and scene graph are real, only what needs a GPU or a DOM is stubbed.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { execute, useApp } from '../app/store';
 import { activeDoc, createAppState } from '../core/state';
 import type { DocState } from '../core/types';
@@ -200,7 +200,13 @@ describe('edit mode gizmo drag', () => {
 describe('edit tools over a gizmo handle', () => {
   it('ignore the gizmo axis that was left when the gizmo went off', async () => {
     const element = () => ({ style: { setProperty() {} }, setAttribute() {}, append() {}, replaceChildren() {}, appendChild() {}, remove() {} });
-    (document as unknown as { createElementNS: () => unknown }).createElementNS = element;
+    const dom = document as unknown as { createElementNS?: () => unknown };
+    const original = dom.createElementNS;
+    dom.createElementNS = element;
+    onTestFinished(() => {
+      if (original) dom.createElementNS = original;
+      else delete dom.createElementNS;
+    });
     await run('scene.add_primitive', { type: 'cube' });
     await run('edit.enter');
     await run('mesh.select_all');

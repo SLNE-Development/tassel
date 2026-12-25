@@ -1,5 +1,5 @@
 import { execute, selectDocState, useApp } from '../app/store';
-import { knifeCheck, type KnifePoint } from '../core/mesh/ops/knife';
+import { knifeCheck, sameKnifeVertex, type KnifePoint } from '../core/mesh/ops/knife';
 import type { PolyMesh, Vec3 } from '../core/types';
 import { getT } from '../i18n';
 import { notifyError, notifyInfo } from './toast';
@@ -48,11 +48,10 @@ export function addKnifePoint(point: KnifePoint, anchor: Vec3): boolean {
   const knife = useUi.getState().knife;
   if (!knife) return false;
   const last = knife.points[knife.points.length - 1];
-  if (last && samePoint(last, point)) return false;
+  // The same place picked another way (an edge point at t near 0 or 1 that snaps to the last vertex) is a repeat too.
+  if (last && (samePoint(last, point) || sameKnifeVertex(knife.mesh, last, point))) return false;
   const points = [...knife.points, point];
   const error = knifeCheck(knife.mesh, points);
-  // The same place picked another way (an edge point at t near 0 or 1 that snaps to the last vertex): also a repeat.
-  if (error?.startsWith(`Knife points ${points.length - 2} and ${points.length - 1} are the same `)) return false;
   if (error) {
     // The usual refusal in the user's language; the rest keeps the command's own text under a translated heading.
     const t = getT().knife;

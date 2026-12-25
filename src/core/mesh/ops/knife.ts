@@ -230,6 +230,17 @@ export function knifeCut(mesh: PolyMesh, points: readonly KnifePoint[]): KnifeRe
   return cut(mesh, points, 'knife', false);
 }
 
+/** Whether two points snap to the same vertex of the mesh (a vertex, an edge point at an end, a face point on a corner). */
+export function sameKnifeVertex(mesh: PolyMesh, a: KnifePoint, b: KnifePoint): boolean {
+  try {
+    const uses = edgeFaces(mesh);
+    const [p, q] = [resolve(mesh, a, 0, uses), resolve(mesh, b, 1, uses)];
+    return p.kind === 'vertex' && q.kind === 'vertex' && p.vertex === q.vertex;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Checks the first points of a path as a prefix of a cut: null if they can be cut so far, else what is wrong (the same
  * messages as `knifeCut`). Face points after the last point on an outline wait for the next click.
