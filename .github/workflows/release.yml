@@ -52,8 +52,16 @@ jobs:
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
-  build:
+  # Nothing is built or published unless the checks pass for this commit. A failed or skipped job here skips build.
+  checks:
     needs: prepare
+    if: needs.prepare.outputs.release_id != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [prepare, checks]
     if: needs.prepare.outputs.release_id != ''
     strategy:
       fail-fast: false
