@@ -8,7 +8,7 @@ export { FieldRow, smallButton } from '../minecraft/fields';
 /**
  * Colour with optional alpha (#rrggbb or #rrggbbaa); the alpha part is kept when the colour is picked.
  * Dragging in the picker reports one final colour through `onCommit`, or, if the owner runs a command,
- * every colour through `onScrub` and the end of the drag through `onScrubEnd` (see `colorCommand`).
+ * every colour through `onScrub` and the end of the drag through `onScrubEnd`.
  */
 export function ColorRow({ label, value, onCommit, onScrub, onScrubEnd }: { label: string; value: string } & ColorDragHandlers) {
   const alpha = value.length === 9 ? value.slice(7) : '';

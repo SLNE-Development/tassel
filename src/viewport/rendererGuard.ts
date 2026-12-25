@@ -33,6 +33,30 @@ export function unavailableNotice(state: Unavailable, step: RebuildStep, maxRebu
   return lost;
 }
 
+/** How often the viewport rebuilt itself: a device that keeps dying is not rebuilt in a loop. */
+export class RebuildCounter {
+  private count = 0;
+
+  constructor(
+    private readonly max: number,
+    /** An engine that ran this long without losing its device resets the count. */
+    private readonly healthyAfterMs: number,
+  ) {}
+
+  /** A new engine runs; the returned function is called when it is disposed. */
+  engineStarted(): () => void {
+    const healthy = setTimeout(() => (this.count = 0), this.healthyAfterMs);
+    return () => clearTimeout(healthy);
+  }
+
+  /** What to do about an engine that became unavailable; a rebuild is counted. */
+  next(state: Unavailable): RebuildStep {
+    const step = rebuildStep(state, this.count, this.max);
+    if (step === 'rebuilding') this.count++;
+    return step;
+  }
+}
+
 export class RendererGuard {
   private current: Unavailable | null = null;
 

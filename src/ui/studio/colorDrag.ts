@@ -1,6 +1,4 @@
 // A drag in the system colour picker as one change: the pure parts of the studio colour row.
-import { LiveEdit } from '../live';
-
 /** What a colour row reports: previews while dragging, or just the final colour. */
 export interface ColorDragHandlers {
   /** Called for every colour of a drag; when given, the owner shows the preview (and `onCommit` is not used). */
@@ -33,26 +31,6 @@ export function colorDrag(current: () => ColorDragHandlers): { input(value: stri
         if (!sawInput && value !== null) handlers.onScrub(value);
         handlers.onScrubEnd?.();
       } else if (value !== null) handlers.onCommit(value);
-    },
-  };
-}
-
-/**
- * A colour that a command sets, as one undo step per drag: every colour of the drag replaces the
- * previous one (so no unused materials or history steps pile up), `onScrubEnd` closes the step.
- */
-export function colorCommand(commandId: string, paramsOf: (value: string) => Record<string, unknown>, makeEdit: () => LiveEdit = () => new LiveEdit()) {
-  let edit: LiveEdit | null = null;
-  return {
-    onScrub(value: string) {
-      void (edit ??= makeEdit()).apply(commandId, paramsOf(value));
-    },
-    onScrubEnd() {
-      edit = null;
-    },
-    /** A typed colour: one command, one step. */
-    onCommit(value: string) {
-      void new LiveEdit().apply(commandId, paramsOf(value));
     },
   };
 }

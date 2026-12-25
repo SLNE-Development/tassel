@@ -28,6 +28,15 @@ export interface KeyMove {
 }
 
 /**
+ * What a released key drag does: nothing if the key stayed on its frame, 'gone' if the document it was
+ * pressed in (`docs`: the open ones) was closed meanwhile, else the call that moves it.
+ */
+export function releasedKeyDrag(moved: KeyMove | null, cameraRow: string, docs: Readonly<Record<string, unknown>>): ReturnType<typeof moveKeyCall> | 'gone' | null {
+  if (!moved || moved.to === moved.from) return null;
+  return Object.hasOwn(docs, moved.documentId) ? moveKeyCall(moved, cameraRow) : 'gone';
+}
+
+/**
  * The `anim.move_key` call for a finished drag. The document is the one the key was pressed in, not the
  * one that is active at release, so the move cannot land in another document after a tab switch.
  */

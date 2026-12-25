@@ -224,11 +224,22 @@ describe('bake onto a placed asset', () => {
 
   it('changes a material of its own in place', async () => {
     addMaterial('mine');
-    placeLow('mine');
+    placeLow(null);
+    updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [low]: { ...s.objects[low], asset: { id: 'a', overrides: { p: 'mine' } } } } }));
     const result = await run('bake.ao', { targetId: low, size: 256 });
     expect(result.materialId).toBe('mine');
     expect(state().materials.mine.maps).toEqual({ occlusion: result.textureId });
     expect(state().objects[low].asset?.overrides).toEqual({ p: 'mine' });
+  });
+
+  it('copies a material that the asset definition uses, also when only the target places the asset', async () => {
+    addMaterial('mine');
+    placeLow('mine');
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe('mine');
+    expect(state().materials.mine.maps).toEqual({});
+    expect(state().materials[result.materialId].maps).toEqual({ occlusion: result.textureId });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
   });
 
   it('gives every part of a multi-part asset its own baked material', async () => {
@@ -248,10 +259,11 @@ describe('bake onto a placed asset', () => {
     const result = await run('bake.ao', { targetId: low, size: 256 });
     const o = state().objects[low].asset!.overrides!;
     const hasMap = (id: string) => state().materials[id].maps.occlusion === result.textureId;
-    // m1 is the asset's: copied once, shared by p and r. m2 is the user's: in place. s gets one new material. t's m3 is copied.
+    // m1 is the asset's: copied once, shared by p and r. m2 is the user's, but the definition uses it: copied. s gets one new material. t's m3 is copied.
     expect(o.p).toBe(o.r);
     expect(o.p).not.toBe(m1);
-    expect(o.q).toBe(m2);
+    expect(o.q).not.toBe(m2);
+    expect(state().materials[m2].maps).toEqual({});
     expect(new Set([o.p, o.q, o.s, o.t]).size).toBe(4);
     expect(o.t).not.toBe(m3);
     expect(o.other).toBe('keep');

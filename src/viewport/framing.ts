@@ -1,4 +1,4 @@
-import { type Box3, PerspectiveCamera, Sphere, Vector3 } from 'three/webgpu';
+import { type Box3, MathUtils, type OrthographicCamera, PerspectiveCamera, Sphere, Vector3 } from 'three/webgpu';
 import { computeClipPlanes } from '../core/clipPlanes';
 import { presetDirections } from '../core/screenshotViews';
 import type { Vec3, ViewPreset } from '../core/types';
@@ -43,4 +43,26 @@ export function fitClipPlanes(camera: PerspectiveCamera, distance: number, bound
   camera.near = planes.near;
   camera.far = planes.far;
   camera.updateProjectionMatrix();
+}
+
+/**
+ * Poses the orthographic camera from the user's perspective one: the same direction, and as much of the
+ * scene in view as the perspective camera shows at the orbit target.
+ */
+export function poseOrthographic(ortho: OrthographicCamera, camera: PerspectiveCamera, target: Vector3): OrthographicCamera {
+  const distance = Math.max(camera.position.distanceTo(target), 1e-6);
+  const halfHeight = distance * Math.tan(MathUtils.degToRad(camera.fov) / 2);
+  ortho.top = halfHeight;
+  ortho.bottom = -halfHeight;
+  ortho.left = -halfHeight * camera.aspect;
+  ortho.right = halfHeight * camera.aspect;
+  // Pulled far back along the viewing direction, so nothing near the target falls behind it.
+  const pull = Math.max(distance, 1) * 50;
+  ortho.position.copy(camera.position).sub(target).normalize().multiplyScalar(pull).add(target);
+  ortho.quaternion.copy(camera.quaternion);
+  ortho.near = pull * 0.01;
+  ortho.far = pull * 2;
+  ortho.updateProjectionMatrix();
+  ortho.updateMatrixWorld();
+  return ortho;
 }
