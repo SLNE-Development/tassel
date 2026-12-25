@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The app's imaging service encodes through the browser's canvas; here the same service runs on the pure codec.
+vi.mock('../../imaging', async () => {
+  const { createImagingService } = await import('../../imaging/service');
+  return { imaging: createImagingService() };
+});
+// The actions reach window through the UI modules.
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+
+import { execute, selectDocState, services, useApp } from '../../app/store';
+import { createAppState } from '../../core/state';
+import { imaging } from '../../imaging';
+import { decodePng, encodePng } from '../../imaging/png';
+import { fromBase64, toBase64 } from '../../io/bytes';
+import { clearSelectedPixels } from './pixelActions';
+import { pixelSession } from './pixelSession';
+import { usePixel } from './pixelStore';
+import { pixelTools, selectAll, type PixelPointer } from './pixelTools';
+
+const at = (x: number, y: number, shift = false): PixelPointer => ({ x, y, button: 0, shift, ctrl: false, alt: false });
+const state = () => selectDocState(useApp.getState());
+
+/** A texture whose upper half has one gray and whose lower half another. */
+async function addTexture(name: string, width: number, height: number, top: number, bottom = top): Promise<string> {
+  const pixels = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i % 4 === 3 ? 255 : i < (width * height * 4) / 2 ? top : bottom));
+  const data = toBase64(await encodePng(pixels, width, height));
+  return ((await execute('texture.add', { name, mimeType: 'image/png', data, width, height })) as { id: string }).id;
+}
+
+async function bytes(id: string): Promise<Uint8ClampedArray> {
+  return (await decodePng(fromBase64(state().textures[id].data)))!.pixels;
+}
+
+const settled = (id: string) =>
+  vi.waitFor(() => {
+    expect(pixelSession.busy).toBe(false);
+    expect(pixelSession.texture).toBe(state().textures[id]);
+  });
+
+async function show(id: string): Promise<void> {
+  usePixel.setState({ textureId: id });
+  await settled(id);
+}
+
+async function drag(id: string, from: [number, number], to: [number, number] = from, shift = false): Promise<void> {
+  pixelTools.down(at(...from, shift));
+  pixelTools.move(at(...to, shift));
+  pixelTools.up();
+  await settled(id);
+}
+
+beforeEach(async () => {
+  services.imaging = imaging;
+  useApp.setState(createAppState(), true);
+  usePixel.setState(usePixel.getInitialState(), true);
+  usePixel.setState({ primary: '#ff0000' });
+  await execute('document.new', { format: 'minecraft_java' });
+  useApp.setState({ workspace: 'paint' });
+});
+
+describe('tools on an animated texture', () => {
+  /** 16 x 32: two frames; `shown` is the one painted on. */
+  async function animated(shown: 0 | 1, top: number, bottom = top) {
+    const id = await addTexture('fire', 16, 32, top, bottom);
+    await execute('texture.set_animation', { id, animation: { frametime: 1, interpolate: false } });
+    usePixel.setState({ frame: shown });
+    await show(id);
+    const before = await bytes(id);
+    const half = before.length / 2;
+    const part = async (frame: number) => (await bytes(id)).slice(frame * half, (frame + 1) * half);
+    return {
+      id,
+      /** The shown frame changed, the other one is byte for byte as before. */
+      async onlyShownChanged(): Promise<void> {
+        const other = 1 - shown;
+        expect(await part(other)).toEqual(before.slice(other * half, (other + 1) * half));
+        expect(await part(shown)).not.toEqual(before.slice(shown * half, (shown + 1) * half));
+      },
+      async unchanged(): Promise<void> {
+        expect(await bytes(id)).toEqual(before);
+      },
+    };
+  }
+
+  const cases: [string, Partial<ReturnType<typeof usePixel.getState>>, [number, number], [number, number]][] = [
+    ['a stroke across the edge', { tool: 'brush' }, [2, 12], [2, 19]],
+    ['a gradient', { tool: 'gradient' }, [0, 0], [0, 15]],
+    ['a connected fill', { tool: 'fill', fillMode: 'connected' }, [3, 3], [3, 3]],
+    ['a same-colour fill', { tool: 'fill', fillMode: 'same_color' }, [3, 3], [3, 3]],
+    ['a shape', { tool: 'shape', shapeFilled: true }, [1, 10], [5, 20]],
+    ['the copy brush', { tool: 'copy', blend: 'add', copyMode: 'pattern', copySource: { at: [0, 16], rect: { x: 0, y: 16, width: 1, height: 1 } } }, [2, 12], [2, 19]],
+  ];
+  it.each(cases)('keeps %s inside the shown frame', async (_name, ui, from, to) => {
+    const t = await animated(0, 100, ui.tool === 'copy' ? 200 : 100);
+    usePixel.setState(ui);
+    await drag(t.id, from, to);
+    await t.onlyShownChanged();
+  });
+
+  it('keeps a stroke inside frame 1 when that is shown', async () => {
+    const t = await animated(1, 100);
+    await drag(t.id, [2, 19], [2, 12]);
+    await t.onlyShownChanged();
+  });
+
+  it.each([0, 1] as const)('moves the pixels of frame %i only, losing what leaves it', async (frame) => {
+    const t = await animated(frame, 100, 200);
+    usePixel.setState({ tool: 'move' });
+    const y = frame * 16;
+    await drag(t.id, [3, y + 8], [3, y + (frame ? 3 : 13)]);
+    await t.onlyShownChanged();
+  });
+
+  it('lets a selection over both frames follow only the pixels that moved', async () => {
+    const t = await animated(0, 100, 200);
+    selectAll();
+    usePixel.setState({ tool: 'move' });
+    await drag(t.id, [3, 3], [3, 7]);
+    await t.onlyShownChanged();
+    const { mask } = usePixel.getState().selection!;
+    expect([mask[0], mask[4 * 16], mask[16 * 16], mask[31 * 16]]).toEqual([0, 1, 1, 1]);
+  });
+
+  it('clears only the shown frame with nothing selected', async () => {
+    const t = await animated(0, 100);
+    await clearSelectedPixels();
+    await settled(t.id);
+    await t.onlyShownChanged();
+  });
+
+  it('changes nothing when the selection lies in another frame', async () => {
+    const t = await animated(0, 100, 200);
+    const mask = new Uint8Array(16 * 32);
+    mask.fill(1, 16 * 16);
+    usePixel.setState({ selection: { textureId: t.id, width: 16, height: 32, mask } });
+    await drag(t.id, [2, 2], [2, 20]);
+    await clearSelectedPixels();
+    await settled(t.id);
+    usePixel.setState({ tool: 'move' });
+    await drag(t.id, [2, 2], [2, 6]);
+    await t.unchanged();
+    expect(usePixel.getState().selection!.mask).toEqual(mask);
+  });
+});

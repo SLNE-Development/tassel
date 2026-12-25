@@ -10,7 +10,7 @@ import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, pixelTools, setPixelSize, swapColors, usePixel, type PixelTool } from './pixelStore';
-import { selectAll, selectionParam, selectNone } from './pixelTools';
+import { selectAll, selectNone, toolSelection } from './pixelTools';
 
 // What the pixel paint UI does: the actions (shortcuts, palette) and the commands behind its buttons.
 
@@ -75,11 +75,11 @@ export const transformTexture = (transform: Record<string, unknown>) => onTextur
 
 export const clearUnusedSpace = () => onTexture((texture) => execute('paint.clear_unused', { textureId: texture.id, ...layerParam(texture) }));
 
-/** Makes the selected pixels transparent (nothing selected: the whole layer, as the command does). */
+/** Makes the selected pixels transparent (nothing selected: the whole layer; of an animated texture only the shown frame). */
 export function clearSelectedPixels(): Promise<void> {
   // While another texture or layer is still loading, the one shown is not the one meant.
   if (!pixelSession.onTarget) return Promise.resolve();
-  return runPixel(() => pixelSession.commit('paint.clear', { selection: selectionParam() }));
+  return runPixel(() => pixelSession.commit('paint.clear', { selection: toolSelection() }));
 }
 
 /** The smallest rectangle around the selected pixels, or null when nothing is selected. */
