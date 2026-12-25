@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { create } from 'zustand';
-import { execute, useApp } from '../app/store';
+import { executeExclusive, useApp } from '../app/store';
 import { activeDoc } from '../core/state';
 import type { DocState } from '../core/types';
 import type { Dictionary } from '../i18n';
@@ -34,27 +34,31 @@ export class LiveEdit {
 
   /** Runs the command, replacing this edit's previous run. Rejects if the command fails. */
   async run(id: string, params: Params): Promise<void> {
-    // Undo only what is ours: the last run changed the document and nothing else has since.
-    const replace = this.applied && this.intact();
-    this.busy = true;
-    try {
-      if (replace) await execute('history.undo');
-      const before = activeDoc(useApp.getState());
+    // One queue entry: whether the document is still what our last run left is decided when it
+    // starts, so a command queued before us cannot slip in between the check and the undo.
+    await executeExclusive(async (exec) => {
+      this.busy = true;
       try {
-        await execute(id, params);
-      } catch (error) {
-        // Put our previous run back; it stays the one this edit owns.
-        if (replace) await execute('history.redo');
-        throw error;
+        // Undo only what is ours: the last run changed the document and nothing else has since.
+        const replace = this.applied && this.intact();
+        if (replace) await exec('history.undo');
+        const before = activeDoc(useApp.getState());
+        try {
+          await exec(id, params);
+        } catch (error) {
+          // Put our previous run back; it stays the one this edit owns.
+          if (replace) await exec('history.redo');
+          throw error;
+        }
+        const after = activeDoc(useApp.getState());
+        this.docId = after.id;
+        this.state = after.state;
+        this.applied = after.id === before.id && after.state !== before.state;
+        this.params = params;
+      } finally {
+        this.busy = false;
       }
-      const after = activeDoc(useApp.getState());
-      this.docId = after.id;
-      this.state = after.state;
-      this.applied = after.id === before.id && after.state !== before.state;
-      this.params = params;
-    } finally {
-      this.busy = false;
-    }
+    });
   }
 
   /**

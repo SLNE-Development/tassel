@@ -76,5 +76,33 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   return result;
 }
 
+/**
+ * Runs several commands as one queue entry: `task` starts when everything queued before it has
+ * finished, and nothing else runs until it is done. Inside, `exec` runs a command immediately
+ * (jobWrapper included) and the command blocks the queue. Never call `execute()` inside `task`:
+ * it would wait for this very entry and deadlock. A synchronous throw from `task` becomes a
+ * rejection and the queue stays alive.
+ * The tail bookkeeping mirrors `execute`'s queue handling and must be kept in sync with it.
+ */
+export function executeExclusive<T>(task: (exec: (id: string, params?: unknown, options?: ExecuteOptions) => Promise<unknown>) => Promise<T>): Promise<T> {
+  const exec = (id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> => {
+    const def = commandsById.get(id);
+    if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
+    const run = () => runCommandOn(def, ctx, params, options?.documentId);
+    return jobWrapper?.(id, params, options, run) ?? run();
+  };
+  const start = async () => task(exec);
+  const result = tail ? tail.then(start) : start();
+  const settled: Promise<void> = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  tail = settled;
+  void settled.then(() => {
+    if (tail === settled) tail = null;
+  });
+  return result;
+}
+
 export const selectActiveDoc = (app: AppState): Doc => activeDoc(app);
 export const selectDocState = (app: AppState): DocState => activeDoc(app).state;

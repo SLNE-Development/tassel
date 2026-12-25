@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import { useT } from '../i18n';
+import { matchShortcut, runAction } from './actions';
 
 function formatNumber(value: number, locale: string): string {
   // Three decimals, or six for tiny values such as a merge distance of 0.0001.
@@ -14,6 +15,12 @@ function parse(text: string): number | null {
   if (trimmed === '') return null;
   const value = Number(trimmed);
   return Number.isFinite(value) ? value : null;
+}
+
+/** Which history action a key press is bound to (the user's keymap included), if any. */
+export function historyAction(event: KeyboardEvent): 'edit.undo' | 'edit.redo' | null {
+  const id = matchShortcut(event)?.id;
+  return id === 'edit.undo' || id === 'edit.redo' ? id : null;
 }
 
 /**
@@ -145,7 +152,12 @@ export function ScrubField({
           reverting.current = false;
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // With no draft the field holds nothing of its own to undo: the shortcut is the document's.
+          const history = draft === null ? historyAction(e.nativeEvent) : null;
+          if (history) {
+            e.preventDefault();
+            void runAction(history);
+          } else if (e.key === 'Enter') {
             commit(draft);
             e.currentTarget.select();
           } else if (e.key === 'Escape') {
