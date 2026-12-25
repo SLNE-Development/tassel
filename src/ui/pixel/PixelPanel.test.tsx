@@ -58,6 +58,17 @@ describe('a layer row of the pixel panel', () => {
     expect(elements(container, 'input')).toHaveLength(1);
   });
 
+  it('renames with the key the user gave, and F2 no longer does', async () => {
+    const { container, row } = await mount();
+    keymap.useKeymap.setState({ overrides: { 'pixel.layer_row_rename': ['R'] } });
+    // F2 is the object's rename key again: the row claims it, and no name field opens.
+    expect(await press(row(), 'F2')).toBe(true);
+    expect(elements(container, 'input')).toHaveLength(0);
+    expect(await press(row(), 'r', 'KeyR')).toBe(true);
+    expect(elements(container, 'input')).toHaveLength(1);
+    keymap.useKeymap.setState({ overrides: {} });
+  });
+
   it('leaves Delete and X to the pixel actions, and claims a key that would delete the object', async () => {
     const { row } = await mount();
     const match = (key: string, code = key) => actions.matchShortcut(event(key, code))?.id;

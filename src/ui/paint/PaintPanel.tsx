@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Reac
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
-import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
+import { dispatch, getAction, matchesAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
 import { LayerNameField } from '../LayerNameField';
 import { useLayerLive } from '../live';
@@ -272,9 +272,9 @@ function LayerRow({
         keepObject(e);
         layerRowKeyDown(e, {
           select: () => selectLayer(texture.id, layer.id),
-          rename: () => setRenaming(true),
+          rename: { matches: (k) => matchesAction(k, 'paint.layer_row_rename'), run: () => setRenaming(true) },
           move: (by) => void stepLayer(texture.id, layer.id, by),
-          remove: { enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
+          remove: { matches: (k) => matchesAction(k, 'paint.layer_row_remove'), enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
         });
       }}
       onDragStart={(e) => {
