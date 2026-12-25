@@ -59,9 +59,12 @@ impl Shares {
     if !self.refuses(path) {
       return Ok(());
     }
-    Err(format!(
-      "\"{path}\" is a network or device path. Tessel opens such a path from a file only after you have chosen a file from the same network share in a file dialog in this session; to relink it, choose that file again."
-    ))
+    // Choosing a file helps only where its share can count at all.
+    let relink = match share_of(path) {
+      Some(_) => " Tessel opens it from a file only after you have chosen a file from the same network share in a file dialog in this session; to relink it, choose that file again.",
+      None => "",
+    };
+    Err(format!("\"{path}\" is a network or device path. Tessel does not open such paths when they come from a file.{relink}"))
   }
 }
 
@@ -176,6 +179,14 @@ mod tests {
     assert!(!shares.refuses(r"\\nas\models\b"));
     for path in [r"C:\a.tessel", r"\\?\C:\a.tessel", r"\\.\nas\models\a", r"\??\UNC\nas\models\a", r"\\nas@SSL\models\a", "/home/a", r"\\nas"] {
       assert!(chosen_from(&[path]).0.is_empty(), "{path}");
+    }
+  }
+
+  #[test]
+  fn choosing_a_file_is_only_advised_where_it_helps() {
+    for path in [r"\\.\C:\a.tessel", r"\\?\UNC\nas\models\a.tessel", r"\\nas@SSL\models\a.tessel"] {
+      let message = Shares::default().check(path).unwrap_err();
+      assert!(message.contains("network or device path") && !message.contains("choose"), "{message}");
     }
   }
 
