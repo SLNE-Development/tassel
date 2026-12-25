@@ -10,6 +10,7 @@ import { requestCloseDoc } from '../actions';
 import { requestConfirm, type PendingConfirm } from '../confirmPending';
 import { openResult } from './dialogs';
 import { isQuery } from './params';
+import { fieldsOf, settings } from '../settings/registry';
 import { notifyError, notifyInfo } from '../toast';
 
 type Params = Record<string, unknown>;
@@ -53,7 +54,9 @@ export const guards: Readonly<Record<string, Guard>> = {
   },
   'preferences.reset': (params, run, ask) => {
     const t = getT().paletteConfirm;
-    const fields = Array.isArray(params.fields) ? params.fields.map(String) : null;
+    // The labels of the settings where there are some, else the names.
+    const label = (field: string) => settings.find((s) => s.store === 'preferences' && fieldsOf(s).includes(field))?.label(getT()) ?? field;
+    const fields = Array.isArray(params.fields) ? [...new Set(params.fields.map((f) => label(String(f))))] : null;
     ask({ title: t.resetPreferencesTitle, text: fields ? t.resetFieldsText(fields) : t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
   },
   'preferences.theme_delete': generic,

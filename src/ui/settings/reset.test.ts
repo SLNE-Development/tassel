@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_RESET_FIELDS } from '../../core/commands/preferences';
 import { memoryStorage } from '../shortcuts/testKit';
 
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
@@ -77,6 +78,12 @@ describe('resetting everything', () => {
     expect(reset.resettableOnAll).not.toContain('customThemes');
     expect(reset.resettableOnAll).not.toContain('minecraftAssets');
     expect(reset.resettableOnAll).toContain('showGrid');
+    // The command takes at most that many names.
+    expect(reset.resettableOnAll.length).toBeLessThanOrEqual(MAX_RESET_FIELDS);
+  });
+
+  it('is accepted by the command with all of them', async () => {
+    await expect(actions.dispatch('preferences.reset', { fields: reset.resettableOnAll })).resolves.toBeDefined();
   });
 });
 

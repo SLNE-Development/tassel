@@ -19,6 +19,9 @@ import {
 } from '../themes';
 import { defineCommand } from './registry';
 
+/** At most every preference once. */
+export const MAX_RESET_FIELDS = Object.keys(defaultPreferences).length;
+
 export const preferencesCommands = [
   defineCommand({
     id: 'preferences.get',
@@ -65,7 +68,7 @@ export const preferencesCommands = [
     params: z.object({
       fields: z
         .array(z.string())
-        .max(100)
+        .max(MAX_RESET_FIELDS)
         .optional()
         .describe('Names of the preferences to reset; omit to reset all. Own themes, camera angles and display presets cannot be named: they are kept.'),
     }),
