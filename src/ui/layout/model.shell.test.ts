@@ -3,6 +3,7 @@ import {
   closePanel,
   defaultLayout,
   fittedWidths,
+  freezeForResize,
   MIN_COLUMN_WIDTH,
   movePanel,
   openPanel,
@@ -137,6 +138,29 @@ describe('sidebar width budget (#206)', () => {
     expect(after.get('history')).toBe(266);
     expect(after.get('sidebar')).toBe(shown.get('sidebar'));
     expect(setColumnWidths(frozen, new Map([['sidebar', 250]]))).toBe(frozen);
+  });
+
+  it('freezes nothing for a click without a resize, or when no column is narrowed', () => {
+    let layout = openPanel(defaultLayout(defs), 'history', def('history'));
+    layout = setColumnWidth(setColumnWidth(layout, 'sidebar', 400), 'history', 400);
+    // Click without move: the handle never calls freezeForResize, the stored widths stay as they are.
+    expect(widths(layout)).toEqual([400, 400]);
+    // Plenty of room: nothing is narrowed, so a resize freezes nothing either.
+    expect(freezeForResize(layout, fittedWidths(layout, { max: 2000 }), 'history')).toBe(layout);
+  });
+
+  it('freezes only the narrowed columns other than the resized one', () => {
+    let layout = openPanel(defaultLayout(defs), 'history', def('history'));
+    layout = openPanel(layout, 'activity', def('activity'));
+    layout = setColumnWidth(setColumnWidth(layout, 'sidebar', 400), 'history', 400);
+    const shown = fittedWidths(layout, { max: 700 });
+    const frozen = freezeForResize(layout, shown, 'history');
+    const by = (l: DockLayout, id: string) => [...l.left, ...l.right].find((c) => c.id === id)!.width;
+    expect(by(frozen, 'history')).toBe(400); // the resized column is written by the resize itself
+    expect(by(frozen, 'sidebar')).toBe(shown.get('sidebar'));
+    expect(by(frozen, 'sidebar')).toBeLessThan(400);
+    const untouched = [...layout.left, ...layout.right].filter((c) => !['history', 'sidebar'].includes(c.id));
+    for (const c of untouched) expect(by(frozen, c.id)).toBe(shown.get(c.id) ?? c.width);
   });
 
   it('lets hidden columns keep their width and take no room', () => {

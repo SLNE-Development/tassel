@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { getT } from '../i18n';
 
 // Error boundaries: a render error shows a message where it happened instead of removing the whole
 // interface (and with it the dialogs that let the user save or quit). The fallbacks are in ErrorFallbacks.tsx.
@@ -6,7 +7,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 /** A readable one-liner for whatever was thrown. */
 export function describeError(error: unknown): string {
   if (error instanceof Error) return error.message || error.name;
-  return typeof error === 'string' ? error : 'Unknown error';
+  return typeof error === 'string' ? error : getT().crash.unknownError;
 }
 
 interface BoundaryProps {

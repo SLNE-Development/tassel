@@ -9,7 +9,7 @@ import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
 import { PanelErrorBoundary } from '../ErrorFallbacks';
-import { closePanel, movePanel, openPanel, setCollapsed, setColumnWidth, setColumnWidths, updateLayout, useLayout } from './layoutStore';
+import { closePanel, movePanel, openPanel, setCollapsed, freezeForResize, setColumnWidth, updateLayout, useLayout } from './layoutStore';
 import * as model from './model';
 import type { DockColumn, DockGroup, Side } from './model';
 import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './registry';
@@ -246,16 +246,16 @@ function ColumnHandle({
     return centre ? Math.max(shownWidth, shownWidth + centre.offsetWidth - MIN_CENTRE_WIDTH) : model.MAX_COLUMN_WIDTH;
   };
   // While the columns are fitted, the others keep larger stored widths than they show; resizing one would
-  // re-spread that overflow and undo part of the change. So a resize first stores what is on screen.
+  // re-spread that overflow and undo part of the change. So an actual resize first stores what is on screen
+  // for the narrowed columns (see `freezeForResize`); a plain click stores nothing.
   const resize = (width: number, limit = maxWidth()) => {
-    setColumnWidths(shownWidths);
+    freezeForResize(shownWidths, column.id);
     setColumnWidth(column.id, Math.min(limit, width));
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    setColumnWidths(shownWidths);
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
@@ -263,7 +263,15 @@ function ColumnHandle({
     const limit = maxWidth();
     const zoom = zoomOf(handle.parentElement!);
     document.documentElement.classList.add('dock-resizing-x');
-    const move = (e: PointerEvent) => setColumnWidth(column.id, Math.min(limit, startWidth + (sign * (e.clientX - startX)) / zoom));
+    let frozen = false;
+    const move = (e: PointerEvent) => {
+      if (!frozen) {
+        // The first real move starts the resize; a click without movement leaves the layout alone.
+        freezeForResize(shownWidths, column.id);
+        frozen = true;
+      }
+      setColumnWidth(column.id, Math.min(limit, startWidth + (sign * (e.clientX - startX)) / zoom));
+    };
     const end = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);

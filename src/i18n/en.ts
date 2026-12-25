@@ -915,6 +915,11 @@ export const en: Dictionary = {
     saveAll: 'Save All',
     saved: 'All documents are saved.',
     reload: 'Reload',
+    unknownError: 'Unknown error',
+    unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
+    closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
+    reloadConfirm: 'Reload and discard changes?',
+    reloadCancel: 'Cancel',
   },
 
   files: {

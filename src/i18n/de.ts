@@ -945,6 +945,11 @@ export const de = {
     saveAll: 'Alle speichern',
     saved: 'Alle Dokumente sind gespeichert.',
     reload: 'Neu laden',
+    unknownError: 'Unbekannter Fehler',
+    unsavedDocuments: (names: string[]) => `Ungespeicherte Änderungen: ${names.join(', ')}.`,
+    closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
+    reloadConfirm: 'Neu laden und Änderungen verwerfen?',
+    reloadCancel: 'Abbrechen',
   },
 
   /** File formats: import and export actions, file dialogs and their toasts. */

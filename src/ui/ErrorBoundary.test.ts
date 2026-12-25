@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeError, ErrorBoundary } from './ErrorBoundary';
+import { getT } from '../i18n';
 
 // The test setup has no DOM, so the boundary's rendering is checked in the browser; its logic is here.
 describe('ErrorBoundary', () => {
@@ -19,6 +20,6 @@ describe('ErrorBoundary', () => {
   it('describes anything that can be thrown', () => {
     expect(describeError(new Error('x'))).toBe('x');
     expect(describeError('text')).toBe('text');
-    expect(describeError(42)).toBe('Unknown error');
+    expect(describeError(42)).toBe(getT().crash.unknownError);
   });
 });

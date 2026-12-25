@@ -413,6 +413,23 @@ export function setColumnWidths(layout: DockLayout, widths: ReadonlyMap<string, 
 }
 
 /**
+ * Before a column is resized, stores the narrowed (fitted) width of every OTHER column that is currently
+ * shown narrower than stored, so that re-fitting does not spread the overflow back onto the resized column
+ * (the fit is shared by both sidebars, so a narrowed column on either side counts). Columns that are not
+ * narrowed, and the resized column itself, keep their stored widths; with nothing narrowed this is a no-op.
+ */
+export function freezeForResize(layout: DockLayout, shown: ReadonlyMap<string, number>, columnId: string): DockLayout {
+  const narrowed = new Map<string, number>();
+  for (const side of sides) {
+    for (const column of layout[side]) {
+      const width = shown.get(column.id);
+      if (column.id !== columnId && width !== undefined && width < column.width) narrowed.set(column.id, width);
+    }
+  }
+  return narrowed.size > 0 ? setColumnWidths(layout, narrowed) : layout;
+}
+
+/**
  * Resizes two neighbouring groups of a column: the first one gets `firstPx` of the `totalPx` both
  * have together, each keeping at least `MIN_GROUP_HEIGHT` (or half of the space, if that is less).
  * Their combined weight stays the same, so the other groups do not move.
