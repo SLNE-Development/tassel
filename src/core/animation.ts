@@ -316,6 +316,8 @@ export function animatedState(state: DocState, frame: number): DocState {
     objects[id] =
       previous &&
       previous.visible === visible &&
+      // Not one whose instances were evaluated for another frame.
+      previous.instances === obj.instances &&
       same3(previous.transform.position, transform.position) &&
       same3(previous.transform.rotation, transform.rotation) &&
       same3(previous.transform.scale, transform.scale)
