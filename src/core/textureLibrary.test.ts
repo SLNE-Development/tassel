@@ -165,6 +165,19 @@ describe('what a document knows of a library file', () => {
     expect(new LibraryMemory().wasRead(location)).toBe(false);
   });
 
+  it('forgets a closed document, but only after a write for it has finished', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'a');
+    memory.learn('e', location, 'a');
+    const release = memory.hold('d');
+    memory.forget('d');
+    expect(memory.knows('d', location, 'a')).toBe(true);
+    release();
+    expect(memory.knows('d', location, 'a')).toBe(false);
+    memory.forget('e');
+    expect(memory.knowsAny('e', location)).toBe(false);
+  });
+
   it('forgets the oldest contents first, and tells its listener what changed', () => {
     let changes = 0;
     const memory = new LibraryMemory(() => changes++);

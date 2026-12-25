@@ -260,7 +260,7 @@ export const documentCommands = [
         const current = own(app.docs, doc.id);
         if (!current) return app;
         // Paint that was not written because the file has pixels the document does not know, and is still shown.
-        const unwritten = library?.skipped?.some(({ textureId }) => {
+        const unwritten = writes?.unsaved.some((textureId) => {
           const texture = own(current.state.textures, textureId);
           return texture !== undefined && texture.data === saved?.textures[textureId]?.data;
         });

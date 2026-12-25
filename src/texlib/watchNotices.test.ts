@@ -49,9 +49,8 @@ describe('library notices', () => {
     expect(added(() => notifyNotWritten('d', { skipped }))).toHaveLength(1);
     expect(added(() => notifyNotWritten('d', { skipped }))).toHaveLength(0);
     expect(added(() => notifyNotWritten('d', { skipped: [{ ...skipped[0], file: 'f2' }] }))).toHaveLength(1);
-    const failed = [{ textureId: 't', location: 'ns:block/rock', error: 'read-only' }];
-    expect(added(() => notifyNotWritten('d', { failed }))).toHaveLength(1);
-    expect(added(() => notifyNotWritten('d', { failed }))).toHaveLength(0);
+    // A failed write is named by the toast of the save itself, not announced a second time.
+    expect(added(() => notifyNotWritten('d', { failed: [{ textureId: 't', location: 'ns:block/rock', error: 'read-only' }] } as never))).toHaveLength(0);
   });
 
   it('lets "updated" disappear by itself', () => {

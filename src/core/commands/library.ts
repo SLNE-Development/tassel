@@ -17,6 +17,7 @@ import {
   mayOverwrite,
   parseTextureLocation,
   relinkedFields,
+  resolveLink,
   sameLink,
   textureLink,
   validFolder,
@@ -354,9 +355,22 @@ export interface LibraryWrites {
  * is never written. `only` is the explicit write of one texture, which always writes.
  * `snapshot` is the state a project file was written from (default: the document's state); `state` of the
  * result is that snapshot, with the other textures of the document that showed the replaced file now showing the new one.
- * The document may be closed while this runs.
+ * Only textures with something to write count: their image is not what the file was last seen to hold. Read-only
+ * entries are not read (the write fails as it always did). A missing file is not re-created while a library source
+ * is unavailable. `unsaved` names the skipped textures that hold painting of the document (an image it neither knows
+ * nor had when it was last saved or loaded); the others do not keep the document unsaved.
+ * The document may be closed while this runs; its memory is kept until this has finished.
  */
-export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState } = {}): Promise<LibraryWrites & { state: DocState }> {
+export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState } = {}): Promise<LibraryWrites & { state: DocState; unsaved: string[] }> {
+  const release = library(ctx).memory.hold(doc.id);
+  try {
+    return await writeTextures(ctx, doc, opts);
+  } finally {
+    release();
+  }
+}
+
+async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState }): Promise<LibraryWrites & { state: DocState; unsaved: string[] }> {
   const lib = library(ctx);
   const { memory } = lib;
   const { only } = opts;
@@ -366,9 +380,29 @@ export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: {
   const written: LibraryWrites['written'] = [];
   const failed: LibraryWrites['failed'] = [];
   const skipped: NonNullable<LibraryWrites['skipped']> = [];
-  const candidates = only ? [own(snapshot.textures, only)].filter((t): t is Texture => t !== undefined) : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG);
-  // Each file is read once, before anything is written.
+  const unsaved: string[] = [];
+  const candidates = only
+    ? [own(snapshot.textures, only)].filter((t): t is Texture => t !== undefined)
+    : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && t.data !== memory.latest(linkLocation(t.link)));
+  /** Not written: it stays unsaved only if the image is the document's own painting. */
+  const skip = (texture: Texture, location: string, reason: string, file: string) => {
+    skipped.push({ textureId: texture.id, location, reason, file });
+    if (!memory.knows(doc.id, location, texture.data) && doc.savedState?.textures[texture.id]?.data !== texture.data) unsaved.push(texture.id);
+  };
+  // Each file is read once, all of them at the same time, before anything is written. Read-only entries are not read.
+  const entries = candidates.length > 0 ? await lib.entries().catch(() => []) : [];
+  const readOnly = new Set(candidates.flatMap((t) => (t.link && resolveLink(entries, t.link)?.readOnly ? [linkLocation(t.link)] : [])));
   const files = new Map<string, { file: { entry: LibraryEntry; data: string } | null } | { error: unknown }>();
+  await Promise.all(
+    [...new Set(candidates.flatMap((t) => (t.link ? [t.link] : [])).map((l) => linkLocation(l)))]
+      .filter((location) => !readOnly.has(location))
+      .map(async (location) => {
+        const link = candidates.find((t) => t.link && linkLocation(t.link) === location)!.link!;
+        files.set(location, await readFile(lib, link).then((file) => ({ file }), (error: unknown) => ({ error })));
+      }),
+  );
+  let sourcesUp: Promise<boolean> | undefined;
+  const allSourcesUp = () => (sourcesUp ??= lib.sources().then((all) => all.every((s) => s.available || s.kind === 'vanilla')).catch(() => false));
   const wrote = new Map<string, string>();
   for (const texture of candidates) {
     if (!texture.link) continue;
@@ -379,33 +413,33 @@ export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: {
         if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
         if (texture.data === MISSING_TEXTURE_PNG) throw new Error(`Texture "${texture.name}" only holds the missing-texture placeholder: it is not written over the library file`);
       }
-      if (!files.has(location)) files.set(location, await readFile(lib, link).then((file) => ({ file }), (error: unknown) => ({ error })));
-      const read = files.get(location)!;
+      const read = files.get(location);
       // An explicit write goes ahead whatever cannot be read: it is the user's word.
-      if ('error' in read && !only) throw read.error;
-      const file = 'file' in read ? read.file : null;
+      if (read && 'error' in read && !only) throw read.error;
+      const file = read && 'file' in read ? read.file : null;
       const fileFingerprint = file ? fingerprint(file.data) : '';
-      if (!only) {
+      if (!only && !readOnly.has(location)) {
         if (file?.data === texture.data) {
           memory.learn(doc.id, location, file.data);
           continue;
         }
         if (wrote.has(location)) {
           // Two textures of one document on one file: the first one written wins.
-          if (texture.data !== wrote.get(location)) skipped.push({ textureId: texture.id, location, reason: 'Another texture of this document was already written to the same library file', file: fingerprint(wrote.get(location)!) });
+          if (texture.data !== wrote.get(location)) skip(texture, location, 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
           continue;
         }
-        if (file && !file.entry.readOnly) {
+        if (file) {
           const size = checkPng(file.data);
           if (size instanceof RefusedImage) {
-            skipped.push({ textureId: texture.id, location, reason: `The library file cannot be used as an image and is not overwritten: ${size.message}`, file: fileFingerprint });
+            skip(texture, location, `The library file cannot be used as an image and is not overwritten: ${size.message}`, fileFingerprint);
             continue;
           }
           if (!mayOverwrite(memory, doc.id, location, baseImage(memory, doc.id, texture, history), file.data)) {
-            skipped.push({ textureId: texture.id, location, reason: 'The library file has pixels this document did not load or write itself, so it was not overwritten', file: fileFingerprint });
+            skip(texture, location, 'The library file has pixels this document did not load or write itself, so it was not overwritten', fileFingerprint);
             continue;
           }
-        } else if (!file && !mayOverwrite(memory, doc.id, location, undefined, null)) continue;
+          // A file that is gone is only written again if the document knew it, and not while a source is unavailable (the write would go to the project).
+        } else if (!mayOverwrite(memory, doc.id, location, undefined, null) || !(await allSourcesUp())) continue;
       }
       const entry = await lib.write(link, texture.data);
       memory.wrote(doc.id, location, texture.data);
@@ -419,7 +453,7 @@ export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: {
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { written, failed, ...(skipped.length > 0 ? { skipped } : {}), state };
+  return { written, failed, ...(skipped.length > 0 ? { skipped } : {}), state, unsaved };
 }
 
 /** A new texture linked to a library file (with a Java location in Minecraft documents). */
@@ -685,7 +719,7 @@ export const libraryCommands = [
     params: z.object({}),
     history: false,
     async run(ctx) {
-      const { state: _state, ...result } = await writeLinkedTextures(ctx, ctx.get().docs[ctx.get().activeDocId]);
+      const { state: _state, unsaved: _unsaved, ...result } = await writeLinkedTextures(ctx, ctx.get().docs[ctx.get().activeDocId]);
       return result;
     },
   }),

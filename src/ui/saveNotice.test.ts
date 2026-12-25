@@ -31,6 +31,8 @@ const readOnlyLibrary = () =>
   ({
     memory: Object.assign(new LibraryMemory(), { knowsAny: () => true }),
     read: async () => null,
+    entries: async () => [],
+    sources: async () => [],
     write: async () => {
       throw new Error('read-only');
     },

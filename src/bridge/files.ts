@@ -100,7 +100,7 @@ export async function saveProject(opts?: {
   // With the revision, what changed while the file was written stays unsaved.
   const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: LibrarySaveReport };
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
-  if (marked.library && (marked.library.failed.length > 0 || marked.library.skipped?.length)) opts?.onLibraryNotWritten?.(doc.id, marked.library);
+  if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
   if (opts?.changedOnDisk) opts.onSavedAsCopy?.(path);
   return true;
 }

@@ -31,11 +31,11 @@ export function notifyDiffers(differs: SyncReport['differs']): void {
   notifyInfo(t.differsTitle, t.differsKept([...new Set(items.map((d) => d.location))].sort().join(', ')), 0);
 }
 
-/** What a save did not write of a document's linked textures: files it must not overwrite, and writes that failed. */
-export function notifyNotWritten(documentId: string, library: { failed?: readonly { textureId: string; location: string; error: string }[]; skipped?: readonly { textureId: string; location: string; file: string }[] }): void {
-  const skipped = fresh(library.skipped ?? [], (s) => `skipped\n${documentId}\n${s.textureId}\n${s.file}`).map((s) => ({ location: s.location }));
-  const failed = fresh(library.failed ?? [], (f) => `failed\n${documentId}\n${f.textureId}\n${f.error}`).map((f) => ({ location: f.location, error: f.error }));
-  const items = [...skipped, ...failed].sort((a, b) => a.location.localeCompare(b.location));
+/** Files a save did not overwrite. (Writes that failed are named by the toast of the save itself.) */
+export function notifyNotWritten(documentId: string, library: { skipped?: readonly { textureId: string; location: string; file: string }[] }): void {
+  const items = fresh(library.skipped ?? [], (s) => `skipped\n${documentId}\n${s.textureId}\n${s.file}`)
+    .map((s) => ({ location: s.location }))
+    .sort((a, b) => a.location.localeCompare(b.location));
   if (items.length === 0) return;
   const t = getT().library;
   notifyInfo(t.notWrittenTitle, t.notWritten(items), 0);

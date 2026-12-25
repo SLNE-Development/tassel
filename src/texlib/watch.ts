@@ -1,4 +1,4 @@
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
 import type { SyncReport } from '../core/commands/library';
 import { linkLocation } from '../core/textureLibrary';
 import type { AppState } from '../core/types';
@@ -90,7 +90,10 @@ export function startLibraryWatch(): void {
   };
   syncNewDocs(useApp.getState());
   useApp.subscribe((app, previous) => {
-    if (app.docs !== previous.docs) syncNewDocs(app);
+    if (app.docs === previous.docs) return;
+    syncNewDocs(app);
+    // Documents that are gone: what they knew of the files goes with them (after a running save for them has finished).
+    for (const id of Object.keys(previous.docs)) if (!Object.hasOwn(app.docs, id)) services.textureLibrary?.memory.forget(id);
   });
   window.addEventListener('focus', () => {
     if (linkedLocations(useApp.getState()).size > 0) void sync({});

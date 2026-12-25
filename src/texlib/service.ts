@@ -303,7 +303,7 @@ async function vanillaAnimation(location: string, data: string): Promise<Library
   return bytes && size ? parseMcmeta(new TextDecoder().decode(bytes), size.width, size.height) : null;
 }
 
-/** Reads a library file's PNG as base64, for thumbnails (does not touch the baselines). */
+/** Reads a library file's PNG as base64, for thumbnails (what the documents know of the files is not touched). */
 export async function readLibraryImage(entry: LibraryEntry): Promise<string | null> {
   return readEntry(entry);
 }

@@ -355,6 +355,30 @@ export class LibraryMemory {
     this.onChange();
   }
 
+  private readonly busy = new Map<string, number>();
+  private readonly forgetLater = new Set<string>();
+
+  /** A write for the document is running: what it knows is kept until the returned function is called. */
+  hold(documentId: string): () => void {
+    this.busy.set(documentId, (this.busy.get(documentId) ?? 0) + 1);
+    return () => {
+      const left = (this.busy.get(documentId) ?? 1) - 1;
+      if (left > 0) return void this.busy.set(documentId, left);
+      this.busy.delete(documentId);
+      if (this.forgetLater.delete(documentId)) this.forget(documentId);
+    };
+  }
+
+  /** The document is gone: forgets what it knew (after a running write for it has finished). */
+  forget(documentId: string): void {
+    if (this.busy.has(documentId)) {
+      this.forgetLater.add(documentId);
+      return;
+    }
+    const prefix = `${documentId}\n`;
+    for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+  }
+
   /** The file moved: every document keeps what it knew of it. */
   move(from: string, to: string): void {
     const suffix = `\n${from}`;

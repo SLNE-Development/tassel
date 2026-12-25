@@ -6,6 +6,7 @@ import {
   parseTextureLocation,
   textureFilePath,
   type LibraryEntry,
+  type LibrarySource,
   type ProjectConfig,
   type TextureLibraryService,
   type TextureLink,
@@ -42,7 +43,7 @@ export class FakeLibrary implements TextureLibraryService {
     const vanilla = file.source === 'vanilla';
     return { location, ...link, source: file.source, sourceKind: vanilla ? 'vanilla' : 'project', file: textureFilePath(link), width: 16, height: 16, size: 1, modified: 1, animation: this.animations.get(location) ?? null, readOnly: vanilla };
   }
-  async sources() {
+  async sources(): Promise<LibrarySource[]> {
     return [
       { id: 'project:p', kind: 'project' as const, name: 'P', readOnly: false, available: true },
       { id: 'vanilla', kind: 'vanilla' as const, name: 'Minecraft', readOnly: true, available: true },
@@ -69,7 +70,8 @@ export class FakeLibrary implements TextureLibraryService {
     const file = this.files.get(linkLocation(from))!;
     this.files.delete(linkLocation(from));
     this.files.set(linkLocation(to), file);
-    this.memory.move(linkLocation(from), linkLocation(to));    this.moved.push([linkLocation(from), linkLocation(to)]);
+    this.memory.move(linkLocation(from), linkLocation(to));
+    this.moved.push([linkLocation(from), linkLocation(to)]);
     return { entry: this.entry(linkLocation(to)), rewritten: ['assets/surf_textures/models/block/x.json'] };
   }
   async reveal() {}
