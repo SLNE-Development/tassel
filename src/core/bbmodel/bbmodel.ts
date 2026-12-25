@@ -9,7 +9,7 @@ import { emptyDocState, newId, uniqueName } from '../state';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, Material, PolyMesh, SceneObject, Texture, Vec3 } from '../types';
 import { boxUvFaces } from './boxUv';
-import { IDENTITY, apply, blockbenchToTesselEuler, eulerXyz, matrixFromBlockbench, mul, round, type Mat3 } from './rotation';
+import { IDENTITY, apply, eulerXyz, matrixFromBlockbench, mul, round, type Mat3 } from './rotation';
 
 export interface BbImportImages {
   [textureIndex: number]: { data: string; width: number; height: number };
@@ -338,7 +338,6 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
     if (!isVec3(el.from) || !isVec3(el.to)) warnings.push(`Element "${e.name}" has no valid "from" / "to"; it was imported as an empty cube`);
     const origin = vec3(el.origin);
     const rotation = vec3(el.rotation);
-    const rot = rotation.filter((v) => v !== 0).length > 1 ? blockbenchToTesselEuler(rotation) : rotation;
     const boxUv = typeof el.box_uv === 'boolean' ? el.box_uv : ctx.boxUvDefault;
     const faces = isObject(el.faces) ? el.faces : {};
     const uvs = cubeFaceUvs(el, boxUv, from, to, faces);
@@ -361,7 +360,8 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
       name: e.name,
       from,
       to,
-      rotation: { origin, x: rot[0], y: rot[1], z: rot[2], ...(el.rescale === true ? { rescale: true } : {}) },
+      // Blockbench's order is the game's, so the angles go in as they are.
+      rotation: { origin, x: rotation[0], y: rotation[1], z: rotation[2], ...(el.rescale === true ? { rescale: true } : {}) },
       faces: outFaces,
     };
     if (el.shade === false) out.shade = false;

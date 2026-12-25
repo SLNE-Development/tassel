@@ -11,6 +11,7 @@ import { blankFace, createCuboid, syncCuboidObject } from './cuboid';
 import { displayIssues } from './display';
 import { defaultJavaSettings } from './schema';
 import { modelToWorld, subVec, tidy } from './space';
+import { fromMinecraftRotation } from './transforms';
 import { DEFAULT_VERSION, inRange, isJavaVersion, type Ranged } from './versions';
 
 /** A 16 x 16 magenta and black checker PNG, for textures whose image is not available. */
@@ -146,7 +147,7 @@ const elementRules: readonly ReadRule<ElementDraft>[] = [
       } else {
         rotation = [isNumber(rot.x) ? rot.x : 0, isNumber(rot.y) ? rot.y : 0, isNumber(rot.z) ? rot.z : 0];
       }
-      return { ...d, origin, rotation, cuboid: { ...d.cuboid, rescale: rot.rescale === true } };
+      return { ...d, origin, rotation: fromMinecraftRotation(rotation), cuboid: { ...d.cuboid, rescale: rot.rescale === true } };
     },
   },
   { since: '26.3', read: (raw, _c, d) => (raw.shade === false ? { ...d, cuboid: { ...d.cuboid, shade: false } } : d) },

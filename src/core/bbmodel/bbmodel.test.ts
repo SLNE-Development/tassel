@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { boxUvFaces } from './boxUv';
 import { importBbmodel, isBbmodel } from './index';
-import { blockbenchToTesselEuler, eulerXyz, matrixFromBlockbench, mul, rotX, rotY, rotZ } from './rotation';
+import { eulerXyz, matrixFromBlockbench, mul, rotX, rotY, rotZ } from './rotation';
 
 const PNG = `data:image/png;base64,${MISSING_TEXTURE_PNG}`;
 const face = (texture: number | null | false, uv = [0, 0, 16, 16], extra: object = {}) => ({ uv, texture, ...extra });
@@ -279,6 +279,6 @@ describe('rotation helpers', () => {
     near(eulerXyz(euler([20, 30, 40])), [20, 30, 40]);
     const lock = eulerXyz(euler([20, 90, 40]));
     near(euler(lock) as number[], euler([20, 90, 40]) as number[]);
-    near(blockbenchToTesselEuler([0, 0, 45]), [0, 0, 45]);
+    near(eulerXyz(matrixFromBlockbench([0, 0, 45])), [0, 0, 45]);
   });
 });
