@@ -19,7 +19,7 @@ import { paintActions } from './paint/paintActions';
 import { previewActions } from './preview/previewActions';
 import { timelineActions } from './timeline/timelineActions';
 import { notifyError, notifyInfo, notifySuccess } from './toast';
-import { useUi } from './uiStore';
+import { openSettings, useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
 import { toggleHistoryPanel } from './history/historyUi';
@@ -406,7 +406,7 @@ export const actions: readonly Action[] = [
   action({ id: 'git.commit', title: (t) => t.projects.commitTitle, group: 'project', available: () => (useProjects.getState().status?.files.length ?? 0) > 0, run: () => useProjects.setState({ commitOpen: true }) }),
   action({ id: 'git.push', title: (t) => t.projects.push, group: 'project', available: () => useProjects.getState().status?.isRepo === true, run: push }),
 
-  action({ id: 'preferences.open', title: (t) => t.actions.preferences, group: 'file', keys: ['Ctrl+,'], inInputs: true, run: () => useUi.setState({ preferencesOpen: true }) }),
+  action({ id: 'preferences.open', title: (t) => t.actions.preferences, group: 'file', keys: ['Ctrl+,'], inInputs: true, run: () => openSettings() }),
   action({ id: 'palette.open', title: (t) => t.actions.palette, group: 'view', keys: ['Ctrl+K'], inInputs: true, hidden: true, run: () => useUi.setState((s) => ({ paletteOpen: !s.paletteOpen })) }),
 
   // Agent tools: script console, scene check, survey and gallery.

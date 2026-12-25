@@ -54,6 +54,24 @@ describe('preferences', () => {
     expect(app().preferences).toEqual(defaultPreferences);
   });
 
+  it('reset with fields resets only those, also the density sizes without making density custom', async () => {
+    const { run, app } = setup();
+    await run('preferences.set', { fontScale: 1.2, showGrid: false, density: 'roomy', language: 'en' });
+    await run('preferences.reset', { fields: ['showGrid', 'density'] });
+    expect(app().preferences).toEqual({ ...defaultPreferences, fontScale: 1.2, language: 'en' });
+    await run('preferences.set', { rowHeight: 36 });
+    await run('preferences.reset', { fields: ['rowHeight', 'density'] });
+    expect(app().preferences).toMatchObject({ density: 'normal', rowHeight: defaultPreferences.rowHeight });
+  });
+
+  it('reset with fields refuses unknown fields and what a reset keeps', async () => {
+    const { run, app } = setup();
+    await run('preferences.theme_save', { name: 'Mine' });
+    await expect(run('preferences.reset', { fields: ['nope'] })).rejects.toThrow('no preference');
+    await expect(run('preferences.reset', { fields: ['customThemes'] })).rejects.toThrow('kept');
+    expect(app().preferences.customThemes).toHaveLength(1);
+  });
+
   it('undoSteps limits the history', async () => {
     const { run, app } = setup();
     await run('preferences.set', { undoSteps: 10 });

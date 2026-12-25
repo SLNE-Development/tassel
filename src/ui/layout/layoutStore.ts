@@ -252,6 +252,21 @@ export function resetLayout(): void {
   useLayout.setState((s) => ({ layout: defaultFor(s.area), current: null }));
 }
 
+/** Back to the default layout of every work area (the saved layouts stay). */
+export function resetAllLayouts(): void {
+  useLayout.setState((s) => ({ layout: defaultFor(s.area), areas: {}, current: null }));
+}
+
+/** Replaces the work areas' layouts and the saved layouts (import). What is in them is fitted to the panels there are. */
+export function replaceLayouts(stored: Pick<StoredLayouts, 'areas' | 'saved' | 'current'>): void {
+  const panels = getPanels();
+  const areas = Object.fromEntries(Object.entries(stored.areas).map(([name, entry]) => [name, model.reconcile(entry, model.forArea(panels, name))]));
+  const area = useLayout.getState().area;
+  const layout = areas[area] ?? defaultFor(area);
+  delete areas[area];
+  useLayout.setState({ layout, areas, saved: stored.saved, current: stored.current });
+}
+
 // ---- start-up ----------------------------------------------------------------------------------
 
 /** Keeps a panel's own open flag (another store) and the layout in step. */

@@ -38,7 +38,10 @@ const QUERY_NAME =
 export const isQuery = (commandId: string) => commandId.startsWith('export.') || QUERY_NAME.test(commandId.slice(commandId.lastIndexOf('.') + 1));
 
 /** Parameter names that stand for a place on disk. Any command with one is treated as taking a path. */
-const PATH_PARAM = /^(path|file|filePath|sourcePath|folder|output|outputPath|saveTo|skin|minecraftAssets)$/;
+const PATH_PARAM = /^(path|file|filePath|sourcePath|folder|output|outputPath|saveTo|skin|previewSkin|minecraftAssets)$/;
+
+/** Whether the values given name a place on disk (`preferences.set` with a skin or assets path, for one). */
+export const paramsNamePath = (params: Record<string, unknown>): boolean => Object.keys(params).some((name) => PATH_PARAM.test(name));
 /** Commands whose parameters reach the file system under other names, and everything that runs code. */
 const PATH_COMMANDS = new Set(['library.move']);
 
