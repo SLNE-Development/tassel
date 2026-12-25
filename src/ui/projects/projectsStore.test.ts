@@ -11,6 +11,7 @@ let files: Record<string, string>;
 let writeError: string | null;
 /** What a pull or a branch switch does to the files. */
 let onGit: () => void;
+let onFetch: () => void | Promise<void>;
 /** Runs before a file is read. */
 let onRead: () => unknown;
 /** The changed files git reports. */
@@ -52,7 +53,10 @@ vi.mock('@tauri-apps/api/core', () => ({
         if (text === undefined) throw 'Could not open the file';
         return text;
       }
-      case 'git_pull':
+      case 'git_fetch':
+        await onFetch();
+        return undefined;
+      case 'git_pull_apply':
         await onGit();
         return { result: 'fast-forward', branch: 'main', commit: 'def' };
       case 'git_switch_branch':
@@ -116,6 +120,7 @@ beforeEach(async () => {
   accountError = null;
   onAccount = () => undefined;
   onGit = () => undefined;
+  onFetch = () => undefined;
   onRead = () => undefined;
   onList = () => undefined;
   useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null, unsaved: null });
@@ -124,7 +129,7 @@ beforeEach(async () => {
   await store.loadProjects();
 });
 
-const gitCalls = () => calls.filter((c) => c.command === 'git_pull' || c.command === 'git_switch_branch');
+const gitCalls = () => calls.filter((c) => c.command === 'git_pull_apply' || c.command === 'git_switch_branch');
 /** A teammate's version of the chair: another object than the one added here. */
 async function remoteVersion(): Promise<string> {
   const own = useApp.getState().activeDocId;
@@ -437,6 +442,62 @@ describe('git and file tools of AI clients', () => {
     expect(during).toEqual([expect.stringContaining(getT().projects.rewriting), expect.stringContaining('pull or branch switch'), null]);
     expect(() => store.assertNotRewriting([written])).not.toThrow();
     expect(useApp.getState().docs[id]).toBeUndefined();
+  });
+
+  describe('the download of a pull', () => {
+    const written = () => `${ROOT}\\models\\chair.tessel`;
+    const refused = () => {
+      try {
+        store.assertNotRewriting([written()]);
+        return false;
+      } catch {
+        return true;
+      }
+    };
+
+    it('keeps saving possible while it downloads, but not while the files are applied', async () => {
+      await openDocument(false);
+      let state: { fetch?: [boolean, string | null]; apply?: [boolean, string | null] } = {};
+      onFetch = () => void (state.fetch = [refused(), useProjects.getState().busy]);
+      onGit = () => void (state.apply = [refused(), useProjects.getState().busy]);
+      await store.agentGit({ project: target, action: 'pull' });
+      expect(state).toEqual({ fetch: [false, 'pull'], apply: [true, 'pull'] });
+      expect(calls.map((c) => c.command).filter((c) => c === 'git_fetch' || c === 'git_pull_apply')).toEqual(['git_fetch', 'git_pull_apply']);
+      expect(refused()).toBe(false);
+      expect(useProjects.getState().busy).toBeNull();
+    });
+
+    it('works the same from the panel', async () => {
+      await store.loadProjects();
+      await store.selectProject(project.id);
+      await openChair(false);
+      let during: [boolean, string | null] | null = null;
+      onFetch = () => void (during = [refused(), useProjects.getState().busy]);
+      await store.pull();
+      expect(during).toEqual([false, 'pull']);
+      expect(calls.some((c) => c.command === 'git_pull_apply')).toBe(true);
+    });
+
+    it('reports a failed download, applies nothing and leaves nothing locked', async () => {
+      await openDocument(false);
+      onFetch = () => {
+        throw 'GitHub refused access';
+      };
+      await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow('GitHub refused access');
+      expect(calls.some((c) => c.command === 'git_pull_apply')).toBe(false);
+      expect(refused()).toBe(false);
+      expect(useProjects.getState().busy).toBeNull();
+    });
+
+    it('releases the lock when applying fails', async () => {
+      await openDocument(false);
+      onGit = () => {
+        throw 'Cannot pull: uncommitted changes';
+      };
+      await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow('uncommitted changes');
+      expect(refused()).toBe(false);
+      expect(useProjects.getState().busy).toBeNull();
+    });
   });
 
   it('stops the editor\'s own save and model export during a pull', async () => {

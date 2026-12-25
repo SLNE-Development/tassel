@@ -581,23 +581,40 @@ pub fn fetch_all(path: &Path, token: Option<&str>) -> Result<(), String> {
     .map_err(|e| remote_error(e, "fetch"))
 }
 
+/// The branch a pull works on: the repository must be clean and on a branch.
+fn pull_branch(repo: &Repository) -> Result<String, String> {
+  if repo.state() != RepositoryState::Clean {
+    return Err(format!("The repository is in the middle of a {}; finish it with another git tool first", state_name(repo.state())));
+  }
+  match current_branch(repo) {
+    (Some(branch), false) => Ok(branch),
+    _ => Err("No branch is checked out; switch to a branch first".into()),
+  }
+}
+
+/// First half of a pull: downloads the current branch of `origin` into `refs/remotes/origin/<branch>`.
+/// Does not touch files, the branch or the index, so it can run while the project is still being edited.
+pub fn fetch_branch(path: &Path, token: Option<&str>) -> Result<(), String> {
+  let repo = open(path)?;
+  let branch = pull_branch(&repo)?;
+  let mut remote = repo.find_remote("origin").map_err(|_| "The project has no remote called \"origin\"".to_string())?;
+  let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+  remote.fetch(&[refspec.as_str()], Some(&mut fetch_options(token)), None).map_err(|e| remote_error(e, "pull"))
+}
+
 /// Fetches the current branch from `origin` and brings it up to date: fast-forward when possible,
 /// otherwise a merge commit. Nothing changes when both sides edited the same files or uncommitted
 /// changes would be overwritten; the error says which files.
 pub fn pull(path: &Path, token: Option<&str>, identity: Option<&Identity>) -> Result<PullResult, String> {
+  fetch_branch(path, token)?;
+  apply_fetched(path, identity)
+}
+
+/// Second half of a pull: brings the branch up to date with what `fetch_branch` downloaded, without
+/// any network access. Checkout is safe: a file changed meanwhile that the update would overwrite stops it.
+pub fn apply_fetched(path: &Path, identity: Option<&Identity>) -> Result<PullResult, String> {
   let repo = open(path)?;
-  if repo.state() != RepositoryState::Clean {
-    return Err(format!("The repository is in the middle of a {}; finish it with another git tool first", state_name(repo.state())));
-  }
-  let (branch, detached) = current_branch(&repo);
-  let branch = match (branch, detached) {
-    (Some(branch), false) => branch,
-    _ => return Err("No branch is checked out; switch to a branch first".into()),
-  };
-  let mut remote = repo.find_remote("origin").map_err(|_| "The project has no remote called \"origin\"".to_string())?;
-  let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-  remote.fetch(&[refspec.as_str()], Some(&mut fetch_options(token)), None).map_err(|e| remote_error(e, "pull"))?;
-  drop(remote);
+  let branch = pull_branch(&repo)?;
 
   let Ok(theirs_id) = repo.refname_to_id(&format!("refs/remotes/origin/{branch}")) else {
     return Ok(PullResult { result: "up-to-date", branch, commit: None });

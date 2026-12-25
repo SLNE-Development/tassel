@@ -496,8 +496,13 @@ export async function continueGit(): Promise<void> {
   else await runSwitchBranch(request.action.branch);
 }
 
-function pullFiles(project: ProjectRef, changes?: OpenDocChanges): Promise<PullResult> {
-  return rewritingFiles(project, () => gitApi.pull(project.id), (pulled) => pulled.result !== 'up-to-date', changes);
+/**
+ * The download runs before `rewriting` is set: saving into the project stays possible while it runs (and if it
+ * stalls). Saving meanwhile is safe, the checkout of the apply step refuses to overwrite a changed file.
+ */
+async function pullFiles(project: ProjectRef, changes?: OpenDocChanges): Promise<PullResult> {
+  await gitApi.fetch(project.id);
+  return rewritingFiles(project, () => gitApi.pullApply(project.id), (pulled) => pulled.result !== 'up-to-date', changes);
 }
 
 function switchFiles(project: ProjectRef, branch: string, changes?: OpenDocChanges): Promise<string> {

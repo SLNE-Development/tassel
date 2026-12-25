@@ -125,7 +125,10 @@ export const gitApi = {
   branches: (projectId: string, fetch = false) => invoke<Branches>('git_branches', { projectId, fetch }),
   switchBranch: (projectId: string, branch: string) => invoke<string>('git_switch_branch', { projectId, branch }),
   commit: (projectId: string, message: string, files: string[]) => invoke<CommitResult>('git_commit', { projectId, message, files }),
-  pull: (projectId: string) => invoke<PullResult>('git_pull', { projectId }),
+  /** First half of a pull: downloads only, files stay as they are. */
+  fetch: (projectId: string) => invoke<void>('git_fetch', { projectId }),
+  /** Second half of a pull: applies what `fetch` downloaded, without network access. */
+  pullApply: (projectId: string) => invoke<PullResult>('git_pull_apply', { projectId }),
   push: (projectId: string) => invoke<string>('git_push', { projectId }),
 };
 

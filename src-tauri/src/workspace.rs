@@ -174,12 +174,20 @@ impl Workspace {
     blocking(move || git::commit(&root, &message, files.as_deref(), identity.as_ref())).await
   }
 
-  pub async fn git_pull(&self, key: &str) -> Result<PullResult, String> {
+  /// First half of a pull: only downloads, files stay as they are.
+  pub async fn git_fetch(&self, key: &str) -> Result<(), String> {
     let (_, root) = self.root(key)?;
     // Before the token is read: loading the account drops one that GitHub rejects.
-    let identity = self.identity(&root).await;
+    let _ = self.identity(&root).await;
     let token = self.github.token();
-    blocking(move || git::pull(&root, token.as_deref(), identity.as_ref())).await
+    blocking(move || git::fetch_branch(&root, token.as_deref())).await
+  }
+
+  /// Second half of a pull: applies what `git_fetch` downloaded, without network access.
+  pub async fn git_pull_apply(&self, key: &str) -> Result<PullResult, String> {
+    let (_, root) = self.root(key)?;
+    let identity = self.identity(&root).await;
+    blocking(move || git::apply_fetched(&root, identity.as_ref())).await
   }
 
   pub async fn git_push(&self, key: &str) -> Result<String, String> {
@@ -316,8 +324,13 @@ pub async fn git_commit(ws: Ws<'_>, project_id: String, message: String, files: 
 }
 
 #[tauri::command]
-pub async fn git_pull(ws: Ws<'_>, project_id: String) -> Result<PullResult, String> {
-  ws.git_pull(&project_id).await
+pub async fn git_fetch(ws: Ws<'_>, project_id: String) -> Result<(), String> {
+  ws.git_fetch(&project_id).await
+}
+
+#[tauri::command]
+pub async fn git_pull_apply(ws: Ws<'_>, project_id: String) -> Result<PullResult, String> {
+  ws.git_pull_apply(&project_id).await
 }
 
 #[tauri::command]
