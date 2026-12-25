@@ -1441,6 +1441,7 @@ export const en: Dictionary = {
       out_of_range: 'The element is outside the allowed range (−16 to 32 px).',
       rotation: 'The target version cannot express this rotation.',
       missing_texture: 'A face has no texture.',
+      undefined_variable: 'A texture variable is not defined; it shows as missing unless a child model defines it.',
       generated_with_elements: 'The parent model “generated” ignores elements.',
     },
 
@@ -1704,6 +1705,7 @@ export const en: Dictionary = {
     delete: 'Delete',
     unlink: 'Unlink',
     reloaded: (n) => (n === 1 ? 'Asset reloaded' : `${num(n)} assets reloaded`),
+    linkRefused: (path, more) => `Tessel does not open "${path}"${more > 0 ? ` and ${num(more)} more linked ${more === 1 ? 'file' : 'files'}` : ''} on its own, because of the network location. To relink, choose the file again with "Asset from File…" at that network location (not through a mapped drive letter). The link stays in the document.`,
     asset: 'Asset',
     pickAsset: 'Choose an asset',
     overrides: 'Material per part',
