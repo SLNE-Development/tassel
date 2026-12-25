@@ -55,6 +55,15 @@ describe('applyPixelOp: general contract', () => {
   });
 });
 
+describe('move within a rectangle', () => {
+  it('loses the pixels that would land outside it', () => {
+    const layer = image(['RG', 'BW', '..', '..'], RGBW);
+    const within = { x: 0, y: 0, width: 2, height: 2 };
+    const { pixels } = applyPixelOp(layer, 2, 4, { op: 'move', selection: [{ shape: 'rect', ...within }], dx: 1, dy: 1, copy: false, within });
+    expect(draw(pixels, 2)).toBe(['..', '.R', '..', '..'].join('\n'));
+  });
+});
+
 describe('stroke', () => {
   const base = { op: 'stroke', brush: { size: 1, shape: 'square' }, pixelPerfect: false } as const;
   it('paints once per pixel: opacity does not build up along an overlapping stroke', () => {

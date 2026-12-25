@@ -1,10 +1,10 @@
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
 import type { SyncReport } from '../core/commands/library';
-import { linkLocation } from '../core/textureLibrary';
+import { isOutdated, linkLocation } from '../core/textureLibrary';
 import type { AppState } from '../core/types';
 import { getT } from '../i18n';
 import { notifyError, notifyInfo } from '../ui/toast';
-import { resolveCached, statFiles } from './service';
+import { onOutdatedMark, resolveCached, statFiles } from './service';
 
 // Keeps linked textures in step with their files: a document that opens is synced right away, the
 // window getting focus rescans, and while it is focused the linked files are polled for changes.
@@ -22,21 +22,24 @@ function linkedLocations(app: AppState): Map<string, { namespace: string; path: 
 let syncing = 0;
 let queue: Promise<void> = Promise.resolve();
 
-/** Runs `library.refresh` after any refresh already running, and tells the user what changed. */
-function sync(params: { documentIds?: string[]; locations?: string[] }): Promise<void> {
+/** Runs `library.refresh` and tells the user what changed. */
+async function refresh(params: { documentIds?: string[]; locations?: string[] }): Promise<void> {
   syncing++;
-  queue = queue.then(async () => {
-    try {
-      const report = (await execute('library.refresh', params)) as SyncReport;
-      const t = getT().library;
-      if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).join(', ')));
-      else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
-    } catch (error) {
-      notifyError(error);
-    } finally {
-      syncing--;
-    }
-  });
+  try {
+    const report = (await execute('library.refresh', params)) as SyncReport;
+    const t = getT().library;
+    if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).join(', ')));
+    else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
+  } catch (error) {
+    notifyError(error);
+  } finally {
+    syncing--;
+  }
+}
+
+/** Refreshes after any such refresh already waiting, so that focus and polling do not pile them up. */
+function sync(params: { locations?: string[] }): Promise<void> {
+  queue = queue.then(() => refresh(params));
   return queue;
 }
 
@@ -69,14 +72,44 @@ async function poll(): Promise<void> {
   if (changed.length > 0) await sync({ locations: changed });
 }
 
+/**
+ * Turns marks of outdated textures into one `notify` per batch, for every path that leaves one behind
+ * (refresh, import over a file, saving another document). It waits for the running command first: an
+ * import that links marks the texture and then gives it the new image.
+ */
+export function outdatedNotifier(notify: (locations: string[]) => void): (documentId: string, textureId: string, data: string) => void {
+  let marks: { documentId: string; textureId: string; data: string }[] = [];
+  const flush = () => {
+    const locations = new Set<string>();
+    for (const { documentId, textureId, data } of marks) {
+      const texture = useApp.getState().docs[documentId]?.state.textures[textureId];
+      if (texture?.link && texture.data === data && isOutdated(services.textureLibrary!, documentId, texture)) locations.add(linkLocation(texture.link));
+    }
+    marks = [];
+    if (locations.size > 0) notify([...locations]);
+  };
+  return (documentId, textureId, data) => {
+    // A read-only command queued behind the running one; asked for after it was queued, hence the microtask.
+    if (marks.push({ documentId, textureId, data }) === 1) queueMicrotask(() => void execute('document.list').then(flush).catch(notifyError));
+  };
+}
+
 /** Starts watching (desktop app only; call once). */
 export function startLibraryWatch(): void {
+  onOutdatedMark(
+    outdatedNotifier((locations) => {
+      const t = getT().library;
+      notifyInfo(t.outdatedTitle, t.outdatedKept(locations.join(', ')));
+    }),
+  );
   const synced = new Set<string>();
   const syncNewDocs = (app: AppState) => {
     const fresh = Object.values(app.docs).filter((doc) => !synced.has(doc.id));
     for (const doc of fresh) synced.add(doc.id);
     const withLinks = fresh.filter((doc) => Object.values(doc.state.textures).some((t) => t.link)).map((doc) => doc.id);
-    if (withLinks.length > 0) void sync({ documentIds: withLinks });
+    // Into the command queue at once, so that no edit or save gets in before it. The microtask lets the
+    // command that opened the document reach the queue first.
+    if (withLinks.length > 0) queueMicrotask(() => void refresh({ documentIds: withLinks }));
   };
   syncNewDocs(useApp.getState());
   useApp.subscribe((app, previous) => {

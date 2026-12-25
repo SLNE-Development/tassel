@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useApp } from '../app/store';
 import { projectsApi, type ProjectEntry, type ProjectInfo } from '../bridge/projects';
 import { base64ImageSize } from '../core/imageInfo';
+import { assetPath } from '../core/minecraftAssets';
 import { activeDoc } from '../core/state';
 import {
   PROJECT_CONFIG_FILE,
@@ -109,9 +110,16 @@ let scannedKey = '';
 /** When the last full scan finished (ms), so that lookups of missing files do not rescan over and over. */
 let scannedAt = 0;
 let scanning: Promise<SourceScan[]> | null = null;
+/** The scan that starts when `scanning` is done, shared by every refresh asked for in the meantime. */
+let queued: Promise<SourceScan[]> | null = null;
 let vanillaCache: { key: string; entries: LibraryEntry[] } | null = null;
 const baselines = new Map<string, string>();
 const listeners = new Set<() => void>();
+/** Images marked as outdated, per document and texture. */
+const outdated = new Map<string, Set<string>>();
+const outdatedKey = (documentId: string, textureId: string) => `${documentId}\n${textureId}`;
+type OutdatedListener = (documentId: string, textureId: string, data: string) => void;
+const outdatedListeners = new Set<OutdatedListener>();
 
 function changed(): void {
   for (const listener of listeners) listener();
@@ -121,6 +129,12 @@ function changed(): void {
 export function onLibraryChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Calls `listener` for every image newly marked as outdated. */
+export function onOutdatedMark(listener: OutdatedListener): () => void {
+  outdatedListeners.add(listener);
+  return () => outdatedListeners.delete(listener);
 }
 
 /** The scans as last loaded (sources with their entries and problems), for the panel. */
@@ -211,15 +225,33 @@ async function scanAll(): Promise<SourceScan[]> {
   return results;
 }
 
-async function ensureScans(refresh = false): Promise<SourceScan[]> {
-  if (scanning) return scanning;
-  // The project depends on the active document, so a different source list means a rescan.
-  const key = (await currentSources()).map((s) => `${s.id}=${s.available}`).join('|');
-  if (!refresh && key === scannedKey) return scans;
+function startScan(): Promise<SourceScan[]> {
   scanning = scanAll().finally(() => {
     scanning = null;
   });
   return scanning;
+}
+
+async function ensureScans(refresh = false): Promise<SourceScan[]> {
+  if (refresh) {
+    if (queued) return queued;
+    if (!scanning) return startScan();
+    // The running scan may have read the folders before the change the caller wants to see.
+    queued = scanning
+      .catch(() => undefined)
+      .then(() => {
+        queued = null;
+        return startScan();
+      });
+    return queued;
+  }
+  const pending = scanning ?? queued;
+  if (pending) return pending;
+  // The project depends on the active document, so a different source list means a rescan.
+  const key = (await currentSources()).map((s) => `${s.id}=${s.available}`).join('|');
+  if (key === scannedKey) return scans;
+  // Another caller may have started a scan while the sources were read.
+  return scanning ?? queued ?? startScan();
 }
 
 /** The cached entry a link resolves to (no rescan). */
@@ -272,6 +304,13 @@ async function readEntry(entry: LibraryEntry): Promise<string | null> {
   }
 }
 
+/** Vanilla entries only carry a placeholder animation: the real one needs the image size. */
+async function vanillaAnimation(location: string, data: string): Promise<LibraryEntry['animation']> {
+  const bytes = await getMinecraftAssets()?.file(assetPath('textureMeta', location)).catch(() => null);
+  const size = base64ImageSize(data);
+  return bytes && size ? parseMcmeta(new TextDecoder().decode(bytes), size.width, size.height) : null;
+}
+
 /** Reads a library file's PNG as base64, for thumbnails (does not touch the baselines). */
 export async function readLibraryImage(entry: LibraryEntry): Promise<string | null> {
   return readEntry(entry);
@@ -311,6 +350,7 @@ export const textureLibrary: TextureLibraryService = {
     const data = await readEntry(entry);
     if (data === null) return null;
     baselines.set(entry.location, data);
+    if (entry.sourceKind === 'vanilla' && entry.animation) entry = { ...entry, animation: await vanillaAnimation(entry.location, data) };
     return { entry, data };
   },
 
@@ -400,12 +440,45 @@ export const textureLibrary: TextureLibraryService = {
   baseline(location) {
     return baselines.get(location);
   },
+
+  markOutdated(documentId, textureId, data) {
+    const key = outdatedKey(documentId, textureId);
+    const marked = outdated.get(key) ?? new Set<string>();
+    if (marked.has(data)) return;
+    outdated.set(key, marked.add(data));
+    for (const listener of outdatedListeners) listener(documentId, textureId, data);
+    changed();
+  },
+
+  isMarkedOutdated(documentId, textureId, data) {
+    return outdated.get(outdatedKey(documentId, textureId))?.has(data) ?? false;
+  },
+
+  clearOutdated(documentId, textureId) {
+    if (outdated.delete(outdatedKey(documentId, textureId))) changed();
+  },
 };
+
+/** Where the backend cuts off a recursive listing (MAX_LISTED_ENTRIES), without saying so here. */
+const LIST_LIMIT = 5000;
+
+/** Every file of a project source below `dir`, also in projects too large for one listing. */
+async function allFiles(source: string, projectId: string, dir: string): Promise<ProjectEntry[]> {
+  const listed = await api.listFiles(source, dir);
+  if (listed.length < LIST_LIMIT) return listed;
+  // Cut off: take this folder's own files (not capped) and list each subfolder by itself.
+  const files: ProjectEntry[] = [];
+  for (const entry of await projectsApi.listDir(projectId, dir)) {
+    if (entry.kind !== 'dir') files.push(entry);
+    else for (const file of await allFiles(source, projectId, entry.path)) files.push(file);
+  }
+  return files;
+}
 
 /** Updates model JSONs (assets/<ns>/models/**) and .tessel files of a project that refer to a moved texture. */
 async function rewriteReferences(scan: SourceScan, from: TextureLink, to: TextureLink): Promise<string[]> {
   const projectId = scan.source.id.replace(/^project:/, '');
-  const files = await api.listFiles(scan.source.id, '');
+  const files = await allFiles(scan.source.id, projectId, '');
   const rewritten: string[] = [];
   for (const file of files) {
     const isModel = /(^|\/)assets\/[^/]+\/models\/.+\.json$/i.test(file.path) || (!scan.assets && /^[^/]+\/models\/.+\.json$/i.test(file.path));

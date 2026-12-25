@@ -10,10 +10,9 @@ import { curveLut } from '../../imaging/pixelArt';
 import { useT } from '../../i18n';
 import { Segmented } from '../controls';
 import { itemClass, popupClass } from '../menu';
-import { clearSelectedPixels, clearUnusedSpace, cropToSelection, runPixel, transformTexture } from './pixelActions';
-import { pixelSession } from './pixelSession';
+import { commitAdjust, dialogSelection, openAdjustPreview, type AdjustPreview } from './adjustPreview';
+import { clearSelectedPixels, clearUnusedSpace, cropToSelection, transformTexture } from './pixelActions';
 import { usePixel, usePixelTexture } from './pixelStore';
-import { selectionParam } from './pixelTools';
 
 // The Image menu of pixel painting, and the dialogs of the adjustments that take parameters. Their sliders
 // preview in the pixel session (nothing changes in the document); OK commits the one command.
@@ -84,31 +83,25 @@ function RangeRow({ label, value, min, max, step, onChange }: { label: string; v
 function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjustment; children: ReactNode }) {
   const t = useT().pixel.panel;
   // The selection when the dialog opened: what the preview and the command both work on.
-  const [selection] = useState<SelectionShape[] | undefined>(() => selectionParam());
-  const committed = useRef(false);
+  const [selection] = useState<SelectionShape[] | undefined>(dialogSelection);
+  const preview = useRef<AdjustPreview>(null);
   const [busy, setBusy] = useState(false);
 
   // `adjust` is a new object on every render; its content decides when the preview is made again.
   const content = JSON.stringify(adjust);
   useEffect(() => {
-    pixelSession.show({ op: 'adjust', adjust: JSON.parse(content) as Adjustment, selection });
-  }, [content, selection]);
-  useEffect(
-    () => () => {
-      if (!committed.current) pixelSession.show(null);
-    },
-    [],
-  );
+    const opened = openAdjustPreview(selection, closeImageDialog);
+    preview.current = opened;
+    return opened.close;
+  }, [selection]);
+  useEffect(() => {
+    preview.current?.show(JSON.parse(content) as Adjustment);
+  }, [content]);
 
   const ok = async () => {
     if (busy) return;
     setBusy(true);
-    committed.current = true;
-    try {
-      await pixelSession.commit('paint.adjust', { adjust, selection });
-    } finally {
-      closeImageDialog();
-    }
+    await preview.current?.commit();
   };
   return (
     <Frame title={title} ok={!busy} onOk={() => void ok()} onCancel={closeImageDialog}>
@@ -338,9 +331,6 @@ export function ImageDialogHost() {
 }
 
 // ------------------------------------------------------------------ the menu
-
-/** Commits an adjustment without a dialog (it has no parameters). */
-const commitAdjust = (adjust: Adjustment) => runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection: selectionParam() }));
 
 /** The Image menu button: adjustments, flips and rotations, resizing, cropping, clearing. */
 export function ImageMenu() {
