@@ -71,4 +71,33 @@ describe('MoveDrag', () => {
     await back.release();
     expect(doc().past).toHaveLength(past + 1);
   });
+
+  it('does not move a second time when another command changed the document while the pointer was still', async () => {
+    const start = firstUv();
+    const drag = new MoveDrag();
+    drag.move(0.1, 0);
+    await pause();
+    await execute('material.create', {});
+    const past = doc().past.length;
+    await drag.release();
+    expect(firstUv()).toBeCloseTo(start + 0.1);
+    expect(doc().past).toHaveLength(past);
+  });
+
+  it('does not move a second time when released while its step is still queued before another command', async () => {
+    const start = firstUv();
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const blank = services.imaging!.blank;
+    vi.spyOn(services.imaging!, 'blank').mockImplementation((...args) => held.then(() => blank(...args)));
+    const long = execute('paint.create_texture', { width: 16, height: 16 });
+    const drag = new MoveDrag();
+    drag.move(0.1, 0);
+    const other = execute('material.create', {});
+    const done = drag.release();
+    finish();
+    await Promise.all([long, other, done]);
+    await pause();
+    expect(firstUv()).toBeCloseTo(start + 0.1);
+  });
 });

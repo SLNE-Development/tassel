@@ -9,6 +9,8 @@ export class MoveDrag {
   dv = 0;
   released = false;
   private readonly edit = new LiveEdit();
+  /** The offset last handed to the edit; `done` resolves when it has run. */
+  private sent: { du: number; dv: number; done: Promise<void> } | null = null;
   private busy = false;
   private stale = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -27,10 +29,9 @@ export class MoveDrag {
     this.released = true;
     clearTimeout(this.timer);
     const back = du === 0 && dv === 0;
-    // Already there: nothing to re-run. A re-run would queue an undo behind whatever is running now, and
-    // that undo would then take back the other command's change instead of this drag's.
-    const applied = edit.params.translate as [number, number] | undefined;
-    if (!back && !edit.busy && edit.applied && edit.intact() && applied?.[0] === du && applied[1] === dv) return Promise.resolve();
+    // Already there, or on its way: the step must not run again. `uv.transform` moves relative to where the
+    // faces are, so after another command's change it would move them a second time.
+    if (!back && this.sent?.du === du && this.sent.dv === dv) return this.sent.done;
     return (
       (back && !edit.applied && !edit.busy ? Promise.resolve() : edit.apply('uv.transform', { translate: [du, dv] }))
         // Dragged back to where it started: nothing happened, so no undo step either.
@@ -50,7 +51,10 @@ export class MoveDrag {
     this.busy = true;
     this.stale = false;
     const started = performance.now();
-    void this.edit.apply('uv.transform', { translate: [this.du, this.dv] }).finally(() => {
+    const { du, dv } = this;
+    const done = this.edit.apply('uv.transform', { translate: [du, dv] });
+    this.sent = { du, dv, done };
+    void done.finally(() => {
       this.timer = setTimeout(
         () => {
           this.busy = false;
