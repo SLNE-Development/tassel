@@ -1,6 +1,6 @@
 // What a gizmo drag changed: the transform items committed when the mouse button is released.
 import { MathUtils } from 'three/webgpu';
-import type { Transform, Vec3 } from '../core/types';
+import type { DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 
 export type TransformItem = { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 };
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
@@ -114,4 +114,65 @@ export function dragCommand(
   return animated
     ? { command: 'anim.set_pose', params: { frame: frameOf(docId!), items, autoKey: true }, options }
     : { command: 'scene.set_transform', params: { items }, options };
+}
+
+/** What an edit-mode gizmo drag started on. The selection, the tab and the mesh can change before it ends. */
+export interface EditDragStart {
+  docId: string | null;
+  objectId: string;
+  /** The vertices that were selected. */
+  vertices: readonly number[];
+  mode: GizmoMode;
+  /** The gizmo position, in the object's local space. */
+  pivot: Vec3;
+  mesh: PolyMesh;
+}
+
+/** Why an edit-mode drag cannot be committed any more. */
+export type EditDragLost = 'gone' | 'left-edit' | 'mesh-changed';
+
+export interface MeshTransformParams {
+  objectId: string;
+  vertices: number[];
+  pivot: Vec3;
+  translate?: Vec3;
+  rotate?: Vec3;
+  scale?: Vec3;
+}
+
+/** Whether vertex indices of `a` still mean the same vertices in `b`. Moved vertices do not matter. */
+function sameTopology(a: PolyMesh, b: PolyMesh): boolean {
+  if (a === b) return true;
+  if (a.positions.length !== b.positions.length) return false;
+  return a.faces === b.faces || (a.faces.length === b.faces.length && a.faces.every((face, f) => face.length === b.faces[f].length && face.every((v, i) => v === b.faces[f][i])));
+}
+
+/**
+ * The `mesh.transform` of an edit-mode drag: the vertices it started with, on the object it started on, in the
+ * document it started in. `state` is that document now, `gizmo` the pivot object at the release. Null if the
+ * gizmo did not move; `lost` if the drag cannot be applied any more.
+ */
+export function editDragCommand(
+  start: EditDragStart,
+  state: DocState | undefined,
+  gizmo: DraggedGroup,
+): { lost: EditDragLost } | { params: MeshTransformParams; options?: { documentId: string } } | null {
+  const [x, y, z] = start.pivot;
+  const params: MeshTransformParams = { objectId: start.objectId, vertices: [...start.vertices], pivot: roundVec3(start.pivot) };
+  if (start.mode === 'translate') {
+    const translate = toVec3({ x: gizmo.position.x - x, y: gizmo.position.y - y, z: gizmo.position.z - z });
+    if (!sameVec3(translate, [0, 0, 0])) params.translate = translate;
+  } else if (start.mode === 'rotate') {
+    const rotate = rotationOf(gizmo);
+    if (!sameVec3(rotate, [0, 0, 0])) params.rotate = rotate;
+  } else {
+    const scale = toVec3(gizmo.scale);
+    if (!sameVec3(scale, [1, 1, 1])) params.scale = scale;
+  }
+  if (!params.translate && !params.rotate && !params.scale) return null;
+  const obj = state?.objects[start.objectId];
+  if (!state || !obj) return { lost: 'gone' };
+  if (state.edit?.objectId !== start.objectId) return { lost: 'left-edit' };
+  if (!sameTopology(start.mesh, obj.mesh)) return { lost: 'mesh-changed' };
+  return { params, ...(start.docId === null ? {} : { options: { documentId: start.docId } }) };
 }

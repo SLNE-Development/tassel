@@ -9,7 +9,7 @@ import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { getT } from '../i18n';
 import { ViewportEngine } from './engine';
-import { rebuildStep, unavailableNotice } from './rendererGuard';
+import { RebuildCounter, unavailableNotice } from './rendererGuard';
 
 /** How often the viewport rebuilds itself after a lost graphics device before it stays down. */
 const MAX_REBUILDS = 3;
@@ -23,22 +23,18 @@ export function Viewport() {
 
   // Bumped to build a new engine after the graphics device was lost.
   const [generation, setGeneration] = useState(0);
-  const rebuilds = useRef(0);
+  const [rebuilds] = useState(() => new RebuildCounter(MAX_REBUILDS, HEALTHY_AFTER_MS));
   const cameras = useRef<ReturnType<ViewportEngine['exportCameras']> | null>(null);
 
   useEffect(() => {
     if (!container.current) return;
     const created: ViewportEngine = new ViewportEngine(container.current, (state) => {
-      // A device that keeps dying is not rebuilt in a loop.
-      const step = rebuildStep(state, rebuilds.current, MAX_REBUILDS);
+      const step = rebuilds.next(state);
       notifyError(new Error(unavailableNotice(state, step, MAX_REBUILDS, getT().viewportNotices)));
-      if (step === 'rebuilding') {
-        rebuilds.current++;
-        setGeneration((n) => n + 1);
-      }
+      if (step === 'rebuilding') setGeneration((n) => n + 1);
     });
     // An engine that has run for a while counts as healthy: a later loss gets the full number of rebuilds again.
-    const healthy = setTimeout(() => (rebuilds.current = 0), HEALTHY_AFTER_MS);
+    const stopped = rebuilds.engineStarted();
     // A rebuilt engine keeps every document's camera.
     if (cameras.current) created.importCameras(cameras.current);
     engine.current = created;
@@ -46,14 +42,14 @@ export function Viewport() {
     // The asset / instance / area tools (ui/scene) draw and pick through the engine.
     setViewportTools(created);
     return () => {
-      clearTimeout(healthy);
+      stopped();
       if (services.viewport === created.service) services.viewport = null;
       setViewportTools(null);
       engine.current = null;
       cameras.current = created.exportCameras();
       created.dispose();
     };
-  }, [generation]);
+  }, [generation, rebuilds]);
 
   return (
     <div

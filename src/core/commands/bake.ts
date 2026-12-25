@@ -54,6 +54,11 @@ function withMaterial(state: DocState, targetId: string, materials: Readonly<Rec
   return { ...state.objects, [targetId]: syncInstance({ ...obj, asset: { id: asset.id, overrides: { ...current, ...materials } } }, asset) };
 }
 
+/** Whether a part of any asset definition uses the material, also of an asset that only the target places. */
+function usedByAssets(state: DocState, materialId: string): boolean {
+  return Object.values(state.assets ?? {}).some((asset) => asset.parts.some((part) => part.materialId === materialId));
+}
+
 /** Whether any object other than `exceptId` shows the material: directly, through a part of its asset, or an override. */
 function usedByOthers(state: DocState, exceptId: string, materialId: string): boolean {
   return Object.values(state.objects).some((o) => {
@@ -72,8 +77,8 @@ function usedByOthers(state: DocState, exceptId: string, materialId: string): bo
  * none). A placed asset shows one per part: every distinct material the parts show gets the map
  * (parts that showed the same material keep sharing it) and is stored as that part's override. A
  * material that any asset brought (its id contains the asset separator) is copied, since an asset
- * reload would replace it, and so is one that another object shows (it would get the map too); any
- * other is changed in place. materialId is the target's (first part's) material, materialIds all of them.
+ * reload would replace it, and so is one that another object shows or an asset definition uses (that
+ * object, or every new instance of the asset, would get the map too); any other is changed in place. materialId is the target's (first part's) material, materialIds all of them.
  */
 function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targetId: string, name: string, slot: TextureSlot, assign: boolean) {
   if (textureDataProblem('image/png', output.data)) throw new Error('Baking produced no valid image');
@@ -102,9 +107,9 @@ function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targ
       const known = made.get(shownId);
       if (known) return known;
       const found = shownId === null ? undefined : own(state.materials, shownId);
-      // A material any asset brought would be replaced by that asset's reload, and one other objects show would
-      // change for them too: work on a copy.
-      const shared = found && (isAssetOwnedId(found.id) ||usedByOthers(state, targetId, found.id));
+      // A material any asset brought would be replaced by that asset's reload, and one other objects or an asset
+      // definition use would change for them too: work on a copy.
+      const shared = found && (isAssetOwnedId(found.id) || usedByAssets(state, found.id) || usedByOthers(state, targetId, found.id));
       let base: Material;
       if (found && !shared) base = found;
       else if (found) base = { ...found, id: newId(), name: uniqueName(names, found.name) };

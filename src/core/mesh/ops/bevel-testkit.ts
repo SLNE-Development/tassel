@@ -83,3 +83,22 @@ export function outwardProblem(mesh: PolyMesh, skip?: (face: readonly number[]) 
 
 export const expectSolid = (mesh: PolyMesh, euler: number) => expect(solidProblem(mesh, euler)).toBeNull();
 export const expectOutward = (mesh: PolyMesh, skip?: (face: readonly number[]) => boolean) => expect(outwardProblem(mesh, skip)).toBeNull();
+
+export type Outline = readonly (readonly [number, number])[];
+
+export const L_OUTLINE: Outline = [[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]];
+export const U_OUTLINE: Outline = [[0, 0], [3, 0], [3, 2], [2, 2], [2, 1], [1, 1], [1, 2], [0, 2]];
+export const T_OUTLINE: Outline = [[1, 0], [2, 0], [2, 2], [3, 2], [3, 3], [0, 3], [0, 2], [1, 2]];
+
+/**
+ * A closed solid of the outline (counter-clockwise, in x / y) extruded from z = 0 to `height`.
+ * Vertex i is corner i at the bottom, n + i the one above. Faces: 0 bottom, 1 top, 2 + i the wall from corner i.
+ */
+export function prism(outline: Outline, height = 1): PolyMesh {
+  const n = outline.length;
+  const ring = outline.map((_, i) => i);
+  return {
+    positions: [0, height].flatMap((z) => outline.flatMap(([x, y]) => [x, y, z])),
+    faces: [[...ring].reverse(), ring.map((i) => i + n), ...ring.map((i) => [i, (i + 1) % n, ((i + 1) % n) + n, i + n])],
+  };
+}

@@ -16,6 +16,11 @@ export interface ProjectInfo {
   branch: string | null;
 }
 
+export interface ClonedProject extends ProjectInfo {
+  /** The repository keeps files in Git LFS; here they are only pointers. */
+  lfs: boolean;
+}
+
 export type GitFileStatus = 'new' | 'modified' | 'deleted' | 'renamed' | 'typechange' | 'conflicted';
 
 export interface ProjectEntry {
@@ -71,6 +76,8 @@ export interface GitHubAccount {
   clientId: string | null;
   clientIdFromSettings: boolean;
   user: GitHubUser | null;
+  /** Signed out because GitHub rejected the stored token. */
+  tokenRejected: boolean;
 }
 
 export interface DeviceCode {
@@ -92,6 +99,9 @@ export interface GitHubRepo {
   updatedAt: string | null;
 }
 
+/** Whether writing failed only because the file is already there (`EXISTS_MARKER` in projects.rs). */
+export const isFileExists = (error: unknown): boolean => String(error).startsWith('file-exists:');
+
 export const projectsApi = {
   list: () => invoke<ProjectInfo[]>('project_list'),
   add: (path: string, name?: string) => invoke<ProjectInfo>('project_add', { path, name }),
@@ -100,8 +110,8 @@ export const projectsApi = {
   listDir: (projectId: string, dir: string) => invoke<ProjectEntry[]>('project_list_dir', { projectId, dir }),
   readText: (projectId: string, path: string) => invoke<string>('project_read_text', { projectId, path }),
   readBinary: (projectId: string, path: string) => invoke<string>('project_read_binary', { projectId, path }),
-  /** Resolves to the absolute path written. */
-  writeText: (projectId: string, path: string, contents: string) => invoke<string>('project_write_text', { projectId, path, contents }),
+  /** Resolves to the absolute path written. With `overwrite: false` an existing file rejects (see `isFileExists`). */
+  writeText: (projectId: string, path: string, contents: string, overwrite?: boolean) => invoke<string>('project_write_text', { projectId, path, contents, overwrite }),
   writeBinary: (projectId: string, path: string, base64: string) => invoke<string>('project_write_binary', { projectId, path, base64 }),
   createDir: (projectId: string, path: string) => invoke<void>('project_create_dir', { projectId, path }),
   /** Resolves to the new relative path. */
@@ -114,7 +124,7 @@ export const gitApi = {
   status: (projectId: string) => invoke<RepoStatus>('git_status', { projectId }),
   branches: (projectId: string, fetch = false) => invoke<Branches>('git_branches', { projectId, fetch }),
   switchBranch: (projectId: string, branch: string) => invoke<string>('git_switch_branch', { projectId, branch }),
-  commit: (projectId: string, message: string, files?: string[]) => invoke<CommitResult>('git_commit', { projectId, message, files }),
+  commit: (projectId: string, message: string, files: string[]) => invoke<CommitResult>('git_commit', { projectId, message, files }),
   pull: (projectId: string) => invoke<PullResult>('git_pull', { projectId }),
   push: (projectId: string) => invoke<string>('git_push', { projectId }),
 };
@@ -134,5 +144,5 @@ export const githubApi = {
   owners: () => invoke<string[]>('github_owners'),
   createRepo: (owner: string, name: string, isPrivate: boolean, description?: string) =>
     invoke<GitHubRepo>('github_create_repo', { owner, name, private: isPrivate, description }),
-  clone: (cloneUrl: string, parent: string, name: string) => invoke<ProjectInfo>('github_clone', { cloneUrl, parent, name }),
+  clone: (cloneUrl: string, parent: string, name: string) => invoke<ClonedProject>('github_clone', { cloneUrl, parent, name }),
 };

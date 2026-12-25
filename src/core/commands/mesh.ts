@@ -1,5 +1,6 @@
 // Edit mode: mode switches (edit.*), element selection and mesh operations (mesh.*).
 import { z } from 'zod';
+import { assertOwnMesh } from '../assets/refs';
 import { bevelEdges } from '../mesh/ops/bevel';
 import { deleteElements } from '../mesh/ops/delete';
 import { extrudeFaces, insetFaces } from '../mesh/ops/extrude';
@@ -125,8 +126,7 @@ function enterEdit(ctx: CommandContext, objectId: string | undefined) {
   if (!id) throw new Error('No object given and there is no active object to edit');
   const obj = own(state.objects, id);
   if (!obj) throw new Error(`Object "${id}" does not exist`);
-  // A placed asset shows the asset's shared mesh (core/assets): edit the asset (asset.open) or unlink it first.
-  if (obj.asset) throw new Error(`"${obj.name}" places the asset ${JSON.stringify(state.assets?.[obj.asset.id]?.name ?? obj.asset.id)}: open the asset to edit it (asset.open), or make the object independent first (asset.unlink)`);
+  assertOwnMesh(state, obj);
   let edit = state.edit;
   if (edit?.objectId !== id) {
     const fresh: EditState = { objectId: id, ...makeSelection(lastElementMode.get(activeDoc(ctx.get()).id) ?? 'vertex', []) };
@@ -337,8 +337,10 @@ export const meshCommands = [
     history: false,
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
-      const edges = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
-      return select(ctx, selectionFromElements(mesh, edit.elementMode, { edges }), p.action);
+      const { edges, faces } = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
+      // In face mode the quads of the ring, not every face whose corners happen to lie on its edges (a cylinder's caps).
+      const elements = edit.elementMode === 'face' ? { faces } : { edges };
+      return select(ctx, selectionFromElements(mesh, edit.elementMode, elements), p.action);
     },
   }),
 
@@ -473,7 +475,7 @@ export const meshCommands = [
     title: 'Unterteilen',
     description:
       'Subdivide the selected faces with `cuts` cuts per edge: a quad becomes (cuts+1)^2 quads, a triangle (cuts+1)^2 triangles, ' +
-      'a face with more than 4 vertices a fan of triangles around its centre. The shape does not change. ' +
+      'a face with more than 4 vertices a fan of triangles around its centre. Concave faces are split into triangles first. The shape does not change. ' +
       'Unselected neighbouring faces receive the new edge vertices (they become n-gons), so the mesh stays closed. ' +
       `${afterwards} the new faces. ${dropsUvs}`,
     params: z.object({ cuts: z.number().int().min(1).max(10).default(1) }),
@@ -550,17 +552,24 @@ export const meshCommands = [
       'Applied in the order scale, rotate, translate. `translate` is an offset in meters, `rotate` Euler XYZ angles in degrees, `scale` a factor per axis. ' +
       'Rotation and scaling happen about `pivot`, which defaults to the centre of the bounding box of the selected vertices ' +
       '(so scale [0.5,0.5,0.5] shrinks a face in place, scale [1,0,1] flattens the selection in Y). ' +
-      'The topology, the selection and the UVs do not change. Returns the mesh statistics and `selectionBounds` { min, max }: the bounding box of the selection after the move, in the LOCAL space of the object.',
+      'The topology, the selection and the UVs do not change. Returns the mesh statistics and `selectionBounds` { min, max }: the bounding box of the selection after the move, in the LOCAL space of the object. ' +
+      'With `vertices` those vertices move instead of the selection (which stays as it is); with `objectId` the command fails unless that object is the one in edit mode.',
     params: z.object({
       translate: vec3.optional(),
       rotate: vec3.optional().describe('Euler XYZ in degrees'),
       scale: vec3.optional(),
-      pivot: vec3.optional().describe('Local-space centre for rotate and scale. Defaults to the centre of the selection.'),
+      pivot: vec3.optional().describe('Local-space centre for rotate and scale. Defaults to the centre of the moved vertices.'),
+      objectId: z.string().optional().describe('The object the caller means to change (id or name). It must be the one in edit mode.'),
+      vertices: z.array(index).optional().describe('Indices of the vertices to move. Default: the vertices of the selection.'),
     }),
     run(ctx, p) {
-      const { edit, mesh } = requireEdit(docState(ctx));
+      const state = docState(ctx);
+      const { edit, mesh } = requireEdit(state);
+      if (p.objectId !== undefined && resolveObjectId(state, p.objectId) !== edit.objectId) {
+        throw new Error(`mesh.transform: "${p.objectId}" is not the object in edit mode ("${state.objects[edit.objectId].name}")`);
+      }
       if (!p.translate && !p.rotate && !p.scale) throw new Error('Give at least one of translate, rotate or scale');
-      const vertices = selectedVertices(mesh, edit);
+      const vertices = p.vertices ?? selectedVertices(mesh, edit);
       if (vertices.length === 0) throw new Error('mesh.transform: nothing is selected');
       return applyOp(ctx, transformVertices(mesh, vertices, p), true);
     },

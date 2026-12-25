@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { de } from '../i18n/de';
 import { en } from '../i18n/en';
-import { RendererGuard, rebuildStep, unavailableNotice, type Unavailable } from './rendererGuard';
+import { RebuildCounter, RendererGuard, rebuildStep, unavailableNotice, type Unavailable } from './rendererGuard';
 
 describe('unavailableNotice', () => {
   const lost: Unavailable = { reason: 'lost', detail: 'GPU reset', message: '' };
@@ -62,5 +62,31 @@ describe('RendererGuard', () => {
     guard.markInitFailed(new Error('no adapter'));
     expect(() => guard.assertAvailable()).toThrow(/could not be started: no adapter/);
     expect(seen.mock.calls[0][0].reason).toBe('init-failed');
+  });
+});
+
+describe('RebuildCounter', () => {
+  const lost: Unavailable = { reason: 'lost', detail: '', message: '' };
+
+  it('rebuilds three times, and again once an engine ran for 30 seconds', () => {
+    vi.useFakeTimers();
+    const counter = new RebuildCounter(3, 30_000);
+    const steps = [];
+    for (let i = 0; i < 4; i++) {
+      const stop = counter.engineStarted();
+      vi.advanceTimersByTime(29_999);
+      steps.push(counter.next(lost));
+      stop();
+    }
+    expect(steps).toEqual(['rebuilding', 'rebuilding', 'rebuilding', 'given-up']);
+
+    // A disposed engine's time does not count.
+    vi.advanceTimersByTime(30_000);
+    expect(counter.next(lost)).toBe('given-up');
+
+    counter.engineStarted();
+    vi.advanceTimersByTime(30_000);
+    expect(counter.next(lost)).toBe('rebuilding');
+    vi.useRealTimers();
   });
 });

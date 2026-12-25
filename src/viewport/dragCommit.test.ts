@@ -1,7 +1,8 @@
 import { MathUtils } from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
-import type { Transform } from '../core/types';
-import { dragCommand, groupChange, groupDragItems, objectChange, objectDragItems, type DraggedGroup } from './dragCommit';
+import { emptyDocState } from '../core/state';
+import type { DocState, PolyMesh, SceneObject, Transform } from '../core/types';
+import { dragCommand, editDragCommand, groupChange, groupDragItems, objectChange, objectDragItems, type DraggedGroup, type EditDragStart } from './dragCommit';
 
 const shown: Transform = { position: [1 / 3, 10 / 7, 2 / 3], rotation: [0, 0, 0], scale: [1, 1, 1] };
 const groupAt = (p: [number, number, number], r: [number, number, number] = [0, 0, 0], s: [number, number, number] = [1, 1, 1]): DraggedGroup => ({
@@ -74,5 +75,47 @@ describe('a drag is committed to the document and objects it started on', () => 
     const items = [{ id: 'a', position: [1, 2, 3] as [number, number, number] }];
     const plan = dragCommand('doc-1', { a: {} }, items, (docId) => (docId === 'doc-1' ? 7 : -1));
     expect(plan).toEqual({ command: 'anim.set_pose', params: { frame: 7, items, autoKey: true }, options: { documentId: 'doc-1' } });
+  });
+});
+
+describe('editDragCommand', () => {
+  const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], faces: [[0, 1, 3, 2]] };
+  const start: EditDragStart = { docId: 'doc-1', objectId: 'a', vertices: [0, 1], mode: 'translate', pivot: [0.5, 0, 0], mesh };
+  const stateWith = (next: PolyMesh, editing: string | null = 'a'): DocState => ({
+    ...emptyDocState,
+    objects: { a: { id: 'a', mesh: next } as SceneObject },
+    edit: editing === null ? null : { objectId: editing, elementMode: 'vertex', vertices: [3], edges: [], faces: [] },
+  });
+  const moved = groupAt([1.5, 0, 0]);
+
+  it('moves the vertices the drag started with in its own document, whatever is selected now', () => {
+    expect(editDragCommand(start, stateWith(mesh), moved)).toEqual({
+      params: { objectId: 'a', vertices: [0, 1], pivot: [0.5, 0, 0], translate: [1, 0, 0] },
+      options: { documentId: 'doc-1' },
+    });
+  });
+
+  it('only takes the channel of the mode the drag started in', () => {
+    const turned = groupAt([0.5, 0, 0], [0, 45, 0], [2, 2, 2]);
+    expect(editDragCommand({ ...start, mode: 'rotate' }, stateWith(mesh), turned)).toMatchObject({ params: { rotate: [0, 45, 0] } });
+    expect(editDragCommand({ ...start, mode: 'scale' }, stateWith(mesh), turned)).toMatchObject({ params: { scale: [2, 2, 2] } });
+  });
+
+  it('is nothing if the gizmo did not move', () => {
+    expect(editDragCommand(start, undefined, groupAt([0.5, 0, 0]))).toBeNull();
+  });
+
+  it('is lost when the document or object is gone, edit mode was left or the topology changed', () => {
+    expect(editDragCommand(start, undefined, moved)).toEqual({ lost: 'gone' });
+    expect(editDragCommand(start, { ...emptyDocState }, moved)).toEqual({ lost: 'gone' });
+    expect(editDragCommand(start, stateWith(mesh, null), moved)).toEqual({ lost: 'left-edit' });
+    expect(editDragCommand(start, stateWith(mesh, 'b'), moved)).toEqual({ lost: 'left-edit' });
+    expect(editDragCommand(start, stateWith({ ...mesh, faces: [[0, 2, 3, 1]] }), moved)).toEqual({ lost: 'mesh-changed' });
+    expect(editDragCommand(start, stateWith({ ...mesh, positions: [...mesh.positions, 2, 2, 2] }), moved)).toEqual({ lost: 'mesh-changed' });
+  });
+
+  it('still applies after vertices were only moved', () => {
+    const elsewhere = { positions: mesh.positions.map((p) => p + 1), faces: [[0, 1, 3, 2]] };
+    expect(editDragCommand(start, stateWith(elsewhere), moved)).toHaveProperty('params');
   });
 });

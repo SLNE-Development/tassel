@@ -20,6 +20,8 @@ export interface AssetSource {
   readonly transform: Transform;
   readonly materialId: string | null;
   readonly smooth: boolean;
+  /** The object of the document the geometry came from (set by `documentSources`). */
+  readonly sourceId?: string;
 }
 
 const identity: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
@@ -140,7 +142,7 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth });
+    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, sourceId: origin });
   }
   return sources;
 }
@@ -222,16 +224,23 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const materials = { ...state.materials };
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
+  // An override can name the material of any object, also one that only a later part of another asset shows.
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    // An instance of this asset shows what the new revision says.
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
   Object.assign(materials, loaded.materials);
-  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) still maps them.
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) or cuboid face uses them.
   const mapped = new Set<string>();
   for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  // Cuboid faces show textures without a material.
+  for (const obj of Object.values(state.objects)) for (const face of Object.values(obj.cuboid?.faces ?? {})) if (face.texture) mapped.add(face.texture);
   for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;
@@ -274,6 +283,8 @@ export type FlatObject = SceneObject & { readonly sourceId?: string };
  * (named `<name>/<part>`), an instance set one object (per part) per visible instance, its transform the
  * combination of the set's and the instance's. Objects that place no asset stay as they are (same objects).
  * Copies carry `sourceId`, the id of the object they came from. Returns `state` itself when there is nothing to resolve.
+ * A replaced object that a boolean modifier targets stays in `objects`, but not in `order`: it is not one of the
+ * document's objects any more, only what evaluateObject looks the target up in.
  */
 export function flattenAssets(state: DocState): DocState {
   if (!state.order.some((id) => state.objects[id]?.asset || state.objects[id]?.instances)) return state;
@@ -313,6 +324,10 @@ export function flattenAssets(state: DocState): DocState {
         });
       });
     }
+  }
+  const targets = new Set(Object.values(state.objects).flatMap((o) => o.modifiers.map((m) => (m.type === 'boolean' && m.enabled ? m.targetId : null))));
+  for (const id of state.order) {
+    if (targets.has(id) && !own(objects, id)) objects[id] = state.objects[id];
   }
   const selection = state.selection.flatMap((id) => order.filter((o) => o === id || objects[o].sourceId === id));
   return { ...state, objects, order, selection, activeId: null, edit: null };

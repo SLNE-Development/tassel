@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyDragFrame, moveKeyCall } from './keyDrag';
+import { keyDragFrame, moveKeyCall, releasedKeyDrag } from './keyDrag';
 
 describe('key drag command', () => {
   it('targets the document the key was pressed in', () => {
@@ -31,5 +31,22 @@ describe('key marker dragging', () => {
     expect(keyDragFrame(press, 300, scale, true, 1000)).toBe(30);
     expect(keyDragFrame(press, -5000, scale, true, 1000)).toBe(0);
     expect(keyDragFrame(press, 5000, scale, true, 50)).toBe(50);
+  });
+});
+
+describe('releasing a dragged key', () => {
+  const moved = { row: 'a', from: 3, to: 8, documentId: 'doc-1' };
+
+  it('moves it in the document it was pressed in', () => {
+    expect(releasedKeyDrag(moved, '__camera__', { 'doc-1': {}, 'doc-2': {} })).toEqual(moveKeyCall(moved, '__camera__'));
+  });
+
+  it('runs no command when that document was closed during the drag', () => {
+    expect(releasedKeyDrag(moved, '__camera__', { 'doc-2': {} })).toBe('gone');
+  });
+
+  it('does nothing when the key stayed on its frame', () => {
+    expect(releasedKeyDrag({ ...moved, to: 3 }, '__camera__', {})).toBeNull();
+    expect(releasedKeyDrag(null, '__camera__', {})).toBeNull();
   });
 });
