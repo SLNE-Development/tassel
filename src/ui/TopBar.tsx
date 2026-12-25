@@ -109,7 +109,7 @@ export function TopBar() {
   // What changes the natural width of a part: the language, the text size, the density and the format (which menus exist).
   const format = useDocFormat();
   const look = useApp((s) => `${s.preferences.language}|${s.preferences.fontScale}|${s.preferences.density}|${s.preferences.densityPadding}|${s.preferences.rowHeight}|${s.preferences.fontFamily}|${s.preferences.fontName}|${s.preferences.uiScale}`);
-  const key = `${look}|${format}`;
+  const key =`${look}|${format}|${shortcutLabel('palette.open')}`;
 
   // Measures before painting, so a narrow window never shows a bar that is too wide for a moment.
   useLayoutEffect(() => {
@@ -170,7 +170,7 @@ export function TopBar() {
   return (
     <header className="flex h-[max(40px,calc(var(--row-h)+12px))] shrink-0 items-center bg-ink" onMouseDown={dragWindow}>
       {/* Clips what does not fit, so the window buttons never leave the screen. Its own spacing stays off --pad-scale. */}
-      <div ref={content} data-topbar-content className="grid h-full min-w-0 flex-1 grid-cols-[1fr_auto_1fr] items-center gap-x-[8px] overflow-hidden pr-[8px] pl-[12px]">
+      <div ref={content} data-topbar-content className="grid h-full min-w-0 flex-1 grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] items-center gap-x-[8px] overflow-hidden pr-[8px] pl-[12px]">
         <div className="flex min-w-0 items-center gap-[8px] justify-self-start">
           <div ref={brand} className="flex shrink-0 items-center gap-[8px] pr-[4px]">
             <Mark />

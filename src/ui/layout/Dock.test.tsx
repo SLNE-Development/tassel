@@ -18,6 +18,7 @@ async function mount() {
   const registry = await import('./registry');
   const { createRoot } = await import('react-dom/client');
   const { DockBottom, DockSide } = await import('./Dock');
+  const { PanelHeader } = await import('./PanelHeader');
   const renders: Record<string, number> = {};
   const register = (id: string, side: 'left' | 'right' | 'bottom', column: string) =>
     registry.registerPanel({
@@ -30,7 +31,8 @@ async function mount() {
       icon: (() => null) as never,
       component: () => {
         renders[id] = (renders[id] ?? 0) + 1;
-        return null;
+        // The library puts a control into the strip of its group.
+        return id === 'library' ? <PanelHeader>extra-controls</PanelHeader> : null;
       },
     });
   register('outliner', 'right', 'sidebar');
@@ -49,7 +51,8 @@ async function mount() {
     ),
   );
   const separator = (orientation: string) => elements(box, 'div').find((e) => e.getAttribute('role') === 'separator' && e.getAttribute('aria-orientation') === orientation)!;
-  return { store, renders, separator, unmount: () => act(async () => root.unmount()) };
+  const strips = () => elements(box, 'div').filter((e) => e.hasAttribute('data-dock-strip'));
+  return { store, renders, separator, strips, box, unmount: () => act(async () => root.unmount()) };
 }
 
 /** Gives the zone under a handle and the centre around it a size, and records the handle's drag listeners. */
@@ -111,6 +114,58 @@ describe('dock dividers', () => {
     size(handle, 240, 440);
     await act(async () => store.setBottomHeight(600));
     expect([handle.getAttribute('aria-valuenow'), handle.getAttribute('aria-valuemax')]).toEqual(['240', '240']);
+    await unmount();
+  });
+});
+
+describe('group tab strips', () => {
+  const tabs = (strip: TestElement) => elements(strip, 'div').filter((e) => e.getAttribute('role') === 'tab');
+  const empty = { target: { closest: () => null } };
+
+  it('shows a strip on every group, also with a single panel', async () => {
+    const { strips, unmount } = await mount();
+    const all = strips();
+    expect(all).toHaveLength(3);
+    for (const strip of all) expect(tabs(strip)).toHaveLength(1);
+    expect(all.map((s) => tabs(s)[0].getAttribute('aria-selected'))).toEqual(['true', 'true', 'true']);
+    await unmount();
+  });
+
+  it('renders what a panel puts into its header into the strip of its group', async () => {
+    const { strips, unmount } = await mount();
+    const library = strips().find((s) => tabs(s)[0].getAttribute('title') === 'library')!;
+    expect(library.textContent).toContain('extra-controls');
+    const others = strips().filter((s) => s !== library);
+    for (const strip of others) expect(strip.textContent).not.toContain('extra-controls');
+    await unmount();
+  });
+
+  it('collapses a group by a double click on its strip and expands it again', async () => {
+    const { store, strips, unmount } = await mount();
+    const strip = strips().find((s) => tabs(s)[0].getAttribute('title') === 'outliner')!;
+    const collapsed = () => store.useLayout.getState().layout.right.flatMap((c) => c.groups).find((g) => g.panels.includes('outliner'))!.collapsed;
+    expect(collapsed()).toBe(false);
+    await act(async () => fire(strip, 'onDoubleClick', empty));
+    expect(collapsed()).toBe(true);
+    await act(async () => fire(strip, 'onDoubleClick', empty));
+    expect(collapsed()).toBe(false);
+    // A double click on what a panel put into its strip is that control's own business.
+    const slot = { target: { closest: (selector: string) => (selector === '[data-dock-slot]' ? {} : null) } };
+    await act(async () => fire(strip, 'onDoubleClick', slot));
+    expect(collapsed()).toBe(false);
+    await unmount();
+  });
+
+  it('keeps the panel mounted while its group is collapsed and hides its controls', async () => {
+    const { store, renders, strips, box, unmount } = await mount();
+    await act(async () => store.setCollapsed(store.useLayout.getState().layout.left[0].groups[0].id, true));
+    const library = strips().find((s) => tabs(s)[0].getAttribute('title') === 'library')!;
+    expect(library.textContent).toContain('extra-controls');
+    const slot = elements(library, 'div').find((e) => e.hasAttribute('data-dock-slot'))!;
+    expect(slot.getAttribute('class')).toContain('hidden');
+    const panel = elements(box, 'div').find((e) => e.getAttribute('data-dock-panel') === 'library')!;
+    expect(panel.getAttribute('class')).toContain('hidden');
+    expect(renders.library).toBeGreaterThan(0);
     await unmount();
   });
 });

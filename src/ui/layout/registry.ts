@@ -12,9 +12,10 @@ export interface PanelContext {
 }
 
 /**
- * A dockable panel. The component renders the panel's whole content, usually a flex column with a
- * `<header>` (or `<h2>`) on top: the dock makes that header the drag handle and gives it a context
- * menu, so panels keep their own titles and header buttons.
+ * A dockable panel. The component renders the panel's whole content below the tab strip of its group:
+ * the strip shows the title, is the drag handle and has the context menu. A panel draws no title of its
+ * own; what it wants in the right end of the strip (buttons, a count) it renders through `PanelHeader`,
+ * and its accessible name stays on its own section (`aria-label`).
  */
 export interface PanelDef extends PanelDefaults {
   title: (t: Dictionary) => string;
