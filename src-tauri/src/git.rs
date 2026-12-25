@@ -4,7 +4,7 @@
 //!
 //! Every function here blocks; the commands run them on a blocking thread.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use git2::build::{CheckoutBuilder, RepoBuilder};
@@ -346,7 +346,8 @@ fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
 }
 
 /// The index changes for the chosen files: every path, and whether it is added from disk or removed.
-/// A staged rename is listed under one of its two paths; choosing it takes both. A file that was taken
+/// Only paths from the git status are taken, exactly as written there: names are never changed, and nothing
+/// outside the repository can be named. A staged rename is listed under one of its two paths; choosing it takes both. A file that was taken
 /// out of the index and is ignored (`git rm --cached`) is removed although it is still on disk.
 fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
   let index = repo.index().map_err(describe)?;
@@ -369,18 +370,24 @@ fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[
       Some((text(delta.old_file().path())?, text(delta.new_file().path())?))
     })
     .collect();
+  let listed: HashSet<String> = statuses.iter().filter_map(|entry| entry.path().ok().map(str::to_string)).collect();
   let mut changes = BTreeMap::new();
   for file in files {
-    let relative = crate::projects::relative_components(file)?.join("/");
-    match renames.iter().find(|(old, new)| *old == relative || *new == relative) {
+    match renames.iter().find(|(old, new)| old == file || new == file) {
       Some((old, new)) => {
         // After a change of letter case only, Windows still finds a file under the old name.
         changes.insert(old.clone(), on_disk(old) && old.to_lowercase() != new.to_lowercase());
         changes.insert(new.clone(), on_disk(new));
       }
+      None if listed.contains(file) => {
+        // A repository inside this one is listed with a slash at the end, which the index does not know.
+        let path = file.trim_end_matches('/');
+        changes.insert(path.to_string(), on_disk(path));
+      }
       None => {
-        let add = on_disk(&relative);
-        changes.insert(relative, add);
+        return Err(format!(
+          "Nothing was committed: \"{file}\" is not among the changes that git reports. Get the status again and use the paths as they are written there."
+        ));
       }
     }
   }

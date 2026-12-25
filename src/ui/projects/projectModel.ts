@@ -109,11 +109,14 @@ export function withGitStatus(entries: Record<string, ProjectEntry[]>, files: Re
 }
 
 /**
- * The files a commit takes: the listed ones that are ticked (without `ticked` all of them), except
- * those in conflict, which hold conflict markers or only one side.
+ * The files a commit takes: the listed ones that are ticked, or without `ticked` those to tick by
+ * default. Files in conflict never count: they hold conflict markers or only one side. A repository
+ * inside the project (its path ends with a slash) would become a link without its files, so it is only
+ * taken when the user ticks it.
  */
 export function filesForCommit(files: RepoStatus['files'], ticked?: ReadonlySet<string>): string[] {
-  return files.filter((file) => file.status !== 'conflicted' && (ticked?.has(file.path) ?? true)).map((file) => file.path);
+  const taken = (path: string) => (ticked ? ticked.has(path) : !path.endsWith('/'));
+  return files.filter((file) => file.status !== 'conflicted' && taken(file.path)).map((file) => file.path);
 }
 
 export interface TreeRow {

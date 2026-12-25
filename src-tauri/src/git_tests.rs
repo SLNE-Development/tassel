@@ -515,6 +515,63 @@ fn files_in_conflict_are_not_committed() {
 }
 
 #[test]
+fn chosen_names_are_taken_exactly_as_git_lists_them() {
+  let team = team("git-leading-space");
+  write(&team.alice, " lead.txt", "with space");
+  write(&team.alice, "lead.txt", "without");
+  let listed: Vec<String> = changes(&team.alice).into_iter().map(|(path, ..)| path).collect();
+  assert_eq!(listed, [" lead.txt", "lead.txt"]);
+  commit(&team.alice, "Space", Some(&chosen(&[" lead.txt"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), [" lead.txt", "chair.tessel"]);
+  assert_eq!(changes(&team.alice), [("lead.txt".to_string(), "new", false)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn names_that_windows_does_not_allow_can_be_committed() {
+  let team = team("git-unix-names");
+  let names = ["aux.png", "co:lon.txt", "dot.", "what?.txt"];
+  names.iter().for_each(|name| write(&team.alice, name, name));
+  commit(&team.alice, "Names", Some(&chosen(&names)), Some(&identity())).unwrap();
+  assert!(changes(&team.alice).is_empty());
+}
+
+#[test]
+fn only_listed_changes_can_be_chosen() {
+  let team = team("git-not-listed");
+  write(&team.alice, "table.tessel", "t");
+  let outside = team.alice.parent().unwrap().join("outside.txt");
+  std::fs::write(&outside, "o").unwrap();
+  let absolute = outside.to_str().unwrap();
+  let head = Repository::open(&team.alice).unwrap().head().unwrap().target();
+  // The last ones: a file without changes, another spelling of a listed one, and a missing file.
+  for path in ["../outside.txt", absolute, ".git/config", "", "chair.tessel", "./table.tessel", "gone.tessel"] {
+    let error = commit(&team.alice, "Outside", Some(&chosen(&["table.tessel", path])), Some(&identity())).unwrap_err();
+    assert!(error.contains(&format!("\"{path}\" is not among the changes")), "{error}");
+  }
+  assert_eq!(Repository::open(&team.alice).unwrap().head().unwrap().target(), head);
+}
+
+#[test]
+fn a_repository_inside_is_listed_as_a_folder_and_can_be_left_out() {
+  let team = team("git-nested");
+  let nested = Repository::init(team.alice.join("nested")).unwrap();
+  write(&team.alice, "nested/a.txt", "a");
+  write(&team.alice, "table.tessel", "t");
+  drop(nested);
+  // The dialog leaves paths with a slash at the end unticked (`filesForCommit`).
+  assert_eq!(changes(&team.alice), [("nested/".to_string(), "new", false), ("table.tessel".to_string(), "new", false)]);
+  commit(&team.alice, "Table", Some(&chosen(&["table.tessel"])), Some(&identity())).unwrap();
+  assert_eq!(changes(&team.alice), [("nested/".to_string(), "new", false)]);
+  // Chosen explicitly it is a link to its commit, as with `git add`.
+  commit(&team.alice.join("nested"), "Inside", None, Some(&identity())).unwrap();
+  commit(&team.alice, "Nested", Some(&chosen(&["nested/"])), Some(&identity())).unwrap();
+  let repo = Repository::open(&team.alice).unwrap();
+  let tree = repo.head().unwrap().peel_to_tree().unwrap();
+  assert_eq!(tree.get_name("nested").unwrap().kind(), Some(git2::ObjectType::Commit));
+}
+
+#[test]
 fn a_file_replaced_by_a_folder_can_be_chosen() {
   let team = team("git-file-to-folder");
   std::fs::remove_file(team.alice.join("chair.tessel")).unwrap();

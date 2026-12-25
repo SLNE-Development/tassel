@@ -109,6 +109,12 @@ describe('files for a commit', () => {
     expect(filesForCommit(files)).toEqual(['chair.tessel', 'lamp.tessel']);
   });
 
+  it('takes a repository inside the project only when it is ticked', () => {
+    const nested = [...files, { path: 'nested/', status: 'new' as const, staged: false }];
+    expect(filesForCommit(nested)).toEqual(['chair.tessel', 'lamp.tessel']);
+    expect(filesForCommit(nested, new Set(['nested/']))).toEqual(['nested/']);
+  });
+
   it('takes only ticked files that are still listed and not in conflict', () => {
     expect(filesForCommit(files, new Set(['lamp.tessel', 'table.tessel', 'gone.tessel']))).toEqual(['lamp.tessel']);
   });

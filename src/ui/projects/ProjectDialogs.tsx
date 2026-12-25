@@ -171,10 +171,10 @@ function CommitDialog() {
     if (open) setChosen(new Set(filesForCommit(useProjects.getState().status?.files ?? [])));
   }, [open]);
 
-  const committable = filesForCommit(files);
+  const byDefault = filesForCommit(files);
   // The list may have been refreshed since the ticks were set: only what it shows now counts.
   const list = filesForCommit(files, chosen);
-  const all = list.length > 0 && list.length === committable.length;
+  const all = list.length > 0 && byDefault.every((path) => chosen.has(path));
   const run = async (andPush: boolean) => {
     if (await commit(message, list, andPush)) {
       setMessage('');
@@ -210,7 +210,7 @@ function CommitDialog() {
       }
     >
       {dirty.length > 0 && <p className="rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-danger">{texts.unsavedDocs(dirty)}</p>}
-      {committable.length < files.length && <p className="rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-danger">{texts.conflictsLeftOut}</p>}
+      {files.some((f) => f.status === 'conflicted') && <p className="rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-danger">{texts.conflictsLeftOut}</p>}
       <label className="flex flex-col gap-1.5">
         <span className={labelClass}>{texts.message}</span>
         <textarea
@@ -227,7 +227,7 @@ function CommitDialog() {
       </label>
       <div className="flex items-center justify-between">
         <span className={labelClass}>{texts.filesToCommit(list.length, files.length)}</span>
-        <button className="text-[calc(12.5px*var(--font-scale))] text-accent hover:underline" onClick={() => setChosen(new Set(all ? [] : committable))}>
+        <button className="text-[calc(12.5px*var(--font-scale))] text-accent hover:underline" onClick={() => setChosen(new Set(all ? [] : byDefault))}>
           {all ? texts.selectNone : texts.selectAll}
         </button>
       </div>
