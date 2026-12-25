@@ -25,8 +25,21 @@ export function ShellPreferences() {
   const phase = useUpdater((s) => s.phase);
   const available = useUpdater((s) => s.available);
   const error = useUpdater((s) => s.error);
+  const progress = useUpdater((s) => s.progress);
   const state =
-    phase === 'checking' ? u.checking : phase === 'unsupported' ? u.unsupported : phase === 'error' ? `${u.error}: ${error ?? ''}` : available ? u.available(available.version) : u.upToDate;
+    phase === 'checking'
+      ? u.checking
+      : phase === 'unsupported'
+        ? u.unsupported
+        : phase === 'error'
+          ? `${u.error}: ${error ?? ''}`
+          : phase === 'downloading'
+            ? u.downloading(Math.round((progress ?? 0) * 100))
+            : phase === 'ready'
+              ? u.readyStatus(available?.version ?? '')
+              : available
+                ? u.available(available.version)
+                : u.upToDate;
   return (
     <>
       <section className="border-t border-line px-5 pt-3.5 pb-4">

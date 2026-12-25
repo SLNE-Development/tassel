@@ -151,6 +151,13 @@ export const de = {
       `Version ${current} ist nach dem Update mehrmals nicht richtig gestartet. Soll die vorherige Version ${previous} wiederhergestellt werden?`,
     keep: 'Diese Version behalten',
     rollback: (version: string) => `Version ${version} wiederherstellen`,
+    saveAndRollback: (version: string) => `Speichern und Version ${version} wiederherstellen`,
+    preparing: (version: string) => `Version ${version} wird heruntergeladen …`,
+    downloading: (percent: number) => `Update wird heruntergeladen … ${percent} %`,
+    readyStatus: (version: string) => `Version ${version} ist bereit zur Installation`,
+    busyJobs: 'Es läuft noch ein Rendering oder Batch. Warte, bis alles fertig ist, oder brich es ab und versuche es erneut.',
+    busyLocked: 'Ein Agent hat ein Dokument gesperrt. Versuche es erneut, sobald er fertig ist.',
+    stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}. Es wurde nichts gestartet.`,
   },
 
   common: {

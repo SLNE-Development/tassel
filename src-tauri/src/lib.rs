@@ -21,29 +21,24 @@ mod github;
 use std::sync::Arc;
 
 use bridge::Bridge;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>());
+  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default());
+  let startup_files = updater::StartupFiles::default();
+  startup_files.add(startup);
   tauri::Builder::default()
     // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
-    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-      let files = updater::file_arguments(&args);
-      if let Some(window) = app.get_webview_window(bridge::MAIN_WINDOW) {
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        if !files.is_empty() {
-          let _ = window.emit("app://open-files", files);
-        }
-      }
+    .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+      updater::open_files(app, updater::file_arguments(&args, std::path::Path::new(&cwd)));
     }))
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
     .manage(mcassets::McAssetsState::default())
     .manage(updater::UpdaterState::default())
-    .manage(updater::StartupFiles(std::sync::Mutex::new(startup)))
+    .manage(startup_files)
     .setup(|app| {
       updater::record_start(app.handle());
       if cfg!(debug_assertions) {
@@ -73,7 +68,8 @@ pub fn run() {
       updater::update_install,
       updater::update_health,
       updater::update_confirm_started,
-      updater::update_rollback,
+      updater::update_rollback_prepare,
+      updater::update_rollback_start,
       updater::startup_files,
       files::read_text_file,
       files::read_java_model_file,
@@ -143,6 +139,13 @@ pub fn run() {
       agent_tools::script_python_info,
       agent_tools::script_run_python,
     ])
-    .run(tauri::generate_context!())
-    .expect("error while running Tessel");
+    .build(tauri::generate_context!())
+    .expect("error while running Tessel")
+    .run(|_app, _event| {
+      // macOS does not pass opened files as arguments but as an event.
+      #[cfg(target_os = "macos")]
+      if let tauri::RunEvent::Opened { urls } = _event {
+        updater::open_files(_app, updater::file_urls(&urls));
+      }
+    });
 }
