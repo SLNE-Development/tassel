@@ -46,8 +46,9 @@ function needsSolidCheck(state: DocState, refs: readonly string[] | undefined): 
       return asset && isSplit(asset);
     }),
   );
-  return Object.values(state.objects).some((o) =>
-    o.modifiers.some((m) => m.type === 'boolean' && m.operation !== 'intersect' && m.targetId !== null && split.has(m.targetId)),
+  // The same objects as the loop in the command looks at: those in the order, the ones that are unlinked included.
+  return state.order.some((id) =>
+    state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.operation !== 'intersect' && m.targetId !== null && split.has(m.targetId)),
   );
 }
 

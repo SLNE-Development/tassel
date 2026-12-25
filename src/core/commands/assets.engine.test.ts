@@ -69,6 +69,33 @@ describe('asset.unlink without the boolean engine', () => {
     expect((await run('asset.unlink', { ids: [one] })).objects).toEqual([one]);
   });
 
+  it('does not need the engine for a boolean on an unlinked object that uses an object outside', async () => {
+    const { cutter, wall } = await placed();
+    await boolean(cutter, wall);
+    const result = await run('asset.unlink', { ids: [cutter] });
+    expect(result.objects).toHaveLength(2);
+    for (const id of result.objects) expect(state().objects[id].modifiers.map((m) => (m.type === 'boolean' ? m.targetId : null))).toEqual([wall]);
+  });
+
+  it('fails if a boolean on one unlinked object uses another that would be split', async () => {
+    const { cutter } = await placed();
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id;
+    const single = (await run('asset.define', { fromIds: [cube], name: 'Eins' })).id;
+    const one = (await run('asset.place', { asset: single })).id;
+    await boolean(one, cutter);
+    const before = state();
+    await expect(run('asset.unlink', { ids: [one, cutter] })).rejects.toThrow('no WASM here');
+    expect(state()).toBe(before);
+  });
+
+  it('fails if a union uses an asset that would be split', async () => {
+    const { cutter, wall } = await placed();
+    await boolean(wall, cutter, 'union');
+    const before = state();
+    await expect(run('asset.unlink', { ids: [cutter] })).rejects.toThrow('no WASM here');
+    expect(state()).toBe(before);
+  });
+
   it('fails and changes nothing if a boolean uses an asset that would be split', async () => {
     const { cutter, wall } = await placed();
     await boolean(wall, cutter);
