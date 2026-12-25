@@ -136,7 +136,6 @@ describe('random edits of texture variables', () => {
         } else if (op === 'add') {
           command = 'texture.add';
           params = { name: `n${seed}_${added++}`, mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 };
-          meant = (_k, face) => face.texture === null;
         } else if (op === 'remove') {
           const { id } = pick(textures);
           command = 'texture.remove';

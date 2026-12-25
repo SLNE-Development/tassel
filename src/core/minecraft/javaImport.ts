@@ -393,6 +393,8 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
   for (const [key, value] of Object.entries(raw)) if (!KNOWN_ROOT_KEYS.has(key)) extra[key] = value;
   // The setting is a boolean, but an explicit true overrides a parent's false; remember that it was written.
   if (raw.ambientocclusion === true) extra.ambientocclusion = true;
+  // [16, 16] is the default, too; remember that the file wrote it.
+  if (Array.isArray(raw.texture_size) && raw.texture_size.length === 2 && raw.texture_size.every((n) => n === 16)) extra.texture_size = textureSize;
   const java: JavaModelSettings = defaultJavaSettings({
     version,
     fileName: opts.fileName ?? 'model',

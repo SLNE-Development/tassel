@@ -16,7 +16,7 @@ import { blankFace, freeName, syncCuboidObject, withFaceTexture } from './cuboid
 import { textureLocation } from './javaExport';
 import { MISSING_TEXTURE_PNG, importJavaModel, parseLocation } from './javaImport';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable, textureEntry, textureNames } from './textures';
+import { followVariable, textureEntry, textureNames, usedVariables } from './textures';
 
 /** Where parent models and their textures come from. Missing files resolve to null. */
 export interface JavaModelSource {
@@ -360,6 +360,7 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
   for (const t of Object.values(state.textures)) if (t.java) byLocation.set(normaliseId(textureLocation(t)) ?? textureLocation(t), t.id);
   const refs: Record<string, string> = { ...java.textureRefs };
   const keys = new Set([...textureNames(state.textures).keys(), ...Object.keys(refs)]);
+  const used = usedVariables(state);
   let particle = java.particle;
   let addedTextures = 0;
   /** The texture of this location, added with the variable `name` (or a free one like it) if there is none. */
@@ -368,7 +369,8 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
     const location = normaliseId(textureLocation(t)) ?? textureLocation(t);
     const existing = byLocation.get(location);
     if (existing) return existing;
-    const key = freeName(name === 'particle' ? 'particle_texture' : name, keys);
+    // The parent's own name is kept; one made up instead must be none that the model or the parent uses.
+    const key = name !== 'particle' && !keys.has(name) ? name : freeName(name === 'particle' ? 'particle_texture' : name, new Set([...used, ...keys]));
     keys.add(key);
     const id = newId();
     const { aliases: _aliases, ...ref } = t.java ?? { namespace: 'minecraft', folder: 'block', key };

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createImagingService } from '../../imaging';
 import { importBbmodel } from '../bbmodel';
+import type { ModelFileService } from '../modelFiles';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc } from '../state';
 import type { CuboidFaceName } from '../types';
@@ -180,6 +181,7 @@ describe('variables that share an image', () => {
   it('gives back the variable of a face when the texture it got is deleted', async () => {
     const { t, exported, cuboid } = await open({ elements: [element({ north: '0' })] });
     const texture = await addTexture(t, 'stone');
+    await t.run('minecraft.set_texture', { texture, key: '0' });
     expect(cuboid().faces.north.texture).toBe(texture);
     await t.run('texture.remove', { id: texture });
     expect(faceRefs(exported())).toEqual({ north: '#0' });
@@ -343,5 +345,71 @@ describe('a face only changes when its variable or itself is changed', () => {
     });
     expect(Object.values(state.textures).map((t) => [t.java!.key, t.java!.aliases, t.data])).toEqual([['a', ['b'], 'AAAA']]);
     expect(JSON.parse(exportJavaModel(state)).textures).toEqual({ a: 'block/x', b: 'block/x' });
+  });
+});
+
+describe('a variable chosen automatically is one nothing uses (#155)', () => {
+  const source = (parent: Json) => ({ model: async () => parent, texture: async () => null });
+  const keys = (t: Awaited<ReturnType<typeof open>>) => t.textures().map((x) => x.java!.key);
+
+  it('leaves a face on its undefined variable', async () => {
+    const m = await open({ elements: [element({ north: '0', up: '0' })] });
+    const texture = await addTexture(m.t, 'stone');
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['up'], texture });
+    expect(m.cuboid().faces.north.texture).toBeNull();
+    expect(faceRefs(m.exported())).toEqual({ north: '#0', up: '#1' });
+    expect(m.exported().textures).toEqual({ '1': 'block/stone' });
+  });
+
+  it('does not take the names of a deleted texture that faces still use', async () => {
+    const m = await open({ textures: { '0': 'block/dirt', '1': 'block/dirt' }, elements: [element({ north: '1', up: '0' })] });
+    await m.t.run('texture.remove', { id: m.textures()[0].id });
+    await addTexture(m.t, 'stone');
+    expect(keys(m)).toEqual(['2']);
+    expect([m.cuboid().faces.north.texture, m.cuboid().faces.up.texture]).toEqual([null, null]);
+  });
+
+  it('does not take a name that is only the target of a reference', async () => {
+    const m = await open({ textures: { side: '#0' } });
+    await addTexture(m.t, 'stone');
+    expect(keys(m)).toEqual(['1']);
+  });
+
+  it('does not take a variable of the shown parent', async () => {
+    for (const parent of [{ textures: { '0': 'block/x' } }, { textures: { side: '#0' } }, { elements: [element({ north: '0' })] }]) {
+      const modelFiles = { source: () => source(parent) } as unknown as ModelFileService;
+      const t = await minecraftApp({}, { modelFiles });
+      await t.run('document.import_java', { json: JSON.stringify({ parent: 'block/x' }) });
+      expect(t.state().java!.inherited).toBeDefined();
+      await addTexture(t, 'stone');
+      expect(Object.values(t.state().textures).map((x) => x.java!.key)).toEqual(['1']);
+    }
+  });
+
+  it('gives a particle painted by hand a variable no face names', async () => {
+    const m = await open({ textures: { particle: 'block/stone' }, elements: [element({ north: 'particle_texture', up: 'particle', down: 'particle' })] });
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['down'], texture: m.cuboid().faces.up.texture });
+    expect(m.cuboid().faces.north.texture).toBeNull();
+    expect(faceRefs(m.exported())).toEqual({ north: '#particle_texture', up: '#particle', down: '#particle_texture_2' });
+  });
+
+  it('gives a merged parent particle a variable no parent element names', async () => {
+    const parent = { textures: { particle: 'block/stone' }, elements: [element({ north: 'particle', up: 'particle_texture' })] };
+    const { state } = await openJavaModelWithParents(JSON.stringify({ parent: 'block/x' }), { parent: 'merge' }, source(parent));
+    const out = JSON.parse(exportJavaModel(state));
+    expect(out.textures).toEqual({ particle: 'block/stone', particle_texture_2: 'block/stone' });
+    expect(faceRefs(out)).toEqual({ north: '#particle', up: '#particle_texture' });
+  });
+
+  it('renames a repeated .bbmodel variable to one no face names', () => {
+    const face = (texture: unknown) => ({ uv: [0, 0, 16, 16], texture });
+    const bbmodel = {
+      meta: { format_version: '4.10', model_format: 'java_block' },
+      elements: [{ name: 'cube', uuid: 'e', from: [0, 0, 0], to: [16, 16, 16], faces: { north: face(1), up: face('#a_2') } }],
+      textures: [{ name: 'stone.png', id: 'a', folder: 'block' }, { name: 'dirt.png', id: 'a', folder: 'block' }],
+    };
+    const out = JSON.parse(exportJavaModel(importBbmodel(JSON.stringify(bbmodel)).state));
+    expect(out.textures).toEqual({ a: 'block/stone', a_3: 'block/dirt' });
+    expect(faceRefs(out)).toEqual({ north: '#a_3', up: '#a_2' });
   });
 });

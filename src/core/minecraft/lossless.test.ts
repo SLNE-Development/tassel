@@ -90,6 +90,30 @@ describe('explicit ambient occlusion (#46)', () => {
   });
 });
 
+describe('explicit default texture size', () => {
+  const core = { texture_size: [16, 16], textures: { a: 'block/heavy_core' }, elements: [element()] };
+
+  it('keeps "texture_size": [16, 16] in its place', () => {
+    const out = roundtrip(core);
+    expect(out.texture_size).toEqual([16, 16]);
+    expect(Object.keys(out)).toEqual(['texture_size', 'textures', 'elements']);
+  });
+
+  it('writes the size that is set now', async () => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: JSON.stringify(core) });
+    const written = () => (JSON.parse(exportJavaModel(t.state())) as Json).texture_size;
+    await t.run('minecraft.set_settings', { textureSize: [32, 64] });
+    expect(written()).toEqual([32, 64]);
+    await t.run('minecraft.set_settings', { textureSize: [16, 16] });
+    expect(written()).toEqual([16, 16]);
+  });
+
+  it('does not add the key to a file without it', () => {
+    expect(roundtrip({ elements: [element()] })).not.toHaveProperty('texture_size');
+  });
+});
+
 describe('swapped from / to (#43)', () => {
   // Shaped like block/cube_all_inner_faces: a second element turned inside out shows the faces from inside.
   const inner = { from: [15.998, 15.998, 15.998], to: [0.002, 0.002, 0.002], faces: { north: { uv: [0, 0, 16, 16], texture: '#a' } } };
@@ -142,6 +166,24 @@ describe('swapped from / to (#43)', () => {
       await t.run('cuboid.rotate90', { ids: [id], axis });
       expect(cuboid().swapped).toEqual(swapped);
     }
+  });
+
+  it('is given up when both corners are set anew', async () => {
+    const { t, cuboid, exported, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
+    for (const params of [{ from: [1, 0, 0] }, { to: [9, 4, 4] }, { origin: [4, 4, 4] }, { rotation: [0, 45, 0] }, { from: [3, 1, 0], to: [11, 5, 4], origin: [6, 5, 4] }]) {
+      await t.run('cuboid.update', { ids: [id], ...params });
+      expect(cuboid().swapped).toEqual([true, false, false]);
+    }
+    expect((await t.run('cuboid.list')).elements[0].swapped).toEqual([true, false, false]);
+    expect((await t.run('scene.get_object', { id })).element.swapped).toEqual([true, false, false]);
+    const { elements } = await t.run('cuboid.update', { ids: [id], from: [0, 0, 0], to: [8, 4, 4] });
+    expect(elements[0]).not.toHaveProperty('swapped');
+    expect(exported()).toEqual([[0, 0, 0], [8, 4, 4]]);
+    await t.run('history.undo');
+    expect(cuboid().swapped).toEqual([true, false, false]);
+    // The same box again, without its pivot: still two new corners.
+    await t.run('cuboid.update', { ids: [id], from: [3, 1, 0], to: [11, 5, 4] });
+    expect(exported()).toEqual([[3, 1, 0], [11, 5, 4]]);
   });
 
   it('survives saving and reopening the document', async () => {

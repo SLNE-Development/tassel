@@ -120,7 +120,8 @@ const rootRules: readonly Rule<RootInput>[] = [
   {
     key: 'texture_size',
     since: '26.3',
-    write: ({ java }) => (java.textureSize[0] === 16 && java.textureSize[1] === 16 ? undefined : [...java.textureSize]),
+    // The default is only written when the imported file had the key; the value is always the current one.
+    write: ({ java }) => (java.textureSize[0] === 16 && java.textureSize[1] === 16 && !java.extra?.texture_size ? undefined : [...java.textureSize]),
   },
   {
     key: 'textures',
