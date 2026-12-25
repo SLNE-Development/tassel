@@ -26,23 +26,15 @@ export const formatNames: Record<DocFormat, string> = {
   minecraft_java: 'Minecraft Java Block/Item',
   minecraft_item: 'Minecraft Item Definition',
   minecraft_factory: 'Minecraft Factory Model',
-  set: 'Set',
 };
 
-/** Formats with free-form polygon objects (free models and whatever scene formats are added): not Minecraft. */
-export const FREE_SCENE_FORMATS: readonly DocFormat[] = allFormats.filter((f) => !isMinecraftFormat(f) && f !== 'minecraft_item');
-
 export const FREE_ONLY: readonly DocFormat[] = ['free'];
-/** Set documents only (set outputs, parameters, map building). */
-export const SET_ONLY: readonly DocFormat[] = ['set'];
-/** Whether the document is a set (core/sets). */
-export const isSet = (state: Pick<DocState, 'format'>): boolean => docFormat(state) === 'set';
 /** Minecraft Java models: plain ones and factory models, which extend them. */
 export const MINECRAFT_ONLY: readonly DocFormat[] = ['minecraft_java', 'minecraft_factory'];
 export const FACTORY_ONLY: readonly DocFormat[] = ['minecraft_factory'];
 export const ITEM_DEFINITION_ONLY: readonly DocFormat[] = ['minecraft_item'];
 /** The formats that hold a 3D scene (objects, groups, textures): everything but item definitions. */
-export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'minecraft_factory', 'set'];
+export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'minecraft_factory'];
 
 /**
  * Command prefixes that work in item definition documents too, although those have no scene: documents,
@@ -50,11 +42,8 @@ export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'm
  * Every other command that declares no formats only works in documents with a scene.
  */
 const SCENELESS_PREFIXES = ['app.', 'assets.', 'document.', 'history.', 'preferences.', 'font.', 'view.', 'job.', 'jobs.'];
-/**
- * Single commands that also work there: export.file writes an item definition as .json; the set commands
- * that create, open or list set documents do not need a scene in the active one.
- */
-const SCENELESS_IDS = ['export.file', 'set.new', 'set.open', 'set.list', 'set.reload', 'set.list_outputs', 'set.render_frame'];
+/** Single commands that also work there: export.file writes an item definition as .json. */
+const SCENELESS_IDS = ['export.file'];
 
 /**
  * Formats of the commands that do not declare `formats` themselves, by id prefix or full id. Commands of
@@ -101,15 +90,7 @@ export function commandFormats(id: string, declared?: readonly DocFormat[]): rea
 
 export function commandAllowedIn(id: string, declared: readonly DocFormat[] | undefined, format: DocFormat): boolean {
   const formats = commandFormats(id, declared);
-  return !formats || formatListIncludes(formats, format);
-}
-
-/**
- * Whether a list of formats admits a document of `format`. A set is a free 3D scene with set settings on top,
- * so everything that works in free models works in sets too.
- */
-export function formatListIncludes(formats: readonly DocFormat[], format: DocFormat): boolean {
-  return formats.includes(format) || (format === 'set' && formats.includes('free'));
+  return !formats || formats.includes(format);
 }
 
 /** The sentence MCP descriptions start with for commands that only work in some formats, or ''. */

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { docFormat, isMinecraftFormat } from '../formats';
-import { DEFAULT_FPS, MAX_KEY_FRAME } from '../animation';
-import { hasReferences, sceneAt } from '../sets/compose';
+import { animatedState, DEFAULT_FPS, MAX_KEY_FRAME } from '../animation';
 import { FRAME_HINT, pictureCamera } from '../playhead';
 import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_SHEET_VIEWS, PRESET_DIRECTIONS_HINT } from '../screenshotViews';
@@ -165,8 +164,7 @@ export const viewCommands = [
           // The viewport shows the document at its playhead; a picture of a given frame is drawn apart from it.
           ...(frame !== undefined ? { offscreen: true } : {}),
         },
-        // Set inclusions and set shots are resolved (core/sets/compose.ts).
-        frame !== undefined ? { id: doc.id, state: sceneAt(state, frame) } : hasReferences(state) ? { id: doc.id, state: sceneAt(state, 0, { animate: false, shots: false }) } : doc,
+        frame !== undefined ? { id: doc.id, state: animatedState(state, frame) } : doc,
       );
       if (frame === undefined) return { image: { mimeType: 'image/png', base64 }, ...info };
       const fps = state.animation?.fps ?? DEFAULT_FPS;

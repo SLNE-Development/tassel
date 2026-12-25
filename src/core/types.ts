@@ -11,7 +11,6 @@ import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
-import type { SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { WorldState } from './world/types';
@@ -177,11 +176,9 @@ export interface SceneObject {
   /**
    * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. World tools tag what they
    * generate with `kind` ('road' | 'water' | 'terrain' | 'building' | 'bridge'). Selectable as `@meta:key=value`;
-   * also used by scene checks and set parameter rules (core/sets/params.ts).
+   * also used by scene checks.
    */
   readonly meta?: Readonly<Record<string, MetaValue>>;
-  /** Present on an inclusion of a set: the object stands for the set's content (core/sets). Its mesh is empty. */
-  readonly setRef?: SetRef;
   /**
    * Present on placed assets (prefab instances, core/assets): `mesh` is then always the asset's shared mesh
    * (the same object for every instance; never stored in the file) and `materialId` its first part's material.
@@ -431,24 +428,17 @@ export interface DocState {
   readonly item?: ItemDocSettings;
   /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
   readonly world?: WorldState;
-  /** Set settings (parameters, outputs, map data); present exactly when `format` is 'set' (core/sets). */
-  readonly set?: SetSettings;
-  /** Stretches of the timeline that show another set (with its own sky and light) instead of this scene. */
-  readonly setShots?: readonly SetShot[];
-  /** The zoom chain definition last generated in this document (zoom.chain). */
-  readonly zoomChain?: ZoomChain;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */
   readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set'] as const;
+export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
  * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
  * 'minecraft_factory': a Minecraft Java model plus a machine definition (ports, footprint, facings) for a server plugin.
- * 'set': a free 3D scene with its own sky, light, ground and timeline that other documents include by reference (core/sets).
  */
 export type DocFormat = (typeof docFormats)[number];
 

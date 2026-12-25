@@ -53,10 +53,8 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 - `anim_preset` (fallen, umkippen, aufploppen, hüpfen, wackeln, schweben),
   `anim_timeline`, `anim_check` (Überlappungen, einzelner Sichtbarkeits-Key).
 
-## 8 Neue Dokumenttypen
-- **Set** (`set_new`, `set_insert { params }`, Ausgänge, Regeln, Set-Shots), **Karte** (`map_import_geojson`,
-  `map_region_set`, Marker, Linien, Berge, `zoom_chain`).
-- **Asset-Generator** (`asset_generate`).
+## 8 Asset-Generator
+- `asset_generate`.
 
 ## 9/10 Dateien, Installation, Updates
 - Kompaktes `.tessel`-Format, ab 1 MB gzip; alte Dateien laden weiter.
@@ -66,6 +64,5 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   Voraussetzung: GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` mit dem privaten Update-Schlüssel.
 
 ## Bekannte Grenzen
-- Set-Wechsel in Zoom-Kette/Set-Shots ist ein harter Schnitt; der schnelle Viewport zeigt kein eigenes Set-Licht.
 - Straßenknoten werden im Panel bearbeitet, nicht im Viewport gezogen; Fenster der Blöcke sind ein Objekt pro Block.
 - Rollback greift nur, wenn die neue Version noch bis zum Fenster startet.

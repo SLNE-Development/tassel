@@ -1,6 +1,6 @@
 // asset.*: the parametric model generators (core/studio/generators.ts).
 import { z } from 'zod';
-import { FREE_SCENE_FORMATS } from '../formats';
+import { FREE_ONLY } from '../formats';
 import { GENERATORS, generateAsset, generatorKinds } from '../studio/generators';
 import type { Vec3 } from '../types';
 import { addImported } from './importScene';
@@ -12,7 +12,7 @@ export const generatorCommands = [
     title: 'Generatoren auflisten',
     description: 'The parametric model generators of asset_generate with their parameters (key, label, min, max, step, default) and colours.',
     params: z.object({}),
-    formats: FREE_SCENE_FORMATS,
+    formats: FREE_ONLY,
     run: () => ({ generators: generatorKinds.map((kind) => ({ kind, ...GENERATORS[kind] })) }),
   }),
 
@@ -27,7 +27,7 @@ export const generatorCommands = [
       rotation: z.number().finite().default(0),
       name: z.string().min(1).optional(),
     }),
-    formats: FREE_SCENE_FORMATS,
+    formats: FREE_ONLY,
     run(ctx, p) {
       const scene = generateAsset(p.kind, p.params);
       if (p.name) scene.groups[0] = { ...scene.groups[0], name: p.name };

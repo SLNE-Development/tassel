@@ -5,6 +5,7 @@ const removedFormats: Readonly<Record<string, string>> = {
   episode: 'Episode',
   series: 'Series Format',
   storyboard: 'Storyboard',
+  set: 'Set',
 };
 
 /** Throws a readable error for a parsed project file of a removed document type; anything else passes. */
@@ -21,7 +22,10 @@ export function assertNoRemovedFeatures(raw: unknown): void {
  * Object fields of removed features whose objects usually have no mesh of their own (it was generated from the
  * field), with the English names used in the warnings.
  */
-const removedObjectKinds = [{ field: 'particles', one: 'particle object', many: 'particle objects', feature: 'particle systems' }] as const;
+const removedObjectKinds = [
+  { field: 'particles', one: 'particle object', many: 'particle objects', feature: 'particle systems' },
+  { field: 'setRef', one: 'set inclusion', many: 'set inclusions', feature: 'sets' },
+] as const;
 
 /** Most object names one warning lists. */
 const MAX_NAMES = 5;
@@ -58,6 +62,11 @@ export function dropRemovedData(raw: unknown): { raw: unknown; warnings: string[
   if (Array.isArray(shots) && shots.length > 0) {
     warnings.push(`The camera shot list (${shots.length === 1 ? '1 shot' : `${shots.length} shots`}) was dropped: Tessel no longer supports shot lists.`);
   }
+  const setShots = raw.setShots;
+  if (Array.isArray(setShots) && setShots.length > 0) {
+    warnings.push(`The set shots (${setShots.length === 1 ? '1 shot' : `${setShots.length} shots`}) were dropped: Tessel no longer supports sets.`);
+  }
+  if (isRecord(raw.zoomChain)) warnings.push('The zoom chain was dropped: Tessel no longer supports zoom chains.');
   // The rigs themselves need no filtering: the project schema does not read them.
   const figures = raw.figures;
   if (Array.isArray(figures) && figures.length > 0) {

@@ -20,7 +20,6 @@ import { SplitDivider } from './uv/SplitDivider';
 import { RendererSwitch } from './studio/RendererSwitch';
 import { CuboidUvEditor } from './uv/CuboidUvEditor';
 import { UvEditor } from './uv/UvEditor';
-import { SetBreadcrumb } from './sets/SetMenu';
 import { UvOverlays } from './uv/UvMenu';
 import { useUvUi } from './uv/uvStore';
 
@@ -86,7 +85,6 @@ export function Centre() {
         {/* The viewport stays mounted in every workspace so its camera and the screenshot service survive. */}
         <ViewportHost />
         <CameraViewBadge />
-        <SetBreadcrumb />
         {workspace === 'modeling' && !item && <EmptyHint />}
         {item && <ItemPreviewOverlay />}
         {workspace === 'display' && minecraft ? (
