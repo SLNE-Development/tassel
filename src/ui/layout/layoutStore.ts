@@ -110,7 +110,6 @@ export const movePanel = (id: string, target: DropTarget) => updateLayout((l) =>
 export const setCollapsed = (groupId: string, collapsed: boolean) => updateLayout((l) => model.setCollapsed(l, groupId, collapsed));
 export const setColumnWidth = (columnId: string, width: number) => updateLayout((l) => model.setColumnWidth(l, columnId, width));
 export const freezeForResize = (shown: ReadonlyMap<string, number>, columnId: string) => updateLayout((l) => model.freezeForResize(l, shown, columnId));
-export const setColumnWidths =(widths: ReadonlyMap<string, number>) => updateLayout((l) => model.setColumnWidths(l, widths));
 
 export const usePanelOpen = (id: string): boolean => useLayout((s) => model.isPanelOpen(s.layout, id));
 

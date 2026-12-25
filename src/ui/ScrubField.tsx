@@ -29,9 +29,11 @@ export function historyAction(event: KeyboardEvent): 'edit.undo' | 'edit.redo' |
  * With a draft open the input's own native undo applies; behind a modal dialog the document is not the
  * dialog's to undo, so the browser handles the key.
  */
-export function fieldHistoryAction(draft: string | null, event: KeyboardEvent, modalOpen: boolean): 'edit.undo' | 'edit.redo' | null {
-  if (draft !== null || modalOpen) return null;
-  return historyAction(event);
+export function fieldHistoryAction(draft: string | null, event: KeyboardEvent, modalOpen: boolean | (() => boolean)): 'edit.undo' | 'edit.redo' | null {
+  if (draft !== null) return null;
+  const action = historyAction(event);
+  if (!action) return null;
+  return (typeof modalOpen === 'function' ? modalOpen() : modalOpen) ? null : action;
 }
 
 /**
@@ -164,7 +166,7 @@ export function ScrubField({
         }}
         onKeyDown={(e) => {
           // With no draft the field holds nothing of its own to undo: the shortcut is the document's.
-          const history = fieldHistoryAction(draft, e.nativeEvent, modalDialogOpen());
+          const history = fieldHistoryAction(draft, e.nativeEvent, modalDialogOpen);
           if (history) {
             e.preventDefault();
             void runAction(history);

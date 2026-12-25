@@ -552,3 +552,19 @@ export function parseLayout(raw: unknown): DockLayout | null {
   for (const id of Object.keys(closed)) if (!layout.known.includes(id)) layout.known.push(id);
   return layout;
 }
+
+/**
+ * The pointer handling of a column resize: reports `onFirstMove` once, on the first move that actually
+ * changed the position (a click, or a zero-distance move, leaves the layout alone), then every move's width.
+ */
+export function createResizeGesture(startX: number, startWidth: number, sign: 1 | -1, zoom: number, limit: number, callbacks: { onFirstMove: () => void; onWidth: (width: number) => void }) {
+  let started = false;
+  return (clientX: number): void => {
+    if (!started) {
+      if (clientX === startX) return;
+      started = true;
+      callbacks.onFirstMove();
+    }
+    callbacks.onWidth(Math.min(limit, startWidth + (sign * (clientX - startX)) / zoom));
+  };
+}

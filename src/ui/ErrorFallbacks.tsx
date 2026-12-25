@@ -76,13 +76,23 @@ export function DialogErrorBoundary({ children, onDismiss, onQuit }: { children:
   return <ErrorBoundary fallback={(error, reset) => <DialogFailure error={error} reset={reset} onDismiss={onDismiss} onQuit={onQuit} />}>{children}</ErrorBoundary>;
 }
 
+/** The unsaved document names for the crash screen; a broken store yields no names and `unknown`. */
+export function safeDirtyNames(read: () => string[]): { names: string[]; unknown: boolean } {
+  try {
+    return { names: read(), unknown: false };
+  } catch {
+    return { names: [], unknown: true };
+  }
+}
+
 /** Shown when the whole app failed: save everything, reload, or try again. */
 function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
   const t = useT().crash;
   const [busy, setBusy] = useState(false);
   // Reload throws away whatever is unsaved (a Tauri window has no beforeunload prompt), so it asks first.
   const [confirmReload, setConfirmReload] = useState(false);
-  const unsaved = dirtyDocNames();
+  const { names: unsaved, unknown: unsavedUnknown } = safeDirtyNames(dirtyDocNames);
+  const maybeUnsaved = unsaved.length > 0 || unsavedUnknown;
   const closeRequests = useCrashState((s) => s.closeRequests);
   // Toasts are part of the crashed tree, so the outcome of saving is shown here.
   const [saveResult, setSaveResult] = useState<string | null>(null);
@@ -103,10 +113,11 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
         <h1 className="font-display text-[calc(16px*var(--font-scale))] font-semibold">{t.appTitle}</h1>
         <p className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.appText}</p>
         <pre className="mt-3 max-h-32 overflow-auto rounded-md bg-raised p-2 text-[calc(12px*var(--font-scale))] break-words whitespace-pre-wrap text-dim">{describeError(error)}</pre>
+        {unsavedUnknown && <p className="mt-3 text-[calc(13px*var(--font-scale))] text-dim">{t.unsavedUnknown}</p>}
         {unsaved.length > 0 && <p className="mt-3 text-[calc(13px*var(--font-scale))] text-dim">{t.unsavedDocuments(unsaved)}</p>}
-        {closeRequests > 0 && unsaved.length > 0 && <p role="status" className="mt-2 text-[calc(13px*var(--font-scale))] font-medium text-danger">{t.closeBlocked}</p>}
+        {closeRequests > 0 && maybeUnsaved && <p role="status" className="mt-2 text-[calc(13px*var(--font-scale))] font-medium text-danger">{t.closeBlocked}</p>}
         {saveResult !== null && <p role="status" className="mt-3 text-[calc(13px*var(--font-scale))] text-dim">{saveResult}</p>}
-        {confirmReload && unsaved.length > 0 && (
+        {confirmReload && maybeUnsaved && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-danger/40 p-2">
             <span className="min-w-0 flex-1 text-[calc(13px*var(--font-scale))] text-danger">{t.reloadConfirm}</span>
             <button type="button" className={`${button} text-dim ring-1 ring-line-strong ring-inset hover:bg-raised hover:text-text`} onClick={() => setConfirmReload(false)}>
@@ -129,7 +140,7 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
           <button
             type="button"
             className={`${button} text-dim ring-1 ring-line-strong ring-inset hover:bg-raised hover:text-text`}
-            onClick={() => (unsaved.length > 0 ? setConfirmReload(true) : window.location.reload())}
+            onClick={() => (maybeUnsaved ? setConfirmReload(true) : window.location.reload())}
           >
             {t.reload}
           </button>

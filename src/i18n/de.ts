@@ -950,6 +950,7 @@ export const de = {
     closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
     reloadConfirm: 'Neu laden und Änderungen verwerfen?',
     reloadCancel: 'Abbrechen',
+    unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },
 
   /** File formats: import and export actions, file dialogs and their toasts. */

@@ -30,13 +30,28 @@ export function closeDecision(dirtyCount: number, crashed: boolean): 'close' | '
   return crashed ? 'crash-screen' : 'quit-dialog';
 }
 
+/**
+ * `closeDecision` for a dirty check that may throw (broken store state). Unknown counts as unsaved: the Quit
+ * dialog (its error boundary always offers Quit) or the crash screen (Quit/Save All) answers, so the user can
+ * always leave, and nothing is closed silently.
+ */
+export function safeCloseDecision(readDirtyCount: () => number, crashed: boolean): 'close' | 'quit-dialog' | 'crash-screen' {
+  let count: number;
+  try {
+    count = readDirtyCount();
+  } catch {
+    count = 1;
+  }
+  return closeDecision(count, crashed);
+}
+
 /** Asks before the window closes while any document has unsaved changes. */
 export function installCloseGuard(): void {
   if (isTauri()) {
     getCurrentWindow()
       .onCloseRequested((event) => {
         const { crashed } = useCrashState.getState();
-        const decision = closeDecision(dirtyDocNames().length, crashed);
+        const decision = safeCloseDecision(() => dirtyDocNames().length, crashed);
         if (decision === 'close') return;
         event.preventDefault();
         if (decision === 'quit-dialog') useUi.setState({ quitOpen: true });
@@ -45,7 +60,7 @@ export function installCloseGuard(): void {
       .catch(notifyError);
   } else {
     window.addEventListener('beforeunload', (event) => {
-      if (dirtyDocNames().length > 0) {
+      if (safeCloseDecision(() => dirtyDocNames().length, false) !== 'close') {
         event.preventDefault();
         event.returnValue = '';
       }

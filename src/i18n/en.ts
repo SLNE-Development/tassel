@@ -920,6 +920,7 @@ export const en: Dictionary = {
     closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
     reloadConfirm: 'Reload and discard changes?',
     reloadCancel: 'Cancel',
+    unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
   files: {

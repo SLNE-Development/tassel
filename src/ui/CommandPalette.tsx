@@ -229,19 +229,19 @@ export function CommandPalette() {
   }
   return (
     <>
-    <PaletteConfirmDialog />
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/35" />
-        <Dialog.Popup
-          aria-label={t.palette.title}
-          className="anim-pop fixed top-[16vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none"
-        >
-          <Dialog.Title className="sr-only">{t.palette.title}</Dialog.Title>
-          <PaletteBody key={session} close={() => setOpen(false)} />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <PaletteConfirmDialog />
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/35" />
+          <Dialog.Popup
+            aria-label={t.palette.title}
+            className="anim-pop fixed top-[16vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none"
+          >
+            <Dialog.Title className="sr-only">{t.palette.title}</Dialog.Title>
+            <PaletteBody key={session} close={() => setOpen(false)} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
     </>
   );
 }

@@ -263,15 +263,12 @@ function ColumnHandle({
     const limit = maxWidth();
     const zoom = zoomOf(handle.parentElement!);
     document.documentElement.classList.add('dock-resizing-x');
-    let frozen = false;
-    const move = (e: PointerEvent) => {
-      if (!frozen) {
-        // The first real move starts the resize; a click without movement leaves the layout alone.
-        freezeForResize(shownWidths, column.id);
-        frozen = true;
-      }
-      setColumnWidth(column.id, Math.min(limit, startWidth + (sign * (e.clientX - startX)) / zoom));
-    };
+    // The first real move starts the resize; a click without movement leaves the layout alone.
+    const gesture = model.createResizeGesture(startX, startWidth, sign, zoom, limit, {
+      onFirstMove: () => freezeForResize(shownWidths, column.id),
+      onWidth: (width) => setColumnWidth(column.id, width),
+    });
+    const move = (e: PointerEvent) => gesture(e.clientX);
     const end = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);

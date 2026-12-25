@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeDecision, setAppCrashed, useCrashState } from './closeGuard';
+import { closeDecision, safeCloseDecision, setAppCrashed, useCrashState } from './closeGuard';
 
 describe('closeDecision', () => {
   it('closes when nothing is unsaved, crashed or not', () => {
@@ -24,5 +24,19 @@ describe('crash state', () => {
     expect(useCrashState.getState().closeRequests).toBe(3);
     setAppCrashed(false);
     expect(useCrashState.getState()).toEqual({ crashed: false, closeRequests: 0 });
+  });
+});
+
+describe('safeCloseDecision', () => {
+  const broken = () => {
+    throw new Error('store broken');
+  };
+  it('never closes silently or gets stuck when the dirty check throws', () => {
+    expect(safeCloseDecision(broken, false)).toBe('quit-dialog');
+    expect(safeCloseDecision(broken, true)).toBe('crash-screen');
+  });
+  it('uses the count when the check works', () => {
+    expect(safeCloseDecision(() => 0, false)).toBe('close');
+    expect(safeCloseDecision(() => 2, false)).toBe('quit-dialog');
   });
 });

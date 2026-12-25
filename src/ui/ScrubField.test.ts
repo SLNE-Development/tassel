@@ -26,6 +26,13 @@ describe('fieldHistoryAction', () => {
   it('leaves the key to the browser while a modal dialog is open', () => {
     expect(fieldHistoryAction(null, undo, true)).toBeNull();
   });
+  it('asks the modal check lazily, only for a history key', () => {
+    const modal = vi.fn(() => false);
+    expect(fieldHistoryAction(null, key('a', 'KeyA'), modal)).toBeNull();
+    expect(modal).not.toHaveBeenCalled();
+    expect(fieldHistoryAction(null, undo, modal)).toBe('edit.undo');
+    expect(modal).toHaveBeenCalledTimes(1);
+  });
   it('leaves the key to the input while a draft is open', () => {
     expect(fieldHistoryAction('1,5', undo, false)).toBeNull();
   });

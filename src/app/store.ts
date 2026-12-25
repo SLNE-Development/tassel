@@ -59,7 +59,7 @@ export function setJobWrapper(wrapper: JobWrapper | null): void {
  * documents interleave at the granularity of whole commands.
  */
 export function execute(id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> {
-  if (import.meta.env.DEV && inExclusiveStart) console.warn(`execute("${id}") inside an executeExclusive task: awaiting it would deadlock; use the task's exec`);
+  if (import.meta.env.DEV && inExclusiveStart) console.warn(`execute("${id}") inside an executeExclusive task: awaiting it may deadlock if the queue is busy; use the task's exec`);
   const def = commandsById.get(id);
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
