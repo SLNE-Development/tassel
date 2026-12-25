@@ -10,6 +10,7 @@ import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
 import { useUi } from './uiStore';
+import { assignMaterial, droppedMaterial, isMaterialDrag } from './materialsUi';
 import { PanelHeader } from './layout/PanelHeader';
 import { siblingRow } from './rowNav';
 
@@ -141,6 +142,18 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
       onClick={select}
       onDoubleClick={() => useUi.setState({ renamingId: id })}
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
+      // A material dragged from the materials panel goes to this object.
+      onDragOver={(e) => {
+        if (!isMaterialDrag(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={(e) => {
+        const material = droppedMaterial(e);
+        if (!material) return;
+        e.preventDefault();
+        void assignMaterial(material, [id]);
+      }}
     >
       {/* A box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
       <ObjectKindIcon id={id} selected={selected} visible={visible} />

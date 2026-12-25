@@ -8,15 +8,13 @@ import { DocTabs } from './DocTabs';
 import { useDocFormat } from './format';
 import { DockBottom } from './layout/Dock';
 import { LastOpPanel } from './LastOpPanel';
-import { ModeSwitch } from './ModeSwitch';
 import { PaintHint, PaintOptions } from './paint/PaintOptions';
 import { PixelEditor } from './pixel/PixelEditor';
 import { PixelOptions } from './pixel/PixelOptions';
-import { PreviewOptions } from './preview/PreviewOptions';
 import { DisplayViewport } from './display/DisplayViewport';
 import { CameraViewBadge } from './timeline/Timeline';
 import { SplitDivider } from './uv/SplitDivider';
-import { RendererSwitch } from './studio/RendererSwitch';
+import { ViewportHead } from './ViewportHead';
 import { CuboidUvEditor } from './uv/CuboidUvEditor';
 import { UvEditor } from './uv/UvEditor';
 import { UvOverlays } from './uv/UvMenu';
@@ -90,9 +88,8 @@ export function Centre() {
           </>
         ) : (
           <>
-            {!minecraft && <ModeSwitch />}
-            {!minecraft && workspace === 'modeling' && <RendererSwitch />}
-            <PreviewOptions />
+            {/* Modes, shading, render and preview options; Minecraft documents have no edit mode and no studio renderer. */}
+            <ViewportHead variant={minecraft ? 'compact' : workspace === 'modeling' ? 'full' : 'uv'} />
             {!minecraft && <LastOpPanel />}
           </>
         )}

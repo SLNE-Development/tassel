@@ -1,5 +1,5 @@
 import { isMinecraftFormat } from '../../core/formats';
-import { Clapperboard, FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
+import { Box, CircleDot, Clapperboard, FolderTree, History, Images, ListTree, Palette, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
 import { Activity } from 'lucide-react';
 import { ActivityPanel } from '../activity/ActivityPanel';
 import { setActivityPanelOpen, useActivityUi } from '../activity/activityUi';
@@ -13,7 +13,10 @@ import { PaintPanel } from '../paint/PaintPanel';
 import { PixelPanel } from '../pixel/PixelPanel';
 import { ProjectsPanel } from '../projects/ProjectsPanel';
 import { setPanelOpen as setProjectsPanelOpen, useProjects } from '../projects/projectsStore';
-import { Properties } from '../Properties';
+import { MaterialPanel } from '../Materials';
+import { MaterialsPanel } from '../MaterialsPanel';
+import { MATERIAL_PANEL } from '../materialsUi';
+import { MeshPanel, Properties } from '../Properties';
 import { setTimelineOpen, usePlayback } from '../../app/playback';
 import { TimelinePanel } from '../timeline/Timeline';
 import { TIMELINE_PANEL } from './migrate';
@@ -21,13 +24,13 @@ import { registerPanel, type PanelContext } from './registry';
 import { registerAnimToolsPanel } from '../animation/registerAnimTools';
 import { registerScenePanels } from '../scene/register';
 
-// The built-in dockable panels and their default places. This reproduces the fixed layout the editor
-// had before panels could be docked: Projects and the Texture library as columns on the left (both
-// closed until opened), the Outliner over the Properties on the right, in the Properties' place
-// whatever the workspace and format edit instead (paint layers, pixel art, display transforms), and
-// the timeline under the views.
+// The built-in dockable panels and their default places: Projects and the Texture library as columns on
+// the left (both closed until opened), the Outliner over the Materials and Assets next to them, the
+// Properties as tabs (Object, Mesh, Material) on the right, in their place whatever the workspace and
+// format edit instead (paint layers, pixel art, display transforms), and the timeline under the views.
 
 const minecraft = (c: PanelContext) => isMinecraftFormat(c.format);
+const free = (c: PanelContext) => c.format === 'free';
 
 let registered = false;
 
@@ -88,22 +91,28 @@ export function registerBuiltInPanels(): void {
       subscribe: (listener) => useHistoryUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
     },
   });
-  const right = { side: 'right', column: 'sidebar', width: 272 } as const;
-  registerPanel({ ...right, id: 'outliner', group: 'top', order: 30, weight: 2, title: (t) => t.outliner.title, icon: ListTree, component: Outliner });
+  // The default layout: the scene over the materials and assets on the left, one group of tabs on the right.
+  const left = { side: 'left', column: 'scene', width: 248 } as const;
+  registerPanel({ ...left, id: 'outliner', group: 'scene', order: 30, weight: 3, title: (t) => t.outliner.title, icon: ListTree, component: Outliner });
+  registerPanel({ ...left, id: 'materials', group: 'resources', order: 31, weight: 1.5, beside: 'assets', title: (t) => t.workbench.panels.materials, icon: Palette, component: MaterialsPanel, when: free });
+  const right = { side: 'right', column: 'sidebar', group: 'inspector', width: 272, weight: 3 } as const;
+  // Where Properties has something to show; the paint, pixel and display panels take its place in their workspaces.
+  const inspecting = (c: PanelContext) => c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c));
   registerPanel({
     ...right,
     id: 'properties',
-    group: 'bottom',
     order: 40,
-    weight: 3,
-    title: (t) => t.properties.title,
+    title: (t) => t.workbench.panels.object,
     icon: SlidersHorizontal,
     component: Properties,
-    when: (c) => c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c)),
+    when: inspecting,
   });
-  registerPanel({ ...right, id: 'paint', group: 'bottom', order: 41, weight: 3, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => c.workspace === 'paint' && !minecraft(c) });
-  registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
-  registerPanel({ ...right, id: 'display', group: 'bottom', order: 43, weight: 3, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
+  // Mesh and material exist in free documents only (a Minecraft block has Element, Model and Textures inside Properties).
+  registerPanel({ ...right, id: 'mesh', order: 41, beside: 'properties', title: (t) => t.workbench.panels.mesh, icon: Box, component: MeshPanel, when: (c) => free(c) && inspecting(c) });
+  registerPanel({ ...right, id: MATERIAL_PANEL, order: 42, beside: 'mesh', title: (t) => t.workbench.panels.material, icon: CircleDot, component: MaterialPanel, when: (c) => free(c) && inspecting(c) });
+  registerPanel({ ...right, id: 'paint', order: 43, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => c.workspace === 'paint' && !minecraft(c) });
+  registerPanel({ ...right, id: 'pixel', order: 44, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
+  registerPanel({ ...right, id: 'display', order: 45, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
   registerPanel({
     id: 'activity',
     title: (t) => t.activity.title,

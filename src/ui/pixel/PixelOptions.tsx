@@ -8,6 +8,7 @@ import { PickMenu, Segmented, Switch } from '../controls';
 import { UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
+import { ShadingMenuButton } from '../ViewportHead';
 import { MAX_PIXEL_BRUSH, pixelFillModes, selectKinds, setPixelSize, shapeKinds, usePixel, type PixelTool, type PixelUiState } from './pixelStore';
 import { selectAll, selectNone, toolOptions } from './pixelTools';
 
@@ -288,6 +289,9 @@ export function PixelOptions() {
         {tool !== 'move' && tool !== 'picker' && <Divider />}
         <Toggle label={t.tiled} tip={t.tiled} icon={LayoutGrid} pressed={tiled} onChange={(next) => usePixel.setState({ tiled: next })} />
         <Toggle label={t.grid} tip={t.grid} icon={Grid3x3} pressed={grid} onChange={(next) => usePixel.setState({ grid: next })} />
+        {/* The shading of the 3D view stays reachable here, where the viewport head is not shown. */}
+        <Divider />
+        <ShadingMenuButton />
       </div>
     </div>
   );

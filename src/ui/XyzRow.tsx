@@ -1,0 +1,117 @@
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { ScrubField, type Axis } from './ScrubField';
+import { XYZ_LABEL_WIDTH, xyzStacked } from './xyzLayout';
+
+const axes = [
+  { axis: 'x', label: 'X', color: 'var(--axis-x)' },
+  { axis: 'y', label: 'Y', color: 'var(--axis-y)' },
+  { axis: 'z', label: 'Z', color: 'var(--axis-z)' },
+] as const satisfies readonly { axis: Axis; label: string; color: string }[];
+
+/** The longest value a field has to show in full, as it is written. */
+const WIDEST = '12,345';
+
+/**
+ * One vector (position, rotation, size, ...) as a row: its name on the left, then the three axis fields,
+ * each with the axis colour as an edge. When the row is too narrow for the fields to show a value like
+ * 12,345 in full (a narrow panel, large text, roomy padding; decided from measured widths, see
+ * `xyzStacked`), the name moves above the fields. The fields have no letter inside; the order is X, Y, Z,
+ * and the name of the axis is the tooltip and the accessible name.
+ */
+export function XyzRow({
+  title,
+  unit,
+  values,
+  step,
+  min,
+  max,
+  className,
+  onCommit,
+  onScrub,
+  onScrubEnd,
+}: {
+  title: string;
+  unit?: string;
+  values: readonly [number, number, number];
+  step: number;
+  min?: number;
+  max?: number;
+  className?: string;
+  onCommit(axis: number, value: number): void;
+  onScrub?(axis: number, value: number): void;
+  onScrubEnd?(): void;
+}): ReactNode {
+  const root = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const probe = useRef<HTMLSpanElement>(null);
+  const [stacked, setStacked] = useState(false);
+  const [, remeasure] = useReducer((n: number) => n + 1, 0);
+
+  useLayoutEffect(() => {
+    const el = root.current;
+    const field = grid.current?.querySelector('label');
+    const input = field?.querySelector('input');
+    if (!el || !probe.current || !field || !input) return;
+    // The text, and what a field takes besides it: the scrub handle with the edge, and the padding of the input.
+    const chrome = field.offsetWidth - input.clientWidth + (Number.parseFloat(getComputedStyle(input).paddingRight) || 0);
+    const need = Math.ceil(probe.current.offsetWidth + chrome) + 1;
+    const gap = Number.parseFloat(getComputedStyle(grid.current!).columnGap) || 0;
+    const next = xyzStacked(el.clientWidth, need, gap);
+    if (next !== stacked) setStacked(next);
+  });
+
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    void document.fonts?.ready.then(remeasure);
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', remeasure);
+      return () => window.removeEventListener('resize', remeasure);
+    }
+    // The row's own width (panel width, padding) and the width of the sample (text size, font).
+    const observer = new ResizeObserver(remeasure);
+    observer.observe(el);
+    if (probe.current) observer.observe(probe.current);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={root} role="group" aria-label={title} className={`relative ${className ?? ''}`}>
+      <div
+        ref={grid}
+        // Fixed 4 px: a gap that grows with the padding would take the room the numbers need.
+        className={`grid items-center gap-[4px] ${stacked ? 'grid-cols-3' : ''}`}
+        style={stacked ? undefined : { gridTemplateColumns: `${XYZ_LABEL_WIDTH}px repeat(3, minmax(0, 1fr))` }}
+      >
+        {/* One line high: a unit that does not fit beside the name wraps out of sight (the tooltip has it), the name itself is cut with an ellipsis. */}
+        <div
+          title={unit ? `${title} (${unit})` : title}
+          className={`flex h-[1.35em] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden text-[calc(12px*var(--font-scale))] ${stacked ? 'col-span-3' : ''}`}
+        >
+          <span className="max-w-full truncate text-dim">{title}</span>
+          {unit && <span className="text-faint">{unit}</span>}
+        </div>
+        {axes.map(({ axis, label, color }, i) => (
+          <ScrubField
+            key={axis}
+            axis={axis}
+            label={label}
+            ariaLabel={`${title} ${label}`}
+            color={color}
+            value={values[i]}
+            step={step}
+            min={min}
+            max={max}
+            onCommit={(value) => onCommit(i, value)}
+            onScrub={onScrub && ((value) => onScrub(i, value))}
+            onScrubEnd={onScrubEnd}
+          />
+        ))}
+      </div>
+      {/* The widest value in the text of the fields, invisible, to measure what a field needs. */}
+      <span ref={probe} aria-hidden className="tnum pointer-events-none invisible absolute top-0 left-0 text-[calc(12.5px*var(--font-scale))] whitespace-nowrap">
+        {WIDEST}
+      </span>
+    </div>
+  );
+}

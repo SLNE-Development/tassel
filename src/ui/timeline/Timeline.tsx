@@ -468,15 +468,15 @@ export function CameraViewBadge(): ReactNode {
     const state = selectDocState(s);
     return !state.edit && s.workspace !== 'paint' && (state.animation?.camera.length ?? 0) > 0;
   });
-  // The same condition under which Centre shows the renderer switch at this spot.
-  const hasSwitch = useApp((s) => {
+  // The same condition under which Centre shows the viewport head over the whole width of this view.
+  const hasHead = useApp((s) => {
     const format = docFormat(selectDocState(s));
-    return s.workspace === 'modeling' && !isMinecraftFormat(format);
+    return (s.workspace === 'modeling' || s.workspace === 'uv') && !isMinecraftFormat(format);
   });
   if (!active || !possible) return null;
   return (
-    // Below the renderer switch, which sits at the same top centre and is painted later.
-    <div className={`pointer-events-none absolute inset-x-0 ${hasSwitch ? 'top-[3.25rem]' : 'top-3'} flex justify-center`}>
+    // Below the viewport head: its top margin, its height (a row and the padding of its pills) and a gap.
+    <div className={`pointer-events-none absolute inset-x-0 ${hasHead ? 'top-[calc(1.25rem+var(--row-h)+6px)]' : 'top-3'} flex justify-center`}>
       <div className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-accent/60 bg-overlay/95 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] text-text shadow-pop backdrop-blur-sm">
         <Video size={13} strokeWidth={1.75} className="text-accent" />
         {t.cameraView}

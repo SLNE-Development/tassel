@@ -3,6 +3,7 @@ import { formatCombo, getAction } from '../actions';
 import { ColorField, UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
+import { ShadingMenuButton } from '../ViewportHead';
 import { dismissHint, greyHex, isScalarSlot, MAX_BRUSH, MIN_BRUSH, setBrushSize, usePaint, usePaintTarget, type PaintUiState } from './paintStore';
 
 // The brush lives in the paint store, not in the document: a change is there at once.
@@ -99,6 +100,9 @@ export function PaintOptions() {
         <div className="w-26 shrink-0">
           <UnitSlider label={t.hardness} value={hardness} onScrub={(next) => set({ hardness: next })} onScrubEnd={noop} />
         </div>
+        {/* The shading of the view stays reachable here, where the viewport head is not shown. */}
+        <Divider />
+        <ShadingMenuButton />
       </div>
     </div>
   );

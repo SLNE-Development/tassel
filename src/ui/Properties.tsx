@@ -9,18 +9,11 @@ import { Switch } from './controls';
 import { useIsMinecraft } from './format';
 import { useLiveEdit } from './live';
 import { MinecraftProperties } from './minecraft/MinecraftProperties';
-import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
 import { PanelHeader } from './layout/PanelHeader';
-import { ScrubField } from './ScrubField';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
-
-const axes = [
-  { label: 'X', color: 'var(--axis-x)' },
-  { label: 'Y', color: 'var(--axis-y)' },
-  { label: 'Z', color: 'var(--axis-z)' },
-] as const;
+import { XyzRow } from './XyzRow';
 
 const rows: { key: keyof Transform; unit: string; step: number }[] = [
   { key: 'position', unit: 'm', step: 0.01 },
@@ -67,29 +60,18 @@ function TransformRows({ id }: { id: string }) {
     return { items: [{ id, [key]: next }] };
   };
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-1.5">
       {rows.map(({ key, unit, step }) => (
-        <div key={key} role="group" aria-label={t.properties[key]}>
-          <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
-            <span className="text-dim">{t.properties[key]}</span>
-            <span className="text-faint">{unit}</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {axes.map((axis, i) => (
-              <ScrubField
-                key={axis.label}
-                label={axis.label}
-                ariaLabel={`${t.properties[key]} ${axis.label}`}
-                color={axis.color}
-                value={transform[key][i]}
-                step={step}
-                onCommit={(value) => void dispatch('scene.set_transform', params(key, i, value))}
-                onScrub={(value) => live.scrub('scene.set_transform', params(key, i, value))}
-                onScrubEnd={live.end}
-              />
-            ))}
-          </div>
-        </div>
+        <XyzRow
+          key={key}
+          title={t.properties[key]}
+          unit={unit}
+          values={transform[key]}
+          step={step}
+          onCommit={(i, value) => void dispatch('scene.set_transform', params(key, i, value))}
+          onScrub={(i, value) => live.scrub('scene.set_transform', params(key, i, value))}
+          onScrubEnd={live.end}
+        />
       ))}
     </div>
   );
@@ -175,20 +157,43 @@ function ObjectProperties({ id }: { id: string }) {
       {editing ? mesh && <ElementSelection mesh={mesh} /> : <TransformRows id={id} />}
       {mesh && (
         <div>
-          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.mesh}</h3>
-          <MeshStats mesh={mesh} />
-          <EvaluatedStats id={id} mesh={mesh} />
-          <div className="mt-2.5 flex items-center justify-between">
+          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.shading}</h3>
+          <div className="flex items-center justify-between">
             <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.properties.smooth}</span>
             <Switch label={t.properties.smooth} checked={smooth} onChange={(next) => void dispatch('scene.set_smooth', { ids: [id], smooth: next })} />
           </div>
         </div>
       )}
-      {!editing && <Materials id={id} />}
       <Modifiers id={id} />
       {/* Asset, instance set and metadata (ui/scene). */}
       {!editing && <ObjectExtras id={id} />}
     </div>
+  );
+}
+
+/** The mesh data of the active object: counts, and what the modifiers make of it. */
+export function MeshPanel() {
+  const activeId = useApp((s) => selectDocState(s).activeId);
+  const mesh = useApp((s) => {
+    const state = selectDocState(s);
+    return state.activeId ? state.objects[state.activeId]?.mesh : undefined;
+  });
+  const t = useT();
+  return (
+    <section aria-label={t.workbench.panels.mesh} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-1 px-3 pb-4">
+          {activeId && mesh ? (
+            <>
+              <MeshStats mesh={mesh} />
+              <EvaluatedStats id={activeId} mesh={mesh} />
+            </>
+          ) : (
+            <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{activeId ? t.workbench.panels.noMesh : t.properties.selectHint}</p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -200,7 +205,7 @@ export function Properties() {
   const minecraft = useIsMinecraft();
   const t = useT();
   return (
-    <section aria-label={t.properties.title} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+    <section aria-label={t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       {/* The fields edit the active object only; say so when more is selected. */}
       {activeId && selected > 1 && (
         <PanelHeader>

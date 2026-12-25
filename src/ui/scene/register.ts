@@ -15,7 +15,7 @@ export function toggleBrowser(): void {
   setBrowserOpen(!useSceneUi.getState().browserOpen);
 }
 
-/** The asset browser: a left column like the texture library (closed until opened). */
+/** The asset browser: a tab of the left column, next to the materials (free documents only). */
 export function registerScenePanels(): void {
   registerPanel({
     id: 'assets',
@@ -23,11 +23,10 @@ export function registerScenePanels(): void {
     icon: Package,
     component: AssetBrowser,
     side: 'left',
-    column: 'assets',
-    group: 'assets',
-    order: 22,
-    width: 260,
-    open: false,
+    column: 'scene',
+    group: 'resources',
+    order: 32,
+    width: 248,
     shortcutAction: 'assets.toggle',
     when: (c) => c.format === 'free',
     binding: {

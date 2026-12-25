@@ -6,6 +6,7 @@ import { PickMenu, Switch } from './controls';
 import { BUILTIN_FONT, FontPicker } from './FontPicker';
 import { tweakOp, useLastOp } from './live';
 import { ScrubField } from './ScrubField';
+import { XyzRow } from './XyzRow';
 
 /** Parameters a command shows in the panel when not all of them make sense. */
 const shown: Record<string, (params: Record<string, unknown>) => readonly string[]> = {
@@ -88,11 +89,6 @@ function fieldsOf(commandId: string): Field[] {
   return fields;
 }
 
-const axes = [
-  { label: 'X', color: 'var(--axis-x)' },
-  { label: 'Y', color: 'var(--axis-y)' },
-  { label: 'Z', color: 'var(--axis-z)' },
-] as const;
 
 const rowLabel = 'min-w-0 flex-1 truncate text-[calc(12px*var(--font-scale))] text-dim';
 
@@ -169,7 +165,7 @@ export function LastOpPanel() {
   return (
     <section
       aria-label={t.lastAction.title}
-      className="anim-pop absolute bottom-3 left-3 flex max-h-[calc(100%-4.5rem)] w-56 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border border-line-strong bg-overlay/95 shadow-pop backdrop-blur-sm"
+      className="anim-pop absolute bottom-3 left-3 flex max-h-[calc(100%-2.25rem-var(--row-h)-6px)] w-56 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border border-line-strong bg-overlay/95 shadow-pop backdrop-blur-sm"
     >
       <header className="flex h-8 shrink-0 items-center justify-between gap-2 pr-2.5 pl-3">
         <h2 className="min-w-0 truncate text-[calc(12.5px*var(--font-scale))] font-semibold text-text">{title}</h2>
@@ -246,26 +242,15 @@ export function LastOpPanel() {
             }
             const vec = value as number[];
             return (
-              <div key={field.key} role="group" aria-label={label}>
-                <div className="pt-0.5 pb-1 pl-2 text-[calc(12px*var(--font-scale))] text-dim">{label}</div>
-                <div className="grid grid-cols-3 gap-1">
-                  {axes.map((axis, i) => {
-                    const change = (v: number) => set(field.key, vec.map((old, j) => (j === i ? v : old)));
-                    return (
-                      <ScrubField
-                        key={axis.label}
-                        label={axis.label}
-                        ariaLabel={`${label} ${axis.label}`}
-                        color={axis.color}
-                        value={vec[i]}
-                        step={0.01}
-                        onCommit={change}
-                        onScrub={change}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
+              <XyzRow
+                key={field.key}
+                title={label}
+                values={vec as [number, number, number]}
+                step={0.01}
+                className="pt-0.5"
+                onCommit={(i, v) => set(field.key, vec.map((old, j) => (j === i ? v : old)))}
+                onScrub={(i, v) => set(field.key, vec.map((old, j) => (j === i ? v : old)))}
+              />
             );
           })}
         </div>

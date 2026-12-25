@@ -5,6 +5,7 @@ import { cuboidFaces } from '../core/types';
 import { dispatch } from '../ui/actions';
 import { addLibraryTexture, droppedTexture, isTextureDrag } from '../ui/library/libraryUi';
 import { applyPresetTo, droppedPreset, isPresetDrag } from '../ui/animation/animToolsUi';
+import { assignMaterial, droppedMaterial, isMaterialDrag } from '../ui/materialsUi';
 import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { getT } from '../i18n';
@@ -61,8 +62,8 @@ export function Viewport() {
       // object gets it as its material's base colour (free documents); dropped on nothing it is just added.
       // An asset dragged from the asset browser is placed where it is dropped.
       onDragOver={(event) => {
-        // A motion preset from the animation tools (applied to the object it is dropped on), or an asset.
-        if (isPresetDrag(event) || event.dataTransfer.types.includes(ASSET_DRAG_TYPE)) {
+        // A motion preset from the animation tools (applied to the object it is dropped on), a material (likewise), or an asset.
+        if (isPresetDrag(event) || isMaterialDrag(event) || event.dataTransfer.types.includes(ASSET_DRAG_TYPE)) {
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
           return;
@@ -77,6 +78,14 @@ export function Viewport() {
           event.preventDefault();
           const hit = engine.current?.pickFace(event.clientX, event.clientY) ?? null;
           void applyPresetTo(preset, hit ? [hit.id] : undefined);
+          return;
+        }
+        const material = droppedMaterial(event);
+        if (material) {
+          event.preventDefault();
+          const hit = engine.current?.pickFace(event.clientX, event.clientY) ?? null;
+          // Dropped on nothing, it is not for any object.
+          if (hit) void assignMaterial(material, [hit.id]);
           return;
         }
         const asset = event.dataTransfer.getData(ASSET_DRAG_TYPE);

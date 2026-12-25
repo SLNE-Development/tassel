@@ -8,6 +8,13 @@ describe('shell preferences', () => {
     expect(defaultPreferences.statusBar).toBe(true);
   });
 
+  it('colour the number fields by axis unless told not to', () => {
+    expect(defaultPreferences.colouredAxes).toBe(true);
+    expect(parsePreferences({ colouredAxes: false }).colouredAxes).toBe(false);
+    expect(parsePreferences({ colouredAxes: 'no' }).colouredAxes).toBe(true);
+    expect(parsePreferences(migratePreferences({ theme: 'dark' })).colouredAxes).toBe(true);
+  });
+
   it('accept the three rail positions and nothing else', () => {
     for (const toolRail of toolRailPositions) expect(preferencesSchema.parse({ toolRail }).toolRail).toBe(toolRail);
     expect(preferencesSchema.safeParse({ toolRail: 'bottom' }).success).toBe(false);
