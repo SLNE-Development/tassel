@@ -25,7 +25,7 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
-import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
+import { effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
@@ -412,16 +412,15 @@ interface Combo {
 }
 
 function parseCombo(text: string): Combo {
-  const parts = text.split('+');
-  const key = parts.pop()!;
+  const parts = splitCombo(text);
+  const key = parts.pop() ?? '';
   return { key: key.toLowerCase(), ctrl: parts.includes('Ctrl'), shift: parts.includes('Shift'), alt: parts.includes('Alt') };
 }
 
 /** Label for a combo in the current UI language: "Ctrl+Shift+Z" becomes "Strg+Umschalt+Z" in German. */
 export function formatCombo(text: string): string {
   const { numpad, ...names } = getT().keys;
-  return text
-    .split('+')
+  return splitCombo(text)
     .map((part) => (names as Record<string, string>)[part] ?? part.replace(/^Numpad/, numpad))
     .join('+');
 }
@@ -429,7 +428,7 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && action.editKeys) || effectiveKeys(action);
+  const keys = (edit && editModeKeys(action)) || effectiveKeys(action);
   return keys?.[0] ? formatCombo(keys[0]) : undefined;
 }
 
@@ -443,10 +442,16 @@ export function shortcutLabel(actionId: string): string | undefined {
 
 type Mode = 'object' | 'edit';
 
+/** The keys of an action in edit mode: its own `editKeys`, unless the user assigned keys, which then apply there too. */
+function editModeKeys(action: Action, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
+  if (!action.editKeys) return undefined;
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.editKeys;
+}
+
 function buildBindings(overrides: KeymapOverrides) {
   return actions.flatMap((action) => {
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
-    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
 
@@ -474,7 +479,11 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
     (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
     combo.alt === event.altKey &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key);
+    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && (combo.key === key || altCodeMatch(combo.key)));
+  // With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
+  // Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
+  const altCodeMatch = (comboKey: string) =>
+    event.altKey && !event.ctrlKey && !/^[a-z0-9]$/i.test(event.key) && /^[a-z0-9]$/.test(comboKey) && code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
   // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
   return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

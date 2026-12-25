@@ -133,3 +133,170 @@ describe('keymap helpers', () => {
     expect(keymap.sanitize(null)).toEqual({});
   });
 });
+
+describe('combo parsing', () => {
+  it('keeps the plus key as a key', () => {
+    expect(keymap.splitCombo('Ctrl++')).toEqual(['Ctrl', '+']);
+    expect(keymap.splitCombo('+')).toEqual(['+']);
+    expect(keymap.splitCombo('Ctrl+Shift+Z')).toEqual(['Ctrl', 'Shift', 'Z']);
+    expect(keymap.splitCombo('Ctrl+')).toEqual(['Ctrl', '']);
+    expect(keymap.normalizeCombo('+')).toBe('+');
+    expect(keymap.sanitize({ a: ['+', 'Ctrl++'] })).toEqual({ a: ['+', 'Ctrl++'] });
+  });
+
+  it('runs an action bound to + and Ctrl++', () => {
+    keymap.setActionKeys('activity.toggle', ['Ctrl++', '+']);
+    expect(matchShortcut(key({ key: '+', code: 'Equal', ctrlKey: true, shiftKey: true }))?.id).toBe('activity.toggle');
+    expect(matchShortcut(key({ key: '+', code: 'Equal', shiftKey: true }))?.id).toBe('activity.toggle');
+    keymap.setActionKeys('activity.toggle', null);
+  });
+});
+
+describe('Option/Alt shortcuts on macOS', () => {
+  it('matches the physical key when Alt changes the character', () => {
+    expect(matchShortcut(key({ key: 'å', code: 'KeyA', altKey: true }))?.id).toBe('edit.deselect');
+    expect(matchShortcut(key({ key: 'å', code: 'KeyA' }))?.id).toBeUndefined();
+  });
+
+  it('keeps a typed letter or digit as it is (AZERTY Alt+Q is not Alt+A)', () => {
+    expect(matchShortcut(key({ key: 'q', code: 'KeyA', altKey: true }))?.id).toBeUndefined();
+    expect(matchShortcut(key({ key: 'a', code: 'KeyA', altKey: true }))?.id).toBe('edit.deselect');
+  });
+
+  it('ignores the physical key under AltGr (Ctrl+Alt)', () => {
+    expect(matchShortcut(key({ key: '@', code: 'KeyQ', altKey: true, ctrlKey: true }))?.id).toBeUndefined();
+    expect(matchShortcut(key({ key: 'å', code: 'KeyA', altKey: true, ctrlKey: true }))?.id).toBeUndefined();
+  });
+});
+
+describe('frame selected in edit mode', () => {
+  it('follows a changed shortcut', async () => {
+    const { execute } = await import('../app/store');
+    await execute('document.new', {});
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('edit.enter');
+    keymap.setActionKeys('view.frame', ['Y']);
+    expect(matchShortcut(key({ key: 'y', code: 'KeyY' }))?.id).toBe('view.frame');
+    expect(matchShortcut(key({ key: '.', code: 'NumpadDecimal' }))?.id).toBeUndefined();
+    keymap.setActionKeys('view.frame', null);
+    expect(matchShortcut(key({ key: '.', code: 'NumpadDecimal' }))?.id).toBe('view.frame');
+    await execute('edit.exit');
+  });
+});
+
+describe('when shortcuts are left to the page', () => {
+  const env = { modalOpen: false, paletteOpen: false, hasTextSelection: false, focusVisible: true };
+  const el = (tagName: string, inside: string[] = []) => ({ tagName, closest: (s: string) => (inside.some((i) => s.includes(i)) ? {} : null) });
+  const press = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, altKey: false, key: '', ...init }) as KeyboardEvent;
+  let blocked: (typeof import('./useShortcuts'))['shortcutBlocked'];
+  beforeAll(async () => {
+    ({ shortcutBlocked: blocked } = await import('./useShortcuts'));
+  });
+
+  it('types a capital T in a text field (#309)', () => {
+    const toggle = { id: 'timeline.toggle', inInputs: true };
+    expect(blocked(toggle, press({ key: 'T' }), el('INPUT', ['input']), env)).toBe(true);
+    expect(blocked(toggle, press({ key: 't', ctrlKey: true }), el('INPUT', ['input']), env)).toBe(false);
+    expect(blocked({ id: 'x', inInputs: true }, press({ key: 'F12' }), el('INPUT', ['input']), env)).toBe(false);
+  });
+
+  it('leaves Space to a focused control (#194)', () => {
+    const play = { id: 'timeline.play' };
+    expect(blocked(play, press({ key: ' ' }), el('BUTTON', ['button']), env)).toBe(true);
+    expect(blocked(play, press({ key: ' ' }), el('CANVAS'), env)).toBe(false);
+  });
+
+  it('leaves Tab to focus movement unless the page or viewport has the focus (#203)', () => {
+    const mode = { id: 'mode.toggle' };
+    expect(blocked(mode, press({ key: 'Tab' }), el('BUTTON', ['button']), env)).toBe(true);
+    expect(blocked(mode, press({ key: 'Tab' }), el('BODY'), env)).toBe(false);
+    expect(blocked({ id: 'tab.next', inInputs: true }, press({ key: 'Tab', ctrlKey: true }), el('BUTTON', ['button']), env)).toBe(false);
+  });
+
+  it('keeps Tab and Space for the editor after a mouse click left the focus on a control', () => {
+    const clicked = { ...env, focusVisible: false };
+    expect(blocked({ id: 'timeline.play' }, press({ key: ' ' }), el('DIV', ['treeitem', 'button']), clicked)).toBe(false);
+    expect(blocked({ id: 'mode.toggle' }, press({ key: 'Tab' }), el('BUTTON', ['button']), clicked)).toBe(false);
+    expect(blocked({ id: 'timeline.play' }, press({ key: ' ' }), el('DIV', ['switch']), env)).toBe(true);
+  });
+
+  describe('input modality tracking', () => {
+    let create: (typeof import('./useShortcuts'))['createInputTracker'];
+    beforeAll(async () => {
+      ({ createInputTracker: create } = await import('./useShortcuts'));
+    });
+
+    it('is not keyboard focus after pointerdown, focusin, keydown', () => {
+      const t = create();
+      t.pointerDown();
+      t.focusIn();
+      expect(t.focusedByKeyboard).toBe(false); // the guard of the first keydown sees this
+      t.keyHandled();
+      expect(t.focusedByKeyboard).toBe(false); // the press does not re-judge the existing focus
+    });
+
+    it('is keyboard focus after Tab moved the focus, so Space stays with the control', () => {
+      const t = create();
+      t.pointerDown();
+      t.focusIn();
+      t.keyHandled(); // Tab handled (focus still on the clicked element at that point)
+      t.focusIn(); // browser moves the focus
+      expect(t.focusedByKeyboard).toBe(true);
+      t.keyHandled(); // Space
+      expect(t.focusedByKeyboard).toBe(true);
+    });
+
+    it('returns to pointer focus after the next click', () => {
+      const t = create();
+      t.keyHandled();
+      t.focusIn();
+      t.pointerDown();
+      t.focusIn();
+      expect(t.focusedByKeyboard).toBe(false);
+    });
+  });
+
+  it('does not treat a tree item or option as a Space control', () => {
+    expect(blocked({ id: 'timeline.play' }, press({ key: ' ' }), el('DIV', ['treeitem', 'option']), env)).toBe(false);
+  });
+
+  it('blocks everything behind an open modal dialog, except the palette key (#196, #199)', () => {
+    const open = { ...env, modalOpen: true };
+    expect(blocked({ id: 'file.close', inInputs: true }, press({ key: 'w', ctrlKey: true }), el('INPUT', ['input', 'dialog']), open)).toBe(true);
+    expect(blocked({ id: 'edit.delete' }, press({ key: 'x' }), el('BODY'), open)).toBe(true);
+    expect(blocked({ id: 'palette.open', inInputs: true }, press({ key: 'k', ctrlKey: true }), el('BODY'), { ...open, paletteOpen: true })).toBe(false);
+    expect(blocked({ id: 'palette.open', inInputs: true }, press({ key: 'k', ctrlKey: true }), el('BODY'), open)).toBe(true);
+  });
+
+  describe('which dialogs count as an open modal dialog', () => {
+    let isModal: (typeof import('./useShortcuts'))['isOpenModalDialog'];
+    beforeAll(async () => {
+      ({ isOpenModalDialog: isModal } = await import('./useShortcuts'));
+    });
+    const dialog = (attrs: Record<string, string>) => ({
+      getAttribute: (n: string) => attrs[n] ?? null,
+      hasAttribute: (n: string) => n in attrs,
+    });
+
+    it('counts modal dialogs and alert dialogs', () => {
+      expect(isModal(dialog({ role: 'dialog' }), true)).toBe(true);
+      expect(isModal(dialog({ role: 'alertdialog' }), true)).toBe(true);
+    });
+
+    it('ignores toasts, popovers, non-modal dialogs, closing and hidden ones', () => {
+      expect(isModal(dialog({ role: 'dialog', 'aria-modal': 'false' }), false)).toBe(false);
+      expect(isModal(dialog({ role: 'alertdialog', 'aria-modal': 'false' }), true)).toBe(false);
+      expect(isModal(dialog({ role: 'dialog', 'data-side': 'bottom' }), true)).toBe(false);
+      expect(isModal(dialog({ role: 'dialog' }), false)).toBe(false);
+      expect(isModal(dialog({ role: 'dialog', 'data-ending-style': '' }), true)).toBe(false);
+      expect(isModal(dialog({ role: 'dialog', hidden: '' }), true)).toBe(false);
+      expect(isModal(dialog({ role: 'menu' }), true)).toBe(false);
+    });
+  });
+
+  it('lets the browser copy highlighted text (#73)', () => {
+    const copy = { id: 'edit.copy' };
+    expect(blocked(copy, press({ key: 'c', ctrlKey: true }), el('DIV'), { ...env, hasTextSelection: true })).toBe(true);
+    expect(blocked(copy, press({ key: 'c', ctrlKey: true }), el('DIV'), env)).toBe(false);
+  });
+});

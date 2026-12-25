@@ -61,12 +61,20 @@ export function effectiveKeys(action: { id: string; keys?: readonly string[] }, 
 
 const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
-/** Canonical spelling of a combo: modifiers in the order Ctrl, Shift, Alt; single letters upper-case. */
-export function normalizeCombo(text: string): string {
-  // "Ctrl++" names the plus key: the last part is the key even if it is "+".
+/** Splits a combo into its parts. A trailing "+" is the plus key ("Ctrl++", "+"), not a separator. */
+export function splitCombo(text: string): string[] {
+  if (text === '+') return ['+'];
   const plusKey = text.endsWith('++');
   const parts = (plusKey ? text.slice(0, -2) : text).split('+').filter((p) => p.length > 0);
-  let key = plusKey ? '+' : (parts.pop() ?? '');
+  if (plusKey) return [...parts, '+'];
+  // "Ctrl+" has modifiers but no key: keep an empty key instead of reading "Ctrl" as the key.
+  return text.endsWith('+') ? [...parts, ''] : parts;
+}
+
+/** Canonical spelling of a combo: modifiers in the order Ctrl, Shift, Alt; single letters upper-case. */
+export function normalizeCombo(text: string): string {
+  const parts = splitCombo(text);
+  let key = parts.pop() ?? '';
   const mods = MODIFIERS.filter((m) => parts.some((p) => p.toLowerCase() === m.toLowerCase() || (m === 'Ctrl' && /^(control|cmd|meta|strg)$/i.test(p))));
   if (key.length === 1) key = key === ' ' ? ' ' : key.toUpperCase();
   return [...mods, key].join('+');
