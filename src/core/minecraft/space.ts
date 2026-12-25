@@ -3,7 +3,8 @@
 // Minecraft models are measured in pixels: one block is 16 px and spans 0..16 on every axis. Tessel works in
 // meters with Y up, so 1 px = 1/16 m and one block is 1 m. The block sits on the ground grid, centred on the
 // world origin in X and Z: model point (8, 0, 8) is world (0, 0, 0). Axes are the same (Minecraft: +X east,
-// +Y up, +Z south; Euler XYZ rotations in degrees, the same convention as Tessel's transforms).
+// +Y up, +Z south). Rotations are Euler angles in degrees, but Minecraft applies them in another order than
+// Tessel's transforms (transforms.ts converts).
 import type { Vec3 } from '../types';
 
 /** Pixels per meter. */

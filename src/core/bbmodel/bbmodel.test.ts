@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { blankFace, createCuboid, cuboidMesh, meshFaceIndex } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
+import { cuboidFaces, type Cuboid, type CuboidFaceName, type Vec3 } from '../types';
 import { boxUvFaces } from './boxUv';
 import { importBbmodel, isBbmodel } from './index';
-import { blockbenchToTesselEuler, eulerXyz, matrixFromBlockbench, mul, rotX, rotY, rotZ } from './rotation';
+import { eulerXyz, matrixFromBlockbench, mul, rotX, rotY, rotZ } from './rotation';
 
 const PNG = `data:image/png;base64,${MISSING_TEXTURE_PNG}`;
 const face = (texture: number | null | false, uv = [0, 0, 16, 16], extra: object = {}) => ({ uv, texture, ...extra });
@@ -83,6 +85,12 @@ describe('importBbmodel (java_block)', () => {
     expect(state.java).toMatchObject({ fileName: 'my_model', parent: 'block/block', ambientOcclusion: false, guiLight: 'front' });
     expect(state.java?.extra).toEqual({ custom_key: { a: 1 } });
     expect(state.java?.display).toEqual({ gui: { rotation: [30, 225, 0], translation: [0, 0, 0], scale: [-0.5, 0.5, 0.5] } });
+  });
+
+  it('does not turn Blockbench\'s default "ambientocclusion": true into an explicit key', () => {
+    const on = importBbmodel(JSON.stringify({ ...javaProject, ambientocclusion: true }), { name: 'a.bbmodel' }).state.java!;
+    expect(on.ambientOcclusion).toBe(true);
+    expect(on.extra).not.toHaveProperty('ambientocclusion');
   });
 
   it('maps textures and the particle', () => {
@@ -175,6 +183,33 @@ describe('box UV', () => {
     const mirrored = boxUvFaces([0, 0], [2, 3, 4], true);
     expect(mirrored.east).toEqual([plain.west[2], plain.west[1], plain.west[0], plain.west[3]]);
     expect(mirrored.north).toEqual([plain.north[2], plain.north[1], plain.north[0], plain.north[3]]);
+  });
+
+  /** UV in texture pixels of each corner of each face of the box-UV cube 8 x 8 x 8 around x = z = 0. */
+  const cornerUvs = (mirror: boolean) => {
+    const rects = boxUvFaces([0, 0], [8, 8, 8], mirror);
+    const faces = Object.fromEntries(cuboidFaces.map((n) => [n, blankFace(rects[n])])) as Cuboid['faces'];
+    const mesh = cuboidMesh({ ...createCuboid([-4, 0, -4], [4, 8, 4], null), faces }, [64, 32]);
+    return (name: CuboidFaceName, corner: Vec3) => {
+      const f = meshFaceIndex(name);
+      const c = mesh.faces[f].findIndex((v) => corner.every((x, axis) => mesh.positions[v * 3 + axis] === x / 16));
+      return [mesh.uvs![f][c * 2] * 64, (1 - mesh.uvs![f][c * 2 + 1]) * 32];
+    };
+  };
+
+  it.each([false, true])('continues the texture across the edges of the box layout (mirror: %s)', (mirror) => {
+    const uv = cornerUvs(mirror);
+    // Mirrored cubes show the box from the other side: east and west change places.
+    const [east, west, x] = mirror ? (['west', 'east', -4] as const) : (['east', 'west', 4] as const);
+    const seams: [CuboidFaceName, CuboidFaceName, Vec3, Vec3][] = [
+      [east, 'north', [x, 0, -4], [x, 8, -4]],
+      ['north', west, [-x, 0, -4], [-x, 8, -4]],
+      [west, 'south', [-x, 0, 4], [-x, 8, 4]],
+      ['up', 'north', [-4, 8, -4], [4, 8, -4]],
+    ];
+    for (const [a, b, ...corners] of seams) for (const corner of corners) expect(uv(a, corner)).toEqual(uv(b, corner));
+    expect(uv('north', [4, 8, -4])).toEqual(mirror ? [16, 8] : [8, 8]);
+    expect(uv('down', [-4, 0, -4])).toEqual(mirror ? [16, 8] : [24, 8]);
   });
 });
 
@@ -279,6 +314,6 @@ describe('rotation helpers', () => {
     near(eulerXyz(euler([20, 30, 40])), [20, 30, 40]);
     const lock = eulerXyz(euler([20, 90, 40]));
     near(euler(lock) as number[], euler([20, 90, 40]) as number[]);
-    near(blockbenchToTesselEuler([0, 0, 45]), [0, 0, 45]);
+    near(eulerXyz(matrixFromBlockbench([0, 0, 45])), [0, 0, 45]);
   });
 });
