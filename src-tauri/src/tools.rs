@@ -155,9 +155,9 @@ pub fn native_tools() -> Vec<NativeTool> {
     NativeTool {
       name: "file_import",
       description: "Import a file from disk into the document. A 3D model (.glb, .gltf, .obj, .stl, .ply, .fbx) \
-        adds its meshes as new objects, with materials, embedded textures and the node hierarchy (as groups, or for \
-        some .glb and .gltf files as parent objects, see hierarchy) where the format has them, as one undo step; the new objects are selected. Only the one file is read: an .obj \
-        comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
+        adds its meshes as new objects, with materials, embedded textures and the node hierarchy where the format \
+        has them (nodes become groups or parent objects, see hierarchy), as one undo step; the new objects are \
+        selected. Only the one file is read: an .obj comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
         self-contained (use .glb otherwise). Triangle formats arrive as triangle meshes; FBX files are converted \
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
         material_update { id, maps: { baseColor: textureId } }. Files up to 192 MB. Returns the ids and names of \
@@ -707,7 +707,7 @@ fn hierarchy_schema() -> Value {
     "type": "string",
     "enum": HIERARCHIES,
     "default": "auto",
-    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups."
+    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. Bones, cameras and lights are left out. Minecraft documents always use groups."
   })
 }
 
