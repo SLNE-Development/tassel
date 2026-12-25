@@ -9,7 +9,7 @@ vi.mock('../../imaging', async () => {
 // The actions reach window through the UI modules.
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
 
-import { execute, selectDocState, services, useApp } from '../../app/store';
+import { execute, selectDocState, services, setJobWrapper, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
 import { imaging } from '../../imaging';
 import { decodePng, encodePng } from '../../imaging/png';
@@ -140,5 +140,32 @@ describe('the target of the pixel session', () => {
     expect(state().textures[a]).toBe(before);
     await hold.released();
     await shows(b);
+  });
+
+  it('commits to the document that was painted on when the tab changes before the commit runs', async () => {
+    const first = useApp.getState().activeDocId;
+    const id = await addTexture('a', 10);
+    const texture = state().textures[id];
+    await execute('document.new', { format: 'minecraft_java' });
+    const second = useApp.getState().activeDocId;
+    // The same project open twice: both documents have a texture with this id.
+    useApp.setState((app) => ({ docs: { ...app.docs, [second]: { ...app.docs[second], state: { ...app.docs[second].state, textures: { [id]: texture } } } }, activeDocId: first }));
+    usePixel.setState({ textureId: id });
+    await shows(id);
+    // Holds the command queue, so that the commit waits behind it.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    setJobWrapper((command, _params, _options, run) => (command === 'document.list' ? gate.then(run) : null));
+    const blocker = execute('document.list');
+    pixelTools.down(at(2, 2));
+    pixelTools.up();
+    useApp.setState({ activeDocId: second });
+    release();
+    await blocker;
+    setJobWrapper(null);
+    await execute('document.list'); // behind the commit
+    const textureOf = (docId: string) => useApp.getState().docs[docId].state.textures[id];
+    expect(await pixelOf(textureOf(first).data, 2, 2)).toEqual(RED);
+    expect(textureOf(second)).toBe(texture);
   });
 });
