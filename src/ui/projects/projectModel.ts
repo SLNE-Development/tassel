@@ -1,4 +1,4 @@
-import type { ProjectEntry } from '../../bridge/projects';
+import type { GitFileStatus, ProjectEntry, RepoStatus } from '../../bridge/projects';
 
 // Pure helpers of the Projects panel: paths inside a project, file kinds and the visible tree rows.
 
@@ -91,6 +91,21 @@ export function nameProblem(name: string): 'empty' | 'invalid' | null {
 /** A folder name for a cloned repository: the repository name. */
 export function folderForRepo(fullName: string): string {
   return fullName.split('/').pop() ?? fullName;
+}
+
+/**
+ * The loaded folders with the git status of each entry. A folder shows what changed inside it: the
+ * common status of those changes, or `modified` if they differ (as `git::status_map` in the backend).
+ */
+export function withGitStatus(entries: Record<string, ProjectEntry[]>, files: RepoStatus['files']): Record<string, ProjectEntry[]> {
+  const marks = new Map<string, GitFileStatus>();
+  for (const { path, status } of files) {
+    for (let folder = parentOf(path); folder; folder = parentOf(folder)) {
+      marks.set(folder, (marks.get(folder) ?? status) === status ? status : 'modified');
+    }
+    marks.set(path, status);
+  }
+  return Object.fromEntries(Object.entries(entries).map(([dir, list]) => [dir, list.map((entry) => ({ ...entry, git: marks.get(entry.path) }))]));
 }
 
 export interface TreeRow {

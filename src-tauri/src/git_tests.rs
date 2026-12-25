@@ -181,3 +181,321 @@ fn remote_errors_are_explained() {
   let offline = git2::Error::new(ErrorCode::GenericError, ErrorClass::Net, "failed to resolve address");
   assert!(remote_error(offline, "pull").contains("no connection"));
 }
+
+/// The paths of the last commit's tree, sorted.
+fn committed(path: &std::path::Path) -> Vec<String> {
+  let repo = Repository::open(path).unwrap();
+  let tree = repo.head().unwrap().peel_to_tree().unwrap();
+  let mut paths = Vec::new();
+  tree
+    .walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
+      if entry.kind() == Some(git2::ObjectType::Blob) {
+        paths.push(format!("{dir}{}", entry.name().unwrap()));
+      }
+      git2::TreeWalkResult::Ok
+    })
+    .unwrap();
+  paths.sort();
+  paths
+}
+
+/// `git add` / `git rm --cached` from another tool.
+fn stage(path: &std::path::Path, file: &str) {
+  let repo = Repository::open(path).unwrap();
+  let mut index = repo.index().unwrap();
+  if path.join(file).exists() {
+    index.add_path(std::path::Path::new(file)).unwrap();
+  } else {
+    index.remove_path(std::path::Path::new(file)).unwrap();
+  }
+  index.write().unwrap();
+}
+
+fn changes(path: &std::path::Path) -> Vec<(String, &'static str, bool)> {
+  status(path).unwrap().files.into_iter().map(|f| (f.path, f.status, f.staged)).collect()
+}
+
+fn chosen(files: &[&str]) -> Vec<String> {
+  files.iter().map(|f| f.to_string()).collect()
+}
+
+#[test]
+fn a_commit_of_chosen_files_leaves_other_staged_files_staged() {
+  let team = team("git-staged-outside");
+  write(&team.alice, "secret.json", "{}");
+  stage(&team.alice, "secret.json");
+  write(&team.alice, "chair.tessel", "{\"v\":2}");
+  let result = commit(&team.alice, "Chair", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  assert_eq!(result.files, 1);
+  assert_eq!(committed(&team.alice), ["chair.tessel"]);
+  assert_eq!(changes(&team.alice), [("secret.json".to_string(), "new", true)]);
+}
+
+#[test]
+fn a_chosen_rename_is_committed_with_both_sides() {
+  let team = team("git-staged-rename");
+  std::fs::rename(team.alice.join("chair.tessel"), team.alice.join("stool.tessel")).unwrap();
+  stage(&team.alice, "chair.tessel");
+  stage(&team.alice, "stool.tessel");
+  // libgit2 reports a staged rename once, under its old path.
+  assert_eq!(changes(&team.alice), [("chair.tessel".to_string(), "renamed", true)]);
+  commit(&team.alice, "Rename", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["stool.tessel"]);
+  assert!(changes(&team.alice).is_empty());
+}
+
+#[test]
+fn chosen_files_are_committed_as_they_are_on_disk() {
+  let team = team("git-partly-staged");
+  write(&team.alice, "chair.tessel", "staged");
+  stage(&team.alice, "chair.tessel");
+  write(&team.alice, "chair.tessel", "on disk");
+  commit(&team.alice, "Chair", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  let repo = Repository::open(&team.alice).unwrap();
+  let tree = repo.head().unwrap().peel_to_tree().unwrap();
+  let blob = repo.find_blob(tree.get_path(std::path::Path::new("chair.tessel")).unwrap().id()).unwrap();
+  assert_eq!(blob.content(), b"on disk");
+  assert!(changes(&team.alice).is_empty());
+
+  write(&team.alice, "secret.json", "{}");
+  stage(&team.alice, "secret.json");
+  std::fs::remove_file(team.alice.join("chair.tessel")).unwrap();
+  commit(&team.alice, "Delete", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  assert!(committed(&team.alice).is_empty());
+  assert_eq!(changes(&team.alice), [("secret.json".to_string(), "new", true)]);
+}
+
+#[test]
+fn the_first_commit_takes_chosen_files_only() {
+  let dir = TempDir::new("git-first-commit");
+  Repository::init(&dir.0).unwrap();
+  write(&dir.0, "secret.json", "{}");
+  stage(&dir.0, "secret.json");
+  write(&dir.0, "chair.tessel", "{}");
+  commit(&dir.0, "First", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&dir.0), ["chair.tessel"]);
+  assert_eq!(changes(&dir.0), [("secret.json".to_string(), "new", true)]);
+}
+
+#[test]
+fn a_failed_commit_leaves_the_index_as_it_was() {
+  let team = team("git-commit-fails");
+  write(&team.alice, "secret.json", "{}");
+  stage(&team.alice, "secret.json");
+  write(&team.alice, "chair.tessel", "{\"v\":2}");
+  write(&team.alice, "lamp.tessel", "l");
+  let repo = Repository::open(&team.alice).unwrap();
+  let branch = repo.head().unwrap().name().unwrap().to_string();
+  // Another program holds the branch: the commit cannot move it.
+  let lock = repo.path().join(format!("{branch}.lock"));
+  std::fs::write(&lock, "").unwrap();
+  let index = std::fs::read(repo.path().join("index")).unwrap();
+  for files in [Some(chosen(&["chair.tessel", "lamp.tessel"])), None] {
+    assert!(commit(&team.alice, "Fails", files.as_deref(), Some(&identity())).is_err());
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+  }
+  // With the index locked nothing may be committed: the index could not follow.
+  std::fs::remove_file(&lock).unwrap();
+  std::fs::write(repo.path().join("index.lock"), "").unwrap();
+  let head = repo.head().unwrap().target();
+  assert!(commit(&team.alice, "Locked", Some(&chosen(&["chair.tessel"])), Some(&identity())).is_err());
+  assert_eq!(repo.head().unwrap().target(), head);
+}
+
+const POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+/// A repository that stores the images under `textures/` with LFS, one of them as its pointer.
+fn lfs_repository(name: &str) -> TempDir {
+  let dir = TempDir::new(name);
+  Repository::init(&dir.0).unwrap();
+  write(&dir.0, "textures/.gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+  write(&dir.0, "textures/oak.png", POINTER);
+  write(&dir.0, "chair.tessel", "{}");
+  commit(&dir.0, "Start", None, Some(&identity())).unwrap();
+  dir
+}
+
+#[test]
+fn files_that_belong_into_lfs_are_not_committed() {
+  let dir = lfs_repository("git-lfs-commit");
+  let repo = Repository::open(&dir.0).unwrap();
+  let head = repo.head().unwrap().target();
+  write(&dir.0, "textures/oak.png", "real image");
+  write(&dir.0, "textures/birch.png", "another image");
+  write(&dir.0, "chair.tessel", "{\"v\":2}");
+  let index = std::fs::read(repo.path().join("index")).unwrap();
+  for files in [None, Some(chosen(&["chair.tessel", "textures/oak.png", "textures/birch.png"]))] {
+    let error = commit(&dir.0, "Images", files.as_deref(), Some(&identity())).unwrap_err();
+    assert!(error.contains("textures/oak.png") && error.contains("textures/birch.png") && error.contains("git-lfs"), "{error}");
+    assert!(!error.contains("chair.tessel"), "{error}");
+    assert_eq!(repo.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+  }
+  // Other files can still be committed, and LFS files can be deleted.
+  commit(&dir.0, "Chair", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  std::fs::remove_file(dir.0.join("textures/oak.png")).unwrap();
+  std::fs::remove_file(dir.0.join("textures/birch.png")).unwrap();
+  commit(&dir.0, "Delete", None, Some(&identity())).unwrap();
+  assert_eq!(committed(&dir.0), ["chair.tessel", "textures/.gitattributes"]);
+}
+
+/// What `git add` with git-lfs leaves behind: the pointer in the index, the image itself on disk.
+fn stage_pointer(path: &std::path::Path, file: &str, content: &str) {
+  write(path, file, content);
+  let repo = Repository::open(path).unwrap();
+  let mut index = repo.index().unwrap();
+  let mut entry = index.get_path(std::path::Path::new("textures/oak.png"), 0).unwrap();
+  entry.path = file.as_bytes().to_vec();
+  index.add_frombuffer(&entry, POINTER.as_bytes()).unwrap();
+  index.write().unwrap();
+}
+
+#[test]
+fn a_pointer_staged_by_git_lfs_that_cannot_be_checked_is_refused() {
+  let dir = lfs_repository("git-lfs-staged");
+  let repo = Repository::open(&dir.0).unwrap();
+  let head = repo.head().unwrap().target();
+  stage_pointer(&dir.0, "textures/birch.png", "the real image");
+  let index = std::fs::read(repo.path().join("index")).unwrap();
+  for files in [Some(chosen(&["textures/birch.png"])), None] {
+    let error = commit(&dir.0, "Birch", files.as_deref(), Some(&identity())).unwrap_err();
+    assert!(error.contains("textures/birch.png") && error.contains("git-lfs has already staged"), "{error}");
+    assert_eq!(repo.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+  }
+}
+
+#[test]
+fn an_lfs_pointer_file_can_be_committed() {
+  let dir = lfs_repository("git-lfs-pointer");
+  // A clone without git-lfs has the pointers on disk; a copy of one is committed as it is.
+  write(&dir.0, "textures/birch.png", POINTER);
+  commit(&dir.0, "Birch", Some(&chosen(&["textures/birch.png"])), Some(&identity())).unwrap();
+  assert!(committed(&dir.0).contains(&"textures/birch.png".to_string()));
+}
+
+#[test]
+fn clone_tells_whether_files_are_lfs_pointers() {
+  let dir = lfs_repository("git-lfs-clone");
+  let copy = TempDir::new("git-lfs-clone-copy");
+  assert!(clone(&dir.0.to_string_lossy(), &copy.0.join("a"), None).unwrap());
+  let plain = team("git-lfs-clone-plain");
+  assert!(!clone(&plain.remote, &copy.0.join("b"), None).unwrap());
+}
+
+/// Leaves the repository without an identity, whatever the git config of this machine says.
+pub(crate) fn forget_identity(path: &std::path::Path) {
+  let repo = Repository::open(path).unwrap();
+  let mut config = repo.config().unwrap();
+  config.set_str("user.name", "").unwrap();
+  config.set_str("user.email", "").unwrap();
+  assert!(repo.signature().is_err());
+}
+
+#[test]
+fn nothing_is_committed_without_an_identity() {
+  let team = team("git-no-identity");
+  forget_identity(&team.bob);
+  write(&team.alice, "table.tessel", "t");
+  commit(&team.alice, "Add table", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+  // A fast-forward creates no commit.
+  assert_eq!(pull(&team.bob, None, None).unwrap().result, "fast-forward");
+
+  write(&team.bob, "bed.tessel", "b");
+  let head = Repository::open(&team.bob).unwrap().head().unwrap().target();
+  let error = commit(&team.bob, "Add bed", None, None).unwrap_err();
+  assert!(error.contains("Sign in to GitHub") && error.contains("user.email"), "{error}");
+  assert_eq!(Repository::open(&team.bob).unwrap().head().unwrap().target(), head);
+  assert_eq!(changes(&team.bob), [("bed.tessel".to_string(), "new", false)]);
+
+  commit(&team.bob, "Add bed", None, Some(&identity())).unwrap();
+  write(&team.alice, "lamp.tessel", "l");
+  commit(&team.alice, "Add lamp", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+  let error = pull(&team.bob, None, None).unwrap_err();
+  assert!(error.contains("Sign in to GitHub"), "{error}");
+  assert!(!team.bob.join("lamp.tessel").exists());
+}
+
+/// A repository with a committed `secret.txt` that was then taken out with `git rm --cached`.
+fn untracked_secret(name: &str) -> Team {
+  let team = team(name);
+  write(&team.alice, "secret.txt", "s");
+  commit(&team.alice, "Oops", None, Some(&identity())).unwrap();
+  let repo = Repository::open(&team.alice).unwrap();
+  let mut index = repo.index().unwrap();
+  index.remove_path(std::path::Path::new("secret.txt")).unwrap();
+  index.write().unwrap();
+  team
+}
+
+#[test]
+fn a_file_untracked_on_purpose_is_removed_by_the_commit() {
+  let team = untracked_secret("git-untracked");
+  write(&team.alice, ".gitignore", "secret.txt\n");
+  assert!(changes(&team.alice).contains(&("secret.txt".to_string(), "deleted", true)));
+  commit(&team.alice, "Untrack", Some(&chosen(&["secret.txt", ".gitignore"])), Some(&identity())).unwrap();
+  // As `git commit` does after `git rm --cached`: gone from commit and index, still on disk.
+  assert_eq!(committed(&team.alice), [".gitignore", "chair.tessel"]);
+  let repo = Repository::open(&team.alice).unwrap();
+  assert!(repo.index().unwrap().get_path(std::path::Path::new("secret.txt"), 0).is_none());
+  assert!(changes(&team.alice).is_empty());
+  assert!(team.alice.join("secret.txt").is_file());
+}
+
+#[test]
+fn a_file_taken_out_of_the_index_but_not_ignored_is_committed_from_disk() {
+  let team = untracked_secret("git-unstaged-removal");
+  write(&team.alice, "secret.txt", "changed");
+  commit(&team.alice, "Change", Some(&chosen(&["secret.txt"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["chair.tessel", "secret.txt"]);
+  assert!(changes(&team.alice).is_empty());
+}
+
+#[test]
+fn an_index_left_behind_is_explained() {
+  let message = index_behind("1a2b3c", "the index is locked", None);
+  for part in ["1a2b3c was made", "the index is locked", "Run `git reset` ", "keeps your files"] {
+    assert!(message.contains(part), "{message}");
+  }
+}
+
+#[test]
+fn repairing_the_index_after_chosen_files_keeps_other_staged_files() {
+  // A plain `git reset` would unstage what was never part of the commit.
+  let changes = [("chair.tessel".to_string(), false), ("models/old stool.tessel".to_string(), true)];
+  let message = index_behind("1a2b3c", "locked", Some(&changes));
+  assert!(message.contains("`git reset -- chair.tessel \"models/old stool.tessel\"`"), "{message}");
+  assert!(!message.contains("`git reset`"), "{message}");
+
+  let many: Vec<(String, bool)> = (0..200).map(|n| (format!("models/{n}.tessel"), true)).collect();
+  let message = index_behind("1a2b3c", "locked", Some(&many));
+  assert!(message.len() < 500, "{message}");
+  assert!(message.contains("git show --name-only --no-renames 1a2b3c") && message.contains("`git reset -- <paths>`"), "{message}");
+  assert!(!message.contains("`git reset`"), "{message}");
+}
+
+#[test]
+fn an_ignored_file_in_conflict_is_committed_from_disk() {
+  let team = team("git-conflicted-ignored");
+  write(&team.alice, "secret.txt", "base");
+  commit(&team.alice, "Secret", None, Some(&identity())).unwrap();
+  write(&team.alice, ".gitignore", "secret.txt\n");
+  // What `git stash pop` leaves after a conflict: stages 1 to 3 and no stage 0, in a clean repository.
+  let repo = Repository::open(&team.alice).unwrap();
+  let mut index = repo.index().unwrap();
+  let entry = index.get_path(std::path::Path::new("secret.txt"), 0).unwrap();
+  index.remove_path(std::path::Path::new("secret.txt")).unwrap();
+  for stage in 1..=3 {
+    let mut side = git2::IndexEntry { path: entry.path.clone(), ..entry };
+    side.flags = (side.flags & !0x3000) | (stage << 12);
+    index.add(&side).unwrap();
+  }
+  index.write().unwrap();
+  write(&team.alice, "secret.txt", "resolved");
+
+  commit(&team.alice, "Resolve", Some(&chosen(&["secret.txt"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["chair.tessel", "secret.txt"]);
+  assert!(!Repository::open(&team.alice).unwrap().index().unwrap().has_conflicts());
+}

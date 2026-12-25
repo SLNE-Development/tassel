@@ -1209,6 +1209,8 @@ export const en: Dictionary = {
       merged: 'Got the latest changes and merged them',
     },
     signIn: 'Sign in with GitHub',
+    loginExpired: 'Your GitHub login is no longer valid. Sign in again.',
+    tryAgain: 'Try again',
     signInText:
       'Sign in to clone your repositories – private and organisation ones included – and to push changes. The login is kept in the operating system’s credential store.',
     enterCode: 'Enter this code on the GitHub page that opened in your browser:',
@@ -1227,6 +1229,9 @@ export const en: Dictionary = {
     private: 'private',
     clone: 'Clone',
     cloned: 'Cloned',
+    lfsTitle: 'This repository uses Git LFS',
+    lfsText:
+      'Images and models stored with LFS are only small pointer files here, and Tessel does not commit changes to them. Use git with git-lfs to get the real files and to commit them.',
     cloneInto: 'Into',
     chooseCloneFolder: 'Choose a folder for clones',
     owner: 'Owner',

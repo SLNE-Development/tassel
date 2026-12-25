@@ -16,6 +16,11 @@ export interface ProjectInfo {
   branch: string | null;
 }
 
+export interface ClonedProject extends ProjectInfo {
+  /** The repository keeps files in Git LFS; here they are only pointers. */
+  lfs: boolean;
+}
+
 export type GitFileStatus = 'new' | 'modified' | 'deleted' | 'renamed' | 'typechange' | 'conflicted';
 
 export interface ProjectEntry {
@@ -71,6 +76,8 @@ export interface GitHubAccount {
   clientId: string | null;
   clientIdFromSettings: boolean;
   user: GitHubUser | null;
+  /** Signed out because GitHub rejected the stored token. */
+  tokenRejected: boolean;
 }
 
 export interface DeviceCode {
@@ -137,5 +144,5 @@ export const githubApi = {
   owners: () => invoke<string[]>('github_owners'),
   createRepo: (owner: string, name: string, isPrivate: boolean, description?: string) =>
     invoke<GitHubRepo>('github_create_repo', { owner, name, private: isPrivate, description }),
-  clone: (cloneUrl: string, parent: string, name: string) => invoke<ProjectInfo>('github_clone', { cloneUrl, parent, name }),
+  clone: (cloneUrl: string, parent: string, name: string) => invoke<ClonedProject>('github_clone', { cloneUrl, parent, name }),
 };

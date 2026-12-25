@@ -1250,6 +1250,8 @@ export const de = {
       merged: 'Änderungen geholt und zusammengeführt',
     },
     signIn: 'Mit GitHub anmelden',
+    loginExpired: 'Deine GitHub-Anmeldung ist nicht mehr gültig. Bitte melde dich erneut an.',
+    tryAgain: 'Erneut versuchen',
     signInText:
       'Melde dich an, um deine Repositorys – auch private und die deiner Organisationen – zu klonen und Änderungen hochzuladen. Die Anmeldung wird im Schlüsselspeicher des Betriebssystems abgelegt.',
     enterCode: 'Gib diesen Code auf der GitHub-Seite ein, die sich im Browser geöffnet hat:',
@@ -1268,6 +1270,9 @@ export const de = {
     private: 'privat',
     clone: 'Klonen',
     cloned: 'Geklont',
+    lfsTitle: 'Dieses Repository verwendet Git LFS',
+    lfsText:
+      'Mit LFS gespeicherte Bilder und Modelle sind hier nur kleine Zeigerdateien, und Tessel committet keine Änderungen daran. Für die echten Dateien und zum Committen git mit git-lfs verwenden.',
     cloneInto: 'Ziel',
     chooseCloneFolder: 'Ordner für Klone wählen',
     owner: 'Besitzer',

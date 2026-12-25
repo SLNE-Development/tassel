@@ -7,7 +7,7 @@ import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
-import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension } from './projectModel';
+import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
 
 /** A dialog of the Projects panel that asks for a name. */
 export type NamePrompt =
@@ -31,6 +31,8 @@ export interface ProjectsState {
   /** The git or GitHub operation running right now, for spinners and disabled buttons. */
   busy: 'pull' | 'push' | 'commit' | 'branch' | 'clone' | 'refresh' | null;
   account: GitHubAccount | null;
+  /** Why the last attempt to load the account failed. */
+  accountError: string | null;
   githubOpen: boolean;
   commitOpen: boolean;
   branchOpen: boolean;
@@ -73,6 +75,7 @@ export const useProjects = create<ProjectsState>(() => ({
   status: null,
   busy: null,
   account: null,
+  accountError: null,
   githubOpen: false,
   commitOpen: false,
   branchOpen: false,
@@ -132,7 +135,11 @@ export async function refreshTree(): Promise<void> {
   if (!project || !project.exists) return;
   const dirs = ['', ...get().expanded];
   try {
-    const loaded = await Promise.all(dirs.map(async (dir) => [dir, await projectsApi.listDir(project.id, dir).catch(() => null)] as const));
+    // One status scan for the whole tree, however many folders are open.
+    const [loaded, status] = await Promise.all([
+      Promise.all(dirs.map(async (dir) => [dir, await projectsApi.listDir(project.id, dir).catch(() => null)] as const)),
+      gitApi.status(project.id).catch(() => null),
+    ]);
     const entries: Record<string, ProjectEntry[]> = {};
     const expanded = new Set(get().expanded);
     for (const [dir, list] of loaded) {
@@ -142,22 +149,15 @@ export async function refreshTree(): Promise<void> {
     if (activeProject()?.id !== project.id) return;
     // Folders opened while this was loading keep the listing they got then.
     for (const dir of expanded) if (!dirs.includes(dir)) entries[dir] = get().entries[dir] ?? [];
-    set({ entries, expanded });
-    await refreshStatus();
+    set({
+      entries: withGitStatus(entries, status?.files ?? []),
+      expanded,
+      status,
+      projects: get().projects.map((p) => (p.id === project.id ? { ...p, branch: status?.branch ?? null, isRepo: status?.isRepo ?? false } : p)),
+    });
   } catch (error) {
     notifyError(error);
   }
-}
-
-async function refreshStatus(): Promise<void> {
-  const project = activeProject();
-  if (!project) return;
-  const status = await gitApi.status(project.id).catch(() => null);
-  if (activeProject()?.id !== project.id) return;
-  set({
-    status,
-    projects: get().projects.map((p) => (p.id === project.id ? { ...p, branch: status?.branch ?? null, isRepo: status?.isRepo ?? false } : p)),
-  });
 }
 
 export async function toggleDir(path: string): Promise<void> {
@@ -174,7 +174,7 @@ export async function toggleDir(path: string): Promise<void> {
     if (activeProject()?.id !== project.id) return;
     // Built only now: other folders may have been opened or closed while this one was loading.
     const expanded = new Set(get().expanded).add(path);
-    set({ expanded, entries: { ...get().entries, [path]: list } });
+    set({ expanded, entries: { ...get().entries, ...withGitStatus({ [path]: list }, get().status?.files ?? []) } });
   } catch (error) {
     notifyError(error);
   }
@@ -206,7 +206,9 @@ export async function removeProject(id: string): Promise<void> {
 }
 
 /** Projects registered after a clone show up and become the active one. */
-export async function adoptProject(project: ProjectInfo): Promise<void> {
+export async function adoptProject(project: ProjectInfo & { lfs?: boolean }): Promise<void> {
+  // Stays until dismissed: the images and models here cannot be opened.
+  if (project.lfs) toastManager.add({ type: 'info', title: getT().projects.lfsTitle, description: getT().projects.lfsText, timeout: 0 });
   set({ projects: [...get().projects.filter((p) => p.id !== project.id), project], panelOpen: true });
   store(PANEL_KEY, '1');
   await selectProject(project.id);
@@ -581,14 +583,19 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
 
 // ---- GitHub --------------------------------------------------------------------------------------
 
+/** Numbers the account loads: the panel and the dialog may start one while another is running. */
+let accountLoad = 0;
+
 export async function loadAccount(): Promise<GitHubAccount | null> {
   if (!isTauri()) return null;
+  const mine = ++accountLoad;
+  set({ accountError: null });
   try {
     const account = await githubApi.account();
-    set({ account });
+    if (mine === accountLoad) set({ account, accountError: null });
     return account;
   } catch (error) {
-    notifyError(error);
+    if (mine === accountLoad) set({ account: null, accountError: String(error) });
     return null;
   }
 }
