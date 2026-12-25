@@ -501,8 +501,8 @@ export async function continueGit(): Promise<void> {
  * stalls). Saving meanwhile is safe, the checkout of the apply step refuses to overwrite a changed file.
  */
 async function pullFiles(project: ProjectRef, changes?: OpenDocChanges): Promise<PullResult> {
-  await gitApi.fetch(project.id);
-  return rewritingFiles(project, () => gitApi.pullApply(project.id), (pulled) => pulled.result !== 'up-to-date', changes);
+  const branch = await gitApi.fetch(project.id);
+  return rewritingFiles(project, () => gitApi.pullApply(project.id, branch), (pulled) => pulled.result !== 'up-to-date', changes);
 }
 
 function switchFiles(project: ProjectRef, branch: string, changes?: OpenDocChanges): Promise<string> {

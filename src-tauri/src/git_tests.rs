@@ -130,16 +130,16 @@ fn fetch_only_downloads_and_apply_needs_no_network() {
 
   // Fetching changes neither files nor the branch.
   let head_before = Repository::open(&team.bob).unwrap().head().unwrap().target();
-  fetch_branch(&team.bob, None).unwrap();
+  let branch = fetch_branch(&team.bob, None).unwrap();
   assert!(!team.bob.join("table.tessel").exists());
   assert_eq!(Repository::open(&team.bob).unwrap().head().unwrap().target(), head_before);
   assert_eq!(status(&team.bob).unwrap().behind, 1);
 
   // Applying uses the downloaded refs: it works with the remote gone.
   std::fs::remove_dir_all(&team.remote).unwrap();
-  assert_eq!(apply_fetched(&team.bob, Some(&identity())).unwrap().result, "fast-forward");
+  assert_eq!(apply_fetched(&team.bob, &branch, Some(&identity())).unwrap().result, "fast-forward");
   assert!(team.bob.join("table.tessel").is_file());
-  assert_eq!(apply_fetched(&team.bob, None).unwrap().result, "up-to-date");
+  assert_eq!(apply_fetched(&team.bob, &branch, None).unwrap().result, "up-to-date");
 }
 
 #[test]
@@ -149,11 +149,23 @@ fn a_file_changed_after_the_fetch_is_not_overwritten_by_apply() {
   commit(&team.alice, "Alice's chair", None, Some(&identity())).unwrap();
   push(&team.alice, None).unwrap();
 
-  fetch_branch(&team.bob, None).unwrap();
+  let branch = fetch_branch(&team.bob, None).unwrap();
   write(&team.bob, "chair.tessel", "{\"v\":\"saved meanwhile\"}");
-  let error = apply_fetched(&team.bob, Some(&identity())).unwrap_err();
+  let error = apply_fetched(&team.bob, &branch, Some(&identity())).unwrap_err();
   assert!(error.contains("uncommitted changes"), "{error}");
   assert_eq!(std::fs::read_to_string(team.bob.join("chair.tessel")).unwrap(), "{\"v\":\"saved meanwhile\"}");
+}
+
+#[test]
+fn apply_refuses_when_the_branch_changed_after_the_fetch() {
+  let team = team("git-fetch-branch");
+  let branch = fetch_branch(&team.bob, None).unwrap();
+  let repo = Repository::open(&team.bob).unwrap();
+  let head = repo.head().unwrap().peel_to_commit().unwrap();
+  repo.branch("other", &head, false).unwrap();
+  switch_branch(&team.bob, "other").unwrap();
+  let error = apply_fetched(&team.bob, &branch, None).unwrap_err();
+  assert_eq!(error, "The branch changed during the pull. Pull again.");
 }
 
 #[test]

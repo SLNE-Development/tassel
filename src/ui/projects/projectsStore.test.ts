@@ -55,7 +55,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       }
       case 'git_fetch':
         await onFetch();
-        return undefined;
+        return 'main';
       case 'git_pull_apply':
         await onGit();
         return { result: 'fast-forward', branch: 'main', commit: 'def' };
@@ -463,6 +463,7 @@ describe('git and file tools of AI clients', () => {
       await store.agentGit({ project: target, action: 'pull' });
       expect(state).toEqual({ fetch: [false, 'pull'], apply: [true, 'pull'] });
       expect(calls.map((c) => c.command).filter((c) => c === 'git_fetch' || c === 'git_pull_apply')).toEqual(['git_fetch', 'git_pull_apply']);
+      expect(calls.find((c) => c.command === 'git_pull_apply')?.args).toEqual({ projectId: 'p1', branch: 'main' });
       expect(refused()).toBe(false);
       expect(useProjects.getState().busy).toBeNull();
     });
