@@ -12,11 +12,11 @@ import { formatResourceLocation, parseResourceLocation } from '../minecraftAsset
 import { newId } from '../state';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, JavaImage, JavaInherited, SceneObject, Texture, Vec3 } from '../types';
 import { cuboidFaces } from '../types';
-import { blankFace, syncCuboidObject, withFaceTexture } from './cuboid';
+import { blankFace, freeName, syncCuboidObject, withFaceTexture } from './cuboid';
 import { textureLocation } from './javaExport';
 import { MISSING_TEXTURE_PNG, importJavaModel, parseLocation } from './javaImport';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable, textureEntry } from './textures';
+import { followVariable, textureEntry, textureNames } from './textures';
 
 /** Where parent models and their textures come from. Missing files resolve to null. */
 export interface JavaModelSource {
@@ -169,7 +169,10 @@ export async function resolveParentChain(
 /** The model's own texture variables as the file would write them: key -> location, plus the kept references. */
 export function ownVariables(state: DocState): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const texture of Object.values(state.textures)) if (texture.java) out[texture.java.key] = textureLocation(texture);
+  for (const texture of Object.values(state.textures)) {
+    if (!texture.java) continue;
+    for (const name of [texture.java.key, ...(texture.java.aliases ?? [])]) out[name] = textureLocation(texture);
+  }
   const particle = state.java?.particle;
   if (particle && Object.hasOwn(state.textures, particle)) out.particle = textureLocation(state.textures[particle]);
   for (const [key, value] of Object.entries(state.java?.textureRefs ?? {})) if (!Object.hasOwn(out, key)) out[key] = value;
@@ -355,35 +358,54 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
   const textures: Record<string, Texture> = { ...state.textures };
   const byLocation = new Map<string, string>();
   for (const t of Object.values(state.textures)) if (t.java) byLocation.set(normaliseId(textureLocation(t)) ?? textureLocation(t), t.id);
-  const keys = new Set(Object.values(state.textures).flatMap((t) => (t.java ? [t.java.key] : [])));
-  const remap = new Map<string, string>();
-  // The model's own faces whose variable the parent chain resolves.
-  const shown = effectiveTextures(state);
-  const resolved = new Map<string, Texture>();
-  for (const id of state.order) {
-    for (const face of Object.values(state.objects[id].cuboid?.faces ?? {})) {
-      const texture = face.variable === undefined ? undefined : shown.get(face.variable);
-      if (texture) resolved.set(face.variable!, { ...texture, java: { ...texture.java!, key: face.variable! } });
-    }
-  }
-  const byVariable = new Map<string, string>();
+  const refs: Record<string, string> = { ...java.textureRefs };
+  const keys = new Set([...textureNames(state.textures).keys(), ...Object.keys(refs)]);
+  let particle = java.particle;
   let addedTextures = 0;
-  const add = (t: Texture): string => {
+  /** The texture of this location, added with the variable `name` (or a free one like it) if there is none. */
+  const add = (t: Texture, name: string): string => {
     if (Object.hasOwn(state.textures, t.id)) return t.id;
     const location = normaliseId(textureLocation(t)) ?? textureLocation(t);
     const existing = byLocation.get(location);
     if (existing) return existing;
-    let key = t.java?.key ?? '0';
-    for (let i = 2; keys.has(key); i++) key = `${t.java?.key ?? 'texture'}_${i}`;
+    const key = freeName(name === 'particle' ? 'particle_texture' : name, keys);
     keys.add(key);
     const id = newId();
-    textures[id] = { ...t, id, java: { ...(t.java ?? { namespace: 'minecraft', folder: 'block' }), key } };
+    const { aliases: _aliases, ...ref } = t.java ?? { namespace: 'minecraft', folder: 'block', key };
+    textures[id] = { ...t, id, java: { ...ref, key } };
     byLocation.set(location, id);
     addedTextures++;
     return id;
   };
-  for (const t of Object.values(preview?.textures ?? {})) remap.set(t.id, add(t));
-  for (const [variable, t] of resolved) byVariable.set(variable, add(t));
+  /** The face on the document's texture for `t`, still referring to it by `variable`. */
+  const bind = (face: CuboidFace, t: Texture, variable: string): CuboidFace => {
+    // References, the model's and the parent's, stay references, so that children overriding their target still work.
+    const names = textureNames(textures, particle);
+    let name = variable;
+    const seen = new Set<string>();
+    while (!names.has(name) && !seen.has(name)) {
+      seen.add(name);
+      const value = Object.hasOwn(refs, name) ? refs[name] : inherited.textures[name];
+      if (!value?.startsWith('#')) break;
+      refs[name] = value;
+      keys.add(name);
+      name = value.slice(1);
+    }
+    let id = names.get(name);
+    if (id === undefined) {
+      id = add(t, name);
+      if (name === 'particle') particle = id;
+      else if (textures[id].java!.key !== name) {
+        textures[id] = { ...textures[id], java: { ...textures[id].java!, aliases: [...(textures[id].java!.aliases ?? []), name] } };
+        keys.add(name);
+      }
+    }
+    return withFaceTexture(face, id, textures[id].java!.key === variable && variable !== 'particle' ? undefined : variable);
+  };
+  const remap = new Map<string, string>();
+  for (const t of Object.values(preview?.textures ?? {})) remap.set(t.id, add(t, t.java!.key));
+  // The model's own faces whose variable the parent chain resolves.
+  const shown = effectiveTextures(state);
   const objects: Record<string, SceneObject> = { ...state.objects };
   const order = [...state.order];
   for (const id of state.order) {
@@ -391,8 +413,9 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
     if (!obj.cuboid) continue;
     const faces = { ...obj.cuboid.faces };
     for (const f of cuboidFaces) {
-      const texture = faces[f].variable === undefined ? undefined : byVariable.get(faces[f].variable!);
-      if (texture) faces[f] = withFaceTexture(faces[f], texture);
+      const variable = faces[f].variable;
+      const texture = faces[f].texture === null && variable !== undefined ? shown.get(variable) : undefined;
+      if (texture) faces[f] = bind(faces[f], texture, variable!);
     }
     objects[id] = { ...obj, cuboid: { ...obj.cuboid, faces } };
   }
@@ -401,7 +424,9 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
     const faces = Object.fromEntries(
       cuboidFaces.map((f) => {
         const face = obj.cuboid!.faces[f];
-        return [f, { ...face, texture: face.texture === null ? null : (remap.get(face.texture) ?? null) }];
+        if (face.texture === null) return [f, face];
+        const texture = preview!.textures[face.texture];
+        return [f, remap.has(face.texture) ? bind(face, texture, face.variable ?? texture.java!.key) : withFaceTexture(face, null)];
       }),
     ) as Record<CuboidFaceName, CuboidFace>;
     objects[id] = { ...obj, cuboid: { ...obj.cuboid!, faces } };
@@ -416,7 +441,13 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
       objects,
       order,
       textures,
-      java: { ...rest, textureSize: [textureSize[0], textureSize[1]], ...(Object.keys(display).length > 0 ? { display } : {}) },
+      java: {
+        ...rest,
+        particle,
+        textureSize: [textureSize[0], textureSize[1]],
+        ...(Object.keys(display).length > 0 ? { display } : {}),
+        ...(Object.keys(refs).length > 0 ? { textureRefs: refs } : {}),
+      },
     },
     elements: preview?.order.length ?? 0,
     textures: addedTextures,

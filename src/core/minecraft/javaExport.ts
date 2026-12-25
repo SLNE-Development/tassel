@@ -9,6 +9,7 @@ import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSett
 import { modelBox, uvSize } from './cuboid';
 import { exportDisplay } from './display';
 import { tidy } from './space';
+import { textureNames, variableTexture } from './textures';
 import { toMinecraftRotation } from './transforms';
 import { inRange, type Ranged } from './versions';
 
@@ -29,7 +30,10 @@ interface Rule<I> extends Ranged {
 
 /** The texture variable as faces refer to it. */
 function textureVar(state: DocState, { texture: id, variable }: CuboidFace): string {
-  if (id === null && variable !== undefined) return `#${variable}`;
+  if (variable !== undefined) {
+    const names = textureNames(state.textures, state.java?.particle);
+    if (id === null || variableTexture(names, state.java?.textureRefs ?? {}, variable) === id) return `#${variable}`;
+  }
   const texture = id === null ? undefined : (Object.hasOwn(state.textures, id) ? state.textures[id] : undefined);
   return texture?.java ? `#${texture.java.key}` : '#missing';
 }
@@ -122,15 +126,17 @@ const rootRules: readonly Rule<RootInput>[] = [
     key: 'textures',
     since: '26.3',
     write: ({ state, java }) => {
-      const textures = sortedTextures(state);
+      const textures = javaTextures(state);
       const refs = Object.entries(java.textureRefs ?? {});
       if (textures.length === 0 && java.particle === null && refs.length === 0) return undefined;
       const out: Json = {};
-      for (const texture of textures) out[texture.java!.key] = textureJson(texture);
+      // Every variable of a texture is written with its location, so that a child model can override each alone.
+      const variables = textures.flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])].map((name) => [name, t] as const));
+      for (const [name, texture] of variables.sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) out[name] = textureJson(texture);
       const particle = java.particle !== null && Object.hasOwn(state.textures, java.particle) ? state.textures[java.particle] : undefined;
       if (particle) out.particle = textureJson(particle);
-      // References to variables the parent model defines ("particle": "#all").
-      for (const [key, value] of refs) if (!Object.hasOwn(out, key)) out[key] = value;
+      // References to other variables, of this model or of a parent ("particle": "#all").
+      for (const [key, value] of refs) if (key === 'particle' || !Object.hasOwn(out, key)) out[key] = value;
       return Object.keys(out).length > 0 ? out : undefined;
     },
   },
@@ -141,11 +147,9 @@ const rootRules: readonly Rule<RootInput>[] = [
   { key: 'groups', since: '26.3', write: ({ groups }) => groups ?? undefined },
 ];
 
-/** Textures of the document that have a resource location, ordered by variable (numbers numerically). */
-function sortedTextures(state: DocState): Texture[] {
-  return Object.values(state.textures)
-    .filter((t) => t.java)
-    .sort((a, b) => a.java!.key.localeCompare(b.java!.key, 'en', { numeric: true }));
+/** Textures of the document that have a resource location. */
+function javaTextures(state: DocState): Texture[] {
+  return Object.values(state.textures).filter((t) => t.java);
 }
 
 function exportable(obj: SceneObject): obj is SceneObject & { cuboid: Cuboid } {

@@ -6,7 +6,8 @@
 	"textures": {
 		"side": "mymod:block/machine/side",
 		"top": "block/stone",
-		"particle": "mymod:block/machine/side"
+		"particle": "#side",
+		"edge": "#side"
 	},
 	"elements": [
 		{
@@ -21,7 +22,7 @@
 				},
 				"east": {
 					"uv": [0, 8, 16, 16],
-					"texture": "#side",
+					"texture": "#edge",
 					"cullface": "east"
 				},
 				"south": {

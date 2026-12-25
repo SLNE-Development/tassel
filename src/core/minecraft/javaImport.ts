@@ -55,6 +55,7 @@ interface ReadContext {
   readonly version: string;
   readonly warnings: string[];
   readonly textureSize: readonly [number, number];
+  readonly textures: Readonly<Record<string, Texture>>;
   /** Texture variable -> texture id. */
   readonly textureIds: ReadonlyMap<string, string>;
   /** Variables the parent chain defines or "textures" already warns about (no warning when a face uses one). */
@@ -112,6 +113,10 @@ function readFace(raw: unknown, name: CuboidFaceName, draft: ElementDraft, ctx: 
   const texture = variable === null ? null : (ctx.textureIds.get(variable) ?? null);
   // A variable the model does not define (a template's) is kept, so that export can write it back.
   const undefinedVariable = texture === null && variable && variable !== 'missing' ? variable : null;
+  // So is the name of a texture that is not its own variable (an alias or a reference), and "#particle", which
+  // follows the particle setting where a face painted with the texture does not.
+  const otherName = texture !== null && (ctx.textures[texture].java!.key !== variable || variable === 'particle') ? variable : null;
+  const kept = undefinedVariable ?? otherName;
   if (undefinedVariable !== null && !ctx.inherited?.has(undefinedVariable)) {
     const warning = `Face texture "#${undefinedVariable}" is not defined in "textures"; the reference is kept`;
     if (!ctx.warnings.includes(warning)) ctx.warnings.push(warning);
@@ -120,7 +125,7 @@ function readFace(raw: unknown, name: CuboidFaceName, draft: ElementDraft, ctx: 
   return {
     enabled: true,
     texture,
-    ...(undefinedVariable !== null ? { variable: undefinedVariable } : {}),
+    ...(kept !== null ? { variable: kept } : {}),
     uv,
     rotation,
     tintIndex: Number.isInteger(raw.tintindex) && (raw.tintindex as number) >= 0 ? (raw.tintindex as number) : null,
@@ -220,6 +225,12 @@ function readGroups(raw: unknown, warnings: string[]) {
   return { groups, elementGroup };
 }
 
+/** `locationKey` of a location as written: "minecraft:block/x" and "block/x" are the same. */
+function signatureOf(location: string, extra?: Readonly<Record<string, unknown>>): string {
+  const { namespace, folder, name } = parseLocation(location);
+  return locationKey(`${namespace}:${folder}/${name}`, extra);
+}
+
 /** What makes two texture variables the same texture: the location and the extra fields. */
 function locationKey(location: string, extra: Readonly<Record<string, unknown>> = {}): string {
   return JSON.stringify([location, Object.keys(extra).sort().map((key) => [key, extra[key]])]);
@@ -243,8 +254,8 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
       ? [raw.texture_size[0] as number, raw.texture_size[1] as number]
       : [16, 16];
 
-  // Textures: one document texture per resource location (and set of extra fields); "#var" entries are aliases
-  // of another variable.
+  // Textures: one document texture per resource location (and set of extra fields), which keeps the names of all
+  // variables that use it; "#var" entries are references to another variable.
   const textures: Record<string, Texture> = {};
   const textureIds = new Map<string, string>();
   const byLocation = new Map<string, string>();
@@ -253,12 +264,14 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
   let particle: string | null = null;
   /** Makes `key` refer to the texture of this location and these extra fields. */
   const define = (key: string, location: string, extra: TextureEntry['extra']): string => {
-    const signature = locationKey(location, extra);
+    const signature = signatureOf(location, extra);
     let id = byLocation.get(signature);
     if (!id) {
       id = newId();
       const parsed = parseLocation(location);
-      const image = opts.images?.[location];
+      // The model may spell the same location with and without "minecraft:".
+      const bare = location.replace(/^minecraft:/, '');
+      const image = opts.images?.[location] ?? opts.images?.[bare] ?? opts.images?.[`minecraft:${bare}`];
       if (!image) warnings.push(`Texture "${location}" was not found; a placeholder is shown instead`);
       textures[id] = {
         id,
@@ -267,19 +280,21 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
         data: image?.data ?? MISSING_TEXTURE_PNG,
         width: image?.width ?? 16,
         height: image?.height ?? 16,
-        java: { namespace: parsed.namespace, folder: parsed.folder, key: key === 'particle' ? `particle_${Object.keys(textures).length}` : key, ...(extra ? { extra } : {}) },
+        java: { namespace: parsed.namespace, folder: parsed.folder, key, ...(extra ? { extra } : {}) },
       };
       byLocation.set(signature, id);
       locations.set(id, location);
-    } else if (key !== 'particle' && textures[id].java!.key.startsWith('particle_')) {
-      // The image was first seen as the particle; it takes the name (and written form) of this real variable.
-      const { namespace, folder } = textures[id].java!;
-      textures[id] = { ...textures[id], java: { namespace, folder, key, ...(extra ? { extra } : {}) } };
     } else if (key !== 'particle') {
-      warnings.push(`Texture variables "${key}" and "${textures[id].java!.key}" use the same image; "${key}" is merged into it`);
+      const { aliases: names = [], ...ref } = textures[id].java!;
+      // An image first seen as the particle takes the variable (and written form) of this one.
+      const java =
+        ref.key === 'particle'
+          ? { namespace: ref.namespace, folder: ref.folder, key, ...(extra ? { extra } : {}) }
+          : { ...ref, aliases: [...names, key] };
+      textures[id] = { ...textures[id], java };
     }
     if (key === 'particle') particle = id;
-    else textureIds.set(key, id);
+    textureIds.set(key, id);
     return id;
   };
   const rawTextures = isObject(raw.textures) ? raw.textures : {};
@@ -314,11 +329,10 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     // The same image with other fields is another texture, which keeps them.
     if (hasExtra(alias) && locationKey(location, extra) !== locationKey(location, textures[end].java!.extra)) {
       variables[key] = define(key, location, extra);
-    } else if (key === 'particle') particle = end;
-    else {
-      const name = textures[end].java!.key;
+    } else {
+      textureRefs[key] = sprite;
       textureIds.set(key, end);
-      warnings.push(`Texture variable "${key}" is an alias of "#${name}"; faces using it now use "#${name}"`);
+      if (key === 'particle') particle = end;
     }
   }
   // Faces that use a variable only the parent model defines get that texture (written out explicitly on export).
@@ -329,33 +343,16 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
         const variable = isObject(face) && typeof face.texture === 'string' ? face.texture.replace(/^#/, '') : null;
         const location = variable !== null ? opts.inheritedTextures[variable] : undefined;
         if (variable === null || location === undefined || textureIds.has(variable) || location.startsWith('#')) continue;
-        let id = byLocation.get(locationKey(location));
-        if (!id) {
-          id = newId();
-          const parsed = parseLocation(location);
-          const image = opts.images?.[location];
-          if (!image) warnings.push(`Texture "${location}" was not found; a placeholder is shown instead`);
-          textures[id] = {
-            id,
-            name: parsed.name,
-            mimeType: 'image/png',
-            data: image?.data ?? MISSING_TEXTURE_PNG,
-            width: image?.width ?? 16,
-            height: image?.height ?? 16,
-            java: { namespace: parsed.namespace, folder: parsed.folder, key: variable },
-          };
-          byLocation.set(locationKey(location), id);
-        }
-        textureIds.set(variable, id);
+        // A reference of the model to a variable of the parent stays one; the texture gets the parent's name.
+        const name = followVariable(textureRefs, `#${variable}`).replace(/^#/, '');
+        textureIds.set(variable, textureIds.get(name) ?? define(name, location, undefined));
       }
     }
   }
-  // A particle texture that is only used as particle keeps a readable variable.
-  if (particle && textures[particle].java!.key.startsWith('particle_')) textures[particle] = { ...textures[particle], java: { ...textures[particle].java!, key: 'particle_texture' } };
 
   warnings.push(...displayIssues(raw.display, version));
   const quiet = new Set([...(opts.inheritedVariables ?? []), ...Object.keys(textureRefs)]);
-  const ctx: ReadContext = { version, warnings, textureSize, textureIds, inherited: quiet };
+  const ctx: ReadContext = { version, warnings, textureSize, textures, textureIds, inherited: quiet };
   const { groups, elementGroup } = readGroups(raw.groups, warnings);
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];

@@ -3,12 +3,14 @@
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
+import { freeName } from '../minecraft/cuboid';
+import { textureNames as textureVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
 import { placeObject, placementMatrix, type Placement } from '../placement';
 import { globMatcher } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { textureMimeTypes, textureSlots } from '../types';
-import type { DocState, Group, ImportedScene, Material, Modifier, SceneObject, Texture, TextureSlot } from '../types';
+import type { DocState, Group, ImportedScene, JavaTextureRef, Material, Modifier, SceneObject, Texture, TextureSlot } from '../types';
 import type { z } from 'zod';
 
 export interface ImportOptions extends Placement {
@@ -68,6 +70,24 @@ export function sameMaterial(a: Material, b: Material, textures: Readonly<Record
 
 type Brief = { id: string; name: string; reused: boolean };
 
+/** Every variable that textures, references and faces of a Minecraft document use. */
+function usedVariables(state: DocState): Set<string> {
+  const refs = Object.entries(state.java?.textureRefs ?? {});
+  const faces = Object.values(state.objects).flatMap((o) => Object.values(o.cuboid?.faces ?? {}).flatMap((f) => f.variable ?? []));
+  return new Set(['particle', ...textureVariables(state.textures).keys(), ...refs.flatMap(([name, value]) => [name, value.replace(/^#/, '')]), ...faces]);
+}
+
+/** The location with variables not yet in `taken`, which gets them. */
+function freeVariables(java: JavaTextureRef = { namespace: 'minecraft', folder: 'block', key: '0' }, taken: Set<string>): JavaTextureRef {
+  const free = (name: string) => {
+    const result = freeName(name === 'particle' ? 'particle_texture' : name, taken);
+    taken.add(result);
+    return result;
+  };
+  const key = free(java.key);
+  return { ...java, key, ...(java.aliases ? { aliases: java.aliases.map(free) } : {}) };
+}
+
 /**
  * Adds textures and materials to copies of the document's records. With `reuse`, a texture that the
  * document already has (`sameTexture`) and a material that it already has (`sameMaterial`; for a
@@ -79,6 +99,8 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
   const textures: Record<string, Texture> = { ...state.textures };
   const textureNames = existingTextures.map((t) => t.name);
   const reusedIds = new Set<string>();
+  // Minecraft documents: an added texture gets variables nothing in the document uses, so that no face changes.
+  const variables = state.java ? usedVariables(state) : null;
   // Textures: the same rules as texture.add; one that breaks them is left out.
   const textureIds = scene.textures.map((texture) => {
     const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
@@ -102,7 +124,7 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
     }
     const added: Texture = { ...texture, id: newId(), name: uniqueName(textureNames, texture.name || fallbackName) };
     textureNames.push(added.name);
-    textures[added.id] = added;
+    textures[added.id] = variables ? { ...added, java: freeVariables(added.java, variables) } : added;
     return added.id;
   });
 

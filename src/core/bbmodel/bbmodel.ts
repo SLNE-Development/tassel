@@ -323,7 +323,7 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
     images[location] = { data: t.data ?? MISSING_TEXTURE_PNG, width: t.data ? (t.width ?? 16) : 16, height: t.data ? (t.height ?? 16) : 16 };
     if (t.particle && particleKey === null) particleKey = key;
   }
-  if (particleKey !== null && particleKey !== 'particle' && !('particle' in javaTextures)) javaTextures.particle = `#${particleKey}`;
+  if (particleKey !== null && particleKey !== 'particle' && !('particle' in javaTextures)) javaTextures.particle = javaTextures[particleKey];
 
   // Elements.
   const faceWarned = new Set<string>();

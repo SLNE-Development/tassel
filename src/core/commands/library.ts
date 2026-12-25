@@ -199,7 +199,7 @@ function addLinkedTexture(state: DocState, link: TextureLink, image: { data: str
   };
   let textures: DocState['textures'] = { ...state.textures, [id]: texture };
   if (minecraft) {
-    textures = withJavaRefs(textures);
+    textures = withJavaRefs(textures, state.java?.textureRefs);
     textures = { ...textures, [id]: relinkedFields(textures[id], link) };
   }
   return { state: { ...state, textures }, id };
@@ -551,7 +551,7 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = withFaceTexture(nextFaces[face], textureId);
         nextObjects[objectId] = { ...s.objects[objectId], cuboid: { ...cuboid, faces: nextFaces } };
       }
-      if (!s.java || s.java.particle !== null) return { ...s, objects: nextObjects };
+      if (!s.java || s.java.particle !== null || s.java.textureRefs?.particle !== undefined) return { ...s, objects: nextObjects };
       // The first texture of a model is also its particle, as Minecraft needs one.
       return { ...s, objects: nextObjects, java: { ...s.java, particle: textureId } };
     });

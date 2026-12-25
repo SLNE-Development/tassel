@@ -1523,6 +1523,7 @@ export const de = {
       out_of_range: 'Das Element liegt außerhalb des erlaubten Bereichs (−16 bis 32 px).',
       rotation: 'Die Drehung kann in der Zielversion nicht ausgedrückt werden.',
       missing_texture: 'Eine Fläche hat keine Textur.',
+      undefined_variable: 'Eine Texturvariable ist nicht definiert; ohne ein Kindmodell, das sie setzt, fehlt die Textur.',
       generated_with_elements: 'Das Elternmodell „generated“ ignoriert Elemente.',
     },
 
