@@ -353,7 +353,7 @@ export const instanceCommands = [
     description:
       'Animate instances of a set, EACH ABOUT ITS OWN ORIGIN, optionally as a wave: e.g. "all trees in the polygon fall, starting at point P" is one call: { set, inside: { polygon }, fromFrame: 0, toFrame: 20, rotate: [90, 0, 0], hide: true, stagger: { from: [x, z], secondsPerMeter: 0.05 } }. ' +
       'Each instance moves from its pose at its start frame by `translate` (world offset, meters), `rotate` (Euler XYZ degrees about its origin) and `scale` (factor, about its origin; > 0). ' +
-      '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame, hidden before (where it already has visibility keys before that, they stay and it is hidden from the frame before the start). ' +
+      '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame, hidden before (where it already has visibility keys before the frame in front of the start, they stay and it is hidden from that frame). ' +
       '`stagger` delays each instance by its distance to `from` [x, z] times `secondsPerMeter` (converted with the animation fps) - a wave travelling outwards. Without stagger all move together. ' +
       'Which instances: `ids`, `inside` + `where`, or `selected: true`; with none, all. Existing keys of the written channels in each instance\'s motion range are replaced. ' +
       'This is the per-instance form of anim.add_motion (whole objects); anim.evaluate and instances.evaluate report per-instance visibility. Returns { instances, fromFrame, lastFrame, keysWritten }. One undo step.',
@@ -431,7 +431,9 @@ export const instanceCommands = [
         if (p.show) {
           // Before the first visibility key the static visibility applies, so the "hidden" key goes on frame 0 - or,
           // to leave earlier keys their say, directly before the start.
-          const off = track.visible?.some((k) => k.frame < from) ? from - 1 : 0;
+          // A key on the frame before the start does not count: it is overwritten, and may be the lone "hidden" key
+          // that earlier versions wrote.
+          const off = track.visible?.some((k) => k.frame < from - 1) ? from - 1 : 0;
           const fresh = [...(from > 0 ? [{ frame: off, value: false, interpolation: 'step' as const }] : []), { frame: from, value: true, interpolation: 'step' as const }];
           track.visible = replaceRange(track.visible, off, from, fresh);
           keys += fresh.length;

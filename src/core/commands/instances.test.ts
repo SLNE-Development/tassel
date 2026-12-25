@@ -96,6 +96,20 @@ describe('instances.add_motion show and hide', () => {
     ]);
   });
 
+  it('repairs a reveal that was saved with only the frame before the start hidden', async () => {
+    const set = await instanceSet(origin);
+    const doc = activeDoc(app);
+    const object = doc.state.objects[set];
+    const visible = [
+      { frame: 19, value: false, interpolation: 'step' as const },
+      { frame: 20, value: true, interpolation: 'step' as const },
+    ];
+    const broken = { ...object, instances: { ...object.instances!, tracks: { a: { visible } } } };
+    app = withDoc(app, { ...doc, state: { ...doc.state, objects: { ...doc.state.objects, [set]: broken } } });
+    await run('instances.add_motion', { set, fromFrame: 20, toFrame: 30, show: true });
+    expect(await shownFrames(set, 'a')).toEqual([[20, 40]]);
+  });
+
   it('hides at the end frame, from the static visibility before', async () => {
     const set = await instanceSet([
       { id: 'a', position: [0, 0, 0] },
