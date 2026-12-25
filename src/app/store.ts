@@ -74,7 +74,7 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
   const run = () => runCommandOn(def, ctx, params, options?.documentId);
   const start = () => jobWrapper?.(id, params, options, run) ?? run();
-  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true, options?.transaction);
+  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true, options?.transaction, id);
 }
 
 /**
@@ -84,12 +84,12 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
  * it rejects with "... was withdrawn before it started" and the queue goes on. Once started, an entry
  * runs to its end. A concurrent entry (a render) starts after the queue too but nothing waits for it.
  */
-function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false, transaction?: string): Promise<T> {
+function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false, transaction?: string, command?: string): Promise<T> {
   const guarded = () => {
     if (signal?.aborted) return Promise.reject(new Error(`${what} was withdrawn before it started`));
     // An open transaction learns who did what from the moment the entry really starts to the moment it settles.
     // A concurrent entry (a render) never writes, so it opens no such window.
-    const settled = concurrent ? null : startEntry(useApp.getState(), transaction);
+    const settled = concurrent ? null : startEntry(useApp.getState(), transaction, command);
     if (!settled) return start();
     let running: Promise<T>;
     try {

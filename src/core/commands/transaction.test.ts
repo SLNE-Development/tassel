@@ -89,7 +89,7 @@ describe('commit', () => {
 // A command the way the command queue runs one of the batch: an entry labelled with the transaction.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function agent(id: string, params?: unknown, documentId?: string): Promise<any> {
-  const settled = startEntry(app, 'tx');
+  const settled = startEntry(app, 'tx', id);
   try {
     return documentId ? await runCommandOn(byId.get(id)!, ctx, params, documentId) : await run(id, params);
   } finally {

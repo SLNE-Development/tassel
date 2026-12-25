@@ -219,6 +219,19 @@ fn wrong_commands_execute_nothing() {
 }
 
 #[test]
+fn the_transaction_tools_are_not_batch_commands() {
+  for tool in ["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"] {
+    for transaction in [false, true] {
+      let mock = Mock::new();
+      let output = batch(&mock, json!({ "transaction": transaction, "commands": [add("a"), { "tool": tool, "params": { "label": "x" } }] }));
+      assert!(only_error(&output).contains("transaction tools cannot be commands of a batch"), "{tool}");
+      assert_eq!(output.value["errors"][0]["index"], 1);
+      assert!(mock.calls().is_empty(), "nothing runs: {tool}");
+    }
+  }
+}
+
+#[test]
 fn nested_batch_is_rejected() {
   let mock = Mock::new();
   let output = batch(&mock, json!({ "commands": [add("a"), { "tool": "batch", "params": { "commands": [add("b")] } }] }));

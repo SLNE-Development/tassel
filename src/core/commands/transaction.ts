@@ -46,23 +46,27 @@ interface Open extends Snapshot {
 
 const open = new Map<string, Open>();
 /** The queue entry that is running now (null when idle): the begin call reads its label to switch tracking on. */
-let running: { tag: string | undefined } | null = null;
+let running: { tag: string | undefined; command: string | undefined } | null = null;
 
-/**
- * The key a transaction is stored under: the label of the queue entry that runs the call (the backend's unique
- * tag of a transaction batch, see ExecuteOptions.transaction), else the `label` param. The param may collide
- * (two batches with the same job id), the tag does not.
- */
 /** Tags and labels live in separate key spaces: a label can never be mistaken for a tag. */
 function tagKey(tag: string): string {
   return `\u0000${tag}`;
 }
 
-function keyOf(label: string): string {
-  return running?.tag === undefined ? label : tagKey(running.tag);
+/**
+ * The key a transaction is stored under: the unique tag of the queue entry that runs the bracket command
+ * `command` (the backend's tag of a transaction batch, see ExecuteOptions.transaction), else the `label` param.
+ * The param may collide (two batches with the same job id), the tag does not. A command run INSIDE another
+ * entry (a script's tessel.execute) is not that entry's bracket call and uses the plain label.
+ */
+function keyOf(label: string, command: string): string {
+  return running?.tag !== undefined && running.command === command ? tagKey(running.tag) : label;
 }
 
-const labelParam =z.string().min(1).max(200).default('transaction').describe('Name of the transaction (the batch job id).');
+/** The key as shown in messages: the tag or label without the internal prefix. */
+const shown = (key: string): string => (key.startsWith('\u0000') ? key.slice(1) : key);
+
+const labelParam = z.string().min(1).max(200).default('transaction').describe('Name of the transaction (the batch job id).');
 
 /** Attributes what differs from what the tracker has seen to the batch (`own`) or to somebody else. */
 function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolean): void {
@@ -79,12 +83,13 @@ function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolea
 /**
  * A command queue entry starts now; returns the function to call when it has settled (also when it failed).
  * `tag` is the label of the transaction the entry belongs to (see `ExecuteOptions.transaction`), if any.
- * Everything that changed since the last settle was not done by this entry and is noted as somebody else's.
+ * Everything that changed since the last settle was not done by this entry and is noted as somebody else's;
+ * so is whatever a command writes after its entry settled.
  * Not for concurrent entries (renders): they never write to the state, so they open no window.
  */
-export function startEntry(app: AppState, tag?: string): (app: AppState) => void {
+export function startEntry(app: AppState, tag?: string, command?: string): (app: AppState) => void {
   for (const tx of open.values()) if (tx.tracker.tracking) note(tx.tracker, app.docs, false);
-  const entry = { tag };
+  const entry = { tag, command };
   running = entry;
   return (after) => {
     if (running === entry) running = null;
@@ -92,10 +97,10 @@ export function startEntry(app: AppState, tag?: string): (app: AppState) => void
   };
 }
 
-function take(label: string): Open {
-  const tx = open.get(label);
-  if (!tx) throw new Error(`No transaction "${label}" was started (history_begin_transaction)`);
-  open.delete(label);
+function take(key: string): Open {
+  const tx = open.get(key);
+  if (!tx) throw new Error(`No transaction "${shown(key)}" was started (history_begin_transaction)`);
+  open.delete(key);
   return tx;
 }
 
@@ -163,8 +168,8 @@ export const transactionCommands = [
       const app = ctx.get();
       const doc = activeDoc(app);
       // The backend labels the begin call too: only then are the later entries told apart.
-      const key = keyOf(p.label);
-      if (open.has(key)) throw new Error(`A transaction "${key}" is already open`);
+      const key = keyOf(p.label, 'history.begin_transaction');
+      if (open.has(key)) throw new Error(`A transaction "${shown(key)}" is already open`);
       const tracking = running?.tag !== undefined && tagKey(running.tag) === key;
       const tracker: Tracker = { tracking, seen: app.docs, agentCreated: new Set(), agentChanged: new Set(), foreignCreated: new Set(), foreignChanged: new Set() };
       open.set(key, { docId: doc.id, docs: app.docs, activeDocId: app.activeDocId, tracker });
@@ -180,7 +185,7 @@ export const transactionCommands = [
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
-      const snapshot = take(keyOf(p.label));
+      const snapshot = take(keyOf(p.label, 'history.commit_transaction'));
       const { docs: earlier, tracker } = snapshot;
       // Documents somebody else edited meanwhile keep their steps as they are (not folded, so their edits do not join the batch's undo step).
       const others: ReadonlySet<string> = tracker.tracking ? tracker.foreignChanged : new Set();
@@ -216,7 +221,7 @@ export const transactionCommands = [
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {
-      const snapshot = take(keyOf(p.label));
+      const snapshot = take(keyOf(p.label, 'history.rollback_transaction'));
       const { tracker } = snapshot;
       let summary: Restored = { restored: 0, closed: 0 };
       ctx.set((app) => {

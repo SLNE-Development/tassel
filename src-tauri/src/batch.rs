@@ -647,6 +647,9 @@ fn parse_command(
   if tool == "batch" {
     return Err(problem(Some(&tool), label.as_deref(), tools::NESTED_BATCH.into()));
   }
+  if TRANSACTION_TOOLS.contains(&tool.as_str()) {
+    return Err(problem(Some(&tool), label.as_deref(), TRANSACTION_TOOL_IN_BATCH.into()));
+  }
   if let Some(reason) = tool_problem(&tool) {
     return Err(problem(Some(&tool), label.as_deref(), reason));
   }
@@ -864,6 +867,11 @@ async fn write_checkpoint(path: &str, total: usize, next: usize, reached: usize,
     log::warn!("Could not write the batch checkpoint {path}: {e}");
   }
 }
+
+/// The undo brackets of a transaction batch: the batch runs them itself, a command of the batch must not.
+const TRANSACTION_TOOLS: [&str; 3] = ["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"];
+const TRANSACTION_TOOL_IN_BATCH: &str =
+  "the transaction tools cannot be commands of a batch: set \"transaction\": true on the batch instead, it begins, commits or rolls back by itself";
 
 /// Reserved field the frontend takes out of the params of a command (src/bridge/mcp.ts): it names the
 /// transaction the command belongs to, so the editor tells the batch's own commands from the user's edits

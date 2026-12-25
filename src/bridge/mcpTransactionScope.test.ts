@@ -1,8 +1,9 @@
 // A transaction rolls back only what the batch's own commands did: the commands carry the transaction label
 // (the backend adds `transactionLabel` to every call of a transaction batch), everything else is somebody else's work.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
+import { runSandboxed } from '../agentTools/scriptSandbox';
 import { commandsById } from '../core/commands';
 import { defineCommand, runCommand } from '../core/commands/registry';
 import { createAppState } from '../core/state';
@@ -177,5 +178,40 @@ describe('transactions are keyed by the unique tag, not the label', () => {
     expect(again.error).toMatch(/already open/);
     // A manual begin with the default label does not collide with a batch's tag.
     expect((await call('history.begin_transaction', { label: 'a' })).ok).toBe(true);
+  });
+});
+
+// Scripts refuse the bracket commands already (they cannot be run from a script); the transaction must survive the attempt.
+describe('a script cannot end or restart the batch transaction', () => {
+  beforeEach(() => {
+    services.agent = {
+      async composeSheet() {
+        return '';
+      },
+      async writePng() {},
+      runJs: (code, args, handler) => runSandboxed(code, args, handler, (level, text) => void handler({ op: 'log', level, text })),
+    };
+  });
+  afterEach(() => {
+    services.agent = null;
+  });
+
+  it('keeps the transaction open when a tagged script commits or rolls back by itself', async () => {
+    const first = app().activeDocId;
+    await call('history.begin_transaction', batch({ label: 'tx' }));
+    await call('scene.add_primitive', batch({ type: 'cube' }));
+    const script = await call('script.run', batch({ code: "await tessel.execute('history_commit_transaction', { label: 'tx' });" }));
+    expect(script.ok).toBe(false);
+    // The batch's own end still finds its transaction.
+    const result = await call('history.rollback_transaction', batch({ label: 'tx' }));
+    expect(result).toMatchObject({ ok: true, result: { rolledBack: true } });
+    expect(objects(first)).toBe(0);
+  });
+
+  it('does not take a nested begin for a second begin of the batch', async () => {
+    await call('history.begin_transaction', batch({ label: 'tx' }));
+    const script = await call('script.run', batch({ code: "await tessel.execute('history_begin_transaction', { label: 'tx' });" }));
+    expect(script.ok).toBe(false);
+    expect((await call('history.rollback_transaction', batch({ label: 'tx' }))).ok).toBe(true);
   });
 });
