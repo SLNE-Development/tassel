@@ -122,7 +122,8 @@ pub fn native_tools() -> Vec<NativeTool> {
       name: "file_export",
       description: "Export a document to a 3D file on disk for use in other tools and game engines. \
         The file extension chooses the format: .glb (binary glTF 2.0, one self-contained file with materials, \
-        textures, UVs and the group hierarchy - usually what you want), .gltf (the same as JSON text with everything \
+        textures, UVs, the groups and the parents of objects as a node hierarchy, and empties as nodes - usually what \
+        you want), .gltf (the same as JSON text with everything \
         embedded as base64), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
         texture images <name>_<texture>.png are written into the same folder), .stl (binary, triangles only, for 3D \
         printing), .ply (binary, triangles with normals and UVs), .usdz (USD archive for AR viewers) or .json (a \
@@ -154,8 +155,8 @@ pub fn native_tools() -> Vec<NativeTool> {
     NativeTool {
       name: "file_import",
       description: "Import a file from disk into the document. A 3D model (.glb, .gltf, .obj, .stl, .ply, .fbx) \
-        adds its meshes as new objects, with materials, embedded textures and the node hierarchy (as groups) where \
-        the format has them, as one undo step; the new objects are selected. Only the one file is read: an .obj \
+        adds its meshes as new objects, with materials, embedded textures and the node hierarchy (as groups, or for \
+        some .glb and .gltf files as parent objects, see hierarchy) where the format has them, as one undo step; the new objects are selected. Only the one file is read: an .obj \
         comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
         self-contained (use .glb otherwise). Triangle formats arrive as triangle meshes; FBX files are converted \
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
@@ -169,6 +170,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "string",
             "description": "Absolute path of the file to import: .glb, .gltf, .obj, .stl, .ply, .fbx, or an image (.png, .jpg, .jpeg, .webp)."
           },
+          "hierarchy": hierarchy_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -213,6 +215,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "default": true,
             "description": "Reuse materials of the document that are equal to imported ones (same name and values) instead of adding copies."
           },
+          "hierarchy": hierarchy_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -696,16 +699,37 @@ impl<'a> ExportArgs<'a> {
   }
 }
 
+/// What the nodes of a glTF file become (`importHierarchies` in src/core/types.ts).
+const HIERARCHIES: [&str; 3] = ["auto", "objects", "groups"];
+
+fn hierarchy_schema() -> Value {
+  json!({
+    "type": "string",
+    "enum": HIERARCHIES,
+    "default": "auto",
+    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups."
+  })
+}
+
+fn opt_hierarchy(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("hierarchy") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if HIERARCHIES.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"hierarchy\" must be \"auto\", \"objects\" or \"groups\"".into()),
+  }
+}
+
 struct ImportArgs<'a> {
   path: &'a str,
   format: String,
   is_image: bool,
+  hierarchy: Option<&'a str>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ImportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_import", &["path", "documentId"])?;
+    let map = object(args, "file_import", &["path", "hierarchy", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -721,7 +745,7 @@ impl<'a> ImportArgs<'a> {
       };
       return Err(format!("Cannot import .{format} files. Supported import formats: {IMPORT_FORMATS}.{hint}"));
     }
-    Ok(Self { path, format, is_image, document_id: opt_str(map, "documentId")? })
+    Ok(Self { path, format, is_image, hierarchy: opt_hierarchy(map)?, document_id: opt_str(map, "documentId")? })
   }
 }
 
@@ -735,7 +759,8 @@ struct PlaceArgs<'a> {
 
 impl<'a> PlaceArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    const KEYS: [&str; 8] = ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "documentId"];
+    const KEYS: [&str; 9] =
+      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "documentId"];
     let map = object(args, "scene_place_model", &KEYS)?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
@@ -788,6 +813,9 @@ impl<'a> PlaceArgs<'a> {
     placement.insert("groupName".into(), json!(name));
     if let Some(reuse) = opt_bool(map, "reuseMaterials")? {
       placement.insert("reuseMaterials".into(), json!(reuse));
+    }
+    if let Some(hierarchy) = opt_hierarchy(map)? {
+      placement.insert("hierarchy".into(), json!(hierarchy));
     }
     Ok(Self { path, format, placement, document_id: opt_str(map, "documentId")? })
   }
@@ -964,7 +992,7 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ImportArgs { path, format, is_image, document_id } = ImportArgs::parse(args)?;
+  let ImportArgs { path, format, is_image, hierarchy, document_id } = ImportArgs::parse(args)?;
   let bytes = files::read_bytes_limited(path).await?;
   if bytes.is_empty() {
     return Err(format!("\"{path}\" is empty"));
@@ -983,7 +1011,10 @@ async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     let texture = frontend.call("texture.add", with_document(params, document_id), FILE_TIMEOUT).await?;
     json!({ "texture": texture, "width": width, "height": height })
   } else {
-    let params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
+    let mut params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
+    if let Some(hierarchy) = hierarchy {
+      params["hierarchy"] = json!(hierarchy);
+    }
     frontend.call("import.file", with_document(params, document_id), FILE_TIMEOUT).await?
   };
 
