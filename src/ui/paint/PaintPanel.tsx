@@ -189,11 +189,15 @@ function Target({ target }: { target: PaintTarget }) {
 }
 
 /** The height texture is not bound to the material; a normal map generated from it is. */
-function Height() {
+function Height({ materialId, textureId }: { materialId: string; textureId: string }) {
   const [strength, setStrength] = useState(2);
-  const t = useT().paint;
+  const documentState = useApp(selectDocState);
+  const dictionary = useT();
+  const t = dictionary.paint;
+  const options = [...heightTextureOptions(documentState, textureId).map((tex) => ({ value: tex.id, title: tex.name })), { value: '', title: dictionary.materials.noTexture }];
   return (
     <div className="flex flex-col gap-1.5 rounded-md bg-ink px-2.5 py-2 ring-1 ring-line ring-inset">
+      <PickMenu label={t.slots.height} value={textureId} placeholder="" options={options} onChange={(id) => chooseHeightTexture(materialId, id)} />
       <p className="text-[calc(12px*var(--font-scale))] leading-snug text-dim">{t.heightPreview}</p>
       <div className="flex items-center gap-1.5">
         <div className="w-24 shrink-0">
@@ -420,7 +424,7 @@ export function PaintPanel() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <Target target={target} />
         {problem && <Problem target={target} />}
-        {!problem && texture && target.slot === 'height' && <Height />}
+        {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
         {!problem && texture && <Layers texture={texture} active={target.layer} />}
       </div>
     </section>

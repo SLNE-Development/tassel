@@ -120,10 +120,25 @@ export interface PaintTarget {
   problem: PaintProblem | null;
 }
 
-/** The textures of the document that can be chosen as a height texture: those small enough to paint. */
-export const heightTextureOptions = (state: DocState): Texture[] => Object.values(state.textures).filter((t) => t.width <= MAX_PAINT_SIZE && t.height <= MAX_PAINT_SIZE);
+/**
+ * The textures that can be chosen as a height texture: small enough to paint, and not shown by a material
+ * slot or an element face (painting heights into those would ruin them). `current` stays in the list.
+ */
+export function heightTextureOptions(state: DocState, current?: string): Texture[] {
+  const used = new Set<string | null>([
+    ...Object.values(state.materials).flatMap((m) => Object.values(m.maps)),
+    ...Object.values(state.objects).flatMap((o) => Object.values(o.cuboid?.faces ?? {}).map((f) => f.texture)),
+  ]);
+  return Object.values(state.textures).filter((t) => t.id === current || (!used.has(t.id) && t.width <= MAX_PAINT_SIZE && t.height <= MAX_PAINT_SIZE));
+}
 
-export const chooseHeightTexture = (materialId: string, textureId: string) => usePaint.setState((s) => ({ heightTexture: { ...s.heightTexture, [materialId]: textureId } }));
+/** An empty `textureId` takes the choice back. */
+export function chooseHeightTexture(materialId: string, textureId: string): void {
+  usePaint.setState((s) => {
+    const { [materialId]: _, ...others } = s.heightTexture;
+    return { heightTexture: textureId ? { ...others, [materialId]: textureId } : others };
+  });
+}
 
 /** The texture painted for `slot` on the material, if there is one. */
 function slotTexture(state: DocState, material: Material, ui: PaintUiState): Texture | undefined {
