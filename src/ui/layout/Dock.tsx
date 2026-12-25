@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { ChevronsDownUp, ChevronsUpDown, PanelLeft, PanelRight, X } from 'lucide-react';
-import { useMemo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useMemo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
@@ -8,7 +8,8 @@ import { useT } from '../../i18n';
 import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
-import { closePanel, movePanel, openPanel, setCollapsed, setColumnWidth, updateLayout, useLayout } from './layoutStore';
+import { PanelErrorBoundary } from '../ErrorFallbacks';
+import { closePanel, movePanel, openPanel, setCollapsed, freezeForResize, setColumnWidth, updateLayout, useLayout } from './layoutStore';
 import * as model from './model';
 import type { DockColumn, DockGroup, Side } from './model';
 import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './registry';
@@ -16,8 +17,7 @@ import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './r
 // The two sidebars: their columns, the groups stacked in them, the tabs of a group, the dividers that
 // resize them, and dragging panels by their header to dock them elsewhere.
 
-/** The centre keeps at least this width (CSS px) when a sidebar is widened. */
-const MIN_CENTRE_WIDTH = 320;
+const { MIN_CENTRE_WIDTH } = model;
 /** Pointer travel (screen px) before pressing a header becomes a drag. */
 const DRAG_THRESHOLD = 5;
 const KEY_STEP = 16;
@@ -222,15 +222,35 @@ function separatorKeys(event: KeyboardEvent, decrease: string, increase: string)
 }
 
 /** Resizes a column from its edge towards the centre. */
-function ColumnHandle({ column, side, defs }: { column: DockColumn; side: Side; defs: readonly PanelDef[] }) {
+function ColumnHandle({
+  column,
+  width: shownWidth,
+  shownWidths,
+  side,
+  defs,
+}: {
+  column: DockColumn;
+  width: number;
+  /** The widths on screen of all columns. */
+  shownWidths: ReadonlyMap<string, number>;
+  side: Side;
+  defs: readonly PanelDef[];
+}) {
   const t = useT();
   const sign = side === 'left' ? 1 : -1;
+  // Dragging starts from the width on screen (which may be narrower than the stored one) and stores the result.
   /** The widest the column can get without squeezing the centre below its minimum (never less than it is now: narrowing always works). */
   const maxWidth = () => {
     const centre = centreElement();
-    return centre ? Math.max(column.width, column.width + centre.offsetWidth - MIN_CENTRE_WIDTH) : model.MAX_COLUMN_WIDTH;
+    return centre ? Math.max(shownWidth, shownWidth + centre.offsetWidth - MIN_CENTRE_WIDTH) : model.MAX_COLUMN_WIDTH;
   };
-  const resize = (width: number, limit = maxWidth()) => setColumnWidth(column.id, Math.min(limit, width));
+  // While the columns are fitted, the others keep larger stored widths than they show; resizing one would
+  // re-spread that overflow and undo part of the change. So an actual resize first stores what is on screen
+  // for the narrowed columns (see `freezeForResize`); a plain click stores nothing.
+  const resize = (width: number, limit = maxWidth()) => {
+    freezeForResize(shownWidths, column.id);
+    setColumnWidth(column.id, Math.min(limit, width));
+  };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -238,11 +258,16 @@ function ColumnHandle({ column, side, defs }: { column: DockColumn; side: Side; 
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
-    const startWidth = column.width;
+    const startWidth = shownWidth;
     const limit = maxWidth();
     const zoom = zoomOf(handle.parentElement!);
     document.documentElement.classList.add('dock-resizing-x');
-    const move = (e: PointerEvent) => resize(startWidth + (sign * (e.clientX - startX)) / zoom, limit);
+    // The first real move starts the resize; a click without movement leaves the layout alone.
+    const gesture = model.createResizeGesture(startX, startWidth, sign, zoom, limit, {
+      onFirstMove: () => freezeForResize(shownWidths, column.id),
+      onWidth: (width) => setColumnWidth(column.id, width),
+    });
+    const move = (e: PointerEvent) => gesture(e.clientX);
     const end = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
@@ -256,7 +281,7 @@ function ColumnHandle({ column, side, defs }: { column: DockColumn; side: Side; 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Arrow keys move the divider in their direction, whichever side the column is on.
     const step = separatorKeys(event, 'ArrowLeft', 'ArrowRight') * sign;
-    if (step) resize(column.width + step);
+    if (step) resize(shownWidth + step);
     else if (event.key === 'Home') resize(model.MIN_COLUMN_WIDTH);
     else if (event.key === 'End') resize(model.MAX_COLUMN_WIDTH);
     else if (event.key === 'Enter') resize(model.defaultColumnWidth(column, defs));
@@ -268,7 +293,7 @@ function ColumnHandle({ column, side, defs }: { column: DockColumn; side: Side; 
       role="separator"
       aria-orientation="vertical"
       aria-label={t.layout.resizeColumn}
-      aria-valuenow={column.width}
+      aria-valuenow={shownWidth}
       aria-valuemin={model.MIN_COLUMN_WIDTH}
       aria-valuemax={model.MAX_COLUMN_WIDTH}
       tabIndex={0}
@@ -398,7 +423,7 @@ function TabStrip({ group, panels, active }: { group: DockGroup; panels: readonl
   );
 }
 
-function GroupView({ group, column, visible }: { group: DockGroup; column: DockColumn; visible: readonly PanelDef[] }) {
+function GroupView({ group, column, visible, scale }: { group: DockGroup; column: DockColumn; visible: readonly PanelDef[]; scale: number }) {
   const t = useT();
   const active = visible.find((p) => p.id === group.active) ?? visible[0];
   const Component = active.component;
@@ -408,7 +433,7 @@ function GroupView({ group, column, visible }: { group: DockGroup; column: DockC
       data-dock-group={group.id}
       data-dock-column-id={column.id}
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${group.collapsed ? 'dock-collapsed' : ''}`}
-      style={{ flex: group.collapsed ? '0 0 auto' : `${group.weight} 1 0px` }}
+      style={{ flex: group.collapsed ? '0 0 auto' : `${group.weight * scale} 1 0px` }}
     >
       {visible.length > 1 && <TabStrip group={group} panels={visible} active={active.id} />}
       <div
@@ -421,7 +446,9 @@ function GroupView({ group, column, visible }: { group: DockGroup; column: DockC
         onDoubleClick={(e) => headerAt(e.target, e.currentTarget) && setCollapsed(group.id, !group.collapsed)}
         onContextMenu={(e) => headerAt(e.target, e.currentTarget, true) && openMenu(e, active.id, group.id)}
       >
-        <Component key={active.id} />
+        <PanelErrorBoundary key={active.id} title={title} onClose={() => closePanel(active.id)}>
+          <Component />
+        </PanelErrorBoundary>
       </div>
     </div>
   );
@@ -429,14 +456,9 @@ function GroupView({ group, column, visible }: { group: DockGroup; column: DockC
 
 // ---- sidebars ------------------------------------------------------------------------------------
 
-/** One sidebar: its columns, left to right, with what they show in the current workspace and format. */
-export function DockSide({ side }: { side: Side }) {
-  const columns = useLayout((s) => s.layout[side]);
-  const defs = usePanelRegistry((s) => s.panels);
-  const context = usePanelContext();
-  const t = useT();
-  const byId = useMemo(() => new Map(defs.map((d) => [d.id, d])), [defs]);
-  const shown = columns
+/** The columns of one side that have something to show now, with their visible groups. */
+function shownColumns(columns: readonly DockColumn[], byId: ReadonlyMap<string, PanelDef>, context: PanelContext) {
+  return columns
     .map((column, index) => ({
       column,
       index,
@@ -445,32 +467,105 @@ export function DockSide({ side }: { side: Side }) {
         .filter((g) => g.visible.length > 0),
     }))
     .filter((c) => c.groups.length > 0);
+}
+
+/** Width of the shell (tool rail, sidebars, centre) in CSS px; 0 until measured. Set by `DockFit`. */
+const useShellWidth = create<{ width: number }>(() => ({ width: 0 }));
+
+/**
+ * The widths the columns are shown with: the stored (preferred) widths, narrowed to what the shell leaves
+ * room for. Recomputed whenever the shell resizes or columns appear or disappear (layout, format, workspace),
+ * so nothing narrowed is ever written back and the columns widen again with the window.
+ */
+function useDisplayWidths(): ReadonlyMap<string, number> {
+  const layout = useLayout((s) => s.layout);
+  const defs = usePanelRegistry((s) => s.panels);
+  const context = usePanelContext();
+  const shellWidth = useShellWidth((s) => s.width);
+  return useMemo(() => {
+    const byId = new Map(defs.map((d) => [d.id, d]));
+    const shown = new Set([...shownColumns(layout.left, byId, context), ...shownColumns(layout.right, byId, context)].map((c) => c.column.id));
+    return model.fittedWidths(layout, { max: shellWidth > 0 ? model.budgetMax(shellWidth) : Infinity, shown });
+  }, [layout, defs, context, shellWidth]);
+}
+
+/** One sidebar: its columns, left to right, with what they show in the current workspace and format. */
+export function DockSide({ side }: { side: Side }) {
+  const columns = useLayout((s) => s.layout[side]);
+  const defs = usePanelRegistry((s) => s.panels);
+  const context = usePanelContext();
+  const widths = useDisplayWidths();
+  const t = useT();
+  const byId = useMemo(() => new Map(defs.map((d) => [d.id, d])), [defs]);
+  const shown = shownColumns(columns, byId, context);
   return (
     <div aria-label={side === 'left' ? t.layout.leftSidebar : t.layout.rightSidebar} role="complementary" className="flex min-h-0 min-w-0">
-      {shown.map(({ column, index, groups }) => (
+      {shown.map(({ column, index, groups }) => {
+        // Weights of the groups on screen add up to at least 1, whatever was stored or is hidden right now.
+        const scale = model.weightScale(groups.map((g) => g.group));
+        const width = widths.get(column.id) ?? column.width;
+        return (
         <div
           key={column.id}
           data-dock-column={column.id}
           data-dock-side={side}
           data-dock-index={index}
           className={`relative flex min-h-0 shrink-0 flex-col bg-panel ${side === 'left' ? 'border-r' : 'border-l'} border-line`}
-          style={{ width: column.width }}
+          style={{ width }}
         >
           {groups.map(({ group, visible }, i) => (
-            <GroupSlot key={group.id} column={column} group={group} visible={visible} previous={i > 0 ? groups[i - 1].group : null} defs={defs} />
+            <GroupSlot key={group.id} column={column} group={group} visible={visible} scale={scale} previous={i > 0 ? groups[i - 1].group : null} defs={defs} />
           ))}
-          <ColumnHandle column={column} side={side} defs={defs} />
+          <ColumnHandle column={column} width={width} shownWidths={widths} side={side} defs={defs} />
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-function GroupSlot({ column, group, visible, previous, defs }: { column: DockColumn; group: DockGroup; visible: readonly PanelDef[]; previous: DockGroup | null; defs: readonly PanelDef[] }) {
+function GroupSlot({
+  column,
+  group,
+  visible,
+  scale,
+  previous,
+  defs,
+}: {
+  column: DockColumn;
+  group: DockGroup;
+  visible: readonly PanelDef[];
+  scale: number;
+  previous: DockGroup | null;
+  defs: readonly PanelDef[];
+}) {
   return (
     <>
       {previous && <GroupDivider column={column} above={previous} below={group} defs={defs} />}
-      <GroupView group={group} column={column} visible={visible} />
+      <GroupView group={group} column={column} visible={visible} scale={scale} />
     </>
   );
+}
+
+/**
+ * Measures the shell the sidebars live in, so they can be shown narrower than their stored width when it is
+ * too small (see `useDisplayWidths`). The shell's own width does not depend on the columns, so the
+ * observer never feeds back. Renders nothing.
+ */
+export function DockFit() {
+  // Layout effect: the first paint already uses the fitted widths.
+  useLayoutEffect(() => {
+    const shell = centreElement()?.parentElement;
+    if (!shell) return;
+    const update = () => useShellWidth.setState({ width: shell.offsetWidth });
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+  return null;
 }

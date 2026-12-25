@@ -27,6 +27,7 @@ function take(label: string): Snapshot {
 export const transactionCommands = [
   defineCommand({
     id: 'history.begin_transaction',
+    internal: true,
     title: 'Transaktion beginnen',
     description:
       'Start an all-or-nothing change of this document (used by batch { transaction: true }): remembers the document as it is now. End it with history_commit_transaction (all changes since then become one undo step) or history_rollback_transaction (they are undone).',
@@ -40,6 +41,7 @@ export const transactionCommands = [
   }),
   defineCommand({
     id: 'history.commit_transaction',
+    internal: true,
     title: 'Batch-Transaktion',
     description: 'End a transaction started with history_begin_transaction: every change since then becomes ONE undo step.',
     params: z.object({ label: labelParam }),
@@ -64,6 +66,7 @@ export const transactionCommands = [
   }),
   defineCommand({
     id: 'history.rollback_transaction',
+    internal: true,
     title: 'Transaktion zurücknehmen',
     description: 'End a transaction started with history_begin_transaction by undoing every change since then (the document is exactly as before, including its undo history).',
     params: z.object({ label: labelParam }),

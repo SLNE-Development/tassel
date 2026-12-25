@@ -1,7 +1,7 @@
 import { Slider } from '@base-ui/react/slider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../i18n';
-import { LiveEdit } from './live';
+import { dragEdit, useDragEdit } from './live';
 
 type Params = Record<string, unknown>;
 
@@ -10,15 +10,15 @@ type Params = Record<string, unknown>;
  * value, so a control can hold on to its own value until then instead of flickering.
  */
 export function useLive(): { scrub(id: string, params: Params): Promise<void>; end(): void } {
-  const edit = useRef<LiveEdit | null>(null);
+  const edit = useDragEdit();
   return useMemo(
     () => ({
-      scrub: (id, params) => (edit.current ??= new LiveEdit()).apply(id, params),
+      scrub: (id, params) => dragEdit(edit).apply(id, params),
       end: () => {
         edit.current = null;
       },
     }),
-    [],
+    [edit],
   );
 }
 
