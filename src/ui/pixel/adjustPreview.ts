@@ -17,7 +17,7 @@ export const dialogSelection = (): SelectionShape[] | undefined => selectionPara
 export interface AdjustPreview {
   /** Previews the adjustment with the values of the dialog. */
   show(adjust: Adjustment): void;
-  /** Commits what is previewed. */
+  /** Commits what is previewed, once its pixels are loaded. */
   commit(): Promise<void>;
   /** Takes the preview away, unless it was committed. */
   close(): void;
@@ -32,6 +32,7 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
   const target = wanted();
   let adjust: Adjustment | null = null;
   let open = true;
+  let wake: (() => void) | null = null;
 
   const preview = () => {
     if (adjust && pixelSession.onTarget) pixelSession.show({ op: 'adjust', adjust, selection });
@@ -39,7 +40,19 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
   const stop = () => {
     open = false;
     offs.forEach((off) => off());
+    wake?.();
   };
+  /** Resolves when the image the dialog is for is loaded, or the dialog is over. */
+  const loaded = () =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        off();
+        wake = null;
+        resolve();
+      };
+      const off = pixelSession.onChange(() => pixelSession.onTarget && done());
+      wake = done;
+    });
   const close = () => {
     if (!open) return;
     stop();
@@ -69,7 +82,10 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
     },
     async commit() {
       if (!open) return;
-      if (!adjust || wanted() !== target || !pixelSession.onTarget) return end();
+      if (!adjust || wanted() !== target) return end();
+      if (!pixelSession.onTarget) await loaded();
+      // Cancelled, or another image was chosen, while waiting.
+      if (!open) return;
       stop();
       pixelSession.release();
       try {

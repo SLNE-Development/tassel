@@ -110,6 +110,9 @@ const rectBetween = (a: Px, b: Px): PixelRect => ({
   height: Math.abs(a[1] - b[1]) + 1,
 });
 
+/** Counts the selections the user made or cleared: a wand still waiting for a fill gives way to a later one. */
+let selectionChoice = 0;
+
 class PixelToolController {
   private drag: Drag | null = null;
   /** Where the last stroke ended and on what: Shift+click draws a straight line from there, on the same target. */
@@ -196,12 +199,17 @@ class PixelToolController {
         break;
       case 'select': {
         const mode: SelectMode = p.shift ? 'add' : p.ctrl || p.alt ? 'subtract' : ui.selectMode;
+        // Adding and subtracting build on what was chosen before, so those do not replace it.
+        if (mode === 'replace' || (ui.selectKind !== 'wand' && ui.selectKind !== 'color')) selectionChoice++;
         if (ui.selectKind === 'wand' || ui.selectKind === 'color') {
           const shape: SelectionShape = { shape: ui.selectKind, x: at[0], y: at[1], tolerance: ui.tolerance };
           const known = pixelSession.known();
           if (!known) this.applySelection(shape, mode, ui.selection);
           // A fill on its way changes the pixels the colours are read from.
-          else void known.then(() => this.stillOn(on) && this.applySelection(shape, mode, usePixel.getState().selection));
+          else {
+            const choice = selectionChoice;
+            void known.then(() => choice === selectionChoice && this.stillOn(on) && this.applySelection(shape, mode, usePixel.getState().selection));
+          }
           return;
         }
         this.drag = { on, kind: 'select', from: at, to: at, points: [at], mode, base: ui.selection };
@@ -326,11 +334,14 @@ class PixelToolController {
     }
   }
 
+  /** Shows the drag so far. Its op is made when the session draws it, not with every position. */
   private preview(): void {
     const drag = this.drag;
     if (!drag) return;
-    const cmd = this.command(drag, usePixel.getState());
-    pixelSession.show(cmd && this.op(cmd));
+    pixelSession.show(() => {
+      const cmd = this.command(drag, usePixel.getState());
+      return cmd && this.op(cmd);
+    });
   }
 
   /** What the command will do to the layer, for the preview: the same op the command builds. */
@@ -414,6 +425,7 @@ class PixelToolController {
   private shiftSelection(dx: number, dy: number, within?: PixelRect): void {
     const sel = usePixel.getState().selection;
     if (!sel) return;
+    selectionChoice++;
     const mask = new Uint8Array(sel.mask.length);
     const inside = (x: number, y: number) => !within || (x >= within.x && x < within.x + within.width && y >= within.y && y < within.y + within.height);
     for (let y = 0; y < sel.height; y++) {
@@ -448,10 +460,12 @@ export const pixelTools = new PixelToolController();
 export function selectAll(): void {
   const texture = pixelSession.texture;
   if (!texture) return;
+  selectionChoice++;
   usePixel.setState({ selection: { textureId: texture.id, width: texture.width, height: texture.height, mask: new Uint8Array(texture.width * texture.height).fill(1) } });
 }
 
 export function selectNone(): void {
+  selectionChoice++;
   usePixel.setState({ selection: null });
 }
 

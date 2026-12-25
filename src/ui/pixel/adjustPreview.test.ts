@@ -100,6 +100,59 @@ describe('an adjustment dialog while the texture changes', () => {
   });
 });
 
+describe('OK while the chosen texture is still loading', () => {
+  /** A dialog on texture b, whose decode is held back until `load` is called. */
+  async function loading() {
+    const a = await addTexture('a');
+    const b = await addTexture('b');
+    usePixel.setState({ textureId: a });
+    await settled(a);
+    const decode = imaging.pixels.bind(imaging);
+    let load!: () => void;
+    const gate = new Promise<void>((resolve) => (load = resolve));
+    const spy = vi.spyOn(imaging, 'pixels').mockImplementation((texture) => gate.then(() => decode(texture)));
+    usePixel.setState({ textureId: b });
+    const gone = vi.fn();
+    const preview = openAdjustPreview(undefined, gone);
+    preview.show(invert);
+    const textures = state().textures;
+    const ok = preview.commit();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(gone).not.toHaveBeenCalled();
+    expect(state().textures).toBe(textures);
+    return { a, b, gone, preview, ok, textures, load: () => (load(), spy.mockRestore()) };
+  }
+
+  it('applies once it is loaded', async () => {
+    const t = await loading();
+    t.load();
+    await t.ok;
+    await settled(t.b);
+    expect(await red(t.b)).toBe(155);
+    expect(await red(t.a)).toBe(100);
+    expect(t.gone).toHaveBeenCalledOnce();
+  });
+
+  it('applies nothing when the dialog is cancelled meanwhile', async () => {
+    const t = await loading();
+    t.preview.close();
+    await t.ok;
+    t.load();
+    await settled(t.b);
+    expect(state().textures).toBe(t.textures);
+  });
+
+  it('applies nothing when another texture is chosen meanwhile', async () => {
+    const t = await loading();
+    usePixel.setState({ textureId: t.a });
+    await t.ok;
+    t.load();
+    await settled(t.a);
+    expect(state().textures).toBe(t.textures);
+    expect(t.gone).toHaveBeenCalledOnce();
+  });
+});
+
 describe('an adjustment without a dialog', () => {
   it('does nothing while the chosen texture is still loading', async () => {
     const a = await addTexture('a');

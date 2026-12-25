@@ -25,11 +25,13 @@ interface Loaded {
   index: number;
 }
 
+/** What is shown as a preview: an op, or how to make it, asked only when it is drawn. */
+export type Preview = PixelOp | (() => PixelOp | null);
+
 /** A commit under way, or done and not yet part of the loaded pixels. */
 interface Pending {
   /** What it does to the layer; null where only the command knows (a fill). */
   readonly op: PixelOp | null;
-  done: boolean;
 }
 
 /** The layer with `op` applied and where that changed it; an op that cannot be applied is reported and left out. */
@@ -88,7 +90,7 @@ class PixelSession {
   private pending: Pending[] = [];
   /** The layer with the pending ops applied, kept so that previews do not apply them again; null = not computed. */
   private base: Uint8ClampedArray | null = null;
-  private preview: PixelOp | null = null;
+  private preview: Preview | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly reloadListeners = new Set<() => void>();
 
@@ -256,11 +258,11 @@ class PixelSession {
     return [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
   }
 
-  /** Shows what `op` would do on top of the pending commits (null: without a preview, at once). */
-  show(op: PixelOp | null): void {
+  /** Shows what `preview` would do on top of the pending commits (null: without a preview, at once). */
+  show(preview: Preview | null): void {
     if (!this.loaded) return;
-    this.preview = op;
-    if (!op) return this.render();
+    this.preview = preview;
+    if (!preview) return this.render();
     this.dirty = this.unannounced = true;
     if (this.scheduled) return;
     this.scheduled = true;
@@ -285,7 +287,8 @@ class PixelSession {
     if (!loaded) return;
     const { width, height } = loaded.texture;
     const base = this.layerPixels!;
-    const edit = this.preview ? applied(base, width, height, this.preview) : { pixels: base, changed: null };
+    const op = this.previewOp();
+    const edit = op ? applied(base, width, height, op) : { pixels: base, changed: null };
     const stack = loaded.stack.map((entry, i) => (i === loaded.index ? { ...entry, pixels: edit.pixels } : entry));
     // The previous preview's area has to be restored too.
     const area = union(this.drawn, edit.changed);
@@ -294,6 +297,16 @@ class PixelSession {
     this.outdated = false;
     this.drawn = edit.changed;
     this.version++;
+  }
+
+  private previewOp(): PixelOp | null {
+    if (typeof this.preview !== 'function') return this.preview;
+    try {
+      return this.preview();
+    } catch (error) {
+      notifyError(error);
+      return null;
+    }
   }
 
   private render(): void {
@@ -309,7 +322,7 @@ class PixelSession {
   async commit(id: string, params: Record<string, unknown>, op: PixelOp | null = null): Promise<void> {
     const loaded = this.loaded;
     if (!loaded) return;
-    const entry: Pending = { op, done: false };
+    const entry: Pending = { op };
     const base = this.layerPixels!;
     this.pending.push(entry);
     if (op) {
@@ -322,7 +335,6 @@ class PixelSession {
     let failed = false;
     try {
       await execute(id, { textureId: loaded.texture.id, ...(loaded.layerId ? { layerId: loaded.layerId } : {}), ...params }, { documentId: loaded.docId });
-      entry.done = true;
     } catch (error) {
       failed = true;
       this.pending = this.pending.filter((p) => p !== entry);

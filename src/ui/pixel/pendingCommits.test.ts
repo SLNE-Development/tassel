@@ -14,7 +14,7 @@ import { fromBase64, toBase64 } from '../../io/bytes';
 import { clearSelectedPixels } from './pixelActions';
 import { pixelSession } from './pixelSession';
 import { usePixel } from './pixelStore';
-import { pixelTools, type PixelPointer } from './pixelTools';
+import { pixelTools, selectNone, type PixelPointer } from './pixelTools';
 
 const at = (x: number, y: number): PixelPointer => ({ x, y, button: 0, shift: false, ctrl: false, alt: false });
 const state = () => selectDocState(useApp.getState());
@@ -184,6 +184,42 @@ describe('painting while earlier strokes are still being committed', () => {
     finish();
     await settled();
     expect(await row(2)).toEqual([true, true]);
+  });
+
+  /** A fill on its way, and a wand click waiting for it. */
+  function fillThenWand() {
+    usePixel.setState({ tool: 'fill', fillMode: 'connected' });
+    click(2, 2);
+    usePixel.setState({ tool: 'select', selectKind: 'wand' });
+    click(2, 2);
+    expect(usePixel.getState().selection).toBeNull();
+  }
+  const selected = () => usePixel.getState().selection?.mask.reduce((n, v) => n + v, 0) ?? 0;
+
+  it.each([
+    ['cleared the selection', () => selectNone(), 0],
+    [
+      'dragged a rectangle',
+      () => {
+        usePixel.setState({ selectKind: 'rect' });
+        click(9, 9);
+      },
+      1,
+    ],
+  ])('does not let a waiting wand overwrite that the user has %s', async (_name, act, count) => {
+    fillThenWand();
+    act();
+    await settled();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(selected()).toBe(count);
+  });
+
+  it('applies the waiting wand clicks one after the other', async () => {
+    fillThenWand();
+    usePixel.setState({ selectMode: 'add' });
+    click(3, 3);
+    await settled();
+    await vi.waitFor(() => expect(selected()).toBe(256));
   });
 
   it('takes no new stroke while an adjustment is previewed', () => {

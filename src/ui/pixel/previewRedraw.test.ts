@@ -117,6 +117,29 @@ describe('the preview composited only where it changed', () => {
     }
   });
 
+  it('builds the op of a drag once per displayed frame, not for every position', async () => {
+    await layers([{ blend: 'normal', opacity: 1 }, { blend: 'normal', opacity: 1 }]);
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+    const build = vi.spyOn(pixelTools as unknown as { command(): unknown }, 'command');
+    const at = (x: number) => ({ x, y: 1, button: 0, shift: false, ctrl: false, alt: false, tiled: true });
+    try {
+      for (const tool of ['brush', 'shape', 'gradient', 'move'] as const) {
+        usePixel.setState({ tool });
+        build.mockClear();
+        pixelTools.down(at(1));
+        for (let x = 2; x <= 40; x++) pixelTools.move(at(x));
+        expect(build).not.toHaveBeenCalled();
+        frames.splice(0).forEach((run) => run());
+        expect(build).toHaveBeenCalledTimes(1);
+        pixelTools.cancel();
+      }
+    } finally {
+      build.mockRestore();
+      vi.stubGlobal('requestAnimationFrame', undefined);
+    }
+  });
+
   it('is computed once per displayed frame, however many positions came in', async () => {
     await layers([{ blend: 'normal', opacity: 1 }, { blend: 'normal', opacity: 1 }]);
     const frames: (() => void)[] = [];
