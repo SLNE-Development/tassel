@@ -1,7 +1,7 @@
 // Instance set commands: thousands of copies of one asset (trees, windows, lamps) as ONE object drawn instanced,
 // each copy with its own transform, visibility and animation. The model is in core/instances/model.ts.
 import { z } from 'zod';
-import { animatedState, defaultAnimation, replaceRange } from '../animation';
+import { animatedState, defaultAnimation, evaluateTrack, replaceRange } from '../animation';
 import { assetInstance, buildAsset, documentSources, installAsset } from '../assets/model';
 import { findAsset } from '../assets/refs';
 import { freshItemIds, instanceWorldPosition, instanceWorldTransform, selectInstances, type Region } from '../instances/model';
@@ -352,7 +352,7 @@ export const instanceCommands = [
     title: 'Instanzen animieren',
     description:
       'Animate instances of a set, EACH ABOUT ITS OWN ORIGIN, optionally as a wave: e.g. "all trees in the polygon fall, starting at point P" is one call: { set, inside: { polygon }, fromFrame: 0, toFrame: 20, rotate: [90, 0, 0], hide: true, stagger: { from: [x, z], secondsPerMeter: 0.05 } }. ' +
-      'Each instance moves from its pose at its start frame by `translate` (world offset, meters), `rotate` (Euler XYZ degrees about its origin) and `scale` (factor, about its origin; > 0). ' +
+      'Each instance moves from its pose at its start frame by `translate` (world offset, meters; an animated set counts as it is at the instance\'s start frame, and a set that itself moves during the motion carries its instances along), `rotate` (Euler XYZ degrees about its origin) and `scale` (factor, about its origin; > 0). ' +
       '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame, hidden before (where it already has visibility keys before the frame in front of the start, they stay and it is hidden from that frame). ' +
       '`stagger` delays each instance by its distance to `from` [x, z] times `secondsPerMeter` (converted with the animation fps) - a wave travelling outwards. Without stagger all move together. ' +
       'Which instances: `ids`, `inside` + `where`, or `selected: true`; with none, all. Existing keys of the written channels in each instance\'s motion range are replaced. ' +
@@ -390,19 +390,24 @@ export const instanceCommands = [
       const steps = Math.max(1, Math.ceil(angle / 90));
       let keys = 0;
       let lastFrame = p.toFrame;
-      // `translate` is a world offset, the keys are in the set's space. Rounding there would be magnified by the
-      // set's scale, so only the positions of sets that are not turned or scaled are rounded.
-      const offset = p.translate && toSetSpace({ ...set.transform, position: [0, 0, 0] }, p.translate);
-      const plain = set.transform.rotation.every((v) => v === 0) && set.transform.scale.every((v) => v === 1);
+      // The set itself may be animated.
+      const setTrack = own(animation.tracks, set.id);
+      const setAt = (frame: number): Transform => (setTrack ? evaluateTrack(setTrack, set.transform, set.visible, frame).transform : set.transform);
+      const atStart: SceneObject = { ...set, transform: setAt(p.fromFrame) };
       const posed = animatedInstancesAt(set, p.fromFrame);
       for (const item of posed) {
         if (!wanted.has(item.id)) continue;
-        const world = instanceWorldPosition(set, item);
+        const world = instanceWorldPosition(atStart, item);
         const delay = p.stagger ? Math.round(Math.hypot(world[0] - p.stagger.from[0], world[2] - p.stagger.from[1]) * p.stagger.secondsPerMeter * fps) : 0;
         const from = p.fromFrame + delay;
         const to = p.toFrame + delay;
         lastFrame = Math.max(lastFrame, to);
         const start: Transform = { position: item.position, rotation: item.rotation, scale: item.scale };
+        // `translate` is a world offset, the keys are in the set's space. Rounding there would be magnified by the
+        // set's scale, so only the positions of sets that are not turned or scaled are rounded.
+        const base = setAt(from);
+        const offset = p.translate && toSetSpace({ ...base, position: [0, 0, 0] }, p.translate);
+        const plain = base.rotation.every((v) => v === 0) && base.scale.every((v) => v === 1);
         const poseAt = (s: number): Transform => {
           let t = start;
           if (scale) t = { ...t, scale: roundVec3(t.scale.map((v, a) => v * (1 + (scale[a] - 1) * s))) };

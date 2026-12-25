@@ -142,6 +142,46 @@ describe('instances.add_motion translate', () => {
     expectOffset(await moved({ rotation: [20, 35, 50], scale: [1000, 3, 0.5] }, [5, -2, 7], [0.001, 1, 2]), [5, -2, 7]);
   });
 
+  /** World offset of each instance between its pose on frame 0 and on `frame`. */
+  async function offsets(set: string, frame: number): Promise<number[][]> {
+    const at = async (f: number) => (await run('instances.evaluate', { set, frame: f })).instances.map((i: { position: number[] }) => i.position);
+    const [start, end] = [await at(0), await at(frame)];
+    return end.map((p: number[], n: number) => p.map((v, i) => v - start[n][i]));
+  }
+
+  it('is a world offset in a set whose rotation is keyed', async () => {
+    const set = await instanceSet([{ id: 'a', position: [0, 0, 0] }]);
+    await run('anim.set_key', { ids: [set], frame: 0, rotation: [0, 90, 0] });
+    await run('instances.add_motion', { set, fromFrame: 0, toFrame: 10, translate: [5, 0, 0] });
+    expectOffset((await offsets(set, 10))[0], [5, 0, 0]);
+  });
+
+  it('takes the set as it is at the start of each instance of a wave', async () => {
+    const set = await instanceSet([
+      { id: 'a', position: [0, 0, 0] },
+      { id: 'b', position: [10, 0, 0] },
+    ]);
+    await run('anim.set_range', { fps: 10, frameCount: 100 });
+    await run('anim.set_key', { ids: [set], frame: 0, rotation: [0, 0, 0], interpolation: 'step' });
+    await run('anim.set_key', { ids: [set], frame: 10, rotation: [0, 90, 0] });
+    // b starts on frame 10, when the set has been turned.
+    await run('instances.add_motion', { set, fromFrame: 0, toFrame: 5, translate: [5, 0, 0], stagger: { from: [0, 0], secondsPerMeter: 0.1 } });
+    const at = async (frame: number) => (await run('instances.evaluate', { set, frame, ids: ['b'] })).instances[0].position as number[];
+    const [start, end] = [await at(10), await at(15)];
+    expectOffset(
+      end.map((v, i) => v - start[i]),
+      [5, 0, 0],
+    );
+  });
+
+  it('measures the stagger distance where the keyed set is at fromFrame', async () => {
+    const set = await instanceSet([{ id: 'a', position: [0, 0, 0] }]);
+    await run('anim.set_range', { fps: 10, frameCount: 100 });
+    await run('anim.set_key', { ids: [set], frame: 0, position: [10, 0, 0] });
+    const result = await run('instances.add_motion', { set, fromFrame: 0, toFrame: 5, translate: [0, 1, 0], stagger: { from: [10, 0], secondsPerMeter: 0.1 } });
+    expect(result.lastFrame).toBe(5);
+  });
+
   it('leaves out an axis the set has scaled to 0', async () => {
     expectOffset(await moved({ scale: [0, 1, 1] }, [5, 2, 0]), [0, 2, 0]);
   });
