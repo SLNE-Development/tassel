@@ -1,6 +1,9 @@
 // The file format services: registered in main.tsx, called by the export.file / import.file commands.
-import type { ExportService, ImportService, ImportedScene } from '../core/types';
+import { shownLaterIds } from '../core/animationShown';
+import { flattenAssets } from '../core/assets/model';
+import type { DocState, ExportResult, ExportService, ImportService, ImportedScene } from '../core/types';
 import { FileError, fromBase64, toBase64 } from './bytes';
+import { animationNotWritten } from './gltfAnimation';
 import { readGltf } from './gltfRead';
 import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
@@ -13,30 +16,48 @@ import { readFbx, readPly, readStl } from './threeLoaders';
 import { writeUsdz } from './usdz';
 import { exportJavaModel } from '../core/minecraft/javaExport';
 
+/** `exported` (`source` with its assets resolved, or `source` itself) with the objects `ids` of `source` visible. */
+function withShown(exported: DocState, source: DocState, ids: readonly string[]): DocState {
+  const visible = (state: DocState): DocState => ({ ...state, objects: { ...state.objects, ...Object.fromEntries(ids.map((id) => [id, { ...state.objects[id], visible: true }])) } });
+  return exported === source ? visible(source) : flattenAssets(visible(source));
+}
+
 export function createExporter(ops: ImageOps = browserImageOps): ExportService {
   return {
-    async export(state, { format, ids, name = 'model', source = state, sourceIds = ids }) {
-      const items = collectItems(state, ids);
+    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true }) {
       const gltf = format === 'glb' || format === 'gltf';
+      const warnings: string[] = [];
+      // Hidden objects that a key shows are written visible; the animation hides them (scale 0) until then.
+      const shown = gltf && animations ? shownLaterIds(source, sourceIds) : [];
+      const state = shown.length > 0 ? withShown(exported, source, shown) : exported;
+      const items = collectItems(state, ids);
+      if (!gltf && format !== 'json') {
+        const warning = animationNotWritten(source, format);
+        if (warning) warnings.push(warning);
+      }
       // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
       // Only glTF has empties; alone, without a parent or children, they are no reason for a file.
       if (items.length === 0 && format !== 'json' && !(gltf && hasLinkedEmpties(source, sourceIds))) throw new Error('Nothing to export: none of the objects to export is visible and has a face');
-      switch (format) {
-        case 'glb':
-          return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds })) };
-        case 'gltf':
-          return { text: await writeGltf(state, items, ops, { source, ids: sourceIds }) };
-        case 'obj':
-          return writeObj(state, items, name);
-        case 'stl':
-          return { base64: toBase64(writeStl(items)) };
-        case 'ply':
-          return { base64: toBase64(writePly(items)) };
-        case 'usdz':
-          return { base64: toBase64(await writeUsdz(state, items)) };
-        case 'json':
-          return { text: exportJavaModel(state, ids ? { ids } : {}) };
-      }
+      const write = async (): Promise<ExportResult> => {
+        switch (format) {
+          case 'glb':
+            return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds, animations, warnings })) };
+          case 'gltf':
+            return { text: await writeGltf(state, items, ops, { source, ids: sourceIds, animations, warnings }) };
+          case 'obj':
+            return writeObj(state, items, name);
+          case 'stl':
+            return { base64: toBase64(writeStl(items)) };
+          case 'ply':
+            return { base64: toBase64(writePly(items)) };
+          case 'usdz':
+            return { base64: toBase64(await writeUsdz(state, items)) };
+          case 'json':
+            return { text: exportJavaModel(state, ids ? { ids } : {}) };
+        }
+      };
+      const result = await write();
+      return warnings.length > 0 ? { ...result, warnings } : result;
     },
   };
 }

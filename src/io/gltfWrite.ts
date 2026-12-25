@@ -2,6 +2,7 @@
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
 import type { DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
+import { planMotion, writeAnimation } from './gltfAnimation';
 import { SCENE_NAME, planNodes, type NodeOptions, type NodePlan } from './gltfNodes';
 import type { ImageOps, PackedImage } from './imageOps';
 import { polygonExtra } from './polygons';
@@ -40,8 +41,8 @@ class Buffer {
     return this.views.push(view) - 1;
   }
 
-  accessor(data: Float32Array | Uint16Array | Uint32Array, type: 'SCALAR' | 'VEC2' | 'VEC3', target: number, bounds = false): number {
-    const size = type === 'SCALAR' ? 1 : type === 'VEC2' ? 2 : 3;
+  accessor(data: Float32Array | Uint16Array | Uint32Array, type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4', target: number, bounds = false): number {
+    const size = type === 'SCALAR' ? 1 : type === 'VEC2' ? 2 : type === 'VEC3' ? 3 : 4;
     const accessor: Json = {
       bufferView: this.view(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), target),
       componentType: data instanceof Float32Array ? FLOAT : data instanceof Uint16Array ? USHORT : UINT,
@@ -77,7 +78,7 @@ class Buffer {
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
  */
-async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan) {
+async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; warnings: string[] }) {
   const buffer = new Buffer();
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -211,6 +212,8 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
 
   // --- Nodes: groups, objects and their parents (gltfNodes.ts) -----------------------------------
   for (const { node, parts, name } of plan.meshes) node.mesh = await addMesh(parts, name);
+  // The animation of the document (gltfAnimation.ts), after the nodes it moves.
+  const animation = animate ? writeAnimation(animate.source, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), animate.warnings) : null;
 
   const json: Json = {
     asset: { version: '2.0', generator: 'Tessel', ...(plan.hierarchy ? { extras: { tessel: { hierarchy: true } } } : {}) },
@@ -224,6 +227,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   };
   // Only empties: glTF does not allow empty lists.
   for (const key of ['meshes', 'materials', 'accessors', 'bufferViews']) if ((json[key] as Json[]).length === 0) delete json[key];
+  if (animation) json.animations = [animation];
   if (textures.length > 0) {
     json.textures = textures;
     json.images = images;
@@ -268,18 +272,34 @@ export function packGlb(json: unknown, bin: Uint8Array): Uint8Array<ArrayBuffer>
 export interface GltfOptions extends NodeOptions {
   /** Default: the state the items came from. */
   source?: DocState;
+  /** Write the animation of `source` (default true). */
+  animations?: boolean;
+  /** Receives what could not be written. */
+  warnings?: string[];
+}
+
+/** The nodes of a file, and what its animation needs, which also decides which objects get a node of their own. */
+function planned(state: DocState, items: readonly ExportItem[], options: GltfOptions) {
+  const source = options.source ?? state;
+  const motion = options.animations === false ? null : planMotion(source, options.ids);
+  const warnings = options.warnings ?? [];
+  warnings.push(...(motion?.warnings ?? []));
+  const nodeOptions = motion ? { ...options, own: new Set([...(options.own ?? []), ...motion.nodes.own]), split: new Set([...(options.split ?? []), ...motion.nodes.split]), hidden: motion.nodes.hidden } : options;
+  return { plan: planNodes(source, state, items, nodeOptions), animate: motion ? { source, warnings } : undefined };
 }
 
 /** GLB: one self-contained binary file, images stored as they are. */
 export async function writeGlb(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
-  const { json, bin } = await build(state, items, ops, false, planNodes(options.source ?? state, state, items, options));
+  const { plan, animate } = planned(state, items, options);
+  const { json, bin } = await build(state, items, ops, false, plan, animate);
   if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength }];
   return packGlb(json, bin);
 }
 
 /** glTF JSON text, self-contained: the geometry buffer and the images are embedded as data URIs. */
 export async function writeGltf(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<string> {
-  const { json, bin } = await build(state, items, ops, true, planNodes(options.source ?? state, state, items, options));
+  const { plan, animate } = planned(state, items, options);
+  const { json, bin } = await build(state, items, ops, true, plan, animate);
   if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${toBase64(bin)}` }];
   return JSON.stringify(json);
 }

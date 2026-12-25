@@ -130,7 +130,7 @@ export const animPoseCommands = [
         moved,
         keyCount: count,
         ...(keyed.length > 0 && p.frame >= next.frameCount
-          ? { warnings: [`Frame ${p.frame} is beyond the end of the animation (frames 0..${next.frameCount - 1}), so it is not played or exported. Extend it with anim.set_range { frameCount: ${p.frame + 1} }.`] }
+          ? { warnings: [`Frame ${p.frame} is beyond the end of the animation (frames 0..${next.frameCount - 1}), so it is not played, and a glTF export only uses it as the value at the end (a key on frame ${next.frameCount} closes a loop; later ones are cut). Extend it with anim.set_range { frameCount: ${p.frame + 1} }.`] }
           : {}),
       };
     },
@@ -205,7 +205,7 @@ export const animPoseCommands = [
         frame: p.frame,
         toFrame: p.toFrame,
         ...(p.toFrame >= next.frameCount
-          ? { warnings: [`Frame ${p.toFrame} is beyond the end of the animation (frames 0..${next.frameCount - 1}), so it is not played or exported. Extend it with anim.set_range { frameCount: ${p.toFrame + 1} }.`] }
+          ? { warnings: [`Frame ${p.toFrame} is beyond the end of the animation (frames 0..${next.frameCount - 1}), so it is not played, and a glTF export only uses it as the value at the end (a key on frame ${next.frameCount} closes a loop; later ones are cut). Extend it with anim.set_range { frameCount: ${p.toFrame + 1} }.`] }
           : {}),
       };
     },

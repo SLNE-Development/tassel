@@ -721,6 +721,8 @@ export interface ExportResult {
   mtlName?: string;
   /** OBJ only: the texture images the .mtl refers to, to be written next to it. */
   files?: { name: string; base64: string }[];
+  /** What the file could not hold, e.g. an animation in a format that has none. Absent = nothing to report. */
+  warnings?: string[];
 }
 
 /** Implemented by src/io, registered at startup. */
@@ -729,9 +731,10 @@ export interface ExportService {
    * Writes the visible objects (limited to `ids` if given) in the given format. `name` is the file name
    * without extension, used where a format refers to its side files (OBJ: .mtl and image names).
    * If `state` is a copy with its assets resolved (`flattenAssets`), `source` is the document itself and
-   * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one.
+   * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one, and the animation of that one
+   * (unless `animations` is false; default true). Hidden objects that a key shows are written too.
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[] }): Promise<ExportResult>;
+  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean }): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */
