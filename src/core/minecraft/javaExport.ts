@@ -54,18 +54,18 @@ function faceJson(face: CuboidFace, state: DocState, java: JavaModelSettings): J
   return out;
 }
 
+/** An element's "from" or "to": the box with inflate, the corners swapped back on the axes the file had them so. */
+function corner({ cuboid, ...obj }: ElementInput['obj'], end: 'from' | 'to'): number[] {
+  const box = modelBox({ ...obj, cuboid });
+  const lo = box.from.map((v) => r(v - cuboid.inflate));
+  const hi = box.to.map((v) => r(v + cuboid.inflate));
+  return lo.map((v, i) => ((end === 'from') !== (cuboid.swapped?.[i] ?? false) ? v : hi[i]));
+}
+
 const elementRules: readonly Rule<ElementInput>[] = [
   { key: 'name', since: '26.3', write: ({ obj }) => (obj.name === 'cube' ? undefined : obj.name) },
-  {
-    key: 'from',
-    since: '26.3',
-    write: ({ obj }) => modelBox(obj).from.map((v) => r(v - obj.cuboid.inflate)),
-  },
-  {
-    key: 'to',
-    since: '26.3',
-    write: ({ obj }) => modelBox(obj).to.map((v) => r(v + obj.cuboid.inflate)),
-  },
+  { key: 'from', since: '26.3', write: ({ obj }) => corner(obj, 'from') },
+  { key: 'to', since: '26.3', write: ({ obj }) => corner(obj, 'to') },
   { key: 'light_emission', since: '26.3', write: ({ obj }) => (obj.cuboid.lightEmission > 0 ? obj.cuboid.lightEmission : undefined) },
   {
     // 26.3 has no "shade": an element without side shading is shaded as if every face pointed up.

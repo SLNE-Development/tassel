@@ -23,6 +23,7 @@ export const cuboidSchema = z.object({
   from: pxVec3,
   to: pxVec3,
   inflate: finite.default(0),
+  swapped: z.tuple([z.boolean(), z.boolean(), z.boolean()]).optional(),
   rescale: z.boolean().default(false),
   shade: z.boolean().default(true),
   lightEmission: z.number().int().min(0).max(15).default(0),

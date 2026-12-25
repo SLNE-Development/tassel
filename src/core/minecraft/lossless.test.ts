@@ -1,5 +1,7 @@
 // Import -> export of hand-written models shaped like vanilla ones: nothing of the file may get lost.
 import { describe, expect, it } from 'vitest';
+import { parseProject, serializeProject } from '../project';
+import { activeDoc } from '../state';
 import { exportJavaModel } from './javaExport';
 import { importJavaModel } from './javaImport';
 import { minecraftApp } from './testing';
@@ -70,5 +72,66 @@ describe('explicit ambient occlusion (#46)', () => {
 
   it('does not add the key to a file without it', () => {
     expect(roundtrip({ parent: 'block/block' })).not.toHaveProperty('ambientocclusion');
+  });
+});
+
+describe('swapped from / to (#43)', () => {
+  // Shaped like block/cube_all_inner_faces: a second element turned inside out shows the faces from inside.
+  const inner = { from: [15.998, 15.998, 15.998], to: [0.002, 0.002, 0.002], faces: { north: { uv: [0, 0, 16, 16], texture: '#a' } } };
+  const corners = (model: Json) => {
+    const { from, to } = firstElement(model);
+    return [from, to];
+  };
+  const open = async (element: Json) => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: JSON.stringify({ elements: [element] }) });
+    const cuboid = () => Object.values(t.state().objects)[0].cuboid!;
+    const exported = () => corners(JSON.parse(exportJavaModel(t.state())));
+    return { t, cuboid, exported, id: t.state().order[0] };
+  };
+
+  it('writes the corners back as they were', () => {
+    expect(corners(roundtrip({ elements: [inner] }))).toEqual([inner.from, inner.to]);
+    const oneAxis = element({ from: [0, 16, 0], to: [16, 0, 8] });
+    expect(corners(roundtrip({ elements: [oneAxis] }))).toEqual([oneAxis.from, oneAxis.to]);
+  });
+
+  it('swaps the corners back after adding inflate', async () => {
+    const { t, exported, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
+    await t.run('cuboid.update', { ids: [id], inflate: 1 });
+    expect(exported()).toEqual([[11, -1, -1], [1, 5, 5]]);
+  });
+
+  it('stores nothing for an ordinary element', () => {
+    const { state } = importJavaModel(JSON.stringify({ elements: [element()] }));
+    expect(Object.hasOwn(Object.values(state.objects)[0].cuboid!, 'swapped')).toBe(false);
+  });
+
+  it('stays through moving, resizing, duplicating and mirroring', async () => {
+    const { t, cuboid, exported, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
+    await t.run('cuboid.move', { ids: [id], offset: [1, 0, 0] });
+    await t.run('cuboid.resize', { ids: [id], axis: 'x', amount: 2 });
+    expect(exported()).toEqual([[13, 0, 0], [3, 4, 4]]);
+    await t.run('cuboid.flip', { ids: [id], axis: 'x' });
+    expect(cuboid().swapped).toEqual([true, false, false]);
+    await t.run('scene.duplicate_objects', { ids: [id] });
+    expect(Object.values(t.state().objects).map((o) => o.cuboid!.swapped)).toEqual([
+      [true, false, false],
+      [true, false, false],
+    ]);
+  });
+
+  it('turns with the axes on a quarter turn', async () => {
+    for (const [axis, swapped] of [['y', [false, false, true]], ['z', [false, true, false]], ['x', [true, false, false]]] as const) {
+      const { t, cuboid, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
+      await t.run('cuboid.rotate90', { ids: [id], axis });
+      expect(cuboid().swapped).toEqual(swapped);
+    }
+  });
+
+  it('survives saving and reopening the document', async () => {
+    const { t, exported } = await open(inner);
+    const reopened = parseProject(serializeProject(activeDoc(t.app()))).state;
+    expect(corners(JSON.parse(exportJavaModel(reopened)))).toEqual(exported());
   });
 });

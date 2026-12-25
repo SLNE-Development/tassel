@@ -332,6 +332,8 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     const hi: Vec3 = [0, 1, 2].map((i) => Math.max(draft.from[i], draft.to[i])) as Vec3;
     const name = uniqueName(names, draft.name);
     names.push(name);
+    // from > to on purpose shows the element's inner faces; export needs to know to swap the corners back.
+    const swapped = [0, 1, 2].map((i) => draft.from[i] > draft.to[i]) as [boolean, boolean, boolean];
     const obj: SceneObject = {
       id,
       name,
@@ -342,7 +344,12 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
       smooth: false,
       groupId: elementGroup.get(index) ?? null,
       materialId: null,
-      cuboid: { ...draft.cuboid, from: subVec(lo, draft.origin).map(tidy) as Vec3, to: subVec(hi, draft.origin).map(tidy) as Vec3 },
+      cuboid: {
+        ...draft.cuboid,
+        from: subVec(lo, draft.origin).map(tidy) as Vec3,
+        to: subVec(hi, draft.origin).map(tidy) as Vec3,
+        ...(swapped.includes(true) ? { swapped } : {}),
+      },
     };
     objects[id] = syncCuboidObject(obj, textureSize);
     order.push(id);

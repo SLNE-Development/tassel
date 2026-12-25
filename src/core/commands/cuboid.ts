@@ -91,6 +91,8 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
   const moved = placed(obj, map(from), map(to), map(origin));
   // The element's own rotation is conjugated: geometry = origin + R p becomes M origin + (M R M^T) (M p).
   const rotation = matrixEuler(multiply(multiply(m, eulerMatrix(obj.transform.rotation)), transpose(m)));
+  // Swapped corners belong to an axis, which a quarter turn moves (a mirror keeps it).
+  const swapped = obj.cuboid.swapped && (apply(m, obj.cuboid.swapped.map(Number) as [number, number, number]).map((v) => Math.abs(v) > 0.5) as [boolean, boolean, boolean]);
   return {
     ...moved,
     transform: { ...moved.transform, rotation },
@@ -98,6 +100,7 @@ function transformed(obj: CuboidObject, m: Mat3, center: Readonly<Vec3>): Cuboid
       ...moved.cuboid,
       faces: mapFaces(obj.cuboid, m),
       shadeDirectionOverride: mapDirection(m, obj.cuboid.shadeDirectionOverride),
+      ...(swapped ? { swapped } : {}),
     },
   };
 }
