@@ -431,10 +431,26 @@ export const textureLibrary: TextureLibraryService = {
   },
 };
 
+/** Where the backend cuts off a recursive listing (MAX_LISTED_ENTRIES), without saying so here. */
+const LIST_LIMIT = 5000;
+
+/** Every file of a project source below `dir`, also in projects too large for one listing. */
+async function allFiles(source: string, projectId: string, dir: string): Promise<ProjectEntry[]> {
+  const listed = await api.listFiles(source, dir);
+  if (listed.length < LIST_LIMIT) return listed;
+  // Cut off: take this folder's own files (not capped) and list each subfolder by itself.
+  const files: ProjectEntry[] = [];
+  for (const entry of await projectsApi.listDir(projectId, dir)) {
+    if (entry.kind !== 'dir') files.push(entry);
+    else for (const file of await allFiles(source, projectId, entry.path)) files.push(file);
+  }
+  return files;
+}
+
 /** Updates model JSONs (assets/<ns>/models/**) and .tessel files of a project that refer to a moved texture. */
 async function rewriteReferences(scan: SourceScan, from: TextureLink, to: TextureLink): Promise<string[]> {
   const projectId = scan.source.id.replace(/^project:/, '');
-  const files = await api.listFiles(scan.source.id, '');
+  const files = await allFiles(scan.source.id, projectId, '');
   const rewritten: string[] = [];
   for (const file of files) {
     const isModel = /(^|\/)assets\/[^/]+\/models\/.+\.json$/i.test(file.path) || (!scan.assets && /^[^/]+\/models\/.+\.json$/i.test(file.path));

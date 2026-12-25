@@ -136,6 +136,27 @@ describe('library scans', () => {
   });
 });
 
+describe('moving a texture in a large project', () => {
+  const model = JSON.stringify({ textures: { all: 'ns:block/rock' } });
+
+  async function move(paths: string[]) {
+    for (const path of paths) fake.files.set(path, model);
+    const { textureLibrary } = await load();
+    return textureLibrary.move({ namespace: 'ns', path: 'block/rock' }, { namespace: 'ns', path: 'block/stone' });
+  }
+
+  it.each([
+    ['spread over nested folders', (i: number) => `assets/ns/models/d${i % 3}/e${i % 7}/m${i}.json`],
+    ['directly in one folder', (i: number) => `assets/ns/models/block/m${i}.json`],
+  ])('rewrites every model %s', async (_, path) => {
+    const paths = Array.from({ length: 5600 }, (_, i) => path(i));
+    const { rewritten } = await move(paths);
+    expect(rewritten).toHaveLength(paths.length);
+    expect(new Set(rewritten).size).toBe(paths.length);
+    expect(paths.every((p) => fake.files.get(p)!.includes('ns:block/stone'))).toBe(true);
+  });
+});
+
 describe('vanilla textures', () => {
   it('reads the real animation of an animated texture', async () => {
     const png = new Uint8Array(33);
