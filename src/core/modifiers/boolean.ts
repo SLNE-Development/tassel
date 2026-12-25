@@ -161,18 +161,30 @@ function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts:
   return solid;
 }
 
+/** The union of copies of `mesh`, one per matrix. */
+function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonly Mat[], what: string): Manifold {
+  if (matrices.length === 1) return toManifold(m, mesh, matrices[0], what);
+  const copies: Manifold[] = [];
+  try {
+    for (const matrix of matrices) copies.push(toManifold(m, mesh, matrix, what));
+    return m.Manifold.union(copies);
+  } finally {
+    for (const copy of copies) copy.delete();
+  }
+}
+
 /**
- * `mesh` (operation) `target`, both closed manifolds. `targetMatrix` takes the target's points into
- * the space of `mesh`. The result is triangulated. Throws if the WASM is not loaded yet or an input
+ * `mesh` (operation) `target`, both closed manifolds. The target stands once per entry of `targetMatrices`
+ * (instance sets; the copies are united), each taking its points into the space of `mesh`. The result is triangulated. Throws if the WASM is not loaded yet or an input
  * is not a valid manifold.
  */
-export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrix: Mat, operation: BooleanOperation): PolyMesh {
+export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readonly Mat[], operation: BooleanOperation): PolyMesh {
   if (!lib) throw new Error('The boolean engine is still loading');
   const a = toManifold(lib, mesh, null, 'The mesh');
   let b: Manifold | null = null;
   let result: Manifold | null = null;
   try {
-    b = toManifold(lib, target, targetMatrix, 'The target mesh');
+    b = toManifoldCopies(lib, target, targetMatrices, 'The target mesh');
     result = operation === 'union' ? a.add(b) : operation === 'difference' ? a.subtract(b) : a.intersect(b);
     const out = result.getMesh();
     const positions: number[] = [];
