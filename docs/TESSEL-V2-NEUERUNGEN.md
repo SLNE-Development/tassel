@@ -58,9 +58,7 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 ## 8 Neue Dokumenttypen
 - **Set** (`set_new`, `set_insert { params }`, Ausgänge, Regeln, Set-Shots), **Karte** (`map_import_geojson`,
   `map_region_set`, Marker, Linien, Berge, `zoom_chain`).
-- **Episode** (`episode_new`, `episode_import_timing` mit Satz-Ankern, Shots, Overlays, Audio mit Ducking,
-  `episode_render` → fertiges Video), **Serien-Format**, **Storyboard**, **Figur** (Posen, Ausdrücke, Requisiten),
-  **Asset-Generator** (`asset_generate`).
+- **Figur** (Posen, Ausdrücke, Requisiten), **Asset-Generator** (`asset_generate`).
 
 ## 9/10 Dateien, Installation, Updates
 - Kompaktes `.tessel`-Format, ab 1 MB gzip; alte Dateien laden weiter.
@@ -71,6 +69,5 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 
 ## Bekannte Grenzen
 - Set-Wechsel in Zoom-Kette/Set-Shots ist ein harter Schnitt; im schnellen Viewport-Video ohne eigenes Set-Licht.
-- Episoden-Shots rendern im Viewport-Look (Studio-Anbindung an einer Stelle: `renderShotPicture`).
 - Straßenknoten werden im Panel bearbeitet, nicht im Viewport gezogen; Fenster der Blöcke sind ein Objekt pro Block.
 - Rollback greift nur, wenn die neue Version noch bis zum Fenster startet.

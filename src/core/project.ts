@@ -6,8 +6,9 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
-import { isMinecraftFormat, isStudioFormat } from './formats';
-import { studioFromProject, studioProjectFields, studioToProject } from './studio/docs';
+import { isMinecraftFormat } from './formats';
+import { assertNoRemovedFeatures } from './removedFeatures';
+import { figuresFromProject, figuresToProject } from './studio/figureFile';
 import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
@@ -225,8 +226,8 @@ const projectSchema = z.object({
   set: setSettingsSchema.optional(),
   setShots: z.array(setShotSchema).optional(),
   zoomChain: zoomChainSchema.optional(),
-  // Video production documents and figure rigs (core/studio); read by studioFromProject.
-  ...studioProjectFields,
+  // Figure rigs (core/studio); read by figuresFromProject.
+  figures: z.unknown().optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -273,7 +274,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(doc.state.set ? { set: doc.state.set } : {}),
     ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
     ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
-    ...studioToProject(doc.state),
+    ...figuresToProject(doc.state),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -288,6 +289,8 @@ export function parseProject(json: string): { name: string; state: DocState } {
   } catch {
     throw new Error('File is not valid JSON');
   }
+  // Before anything reads the content, so a removed document type is named instead of failing validation.
+  assertNoRemovedFeatures(raw);
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
     raw = expandCompact(raw);
@@ -373,8 +376,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
       ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
       ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
       ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
-      ...(isStudioFormat(format) ? { format } : {}),
-      ...studioFromProject(parsed.data, format, new Set(order)),
+      ...figuresFromProject(parsed.data.figures, new Set(order)),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
