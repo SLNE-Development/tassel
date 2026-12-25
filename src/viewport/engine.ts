@@ -96,7 +96,6 @@ const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
 
-
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
 
