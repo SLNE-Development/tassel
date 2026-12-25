@@ -13,13 +13,13 @@ import { visibilitySpans } from '../../core/animVisibility';
 import { checkAnimation, type AnimIssue } from '../../core/animWrites';
 import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
-import { useT } from '../../i18n';
+import { getT, useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { keyDragFrame, moveKeyCall, type KeyMove, type KeyPress } from './keyDrag';
+import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
@@ -337,8 +337,10 @@ function Tracks() {
     endPointer(event);
     const moved = drag;
     setDrag(null);
-    if (!moved || moved.to === moved.from) return;
-    const { params, options } = moveKeyCall(moved, CAMERA_ROW);
+    const call = releasedKeyDrag(moved, CAMERA_ROW, useApp.getState().docs);
+    if (!moved || !call) return;
+    if (call === 'gone') return notifyError(new Error(getT().viewportNotices.keyDragGone));
+    const { params, options } = call;
     const pressedIn = moved.documentId;
     // One command, so one undo step; the key stays picked on its new frame.
     execute('anim.move_key', params, options)
