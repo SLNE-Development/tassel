@@ -17,7 +17,7 @@ const VISIBLE = 60;
  * Chooses a font family: the built-in font first, then the installed families, narrowed down by a
  * search field. Only as many rows as fit a glance are rendered, however many fonts are installed.
  */
-export function FontPicker({ label, value, onChange }: { label: string; value: string; onChange(family: string): void }) {
+export function FontPicker({ label, value, builtinChoice = true, onChange }: { label: string; value: string; builtinChoice?: boolean; onChange(family: string): void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -39,13 +39,14 @@ export function FontPicker({ label, value, onChange }: { label: string; value: s
   const { rows, hidden } = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const all = [
-      { value: BUILTIN_FONT, title: t.fonts.builtin },
+      // Not a choice for the interface font: it exists only as letter outlines for scene.add_text.
+      ...(builtinChoice ? [{ value: BUILTIN_FONT, title: t.fonts.builtin }] : []),
       ...(families ?? []).map((f) => ({ value: f.family, title: f.family })),
     ].filter((row) => row.title.toLowerCase().includes(needle));
     // Names that start with what was typed come first.
     if (needle) all.sort((a, b) => Number(b.title.toLowerCase().startsWith(needle)) - Number(a.title.toLowerCase().startsWith(needle)));
     return { rows: all.slice(0, VISIBLE), hidden: Math.max(0, all.length - VISIBLE) };
-  }, [families, query, t]);
+  }, [families, query, t, builtinChoice]);
 
   const isCurrent = (row: { value: string }) => (builtin ? row.value === BUILTIN_FONT : row.value.toLowerCase() === value.trim().toLowerCase());
   const choose = (family: string) => {

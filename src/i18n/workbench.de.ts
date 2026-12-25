@@ -17,6 +17,7 @@ export const workbenchDe = {
   duplicate: 'Thema duplizieren',
   copyName: (name: string) => `${name} – Kopie`,
   remove: 'Eigenes Thema löschen',
+  removeConfirm: (name: string) => `„${name}“ wird gelöscht. Das lässt sich nicht rückgängig machen.`,
   themeAccent: 'Akzent des Themas',
   density: 'Dichte',
   densities: { compact: 'Kompakt', normal: 'Normal', roomy: 'Luftig', custom: 'Eigene' },

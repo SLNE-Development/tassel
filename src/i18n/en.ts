@@ -336,12 +336,6 @@ export const en: Dictionary = {
     title: 'Preferences',
     reset: 'Reset to defaults',
     appearance: 'Appearance',
-    theme: 'Theme',
-    themes: {
-      dark: 'Dark',
-      light: 'Light',
-      system: 'System',
-    },
     accent: 'Accent color',
     accents: {
       brass: 'Brass',

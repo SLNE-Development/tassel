@@ -16,6 +16,7 @@ export const workbenchEn: typeof workbenchDe = {
   duplicate: 'Duplicate theme',
   copyName: (name: string) => `${name} copy`,
   remove: 'Delete own theme',
+  removeConfirm: (name: string) => `“${name}” will be deleted. This cannot be undone.`,
   themeAccent: 'Accent of the theme',
   density: 'Density',
   densities: { compact: 'Compact', normal: 'Normal', roomy: 'Roomy', custom: 'Own' },

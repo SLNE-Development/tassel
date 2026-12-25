@@ -392,12 +392,6 @@ export const de = {
     title: 'Einstellungen',
     reset: 'Auf Standard zurücksetzen',
     appearance: 'Darstellung',
-    theme: 'Design',
-    themes: {
-      dark: 'Dunkel',
-      light: 'Hell',
-      system: 'System',
-    },
     accent: 'Akzentfarbe',
     accents: {
       brass: 'Messing',
