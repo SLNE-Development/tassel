@@ -39,6 +39,8 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
     const kind = params.kind ?? (mode === 'vertex' ? 'vertices' : mode === 'edge' ? 'edges' : 'faces');
     return kind === 'vertices' ? ['kind'] : ['kind', 'cleanup'];
   },
+  // `toward` only says which neighbour a single vertex slides to; the factor is the tweak.
+  'mesh.slide': () => ['factor'],
   'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],

@@ -110,6 +110,27 @@ export class LiveEdit {
   }
 
   /**
+   * Takes this edit's change back: drops runs that wait, lets the one that runs finish and queued commands run, then
+   * undoes the last run, but only if it changed the document and nothing else has since. Afterwards the edit owns
+   * nothing, so a later run is a new change.
+   */
+  async revert(): Promise<void> {
+    this.pending = null;
+    await this.draining?.catch(() => {});
+    await executeExclusive(async (exec) => {
+      if (!(this.applied && this.untouched())) return;
+      this.busy = true;
+      try {
+        await exec('history.undo', undefined, { documentId: this.docId });
+        this.state = useApp.getState().docs[this.docId]?.state ?? null;
+        this.applied = false;
+      } finally {
+        this.busy = false;
+      }
+    });
+  }
+
+  /**
    * Like `run`, for streams of changes (scrubbing): calls that arrive while one is running are
    * collapsed to the latest. Errors go to a toast. Resolves when everything queued has run.
    * Nothing runs before `after` has resolved (the drag before this one).
@@ -231,6 +252,16 @@ export async function runOp(commandId: string, params: Params = {}, title?: (t: 
   const edit = new LiveEdit();
   await edit.run(commandId, params);
   // Offered even if nothing changed: another value (a larger merge distance, say) may well do something.
+  lastEdit = edit;
+  useLastOp.setState({ op: { commandId, title, params } });
+}
+
+/**
+ * Offers an operation that a modal tool ran through `edit` in the "Letzte Aktion" panel, the way `runOp` does for
+ * one it ran itself: the panel's changes replace the edit's run. `params` are those of its last run.
+ */
+export function adoptOp(edit: LiveEdit, commandId: string, params: Params, title?: (t: Dictionary) => string): void {
+  forget();
   lastEdit = edit;
   useLastOp.setState({ op: { commandId, title, params } });
 }

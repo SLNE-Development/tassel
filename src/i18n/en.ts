@@ -197,6 +197,11 @@ export const en: Dictionary = {
     connect: 'Connect Vertices',
     bridge: 'Bridge Edge Loops',
     rip: 'Rip',
+    knife: 'Knife',
+    slide: 'Slide',
+    toolBack: 'Remove Last Knife Point',
+    toolConfirm: 'Confirm Tool',
+    toolCancel: 'Cancel Tool',
     fill: 'Fill',
     flipNormals: 'Flip Normals',
     selectNone: 'Select None',
@@ -565,6 +570,7 @@ export const en: Dictionary = {
     title: 'Last Operation',
     defaultValue: 'Default',
     params: {
+      factor: 'Factor',
       distance: 'Distance',
       thickness: 'Thickness',
       depth: 'Depth',
@@ -958,6 +964,19 @@ export const en: Dictionary = {
     droppedHintUnchanged: 'The file contains content that Tessel no longer supports. The file itself stays unchanged until it is opened and saved.',
     factoryExport: (file: string, model: string) =>
       `Cannot export to “${file}”: .factory.json files hold the machine data of factory models, which Tessel no longer supports and does not overwrite. Export to “${model}” instead.`,
+  },
+
+  knife: {
+    hint: 'Knife: click vertices, edges or faces. Enter cuts, Esc cancels.',
+    needTwoPoints: 'A cut needs at least two points.',
+    refused: 'This point does not work',
+    startOnOutline: 'A cut starts on a vertex or an edge, not inside a face.',
+  },
+  slide: {
+    hint: (percent: number) => `Slide ${percent}%: move the mouse. Click or Enter keeps it, Esc cancels.`,
+    needsEdges: 'Slide works on edges: select edges (or vertices) instead of faces.',
+    nothingSelected: 'Select edges or one vertex to slide.',
+    notVisible: 'The selection is not in view: it has to be on screen to slide it.',
   },
 
   toasts: {

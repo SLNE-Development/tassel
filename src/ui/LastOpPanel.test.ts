@@ -26,4 +26,10 @@ describe('the fields of the last-action panel', () => {
     expect(shown['mesh.dissolve']({})).toEqual(['kind', 'cleanup']);
     await execute('edit.exit');
   });
+
+  it('offer only the factor of a slide, not the neighbour it goes towards', async () => {
+    const { fieldsOf, shown } = await import('./LastOpPanel');
+    expect(keysOf(fieldsOf('mesh.slide'))).toEqual(expect.arrayContaining(['factor', 'toward']));
+    expect(shown['mesh.slide']({ factor: 0.5, toward: 3 })).toEqual(['factor']);
+  });
 });

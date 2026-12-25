@@ -5,6 +5,7 @@ import { cuboidFaces } from '../core/types';
 import { dispatch } from '../ui/actions';
 import { addLibraryTexture, droppedTexture, isTextureDrag } from '../ui/library/libraryUi';
 import { applyPresetTo, droppedPreset, isPresetDrag } from '../ui/animation/animToolsUi';
+import { EditToolHint } from '../ui/EditToolHint';
 import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { getT } from '../i18n';
@@ -97,6 +98,7 @@ export function Viewport() {
       }}
     >
       <SceneToolOverlay />
+      <EditToolHint />
     </div>
   );
 }
