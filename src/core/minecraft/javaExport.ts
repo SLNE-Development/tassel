@@ -9,6 +9,7 @@ import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSett
 import { modelBox, uvSize } from './cuboid';
 import { exportDisplay } from './display';
 import { tidy } from './space';
+import { toMinecraftRotation } from './transforms';
 import { inRange, type Ranged } from './versions';
 
 type Json = Record<string, unknown>;
@@ -73,7 +74,7 @@ const elementRules: readonly Rule<ElementInput>[] = [
     key: 'rotation',
     since: '26.3',
     write: ({ obj }) => {
-      const [x, y, z] = obj.transform.rotation;
+      const [x, y, z] = toMinecraftRotation(obj.transform.rotation);
       if (x === 0 && y === 0 && z === 0 && !obj.cuboid.rescale) return undefined;
       return { x: r(x), y: r(y), z: r(z), origin: modelBox(obj).origin, ...(obj.cuboid.rescale ? { rescale: true } : {}) };
     },
