@@ -10,6 +10,7 @@ import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
 import { useUi } from './uiStore';
+import { PanelHeader } from './layout/PanelHeader';
 import { siblingRow } from './rowNav';
 
 /** Indentation per nesting level and the left padding of top-level rows, in pixels. */
@@ -135,13 +136,12 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
       tabIndex={tabStop ? 0 : -1}
       style={{ paddingLeft: PAD + depth * INDENT }}
       className={`${rowClass} ${
-        active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'
+        active ? 'bg-selection font-semibold text-selection-ink' : selected ? 'bg-selection/60 text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
       } ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
       onDoubleClick={() => useUi.setState({ renamingId: id })}
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
     >
-      {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
       {/* A box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
       <ObjectKindIcon id={id} selected={selected} visible={visible} />
       {renaming ? (
@@ -203,7 +203,7 @@ const GroupRow = memo(function GroupRow({ id, depth, tabStop }: RowProps) {
       aria-selected={selected === 'all'}
       tabIndex={tabStop ? 0 : -1}
       style={{ paddingLeft: PAD - 4 + depth * INDENT }}
-      className={`${rowClass} ${selected === 'all' ? 'bg-accent/8 text-text' : selected === 'some' ? 'text-text hover:bg-raised' : 'text-dim hover:bg-raised hover:text-text'} ${
+      className={`${rowClass} ${selected === 'all' ? 'bg-selection/60 text-selection-ink' : selected === 'some' ? 'text-text hover:bg-raised' : 'text-dim hover:bg-raised hover:text-text'} ${
         dropState === 'ok' ? 'outline-2 outline-accent' : dropState === 'invalid' ? 'outline-2 outline-danger' : ''
       } ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
@@ -435,10 +435,9 @@ export function Outliner() {
 
   return (
     <section aria-label={t.outliner.title} className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-3 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.outliner.title}</h2>
-        <span className="tnum text-[calc(12px*var(--font-scale))] text-faint">{objectCount || ''}</span>
-      </header>
+      <PanelHeader>
+        <span className="tnum px-1 text-[calc(12px*var(--font-scale))] text-faint">{objectCount || ''}</span>
+      </PanelHeader>
       {objectCount > 0 && <OutlinerFilter />}
       <OutlinerContextMenu className="flex min-h-0 flex-1 flex-col">
         {/* The menu is prepared in the capture phase, before the trigger opens it. */}

@@ -1,9 +1,10 @@
 // The asset generator panel: pick a model kind, set its parameters with sliders, generate it as a group.
-import { Building2, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { GENERATORS, generatorKinds, type GeneratorKind } from '../../core/studio/generators';
 import { useT } from '../../i18n';
 import { PickMenu } from '../controls';
+import { PanelHeader } from '../layout/PanelHeader';
 import { notifySuccess } from '../toast';
 import { ColorRow, FieldRow, smallButton } from './fields';
 import { run } from './studioUi';
@@ -27,14 +28,12 @@ export function AssetPanel() {
   const value = (key: string, fallback: number | string) => values[key] ?? fallback;
 
   return (
-    <section className="flex h-full min-h-0 flex-col">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3">
-        <Building2 size={14} className="text-dim" />
-        <h2 className="flex-1 truncate text-[calc(12.5px*var(--font-scale))] font-semibold text-text">{t.title}</h2>
+    <section aria-label={t.title} className="flex h-full min-h-0 flex-col">
+      <PanelHeader>
         <button title={t.reset} aria-label={t.reset} className="rounded p-1 text-dim hover:bg-raised hover:text-text" onClick={() => setValues({})}>
           <RotateCcw size={13} />
         </button>
-      </header>
+      </PanelHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
         <FieldRow title={t.kind}>
           <PickMenu<GeneratorKind>

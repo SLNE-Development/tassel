@@ -12,6 +12,7 @@ import { keepObject } from '../keepObject';
 import { handOverFocus, layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
 import { canRemoveLayer, createMaterial, createTexture, moveLayer, normalFromHeight, removeFocusedLayer, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
@@ -265,7 +266,7 @@ function LayerRow({
       draggable={!renaming}
       aria-current={active}
       tabIndex={tabStop ? 0 : -1}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-selection text-selection-ink' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
       onKeyDown={(e) => {
         keepObject(e);
@@ -289,7 +290,6 @@ function LayerRow({
       onDragEnd={onDragEnd}
     >
       {drop && <span aria-hidden className={`pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-accent ${drop === 'above' ? '-top-px' : '-bottom-px'}`} />}
-      {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
         <button
           aria-label={toggle}
@@ -307,7 +307,7 @@ function LayerRow({
       {renaming ? (
         <LayerNameField name={layer.name} onRename={(name) => void updateLayer(texture.id, layer.id, { name })} onDone={() => setRenaming(false)} />
       ) : (
-        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
+        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? '' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
           {layer.name}
         </span>
       )}
@@ -396,11 +396,12 @@ export function PaintPanel() {
   const { texture, problem } = target;
   return (
     <section aria-label={t.paint.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between gap-2 px-3">
-        <h2 className={sectionTitle}>{t.paint.panel}</h2>
-        {target.object && <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>}
-      </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
+      {target.object && (
+        <PanelHeader>
+          <span className="max-w-32 truncate px-1 text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>
+        </PanelHeader>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 pb-4">
         <Target target={target} />
         {problem && <Problem target={target} />}
         {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}

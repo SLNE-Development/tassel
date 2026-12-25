@@ -62,8 +62,8 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
   return (
     <div
       ref={ref}
-      className={`group relative flex h-7 max-w-44 min-w-24 shrink-0 items-center rounded-md ${
-        active ? 'bg-raised text-text' : 'text-dim hover:bg-raised/60 hover:text-text'
+      className={`group relative flex h-full max-w-56 min-w-24 shrink-0 items-center ${
+        active ? 'font-semibold text-text shadow-[inset_0_-2px_0_var(--accent)]' : 'text-dim hover:text-text'
       }`}
       onAuxClick={(e) => {
         if (e.button === 1) void requestCloseDoc(id);
@@ -73,7 +73,7 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
         role="tab"
         aria-selected={active}
         title={name}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-1 pl-2.5 text-left"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-3.5 text-left"
         onClick={() => void dispatch('document.switch', { id })}
       >
         {/* The dot keeps its slot when clean, so the name never shifts. */}
@@ -105,12 +105,13 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
   );
 });
 
+/** The head of the centre surface: a strip like the one of a panel group, with a tab for every open document. */
 export function DocTabs() {
   const docOrder = useApp((s) => s.docOrder);
   const t = useT();
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <div role="tablist" aria-label={t.topBar.documents} className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-1">
+    <div data-doc-strip className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch bg-raised">
+      <div role="tablist" aria-label={t.topBar.documents} className="no-scrollbar flex min-w-0 items-stretch overflow-x-auto">
         {docOrder.map((id) => (
           <DocTab key={id} id={id} />
         ))}
@@ -118,7 +119,7 @@ export function DocTabs() {
       <Tip label={t.topBar.newModel} shortcut={shortcutLabel('file.new')}>
         <button
           aria-label={t.topBar.newModel}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-raised hover:text-text"
+          className="flex aspect-square h-full shrink-0 items-center justify-center text-dim hover:text-text focus-visible:text-text"
           onClick={() => void runAction('file.new')}
         >
           <Plus size={15} />

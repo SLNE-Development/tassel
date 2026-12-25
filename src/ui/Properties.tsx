@@ -11,6 +11,7 @@ import { useLiveEdit } from './live';
 import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
+import { PanelHeader } from './layout/PanelHeader';
 import { ScrubField } from './ScrubField';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
@@ -200,11 +201,12 @@ export function Properties() {
   const t = useT();
   return (
     <section aria-label={t.properties.title} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between px-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.title}</h2>
-        {/* The fields edit the active object only; say so when more is selected. */}
-        {activeId && selected > 1 && <span className="text-[calc(12px*var(--font-scale))] text-faint">{t.properties.activeOf(selected)}</span>}
-      </header>
+      {/* The fields edit the active object only; say so when more is selected. */}
+      {activeId && selected > 1 && (
+        <PanelHeader>
+          <span className="px-1 text-[calc(12px*var(--font-scale))] text-faint">{t.properties.activeOf(selected)}</span>
+        </PanelHeader>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {minecraft ? (
           <MinecraftProperties activeId={activeId} />

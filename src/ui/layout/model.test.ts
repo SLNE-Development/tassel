@@ -396,6 +396,9 @@ describe('bottom zone', () => {
     // The views keep 200.
     expect(shownBottomHeight(300, 440)).toBe(240);
     expect(shownBottomHeight(300, 150)).toBe(0);
+    // The tab strip and the gap above the zone are not part of the views: they keep 200 all the same.
+    expect(shownBottomHeight(2000, 640, 34 + 6)).toBe(400);
+    expect(640 - 40 - shownBottomHeight(2000, 640, 40)).toBeGreaterThanOrEqual(200);
   });
 });
 

@@ -101,14 +101,15 @@ export const MIN_VIEWS_HEIGHT = 200;
 export const clampBottomHeight = (height: number): number =>
   Math.round(Math.min(MAX_BOTTOM_HEIGHT, Math.max(MIN_BOTTOM_HEIGHT, Number.isFinite(height) ? height : DEFAULT_BOTTOM_HEIGHT)));
 
-/** The height the bottom zone is shown with in a centre of that height (the stored one stays). */
-export const shownBottomHeight = (height: number, centreHeight: number): number =>
-  Math.max(0, Math.floor(Math.min(height, centreHeight * MAX_BOTTOM_SHARE, centreHeight - MIN_VIEWS_HEIGHT)));
+/**
+ * The height the bottom zone is shown with in a centre of that height (the stored one stays). `reserved` is
+ * what the centre spends besides the views and the zone: the document tab strip and the gap between them.
+ */
+export const shownBottomHeight = (height: number, centreHeight: number, reserved = 0): number =>
+  Math.max(0, Math.floor(Math.min(height, centreHeight * MAX_BOTTOM_SHARE, centreHeight - reserved - MIN_VIEWS_HEIGHT)));
 
 /** The centre keeps at least this width (CSS px) next to the sidebars. */
 export const MIN_CENTRE_WIDTH = 320;
-/** Width of the tool rail left of the left sidebar (CSS px). */
-export const TOOL_RAIL_WIDTH = 44;
 
 export const clampWidth = (width: number): number =>
   Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Number.isFinite(width) ? width : DEFAULT_COLUMN_WIDTH)));
@@ -311,7 +312,7 @@ export function openPanel(layout: DockLayout, panelId: string, defaults?: PanelD
   delete next.closed[panelId];
   if (!next.known.includes(panelId)) next.known.push(panelId);
   const { side } = place;
-  if (budget && side !== 'bottom' && !next[side].some((c) => c.id === place.columnId) && usedWidth(next, budget) + clampWidth(place.width) > budget.max) {
+  if (budget && side !== 'bottom' && !next[side].some((c) => c.id === place.columnId) && usedWidth(next, budget) + clampWidth(place.width) + (budget.gap ?? 0) > budget.max) {
     // No room for another column: join the last group of the column nearest the centre on that side.
     const columns = next[side].filter((c) => !budget.shown || budget.shown.has(c.id));
     const column = side === 'left' ? columns[columns.length - 1] : columns[0];
@@ -323,7 +324,7 @@ export function openPanel(layout: DockLayout, panelId: string, defaults?: PanelD
       return next;
     }
     // Nothing to join on that side: a column of its own, as wide as still fits (but usable).
-    insertAt(next, panelId, { ...place, width: Math.max(MIN_COLUMN_WIDTH, budget.max - usedWidth(next, budget)) }, defaults?.weight ?? 1);
+    insertAt(next, panelId, { ...place, width: Math.max(MIN_COLUMN_WIDTH, budget.max - usedWidth(next, budget) - (budget.gap ?? 0)) }, defaults?.weight ?? 1);
     return next;
   }
   insertAt(next, panelId, place, defaults?.weight ?? 1);
@@ -336,6 +337,8 @@ export interface WidthBudget {
   max: number;
   /** Ids of the columns that are on screen; hidden ones (nothing to show for the current format) take no room. */
   shown?: ReadonlySet<string>;
+  /** The gap a further column would add between the surfaces (CSS px); 0 or missing when columns sit flush. */
+  gap?: number;
 }
 
 /** Sum of the widths of the columns that count against the budget. */
@@ -345,8 +348,23 @@ export function usedWidth(layout: DockLayout, budget: Pick<WidthBudget, 'shown'>
   return sum;
 }
 
-/** The most the sidebars may take of a shell that is `shellWidth` wide (CSS px). */
-export const budgetMax = (shellWidth: number): number => Math.max(MIN_COLUMN_WIDTH, shellWidth - TOOL_RAIL_WIDTH - MIN_CENTRE_WIDTH);
+/** What the shell spends on things other than the columns and the centre (CSS px, measured from the rendered shell). */
+export interface ShellMetrics {
+  /** Width of the tool rail when it sits beside the columns; 0 when it is a strip above them. */
+  rail: number;
+  /** The gap between surfaces (`panelGap`), also at the outer edges. */
+  gap: number;
+}
+
+/** Number of gaps across the shell: one at each edge and one between every two surfaces (the rail beside the columns, the columns, the centre). */
+export const horizontalGaps = (columns: number, rail: number): number => columns + 2 + (rail > 0 ? 1 : 0);
+
+/**
+ * The most the sidebars may take of a shell that is `shellWidth` wide (CSS px): all of it but the rail beside
+ * them, the gaps between the surfaces and the centre's minimum. `columns` is the number of columns on screen.
+ */
+export const budgetMax = (shellWidth: number, metrics: ShellMetrics = { rail: 0, gap: 0 }, columns = 0): number =>
+  Math.max(MIN_COLUMN_WIDTH, shellWidth - metrics.rail - metrics.gap * horizontalGaps(columns, metrics.rail) - MIN_CENTRE_WIDTH);
 
 /**
  * The widths the columns are shown with: narrowed to fit the budget, never below `MIN_COLUMN_WIDTH`

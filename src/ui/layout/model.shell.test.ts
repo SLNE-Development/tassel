@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  budgetMax,
   closePanel,
   defaultLayout,
   fittedWidths,
   freezeForResize,
+  horizontalGaps,
+  MIN_CENTRE_WIDTH,
   MIN_COLUMN_WIDTH,
   movePanel,
   openPanel,
@@ -65,6 +68,58 @@ describe('group weights (#207)', () => {
     const layout = defaultLayout(defs);
     layout.right[0].groups[0].weight = 0.25;
     expect(reconcile(layout, defs).right[0].groups[0].weight).toBe(1);
+  });
+});
+
+describe('shell metrics in the width budget', () => {
+  it('takes the whole shell but the centre minimum when nothing else is spent', () => {
+    expect(budgetMax(1440)).toBe(1440 - MIN_CENTRE_WIDTH);
+  });
+
+  it('subtracts the measured rail beside the columns, not a fixed one', () => {
+    expect(budgetMax(1440, { rail: 52, gap: 0 })).toBe(1440 - 52 - MIN_CENTRE_WIDTH);
+    expect(budgetMax(1440, { rail: 44, gap: 0 })).toBe(1440 - 44 - MIN_CENTRE_WIDTH);
+  });
+
+  it('subtracts every gap: the edges and one between each two surfaces', () => {
+    // Rail beside: edge, rail, columns, centre, edge = columns + 3 gaps.
+    expect(horizontalGaps(2, 44)).toBe(5);
+    expect(horizontalGaps(0, 44)).toBe(3);
+    // Rail above the panels: it spends no width and no gap across.
+    expect(horizontalGaps(2, 0)).toBe(4);
+    expect(budgetMax(1440, { rail: 44, gap: 8 }, 2)).toBe(1440 - 44 - 8 * 5 - MIN_CENTRE_WIDTH);
+    expect(budgetMax(1440, { rail: 0, gap: 8 }, 2)).toBe(1440 - 8 * 4 - MIN_CENTRE_WIDTH);
+  });
+
+  it('leaves less to the columns the more gaps there are, never below a usable column', () => {
+    const roomy = budgetMax(1000, { rail: 52, gap: 14 }, 3);
+    const tight = budgetMax(1000, { rail: 52, gap: 0 }, 3);
+    expect(roomy).toBeLessThan(tight);
+    expect(budgetMax(300, { rail: 52, gap: 14 }, 3)).toBe(MIN_COLUMN_WIDTH);
+  });
+
+  it('counts the gap a new column would add when a panel opens', () => {
+    const base = openPanel(defaultLayout(defs), 'history', def('history'));
+    // 272 (outliner) + 300 (history) = 572; a third column of 300 makes 872.
+    expect(usedWidth(base, {})).toBe(572);
+    // Without a gap 872 fits a budget of 880: the panel gets a column of its own ...
+    const flush = openPanel(base, 'activity', def('activity'), { max: 880, gap: 0 });
+    expect(flush.right.find((c) => c.id === 'activity')).toBeDefined();
+    // ... with the gap of 14 the new column would make 886: it joins an existing column instead.
+    const gapped = openPanel(base, 'activity', def('activity'), { max: 880, gap: 14 });
+    expect(gapped.right.find((c) => c.id === 'activity')).toBeUndefined();
+    expect(gapped.right.flatMap((c) => c.groups.flatMap((g) => g.panels))).toContain('activity');
+  });
+
+  it('gives a column of its own the width that is left after the gap when there is nothing to join', () => {
+    const base = defaultLayout(defs);
+    // No column of the right side counts as shown, so there is nothing to join; a column of 300 plus the gap of 14
+    // does not fit 300, so it gets what is left: 300 minus the gap.
+    const own = openPanel(base, 'activity', def('activity'), { max: 300, gap: 14, shown: new Set(['elsewhere']) });
+    expect(own.right.find((c) => c.id === 'activity')!.width).toBe(286);
+    // Never narrower than a usable column.
+    const tiny = openPanel(base, 'activity', def('activity'), { max: 100, gap: 14, shown: new Set(['elsewhere']) });
+    expect(tiny.right.find((c) => c.id === 'activity')!.width).toBe(MIN_COLUMN_WIDTH);
   });
 });
 

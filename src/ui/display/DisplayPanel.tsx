@@ -29,6 +29,7 @@ import { itemClass, popupClass } from '../menu';
 import { FieldRow, smallButton } from '../minecraft/fields';
 import { useMinecraftAssetsStatus } from '../preview/previewActions';
 import { ScrubField } from '../ScrubField';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
 import { notifySuccess } from '../toast';
 import { useDisplayUi } from './displayStore';
@@ -378,27 +379,24 @@ export function DisplayPanel() {
   const slots = displayRules(java.version).slots;
   return (
     <section aria-label={t.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between px-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.panel}</h2>
-        <div className="flex items-center gap-0.5">
-          <IconButton
-            label={t.copy}
-            onClick={() => {
-              useDisplayUi.setState({ clipboard: transform });
-              notifySuccess(t.copied(t.slots[slot]));
-            }}
-          >
-            <Copy size={13} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label={t.paste} disabled={!clipboard} onClick={() => clipboard && void dispatch('display.paste', { slots: [slot], transform: clipboard })}>
-            <ClipboardPaste size={13} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label={t.resetSlot} onClick={() => void dispatch('display.reset_slot', { slots: [slot] })}>
-            <RotateCcw size={13} strokeWidth={1.75} />
-          </IconButton>
-        </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <PanelHeader>
+        <IconButton
+          label={t.copy}
+          onClick={() => {
+            useDisplayUi.setState({ clipboard: transform });
+            notifySuccess(t.copied(t.slots[slot]));
+          }}
+        >
+          <Copy size={13} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton label={t.paste} disabled={!clipboard} onClick={() => clipboard && void dispatch('display.paste', { slots: [slot], transform: clipboard })}>
+          <ClipboardPaste size={13} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton label={t.resetSlot} onClick={() => void dispatch('display.reset_slot', { slots: [slot] })}>
+          <RotateCcw size={13} strokeWidth={1.75} />
+        </IconButton>
+      </PanelHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-4">
         <div role="radiogroup" aria-label={t.panel} className="grid grid-cols-2 gap-1">
           {slots.map((s) => {
             const active = s === slot;

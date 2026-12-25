@@ -9,7 +9,6 @@ import {
   FolderOpen,
   ListChecks,
   Loader2,
-  PanelRightClose,
   Save,
   Sparkles,
   Trash2,
@@ -22,9 +21,9 @@ import { cancelJob, clearFinishedJobs, useJobs } from '../../app/jobs';
 import { useApp } from '../../app/store';
 import { isFinished, type Job, type JobKind } from '../../core/jobs';
 import { documentName, useT } from '../../i18n';
-import { shortcutLabel } from '../actions';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
-import { formatDuration, openPath, revealPath, setActivityPanelOpen } from './activityUi';
+import { formatDuration, openPath, revealPath } from './activityUi';
 
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:opacity-40';
 
@@ -179,21 +178,13 @@ export function ActivityPanel() {
 
   return (
     <aside aria-label={t.activity.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.activity.title}</h2>
-        <div className="flex items-center gap-0.5">
-          <Tip label={t.activity.clearFinished}>
-            <button aria-label={t.activity.clearFinished} className={iconButton} disabled={!hasFinished} onClick={() => clearFinishedJobs()}>
-              <Trash2 size={13} strokeWidth={1.75} />
-            </button>
-          </Tip>
-          <Tip label={t.activity.close} shortcut={shortcutLabel('activity.toggle')}>
-            <button aria-label={t.activity.close} className={iconButton} onClick={() => setActivityPanelOpen(false)}>
-              <PanelRightClose size={14} strokeWidth={1.75} />
-            </button>
-          </Tip>
-        </div>
-      </header>
+      <PanelHeader>
+        <Tip label={t.activity.clearFinished}>
+          <button aria-label={t.activity.clearFinished} className={iconButton} disabled={!hasFinished} onClick={() => clearFinishedJobs()}>
+            <Trash2 size={13} strokeWidth={1.75} />
+          </button>
+        </Tip>
+      </PanelHeader>
       {jobs.length === 0 ? (
         <p className="px-3 py-2 text-[calc(12px*var(--font-scale))] text-faint">{t.activity.empty}</p>
       ) : (
