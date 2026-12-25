@@ -90,6 +90,30 @@ describe('explicit ambient occlusion (#46)', () => {
   });
 });
 
+describe('explicit default texture size', () => {
+  const core = { texture_size: [16, 16], textures: { a: 'block/heavy_core' }, elements: [element()] };
+
+  it('keeps "texture_size": [16, 16] in its place', () => {
+    const out = roundtrip(core);
+    expect(out.texture_size).toEqual([16, 16]);
+    expect(Object.keys(out)).toEqual(['texture_size', 'textures', 'elements']);
+  });
+
+  it('writes the size that is set now', async () => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: JSON.stringify(core) });
+    const written = () => (JSON.parse(exportJavaModel(t.state())) as Json).texture_size;
+    await t.run('minecraft.set_settings', { textureSize: [32, 64] });
+    expect(written()).toEqual([32, 64]);
+    await t.run('minecraft.set_settings', { textureSize: [16, 16] });
+    expect(written()).toEqual([16, 16]);
+  });
+
+  it('does not add the key to a file without it', () => {
+    expect(roundtrip({ elements: [element()] })).not.toHaveProperty('texture_size');
+  });
+});
+
 describe('swapped from / to (#43)', () => {
   // Shaped like block/cube_all_inner_faces: a second element turned inside out shows the faces from inside.
   const inner = { from: [15.998, 15.998, 15.998], to: [0.002, 0.002, 0.002], faces: { north: { uv: [0, 0, 16, 16], texture: '#a' } } };
