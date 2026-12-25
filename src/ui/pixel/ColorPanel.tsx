@@ -14,6 +14,13 @@ import { defaultPalette, setPalette, setPrimary, swapColors, usePixel } from './
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 const sectionTitle = 'text-[calc(12px*var(--font-scale))] font-semibold text-dim';
 
+/** Delete on a focused palette colour removes it. It is claimed, or the global shortcut would act on it too. */
+export function paletteKeyDown(e: { key: string; preventDefault(): void }, remove: () => void): void {
+  if (e.key !== 'Delete') return;
+  e.preventDefault();
+  remove();
+}
+
 type Hsv = readonly [h: number, s: number, v: number];
 type Which = 'primary' | 'secondary';
 
@@ -253,9 +260,7 @@ function Palette({ current }: { current: string }) {
                 e.preventDefault();
                 usePixel.setState({ secondary: color });
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Delete') setPalette(palette.filter((c) => c !== color));
-              }}
+              onKeyDown={(e) => paletteKeyDown(e, () => setPalette(palette.filter((c) => c !== color)))}
             />
           </Tip>
         ))}
