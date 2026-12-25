@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectEntry } from '../../bridge/projects';
-import { absolutePath, fileKind, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, stemOf, treeRows, withExtension } from './projectModel';
+import { absolutePath, fileKind, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, samePath, stemOf, treeRows, withExtension } from './projectModel';
 
 const entry = (path: string, kind: 'dir' | 'file' = 'file'): ProjectEntry => ({ name: path.split('/').pop()!, path, kind, size: 0, modified: 0 });
 
@@ -50,6 +50,16 @@ describe('project paths', () => {
     expect(fileKind('oak.PNG')).toBe('image');
     expect(fileKind('scan.glb')).toBe('mesh');
     expect(fileKind('pack.mcmeta')).toBe('data');
+  });
+});
+
+describe('the same file', () => {
+  it('ignores letter case and separators on Windows only', () => {
+    expect(samePath('C:\\Teams\\a.tessel', 'c:/teams/A.tessel')).toBe(true);
+    expect(samePath('\\\\server\\share\\a.tessel', '\\\\Server\\share\\A.tessel')).toBe(true);
+    expect(samePath('C:\\Teams\\a.tessel', 'C:\\Teams\\b.tessel')).toBe(false);
+    expect(samePath('/home/me/a.tessel', '/home/me/a.tessel')).toBe(true);
+    expect(samePath('/home/me/a.tessel', '/home/me/A.tessel')).toBe(false);
   });
 });
 

@@ -132,3 +132,66 @@ fn files_are_listed_written_renamed_and_read() {
   assert!(delete(root, "").is_err());
   assert!(delete(root, "../x.tessel").is_err());
 }
+
+#[test]
+fn a_new_file_never_replaces_an_existing_one() {
+  let dir = TempDir::new("projects-new-file");
+  let root = dir.0.as_path();
+  block_on(async {
+    write_new_bytes(root, "models/props/lamp.tessel", b"first").await.unwrap();
+    let error = write_new_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap_err();
+    assert!(error.starts_with(EXISTS_MARKER), "{error}");
+    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "first");
+    let other = write_new_bytes(root, "run.exe", b"").await.unwrap_err();
+    assert!(!other.starts_with(EXISTS_MARKER), "{other}");
+    write_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap();
+    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "second");
+  });
+}
+
+#[test]
+fn a_file_can_be_renamed_to_another_letter_case() {
+  let dir = TempDir::new("projects-case");
+  let root = dir.0.as_path();
+  std::fs::create_dir_all(root.join("models")).unwrap();
+  // The second pair has a letter outside ASCII: file systems that ignore case do so there too.
+  for (from, to) in [("stone.png", "Stone.png"), ("\u{e4}rger.png", "\u{c4}rger.png")] {
+    std::fs::write(root.join("models").join(from), from).unwrap();
+    rename(root, &format!("models/{from}"), &format!("models/{to}")).unwrap();
+    let listed = list_dir(root, "models").unwrap();
+    assert!(listed.iter().any(|e| e.name == to), "{to} is listed");
+    assert!(!listed.iter().any(|e| e.name == from), "{from} is gone");
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_change_of_case_does_not_replace_another_file() {
+  let dir = TempDir::new("projects-case-taken");
+  let root = dir.0.as_path();
+  std::fs::write(root.join("Stone.png"), "upper").unwrap();
+  std::fs::write(root.join("stone.png"), "lower").unwrap();
+  assert!(rename(root, "Stone.png", "stone.png").unwrap_err().contains("already exists"));
+  assert_eq!(std::fs::read_to_string(root.join("stone.png")).unwrap(), "lower");
+  assert_eq!(std::fs::read_to_string(root.join("Stone.png")).unwrap(), "upper");
+}
+
+/// A link to a folder. A junction on Windows: unlike a symbolic link it needs no extra rights.
+fn link_dir(target: &Path, link: &Path) {
+  #[cfg(unix)]
+  std::os::unix::fs::symlink(target, link).unwrap();
+  #[cfg(windows)]
+  assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).status().unwrap().success());
+}
+
+#[test]
+fn two_links_to_one_target_are_two_entries() {
+  let dir = TempDir::new("projects-two-links");
+  let root = dir.0.as_path();
+  std::fs::create_dir_all(root.join("models")).unwrap();
+  link_dir(&root.join("models"), &root.join("first"));
+  link_dir(&root.join("models"), &root.join("second"));
+  let error = rename(root, "first", "second").unwrap_err();
+  assert!(error.contains("already exists"), "{error}");
+  assert!(root.join("first").exists() && root.join("second").exists());
+}
