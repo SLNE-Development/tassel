@@ -433,7 +433,9 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
 
   // Tall rectangles first: that is what skyline packing likes.
   const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => heights[b] - heights[a] || widths[b] - widths[a] || a - b);
-  const largest = Math.max(...widths, ...heights);
+  // A loop: Math.max() with one argument per chart overflows the call stack.
+  let largest = 0;
+  for (let i = 0; i < count; i++) largest = Math.max(largest, widths[i], heights[i]);
   let gap = Math.min(Math.max(margin, 0), 0.25);
   let scale = 0;
   let layout: { x: number[]; y: number[] } | null = null;
