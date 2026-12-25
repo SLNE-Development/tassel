@@ -1,7 +1,7 @@
 // The JavaScript script sandbox: a dedicated worker (no DOM) with network and code loading removed before
 // the script runs. Every scene access goes to the editor as a message (see jsRunner.ts for the other side).
 import type { ScriptRequest } from '../core/agent/service';
-import { runSandboxed } from './scriptSandbox';
+import { removeNetworkAccess, runSandboxed } from './scriptSandbox';
 
 export type ToWorker = { type: 'run'; code: string; args: unknown } | { type: 'response'; id: number; ok: boolean; value?: unknown; error?: string };
 
@@ -15,13 +15,7 @@ const scope = self as unknown as Worker & Record<string, unknown>;
 const post = scope.postMessage.bind(scope) as (message: FromWorker) => void;
 
 // No network, no loading of other code, no further workers: the script only talks to Tessel.
-for (const key of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebTransport', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker', 'navigator']) {
-  try {
-    Object.defineProperty(scope, key, { value: undefined, configurable: false, writable: false });
-  } catch {
-    // Not every key exists in every browser.
-  }
-}
+removeNetworkAccess(scope);
 
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 let nextId = 1;
