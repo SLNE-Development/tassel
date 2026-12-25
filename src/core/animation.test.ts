@@ -219,6 +219,22 @@ describe('project files', () => {
     expect(parsed.camera).toEqual(animation.camera);
     expect(parsed.writes).toEqual([animation.writes![0]]);
   });
+
+  it('open with write ranges outside the frame range, cut off or dropped', () => {
+    const write = (from: number, to: number) => ({ id: 'a', channel: 'scale' as const, from, to, by: 'anim.add_motion' });
+    const parsed = parseProject(
+      fileOf({
+        ...defaultAnimation(),
+        writes: [write(-12, 12), write(-20, -5), write(8, 2), write(-3, 0), write(999_000, 1_000_050), write(1_000_001, 1_000_020)],
+      }),
+    ).state.animation!;
+    expect(parsed.writes).toEqual([write(0, 12), write(0, 0), write(999_000, 1_000_000)]);
+    const emptied = parseProject(fileOf({ ...defaultAnimation(), writes: [write(-20, -5)] })).state.animation!;
+    expect(emptied).not.toHaveProperty('writes');
+    // Only writes are repaired; a key outside the range is still refused.
+    expect(() => parseProject(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(-1, true)] } } }))).toThrow('Not a valid Tessel file');
+    expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(0.5, 3)] }))).toThrow('Not a valid Tessel file');
+  });
 });
 
 describe('rotation', () => {

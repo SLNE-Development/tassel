@@ -164,8 +164,11 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 }
 
 export async function saveActiveDoc(saveAs = false): Promise<boolean> {
+  const id = useApp.getState().activeDocId;
   const saved = await saveProject({ saveAs });
-  if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
+  const doc = useApp.getState().docs[id];
+  if (saved && doc?.dirty) notifyInfo(getT().toasts.savedStillUnsaved, doc.name);
+  else if (saved) notifySuccess(getT().toasts.saved, doc?.name);
   return saved;
 }
 
@@ -398,6 +401,13 @@ export async function runAction(id: string): Promise<void> {
 /** `execute` for event handlers: errors become a toast. */
 export function dispatch(id: string, params?: unknown): Promise<unknown> {
   return execute(id, params).catch(notifyError);
+}
+
+/** Unlinks a placed asset (the properties panel's button). */
+export async function unlinkAsset(id: string): Promise<void> {
+  const result = (await dispatch('asset.unlink', { ids: [id] })) as { warnings?: string[] } | undefined;
+  // The texts come from the command, like error messages.
+  if (result?.warnings) notifyInfo(getT().prefabs.unlink, result.warnings.join(' '));
 }
 
 // --- Shortcuts -------------------------------------------------------------------------------

@@ -129,18 +129,26 @@ function animationField(file: LibraryEntry['animation'], kept: Texture['animatio
  */
 function replaceImage(app: AppState, docId: string, textureId: string, link: TextureLink, oldData: string, image: Image, fileAnimation: LibraryEntry['animation'], kept: () => void): AppState {
   const doc = app.docs[docId];
-  const swap = (state: DocState): DocState => {
+  // Snapshots that shared their textures still do afterwards: `sameFileContent` compares by reference.
+  const swapped = new Map<DocState['textures'], DocState['textures']>();
+  const swap = (state: DocState, onKept = kept): DocState => {
     const texture = own(state.textures, textureId);
     if (!texture || !sameLink(texture.link, link) || texture.data !== oldData) return state;
     if (texture.layers?.length && image.data !== oldData) {
-      kept();
+      onKept();
       return state;
     }
-    const { animation, ...rest } = texture;
-    const next: Texture = { ...rest, ...image, ...animationField(fileAnimation, animation, image) };
-    return { ...state, textures: { ...state.textures, [textureId]: next } };
+    let textures = swapped.get(state.textures);
+    if (!textures) {
+      const { animation, ...rest } = texture;
+      const next: Texture = { ...rest, ...image, ...animationField(fileAnimation, animation, image) };
+      textures = { ...state.textures, [textureId]: next };
+      swapped.set(state.textures, textures);
+    }
+    return { ...state, textures };
   };
-  return withDoc(app, { ...doc, state: swap(doc.state), past: doc.past.map(swap), future: doc.future.map(swap) });
+  const savedState = doc.savedState ? { savedState: swap(doc.savedState, () => {}) } : {};
+  return withDoc(app, { ...doc, ...savedState, state: swap(doc.state), past: doc.past.map((state) => swap(state)), future: doc.future.map((state) => swap(state)) });
 }
 
 /**
@@ -306,25 +314,52 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
   return report;
 }
 
-/** Writes the linked textures of a document whose pixels changed back into their library files. */
+/** What the library files of a state's linked textures hold, as far as this session knows. */
+export function linkedBaselines(lib: TextureLibraryService, state: DocState): Map<string, string | undefined> {
+  const locations = Object.values(state.textures).flatMap((t) => (t.link ? [linkLocation(t.link)] : []));
+  return new Map(locations.map((location) => [location, lib.baseline(location)]));
+}
+
+/**
+ * Writes the linked textures of a document whose pixels changed back into their library files. A file that no
+ * longer holds what `serialized` says (default: what it holds now) has newer pixels, which stay.
+ */
 export async function writeLinkedTextures(
   ctx: CommandContext,
   doc: Doc,
   only?: string,
-): Promise<{ written: { textureId: string; location: string; file: string }[]; failed: { textureId: string; location: string; error: string }[] }> {
+  serialized?: ReadonlyMap<string, string | undefined>,
+): Promise<{
+  written: { textureId: string; location: string; file: string }[];
+  failed: { textureId: string; location: string; error: string }[];
+  skipped?: { textureId: string; location: string; reason: string }[];
+}> {
   const lib = library(ctx);
   const written: { textureId: string; location: string; file: string }[] = [];
   const failed: { textureId: string; location: string; error: string }[] = [];
+  const skipped: { textureId: string; location: string; reason: string }[] = [];
+  const expected = serialized ?? linkedBaselines(lib, doc.state);
   // Writing an outdated image could undo what the file has now: only asking for that texture does it.
-  const candidates = only
-    ? [doc.state.textures[only]].filter(Boolean)
-    : await withoutOldImages(lib, doc, pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t)));
+  const pending = only ? [doc.state.textures[only]].filter(Boolean) : pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t));
+  let candidates = only ? pending : [];
+  try {
+    if (!only) candidates = await withoutOldImages(lib, doc, pending);
+  } catch (error) {
+    // Reported, not thrown: the save of the project file that asked for this has happened.
+    for (const t of pending) failed.push({ textureId: t.id, location: linkLocation(t.link!), error: error instanceof Error ? error.message : String(error) });
+  }
   for (const texture of candidates) {
     if (!texture.link) continue;
     const location = linkLocation(texture.link);
     try {
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
       const before = lib.baseline(location);
+      // `doc` may be the state a project file was written from: saved or synced since then, the file stays.
+      if (before !== expected.get(location)) {
+        // A texture that had nothing to write then is not worth naming.
+        if (texture.data !== expected.get(location)) skipped.push({ textureId: texture.id, location, reason: 'The library file has newer pixels' });
+        continue;
+      }
       const entry = await lib.write(texture.link, texture.data);
       // From here on its older images are its own history, to be written after an undo.
       lib.clearOutdated(doc.id, texture.id);
@@ -337,7 +372,7 @@ export async function writeLinkedTextures(
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { written, failed };
+  return { written, failed, ...(skipped.length > 0 ? { skipped } : {}) };
 }
 
 /** A new texture linked to a library file (with a Java location in Minecraft documents). */

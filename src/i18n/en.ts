@@ -926,6 +926,7 @@ export const en: Dictionary = {
   toasts: {
     failed: 'That didn’t work',
     saved: 'Saved',
+    savedStillUnsaved: 'Saved, but there are still unsaved changes',
     exported: 'Exported',
     glbWritten: 'GLB file written',
     gltfWritten: 'glTF file written',

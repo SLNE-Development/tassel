@@ -1,4 +1,16 @@
 use super::*;
+
+#[test]
+fn a_damaged_project_list_is_kept_aside() {
+  let dir = crate::testing::TempDir::new("projects-damaged");
+  let file = dir.0.join("projects.json");
+  std::fs::write(&file, b"{ not json").unwrap();
+  let registry = Registry::load(file.clone());
+  assert!(registry.list().is_empty());
+  registry.add(&dir.0.to_string_lossy(), None, None).unwrap();
+  assert_eq!(std::fs::read(dir.0.join("projects.json.damaged")).unwrap(), b"{ not json");
+  assert_eq!(Registry::load(file).list().len(), 1);
+}
 use crate::testing::{TempDir, block_on};
 
 #[test]

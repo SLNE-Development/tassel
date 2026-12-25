@@ -662,7 +662,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('select_loop / select_ring select what the kernel returns, combined by action', async () => {
     await editCube('edge');
     vi.mocked(edgeLoop).mockReturnValue([[6, 7], [2, 6], [2, 3], [3, 7]]);
-    vi.mocked(edgeRing).mockReturnValue([[6, 7], [4, 5], [0, 1], [2, 3]]);
+    vi.mocked(edgeRing).mockReturnValue({ edges: [[6, 7], [4, 5], [0, 1], [2, 3]], faces: [0, 5, 1, 4] });
     const past = doc().past;
 
     expect(await run('mesh.select_loop', { edge: [7, 6] })).toEqual({ elementMode: 'edge', selected: 4 });
@@ -684,14 +684,14 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('select_loop / select_ring convert to vertex and face mode', async () => {
     await editCube('vertex');
     vi.mocked(edgeLoop).mockReturnValue([[6, 7], [2, 6], [2, 3], [3, 7]]);
-    vi.mocked(edgeRing).mockReturnValue([[6, 7], [4, 5], [0, 1], [2, 3]]);
+    vi.mocked(edgeRing).mockReturnValue({ edges: [[6, 7], [4, 5], [0, 1], [2, 3]], faces: [0, 5, 1, 4] });
     await run('mesh.select_loop', { edge: [6, 7] });
     expect(edit().vertices).toEqual([6, 7, 2, 3]);
     await run('edit.set_element_mode', { mode: 'face' });
     await run('mesh.select_none');
-    // The ring around the cube: all eight vertices, so in face mode every face.
+    // The ring around the cube: all eight vertices, but in face mode only the four faces it passes through.
     await run('mesh.select_ring', { edge: [6, 7] });
-    expect(edit().faces).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(edit().faces).toEqual([0, 5, 1, 4]);
     await run('mesh.select_loop', { edge: [6, 7] });
     expect(edit().faces).toEqual([4]);
   });

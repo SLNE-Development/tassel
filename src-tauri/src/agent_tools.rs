@@ -61,7 +61,7 @@ pub async fn script_read_file(path: String) -> Result<String, String> {
     return Err(format!("\"{path}\" is not a script file: it must end in .js, .mjs or .py"));
   }
   let bytes = files::read_bytes_capped(&path, MAX_SCRIPT_BYTES, "run as a script").await?;
-  files::decode_text(&bytes).map_err(|e| format!("\"{path}\" cannot be read: {e}"))
+  files::decode_text_capped(&bytes, MAX_SCRIPT_BYTES).map_err(|e| format!("\"{path}\" cannot be read: {e}"))
 }
 
 fn hidden(command: &mut Command) -> &mut Command {

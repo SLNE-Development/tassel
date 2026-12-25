@@ -392,7 +392,7 @@ export async function confirmReplace(): Promise<void> {
 
 async function writeDocument(project: ProjectInfo, docId: string, path: string, overwrite: boolean): Promise<boolean> {
   try {
-    const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string };
+    const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string; revision: string };
     let filePath: string;
     try {
       filePath = await projectsApi.writeText(project.id, path, doc.json, overwrite);
@@ -405,7 +405,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
     const others = Object.values(useApp.getState().docs).filter((o) => o.id !== doc.id && o.filePath !== null && samePath(o.filePath, filePath));
     for (const other of others) detachDoc(other.id);
     if (others.length > 0) notifyDetached(getT().projects.replacedText(others.map((o) => o.name)));
-    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
+    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision });
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
     set({ selected: path });

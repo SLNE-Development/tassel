@@ -217,6 +217,9 @@ const projectSchema = z.object({
 
 export const PROJECT_EXTENSION = 'tessel';
 
+/** Whether a path names a project file; only such a file is ever written with project text. */
+export const isProjectPath = (path: string): boolean => path.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`);
+
 /**
  * The document as project file text. `compact`: meshes and instance transforms as base64 typed arrays
  * (core/fileFormat.ts), what saving to disk writes; the default is the plain JSON form. Placed assets never
