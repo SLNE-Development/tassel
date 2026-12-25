@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { testApp } from '../minecraft/testing';
-import { factorySidecarByName, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { factorySidecarByName, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { parseProject } from '../project';
 import { looksLikeJavaModel } from './modelImport';
 
@@ -172,6 +172,32 @@ describe('two sources with the same output', () => {
   });
 });
 
+describe('other spellings of the source folder', () => {
+  const model = JSON.stringify({ elements: [] });
+  const reason = 'the output would replace a source file; choose another output folder';
+
+  for (const [folder, output] of [
+    ['/p', '/p/.'],
+    ['/p', '/p/sub/..'],
+    ['/p', '/q/../p'],
+    ['/p', '//p'],
+    ['/a/p', '/a//p/'],
+    ['/a/p', '//a/p'],
+    ['C:\\p', 'C:/p/./'],
+    ['C:\\p', 'c:\\q\\..\\P'],
+    ['\\\\host\\share\\p', '//host/share//x/../p'],
+  ]) {
+    it(`never writes over a source with output ${output}`, async () => {
+      const sep = folder.includes('\\') ? '\\' : '/';
+      const { service, written } = folderService({ [`${folder}${sep}rock.json`]: model });
+      const t = testApp({ modelFiles: service });
+      const result = await t.run('document.convert_models', { folder, output, target: 'json', overwrite: true });
+      expect(written).toEqual({});
+      expect(result.skipped.map((s: { reason: string }) => s.reason)).toEqual([reason]);
+    });
+  }
+});
+
 describe('factory sidecars', () => {
   // The <model>.factory.json Tessel 0.3.0 wrote next to a model, cut down.
   const sidecar = JSON.stringify({ schema_version: 1, generator: 'Tessel', machine: { id: 'factory:gear', model: 'gear' }, footprint: { size: [1, 1, 1] }, rotation: {}, ports: [], facings: {} });
@@ -252,6 +278,19 @@ describe('helpers', () => {
     expect(relativePath('C:\\A', 'c:\\a\\x\\y.json')).toBe('x/y.json');
     expect(relativePath('/a', '/ab/c.json')).toBeNull();
     expect(joinPath('/out/', 'x/y.tessel')).toBe('/out/x/y.tessel');
+  });
+
+  it('compares paths without ".", ".." and repeated separators, keeping drive and share', () => {
+    const spellings: [string, string][] = [
+      ['/a//b/./c/../d/', '/a/b/d'],
+      ['/../..', '/'],
+      ['C:\\a\\..\\..\\b', 'C:/b'],
+      ['C:\\', 'C:/'],
+      ['\\\\host\\share\\a\\..\\..', '//host/share'],
+      // Only "//name/name" is a share; a doubled slash before one folder is just a doubled slash.
+      ['//p', '/p'],
+    ];
+    for (const [path, expected] of spellings) expect(normalisePath(path), path).toBe(expected);
   });
 
   it('tells models from other pack JSON', () => {

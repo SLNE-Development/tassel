@@ -48,6 +48,8 @@ export const useModelImport = create<ImportUi>(() => ({ parentPrompt: null, pare
 
 /** Asks what to do with a document's parent; an open question stays and this one follows it. */
 export function askParent(docId: string, parent: string): void {
+  // It may have been closed while the model was still being opened.
+  if (!isOpen(docId)) return;
   useModelImport.setState((ui) => (ui.parentPrompt ? { parentQueue: [...ui.parentQueue, { docId, parent }] } : { parentPrompt: { docId, parent } }));
 }
 
@@ -171,15 +173,17 @@ export async function answerParentPrompt(mode: ParentMode, remember: boolean, as
 
 async function applyParentMode(mode: 'merge' | 'reference', documentId: string): Promise<void> {
   if (!isOpen(documentId)) return;
+  // The tab may be in the background: the messages say which model they mean.
+  const { name } = useApp.getState().docs[documentId];
   try {
     if (mode === 'reference') await execute('minecraft.hide_parent', {}, { documentId });
     else {
       const merged = (await execute('minecraft.merge_parent', {}, { documentId })) as { elements: number; textures: number };
-      notifySuccess(getT().modelImport.parent.merged(merged.elements, merged.textures));
+      notifySuccess(getT().modelImport.parent.merged(merged.elements, merged.textures), name);
     }
   } catch (error) {
     // Closed while the command waited or ran: there is nothing left to tell.
-    if (isOpen(documentId)) notifyError(error);
+    if (isOpen(documentId)) notifyError(`${name}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

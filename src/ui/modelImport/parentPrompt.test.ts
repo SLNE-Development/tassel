@@ -79,6 +79,27 @@ describe('the parent question', () => {
     expect(shown(b)).toBe(true);
   });
 
+  it('does not ask about a document that is already closed', async () => {
+    const a = await openChild('a');
+    await execute('document.close', { id: a });
+    askParent(a, 'block/base');
+    expect(useModelImport.getState().parentPrompt).toBeNull();
+  });
+
+  it('names the model in the messages about a merge, which may be in a background tab', async () => {
+    const a = await openChild('first');
+    await openChild('second');
+    const add = vi.spyOn(toastManager, 'add');
+    ask(a);
+    await answerParentPrompt('merge', false);
+    expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'success', description: 'first' }));
+    // A model without a parent: the merge fails.
+    const { id } = (await execute('document.import_java', { json: '{"elements":[]}', name: 'orphan' })) as { id: string };
+    ask(id);
+    await answerParentPrompt('merge', false);
+    expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: 'orphan: The model has no parent' }));
+  });
+
   it('keeps the open question when another one comes, and asks that one next', async () => {
     const a = await openChild('a');
     const b = await openChild('b');
@@ -93,7 +114,7 @@ describe('the parent question', () => {
     expect(useModelImport.getState().parentPrompt).toBeNull();
   });
 
-  it('does not answer the next question with a second click on the previous one', async () => {
+  it('ignores an answer to a question that is no longer the open one', async () => {
     const a = await openChild('a');
     const b = await openChild('b');
     askParent(a, 'block/base');
