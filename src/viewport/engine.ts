@@ -278,7 +278,7 @@ export class ViewportEngine {
       sync: () => this.syncIfNeeded(),
       target: (id) => {
         const entry = this.entries.get(id);
-        return entry && !entry.edit && entry.obj.visible ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
+        return entry && !entry.edit && entry.obj.visible && !entry.obj.empty ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
       },
       solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !entry.obj.empty).map((entry) => entry.solid),
       refresh: () => {

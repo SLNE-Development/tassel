@@ -3,6 +3,7 @@
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
+import { isMinecraft } from '../formats';
 import { freeName } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
@@ -185,7 +186,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   if (parentId !== null && !own(state.groups, parentId)) throw new Error(`Group "${parentId}" does not exist`);
   const assets = addAssets(state, scene, fallbackName, options.reuseMaterials ?? true, warnings);
 
-  const sources = scene.keepEmptyGroups ? scene.objects : scene.objects.filter((o) => o.mesh.faces.length > 0 || o.empty);
+  // Minecraft models have neither empties nor parents.
+  const minecraft = isMinecraft(state);
+  const usable = minecraft ? scene.objects.filter((o) => !o.empty) : scene.objects;
+  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
 
   // Groups: all of them for a merged project, otherwise only those that end up with objects inside.
@@ -250,7 +254,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   });
   const detached: string[] = [];
   newObjects.forEach((unlinked, index) => {
-    const { parentKey, inheritScale } = sources[index];
+    const { parentKey, inheritScale } = minecraft ? {} : sources[index];
     const parent = parentKey === undefined ? undefined : idOfKey.get(parentKey);
     if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
     const object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };

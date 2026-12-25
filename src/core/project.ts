@@ -301,7 +301,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
           ...plain,
           ...(parentId !== undefined ? { parentId } : {}),
           ...(parentId !== undefined && inheritScale === false ? { inheritScale } : {}),
-          ...(empty && plain.mesh.faces.length === 0 ? { empty } : {}),
+          ...(empty && plain.mesh.faces.length === 0 ? { empty, modifiers: [] } : {}),
         };
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
     objects[id] = obj;

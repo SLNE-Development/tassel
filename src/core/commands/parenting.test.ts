@@ -134,6 +134,8 @@ describe('scene.add_empty and scene.select_hierarchy', () => {
     expect((await run('scene.list_objects', { includeBounds: true })).objects[0]).toMatchObject({ empty: { display: 'arrow', size: 2 }, bounds: null });
     await expect(run('edit.enter', { id })).rejects.toThrow('no geometry');
     await run('scene.check');
+    await expect(run('modifier.add', { objectId: id, type: 'mirror' })).rejects.toThrow('no geometry');
+    await expect(run('scene.boolean', { objectId: id, cutter: { type: 'cube' }, operation: 'union' })).rejects.toThrow('no geometry');
     expect((await run('scene.duplicate_objects', { ids: [id] })).objects[0].name).toBe('Pivot.001');
     await run('scene.mirror_objects', { ids: [id], axis: 'x', duplicate: false });
     near(obj(id).transform.position, [-1, 0, 0]);
@@ -364,6 +366,18 @@ describe('copies', () => {
   });
 });
 
+describe('Minecraft documents', () => {
+  it('take neither parents nor empties from an imported project', async () => {
+    const e = (await run('scene.add_empty', { name: 'E' })).id;
+    await parent(await cube('B'), e);
+    const text = serializeProject(doc());
+    await run('document.new', { format: 'minecraft_java' });
+    await run('import.file', { name: 'x.tessel', format: 'tessel', text });
+    expect(Object.values(state().objects)).toHaveLength(1);
+    expect(Object.values(state().objects).some((o) => 'parentId' in o || 'empty' in o)).toBe(false);
+  });
+});
+
 describe('objects that go away', () => {
   /** a (animated) > b > c; b is what gets deleted. */
   async function family() {
@@ -560,6 +574,20 @@ describe('animation of children', () => {
     near(at(a, 4).position, [0, 1, 0]);
     near(at(b, 4).position, [5, 1, 0]);
     near(at(b, 8).position, [5, 0, 0]);
+  });
+
+  it('a preset on a child stays right in the world while its parent moves', async () => {
+    const { h } = await arm();
+    const before = [0, 3, 8].map((f) => at(h, f).position);
+    const result = await run('anim.preset', { ids: [h], preset: 'bounce', fromFrame: 0, durationFrames: 8, params: { height: 1, count: 1 } });
+    expect(result.warnings[0]).toContain('key on every frame');
+    [0, 3, 8].forEach((f, i) => near(at(h, f).position, [before[i][0], before[i][1] + 4 * (f / 8) * (1 - f / 8), before[i][2]], 5));
+  });
+
+  it('visibility is not inherited', async () => {
+    const { a, h } = await arm();
+    await run('scene.set_visible', { ids: [a], visible: false });
+    expect([obj(h).visible, animatedState(state(), 5).objects[h].visible]).toEqual([true, true]);
   });
 
   it('the timeline compares the keys of a child with its local static place', async () => {

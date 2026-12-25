@@ -637,6 +637,7 @@ export const sceneOpsCommands = [
       if (!id || !own(state.objects, id)) throw new Error('No objectId given and there is no active object');
       const object = state.objects[id];
       if (p.apply && state.edit?.objectId === id) throw new Error('Cannot bake a boolean while the object is in edit mode; call edit.exit first (or pass apply: false)');
+      if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to cut or join`);
       if (p.apply) assertOwnMesh(state, object);
 
       let target: SceneObject;
