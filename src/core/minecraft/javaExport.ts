@@ -66,9 +66,13 @@ const elementRules: readonly Rule<ElementInput>[] = [
     since: '26.3',
     write: ({ obj }) => modelBox(obj).to.map((v) => r(v + obj.cuboid.inflate)),
   },
-  { key: 'shade', since: '26.3', write: ({ obj }) => (obj.cuboid.shade ? undefined : false) },
   { key: 'light_emission', since: '26.3', write: ({ obj }) => (obj.cuboid.lightEmission > 0 ? obj.cuboid.lightEmission : undefined) },
-  { key: 'shade_direction_override', since: '26.3', write: ({ obj }) => obj.cuboid.shadeDirectionOverride ?? undefined },
+  {
+    // 26.3 has no "shade": an element without side shading is shaded as if every face pointed up.
+    key: 'shade_direction_override',
+    since: '26.3',
+    write: ({ obj }) => obj.cuboid.shadeDirectionOverride ?? (obj.cuboid.shade ? undefined : 'up'),
+  },
   {
     // 26.3: free rotation on all three axes, written as { x, y, z, origin } (+ rescale).
     key: 'rotation',
