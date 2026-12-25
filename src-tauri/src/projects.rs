@@ -419,8 +419,9 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   if source.is_file() {
     require_project_extension(to)?;
   }
-  // Only a change of letter case may point at the same entry (case-insensitive file systems).
-  if target.exists() && !from.eq_ignore_ascii_case(to) {
+  // An existing target is only fine if it is the source itself: a change of letter case on a
+  // file system that ignores it.
+  if target.exists() && !same_entry(&source, &target) {
     return Err(format!("\"{}\" already exists", short(to)));
   }
   if let Some(parent) = target.parent() {
@@ -428,6 +429,11 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   }
   std::fs::rename(&source, &target).map_err(|e| format!("Could not rename \"{}\": {e}", short(from)))?;
   Ok(target)
+}
+
+/// Whether two paths name one entry on disk. A link and the file it points to are two.
+fn same_entry(a: &Path, b: &Path) -> bool {
+  a.is_symlink() == b.is_symlink() && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Moves a file or folder of the project to the trash (the recycle bin on Windows).

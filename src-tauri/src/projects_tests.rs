@@ -148,3 +148,30 @@ fn a_new_file_never_replaces_an_existing_one() {
     assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "second");
   });
 }
+
+#[test]
+fn a_file_can_be_renamed_to_another_letter_case() {
+  let dir = TempDir::new("projects-case");
+  let root = dir.0.as_path();
+  std::fs::create_dir_all(root.join("models")).unwrap();
+  // The second pair has a letter outside ASCII: file systems that ignore case do so there too.
+  for (from, to) in [("stone.png", "Stone.png"), ("\u{e4}rger.png", "\u{c4}rger.png")] {
+    std::fs::write(root.join("models").join(from), from).unwrap();
+    rename(root, &format!("models/{from}"), &format!("models/{to}")).unwrap();
+    let listed = list_dir(root, "models").unwrap();
+    assert!(listed.iter().any(|e| e.name == to), "{to} is listed");
+    assert!(!listed.iter().any(|e| e.name == from), "{from} is gone");
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_change_of_case_does_not_replace_another_file() {
+  let dir = TempDir::new("projects-case-taken");
+  let root = dir.0.as_path();
+  std::fs::write(root.join("Stone.png"), "upper").unwrap();
+  std::fs::write(root.join("stone.png"), "lower").unwrap();
+  assert!(rename(root, "Stone.png", "stone.png").unwrap_err().contains("already exists"));
+  assert_eq!(std::fs::read_to_string(root.join("stone.png")).unwrap(), "lower");
+  assert_eq!(std::fs::read_to_string(root.join("Stone.png")).unwrap(), "upper");
+}
