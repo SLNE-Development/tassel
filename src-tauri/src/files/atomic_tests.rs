@@ -512,3 +512,23 @@ fn verbatim_and_device_spellings_of_a_path_can_be_written() {
   assert_eq!(fs::read(&path).unwrap(), b"device");
   assert_eq!(dir.names(), ["a.tessel"]);
 }
+
+#[test]
+fn a_new_file_is_written_complete_and_leaves_no_temporary_file() {
+  let dir = Folder::new("new-file");
+  let path = dir.0.join("new.tessel");
+  write_new(&path, b"first").unwrap();
+  assert_eq!(fs::read(&path).unwrap(), b"first");
+  assert_eq!(dir.names(), ["new.tessel"]);
+}
+
+#[test]
+fn a_new_file_never_replaces_an_existing_one() {
+  let dir = Folder::new("new-file-exists");
+  let path = dir.old("a.tessel");
+  let error = write_new(&path, b"new").unwrap_err();
+  assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+  assert_eq!(fs::read(&path).unwrap(), b"old content");
+  assert_eq!(dir.names(), ["a.tessel"]);
+}
+

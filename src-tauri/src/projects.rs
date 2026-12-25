@@ -49,21 +49,17 @@ struct StoredProjects {
 pub struct Registry {
   file: PathBuf,
   projects: Mutex<Vec<Project>>,
+  /// Why the file could not be read at startup; saving is refused then, so it is never overwritten.
+  unreadable: Option<String>,
 }
 
 impl Registry {
   /// Loads the list; a missing or broken file is an empty list. A broken file is renamed to
-  /// `<name>.damaged`, so that the next save does not overwrite it.
+  /// `<name>.damaged`, so that the next save does not overwrite it. A file that exists but cannot be
+  /// read is not an empty list: every change is refused (see `files::load_json`).
   pub fn load(file: PathBuf) -> Self {
-    let projects = match std::fs::read(&file).map(|bytes| serde_json::from_slice::<StoredProjects>(&bytes)) {
-      Ok(Ok(stored)) => stored.projects,
-      Ok(Err(error)) => {
-        files::keep_damaged(&file, &error);
-        Vec::new()
-      }
-      Err(_) => Vec::new(),
-    };
-    Self { file, projects: Mutex::new(projects) }
+    let loaded = files::load_json::<StoredProjects>(&file);
+    Self { file, projects: Mutex::new(loaded.value.projects), unreadable: loaded.unreadable }
   }
 
   pub fn list(&self) -> Vec<Project> {
@@ -71,6 +67,7 @@ impl Registry {
   }
 
   fn save(&self, projects: &[Project]) -> Result<(), String> {
+    files::refuse_if_unreadable(&self.unreadable, "project list")?;
     let stored = StoredProjects { version: 1, projects: projects.to_vec() };
     let json = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
     files::write_bytes_blocking(&self.file, &json).map_err(|e| format!("Could not save the project list: {e}"))
@@ -373,27 +370,17 @@ pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<Pa
 
 /// Like `write_bytes`, but never replaces a file: an existing one is an error starting with `EXISTS_MARKER`.
 pub async fn write_new_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-  use tokio::io::AsyncWriteExt;
   let path = writable(root, relative)?;
-  let failed = |e: std::io::Error| format!("Could not write \"{}\": {e}", path.display());
-  if let Some(parent) = path.parent() {
-    tokio::fs::create_dir_all(parent).await.map_err(failed)?;
-  }
-  // `create_new` checks and creates in one step, so nothing can slip in between.
-  let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await.map_err(|e| match e.kind() {
-    std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{}\" already exists", short(relative)),
-    _ => failed(e),
-  })?;
-  let written = match file.write_all(bytes).await {
-    // Tokio writes in the background: only flushing reports whether it worked.
-    Ok(()) => file.flush().await,
-    error => error,
-  };
-  if let Err(e) = written {
-    drop(file);
-    let _ = tokio::fs::remove_file(&path).await;
-    return Err(failed(e));
-  }
+  let (target, bytes, label) = (path.clone(), bytes.to_vec(), short(relative));
+  // The atomic writer links the finished file under its name, so nothing can slip in between.
+  tokio::task::spawn_blocking(move || {
+    files::write_new_bytes_blocking(&target, &bytes).map_err(|e| match e.kind() {
+      std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{label}\" already exists"),
+      _ => format!("Could not write \"{}\": {e}", target.display()),
+    })
+  })
+  .await
+  .map_err(|e| format!("Could not write the file: {e}"))??;
   Ok(path)
 }
 

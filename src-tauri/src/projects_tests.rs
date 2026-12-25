@@ -14,6 +14,27 @@ fn a_damaged_project_list_is_kept_aside() {
 use crate::testing::{TempDir, block_on};
 
 #[test]
+fn an_unreadable_project_list_is_not_empty_and_never_overwritten() {
+  let dir = TempDir::new("projects-unreadable");
+  // A folder in place of the list: reading it fails, but not with NotFound.
+  let file = dir.0.join("projects.json");
+  std::fs::create_dir(&file).unwrap();
+  let registry = Registry::load(file.clone());
+  let error = registry.add(&dir.0.to_string_lossy(), None, None).unwrap_err();
+  assert!(error.contains("not overwritten"), "{error}");
+  assert!(file.is_dir());
+}
+
+#[test]
+fn a_missing_project_list_is_empty_and_can_be_saved() {
+  let dir = TempDir::new("projects-missing");
+  let registry = Registry::load(dir.0.join("projects.json"));
+  assert!(registry.list().is_empty());
+  registry.add(&dir.0.to_string_lossy(), None, None).unwrap();
+  assert_eq!(Registry::load(dir.0.join("projects.json")).list().len(), 1);
+}
+
+#[test]
 fn relative_paths_cannot_leave_the_project() {
   assert_eq!(relative_components("models/chair.tessel").unwrap(), ["models", "chair.tessel"]);
   assert_eq!(relative_components("models\\.\\chair.tessel").unwrap(), ["models", "chair.tessel"]);

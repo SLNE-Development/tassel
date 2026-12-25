@@ -36,6 +36,31 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
   write_with(path, bytes, |file| file.write_all(bytes))
 }
 
+/// Writes `bytes` to a file that must not exist yet (`AlreadyExists` otherwise, also for a link). The
+/// complete content goes to a temporary file first and is then linked under the target name, which
+/// fails instead of replacing a file that appeared meanwhile. Where the file system has no hard links,
+/// or the temporary file is not possible, the file is created directly (`create_new`). Blocks.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+  let exists = || io::Error::new(io::ErrorKind::AlreadyExists, "it already exists");
+  if fs::symlink_metadata(path).is_ok() {
+    return Err(exists());
+  }
+  let Some((temp, mut file)) = replacement(path, None)? else {
+    return create_directly(path, |file| file.write_all(bytes));
+  };
+  file.write_all(bytes)?;
+  sync(&file)?;
+  drop(file);
+  match fs::hard_link(&temp.path, path) {
+    Ok(()) => Ok(()),
+    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+    Err(_) => {
+      drop(temp);
+      create_directly(path, |file| file.write_all(bytes))
+    }
+  }
+}
+
 /// `write`, with the step that fills the temporary file passed in.
 fn write_with(path: &Path, bytes: &[u8], fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
   let target = follow_links(path)?;
