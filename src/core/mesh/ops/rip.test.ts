@@ -80,6 +80,32 @@ describe('ripEdges', () => {
     expect(openEdges(result.mesh)).toBe(8);
   });
 
+  it('leaves unselected faces that touch a checkerboard region at a vertex only sharing that vertex', () => {
+    // 3x3 grid of quads: vertex (i, j) = i + 4 * j, face (i, j) = i + 3 * j.
+    const grid: PolyMesh = {
+      positions: Array.from({ length: 16 }, (_, v) => [v % 4, 0, Math.floor(v / 4)]).flat(),
+      faces: Array.from({ length: 9 }, (_, f) => {
+        const v = (f % 3) + 4 * Math.floor(f / 3);
+        return [v, v + 1, v + 5, v + 4];
+      }),
+    };
+    const region = [0, 2, 4, 6, 8];
+    const outline = [...edgeFaces(grid)]
+      .filter(([, list]) => list.length === 2 && list.filter((f) => region.includes(f)).length === 1)
+      .map(([key]): Edge => {
+        const [a, b] = key.split(':').map(Number);
+        return [a, b];
+      });
+    const result = ripEdges(grid, outline, region);
+    // Faces 1, 3, 5 and 7 are joined to each other through the centre only and keep the original vertices.
+    for (const f of [1, 3, 5, 7]) expect(result.mesh.faces[f]).toEqual(grid.faces[f]);
+    // Only the region's faces got copies: the centre vertex 5 is touched by faces 0 and 4 of the region.
+    for (const f of region) expect(result.mesh.faces[f].filter((v) => v >= 16).length).toBeGreaterThan(0);
+    expect(result.vertices?.length).toBe(result.mesh.positions.length / 3 - 16);
+    expect(result.vertices?.every((v) => v >= 16)).toBe(true);
+    expect(meshProblems(result.mesh, false)).toEqual([]);
+  });
+
   it('keeps UVs and marked edges on both sides', () => {
     const marked: PolyMesh = {
       ...cube,

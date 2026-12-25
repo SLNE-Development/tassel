@@ -301,7 +301,7 @@ export class ViewportEngine {
       context: () => this.editContext(),
       camera: () => this.viewCamera,
       raycaster: this.raycaster,
-      onGizmo: () => this.gizmo.object !== undefined && this.gizmo.axis !== null,
+      onGizmo: () => this.gizmo.enabled && this.gizmo.object !== undefined && this.gizmo.axis !== null,
       gizmoEnabled: (on) => {
         // A drag that is running ends first (disabling the controls under it would leave the camera controls off).
         this.gizmoWanted = on;
@@ -309,12 +309,12 @@ export class ViewportEngine {
           const apply = (event: { value: unknown }) => {
             if (event.value) return;
             this.gizmo.removeEventListener('dragging-changed', apply);
-            this.gizmo.enabled = this.gizmoWanted;
+            this.setGizmoEnabled(this.gizmoWanted);
           };
           this.gizmo.addEventListener('dragging-changed', apply);
           return;
         }
-        this.gizmo.enabled = on;
+        this.setGizmoEnabled(on);
       },
       sync: () => this.syncIfNeeded(),
       invalidate: this.invalidate,
@@ -1058,6 +1058,12 @@ export class ViewportEngine {
   }
 
   // ---------------------------------------------------------------- gizmo
+
+  /** Switches the gizmo on or off. A disabled gizmo no longer updates its hover, so it must not keep the axis it had. */
+  private setGizmoEnabled(on: boolean): void {
+    this.gizmo.enabled = on;
+    if (!on) this.gizmo.axis = null;
+  }
 
   private readonly onGizmoDragging = (event: { value: unknown }): void => {
     const dragging = event.value === true;

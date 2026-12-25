@@ -1,10 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notifyInfo } from './toast';
 import { execute, selectDocState, useApp } from '../app/store';
 import type { KnifePoint } from '../core/mesh/ops/knife';
 import { createAppState } from '../core/state';
 import type { PolyMesh } from '../core/types';
 import { addKnifePoint, cancelKnife, confirmKnife, knifeActive, removeLastKnifePoint, samePoint, startKnife } from './knifeTool';
 import { useUi } from './uiStore';
+
+vi.mock('./toast', async (importOriginal) => ({ ...(await importOriginal<typeof import('./toast')>()), notifyInfo: vi.fn() }));
 
 const state = () => selectDocState(useApp.getState());
 const mesh = (): PolyMesh => state().objects[state().edit!.objectId].mesh;
@@ -65,12 +68,29 @@ describe('knife tool state', () => {
     expect(knife()!.points).toEqual([first]);
   });
 
-  it('drops a click that repeats the last point', () => {
+  it('drops a click that repeats the last point silently', () => {
     startKnife();
     const [first] = across();
     addKnifePoint(first, origin);
+    vi.mocked(notifyInfo).mockClear();
     expect(addKnifePoint({ ...first } as KnifePoint, origin)).toBe(false);
     expect(knife()!.points).toHaveLength(1);
+    expect(notifyInfo).not.toHaveBeenCalled();
+  });
+
+  it('drops a repeat of the same vertex silently, however it was picked', () => {
+    startKnife();
+    const [a, b] = mesh().faces[0];
+    addKnifePoint({ vertex: a }, origin);
+    vi.mocked(notifyInfo).mockClear();
+    // The same vertex again, as an edge point that snaps to it and as a point on a face that lies on it.
+    expect(addKnifePoint({ vertex: a }, origin)).toBe(false);
+    expect(addKnifePoint({ edge: [a, b], t: 0 }, origin)).toBe(false);
+    expect(addKnifePoint({ edge: [b, a], t: 1 }, origin)).toBe(false);
+    const position: [number, number, number] = [mesh().positions[a * 3], mesh().positions[a * 3 + 1], mesh().positions[a * 3 + 2]];
+    expect(addKnifePoint({ face: 0, position }, origin)).toBe(false);
+    expect(knife()!.points).toEqual([{ vertex: a }]);
+    expect(notifyInfo).not.toHaveBeenCalled();
   });
 
   it('recognises the same place however it was picked', () => {
