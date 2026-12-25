@@ -105,6 +105,10 @@ function MeshItems() {
       <ActionItem id="mesh.bevel" icon={meshToolIcons['mesh.bevel']} />
       <ActionItem id="mesh.loop_cut" icon={meshToolIcons['mesh.loop_cut']} />
       <ActionItem id="mesh.subdivide" icon={meshToolIcons['mesh.subdivide']} />
+      <ActionItem id="mesh.connect" icon={meshToolIcons['mesh.connect']} />
+      <ActionItem id="mesh.bridge" icon={meshToolIcons['mesh.bridge']} />
+      <ActionItem id="mesh.rip" icon={meshToolIcons['mesh.rip']} />
+      <ActionItem id="mesh.dissolve" icon={meshToolIcons['mesh.dissolve']} />
       <Submenu title={t.menu.merge} icon={meshToolIcons['mesh.merge_menu']} shortcut={shortcutLabel('mesh.merge_menu')}>
         <MergeItems />
       </Submenu>

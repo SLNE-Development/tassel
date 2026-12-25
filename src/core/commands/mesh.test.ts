@@ -894,7 +894,7 @@ describe('mesh.slide', () => {
     await editCube('vertex');
     await run('mesh.select', { indices: [6] });
     await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs `toward`');
-    await expect(run('mesh.slide', { factor: -0.5, toward: 7 })).rejects.toThrow('between 0 and 1');
+    await expect(run('mesh.slide', { factor: -0.5, toward: 7 })).rejects.toThrow('greater than 0 and at most 1');
     await expect(run('mesh.slide', { factor: 0.5, toward: 0 })).rejects.toThrow('not a neighbour');
     expect(await run('mesh.slide', { factor: 0.5, toward: 7 })).toMatchObject({ moved: 1, elementMode: 'vertex', selected: 1 });
     expect(positionsOf([6])).toEqual([[0, 1, 1]]);
