@@ -79,8 +79,13 @@ export interface PanelDefaults {
   open?: boolean;
   /** For layouts that have never seen the panel: a tab next to this one (not in front), closed if that one is closed. */
   beside?: string;
-  /** Differing defaults in single work areas. `active` brings the panel's tab to the front. */
-  areas?: Readonly<Record<string, { open?: boolean; active?: boolean; weight?: number }>>;
+  /** For a bottom panel: the height of the bottom zone in the default layout (CSS px; the highest of its panels wins). */
+  height?: number;
+  /**
+   * Differing defaults in single work areas: any of the fields above (a panel can sit elsewhere, be open
+   * or sized differently there). `active` brings the panel's tab to the front.
+   */
+  areas?: Readonly<Record<string, Partial<Omit<PanelDefaults, 'id' | 'areas' | 'beside'>> & { active?: boolean }>>;
 }
 
 export const MIN_COLUMN_WIDTH = 160;
@@ -137,7 +142,10 @@ export function defaultLayout(defs: readonly PanelDefaults[], area?: string): Do
   for (const def of sorted) {
     const place = defaultPlace(def, layout);
     if (def.open === false) layout.closed[def.id] = place;
-    else insertAt(layout, def.id, place, def.weight ?? 1, true);
+    else {
+      insertAt(layout, def.id, place, def.weight ?? 1, true);
+      if (def.side === 'bottom' && def.height !== undefined) layout.bottom.height = Math.max(layout.bottom.height === DEFAULT_BOTTOM_HEIGHT ? 0 : layout.bottom.height, clampBottomHeight(def.height));
+    }
   }
   for (const def of sorted) {
     const at = area !== undefined && def.areas?.[area]?.active ? locatePanel(layout, def.id) : null;

@@ -255,7 +255,7 @@ function PathTracerButton({ form, ghost }: { form: Form; ghost: boolean }) {
   if (ghost) return <span className={className}>{content}</span>;
   return (
     <Tip label={t.studioRender.rendererTips.path} shortcut={shortcutLabel('render.open')}>
-      <button aria-label={label} className={className} onClick={openRenderDialog}>
+      <button aria-label={label} className={className} onClick={() => openRenderDialog()}>
         {content}
       </button>
     </Tip>

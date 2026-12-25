@@ -43,6 +43,7 @@ export const workbenchEn: typeof workbenchDe = {
     object: 'Object',
     mesh: 'Mesh',
     material: 'Material',
+    render: 'Render',
     materials: 'Materials',
     surface: 'Surface',
     noMesh: 'The active object has no mesh.',
@@ -59,6 +60,19 @@ export const workbenchEn: typeof workbenchDe = {
     swatchTip: (name: string) => `${name}: click shows it in the Material tab, double click assigns it to the selection, drag assigns it to an object`,
     assignToSelection: (name: string) => `Assign “${name}” to the selection`,
     noSelection: 'Select an object first',
+  },
+  renderPanel: {
+    renderImage: 'Render image',
+    renderImageTip: 'Opens the render window and starts the picture',
+    empty: 'Rendering is only available in general 3D documents.',
+  },
+  timelineRows: {
+    label: 'Rows',
+    all: 'All animated',
+    selection: 'Selection',
+    allTip: 'Every object with keys, plus the selection and the camera',
+    selectionTip: 'Only the selected objects and the camera',
+    preference: 'Timeline: rows',
   },
   head: {
     mode: { object: 'Object', vertex: 'Vertices', edge: 'Edges', face: 'Faces' },

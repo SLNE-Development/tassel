@@ -285,6 +285,8 @@ export const en: Dictionary = {
     uv: 'UV',
     paint: 'Paint',
     display: 'Display',
+    animation: 'Animation',
+    render: 'Render',
   },
 
   views: {
@@ -384,6 +386,7 @@ export const en: Dictionary = {
     addObject: 'Add Object',
     shading: 'Shading',
     meshTools: 'Mesh tools',
+    keyframes: 'Keyframes',
   },
 
   viewport: {

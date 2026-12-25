@@ -41,7 +41,7 @@ const place = (side: string, id: string, width: number) => ({ side, columnId: id
 function dockDefaults(defs: PanelDefaults[]): PanelDefaults[] {
   const sidebar = { side: 'right', column: 'sidebar', width: 272 } as const;
   return defs
-    .filter((d) => !['mesh', 'material', 'materials'].includes(d.id))
+    .filter((d) => !['mesh', 'material', 'materials', 'render'].includes(d.id))
     .map((d) => {
       if (d.id === 'outliner') return { ...d, ...sidebar, group: 'top', weight: 2, order: 30 };
       if (['properties', 'paint', 'pixel', 'display'].includes(d.id)) return { ...d, ...sidebar, group: 'bottom', weight: 3 };
@@ -66,7 +66,7 @@ describe('stored layouts', () => {
     const s = await start();
     const layout = s.useLayout.getState().layout;
     expect(tabs(layout, 'left')).toEqual([[['outliner'], ['materials', 'assets']]]);
-    expect(tabs(layout, 'right')).toEqual([[['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]]);
+    expect(tabs(layout, 'right')).toEqual([[['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
     expect(JSON.parse(storage.getItem('tessel.layout.v2') ?? '{"areas":{}}').areas).toEqual({});
   });
 
@@ -79,7 +79,7 @@ describe('stored layouts', () => {
       s.showArea(area);
       const layout = s.useLayout.getState().layout;
       expect(layout.right[0].width).toBe(300);
-      expect(tabs(layout, 'right')).toEqual([[['outliner'], ['library'], ['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]]);
+      expect(tabs(layout, 'right')).toEqual([[['outliner'], ['library'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
       expect(layout.closed.materials).toEqual(layout.closed.assets);
     }
   });
@@ -96,7 +96,7 @@ describe('stored layouts', () => {
     let layout = s.useLayout.getState().layout;
     // The user had the assets open: the materials join them.
     expect(tabs(layout, 'left')).toEqual([[['assets', 'materials']]]);
-    expect(tabs(layout, 'right')).toEqual([[['outliner'], ['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]]);
+    expect(tabs(layout, 'right')).toEqual([[['outliner'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
     s.showArea('uv');
     layout = s.useLayout.getState().layout;
     // Properties was closed in this area, so mesh and material are.
@@ -107,6 +107,47 @@ describe('stored layouts', () => {
     expect(tabs(s.useLayout.getState().layout, 'left')).toEqual([[['outliner'], ['materials', 'assets']]]);
     // Named layouts are fitted too.
     expect(s.useLayout.getState().current).toBe('Mine');
+  });
+
+  it('give the Animation and Render areas their own defaults, behind the arrangement the user keeps in the others', async () => {
+    const changed = v1([v1Group('top', ['outliner'], 2), v1Group('mine', ['library'], 1), v1Group('bottom', ['properties', 'paint', 'pixel', 'display'], 3)], 300);
+    delete (changed.closed as Record<string, unknown>).library;
+    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: changed, saved: {}, current: null }));
+    storage.setItem('tessel.timeline.open', '0');
+    const s = await start();
+    const { useLayout } = s;
+    const front = (id: string) => model.locatePanel(useLayout.getState().layout, id)?.group.active;
+    // The user's layout, timeline closed as they had it.
+    expect(model.isPanelOpen(useLayout.getState().layout, 'timeline')).toBe(false);
+    s.showArea('animation');
+    let layout = useLayout.getState().layout;
+    expect(model.isPanelOpen(layout, 'timeline')).toBe(true);
+    expect(layout.bottom.height).toBe(320);
+    expect(front('animation-tools')).toBe('animation-tools');
+    expect(tabs(layout, 'right')).toEqual([[['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display', 'animation-tools']]]);
+    s.showArea('render');
+    layout = useLayout.getState().layout;
+    expect(front('render')).toBe('render');
+    expect(model.isPanelOpen(layout, 'animation-tools')).toBe(false);
+    // Switching away and back is not the user closing the timeline: modelling still has it closed, animation open.
+    s.showArea('modeling');
+    expect(model.isPanelOpen(useLayout.getState().layout, 'timeline')).toBe(false);
+    expect(front('properties')).toBe('properties');
+    s.showArea('animation');
+    expect(model.isPanelOpen(useLayout.getState().layout, 'timeline')).toBe(true);
+    // Nothing about the two new areas is stored until the user changes them.
+    vi.advanceTimersByTime(300);
+    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas).sort()).toEqual(['display', 'modeling', 'paint', 'uv']);
+  });
+
+  it('has the render panel behind the others in modelling, in free documents only', async () => {
+    const s = await start();
+    const render = s.defs.find((d) => d.id === 'render')!;
+    expect(s.useLayout.getState().layout.right.flatMap((c) => c.groups.map((g) => g.active))).toContain('properties');
+    const { isShown, getPanel } = await import('./registry');
+    expect(isShown(getPanel('render'), { format: 'free', workspace: 'render' })).toBe(true);
+    expect(isShown(getPanel('render'), { format: 'minecraft_java', workspace: 'modeling' })).toBe(false);
+    expect(render.areas?.render?.active).toBe(true);
   });
 
   it('read a stored version 2 text through parseStoredLayouts', async () => {

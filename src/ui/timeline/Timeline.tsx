@@ -14,7 +14,10 @@ import { checkAnimation, type AnimIssue } from '../../core/animWrites';
 import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { getT, useT } from '../../i18n';
-import { runAction, shortcutLabel } from '../actions';
+import { dispatch, runAction, shortcutLabel } from '../actions';
+import { Segmented } from '../controls';
+import { PanelHeader } from '../layout/PanelHeader';
+import { timelineRowIds } from './rows';
 import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
@@ -206,16 +209,19 @@ function Tracks() {
   const { animation, selection, objects } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
+  const rowMode = useApp((s) => s.preferences.timelineRows);
+  const { order } = state;
+
   const issues = useMemo(() => checkAnimation(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo((): Row[] => {
     const camera: Row = { id: CAMERA_ROW, label: t.cameraRow, lists: animation && animation.camera.length > 0 ? [animation.camera] : [] };
     const list: Row[] = [withExtras(camera, animation, null, issues)];
-    for (const id of selection) {
+    for (const id of timelineRowIds({ animation, selection, objects, order }, rowMode)) {
       const object = own(objects, id);
       if (object) list.push(withExtras({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) }, animation, object.visible, issues));
     }
     return list;
-  }, [animation, selection, objects, t.cameraRow, issues]);
+  }, [animation, selection, objects, order, rowMode, t.cameraRow, issues]);
   const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0);
 
   // The frames in view; null shows the whole animation.
@@ -449,11 +455,34 @@ function Tracks() {
   );
 }
 
+/** Which objects get a row: every animated one (plus the selection), or the selection only. A preference. */
+function RowsSwitch() {
+  const t = useT().workbench.timelineRows;
+  const mode = useApp((s) => s.preferences.timelineRows);
+  return (
+    // Switching must not drag the panel.
+    <div data-no-dock-drag className="w-[12.5rem]" title={mode === 'all' ? t.allTip : t.selectionTip}>
+      <Segmented
+        label={t.label}
+        value={mode}
+        options={[
+          { value: 'all', title: t.all },
+          { value: 'selection', title: t.selection },
+        ]}
+        onChange={(timelineRows) => void dispatch('preferences.set', { timelineRows })}
+      />
+    </div>
+  );
+}
+
 /** The timeline panel: docked under the views by default. */
 export function TimelinePanel() {
   const t = useT().timeline;
   return (
     <section aria-label={t.title} className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
+      <PanelHeader>
+        <RowsSwitch />
+      </PanelHeader>
       <Header />
       <Tracks />
     </section>

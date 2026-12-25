@@ -29,6 +29,7 @@ import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
+import { showsScene } from '../core/workspace';
 import type { Preferences } from '../core/preferences';
 import type {
   AppState,
@@ -484,12 +485,12 @@ export class ViewportEngine {
   /** Whether the viewport draws the visible document with the studio renderer (view.set_renderer). */
   private studioOnScreen(): boolean {
     const app = useApp.getState();
-    return app.renderer === 'studio' && app.workspace === 'modeling' && !isMinecraft(selectDocState(app));
+    return app.renderer === 'studio' && showsScene(app.workspace) && !isMinecraft(selectDocState(app));
   }
 
   /** The look the visible document is synced in: the studio always shows the materials. */
   private screenLook(app: AppState): AppState {
-    return app.renderer === 'studio' && app.workspace === 'modeling' && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
+    return app.renderer === 'studio' && showsScene(app.workspace) && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
   }
 
   /** Draws the visible document with the studio renderer, then the gizmo on top; refines a still view over a few frames. */

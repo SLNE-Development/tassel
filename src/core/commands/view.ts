@@ -5,6 +5,7 @@ import { FRAME_HINT, pictureCamera } from '../playhead';
 import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_SHEET_VIEWS, PRESET_DIRECTIONS_HINT } from '../screenshotViews';
 import { activeDoc } from '../state';
+import { withWorkspace } from '../workspace';
 import { shadings, tools, viewPresets, workspaces, type ViewDocument } from '../types';
 import { contactSheetScreenshot, SCREENSHOT_EXTENSIONS_HINT, screenshotExtensionParams, wantsContactSheet } from './agentView';
 import { defineCommand, vec3, type CommandContext } from './registry';
@@ -70,14 +71,17 @@ export const viewCommands = [
     id: 'app.set_workspace',
     title: 'Arbeitsbereich wechseln',
     description:
-      'Switch the workspace tab: modeling, uv, paint or display. "display" (Minecraft Java models only) shows the model where the game shows it (hands, head, ground, GUI, item frame, shelf) to edit its display transforms (see display_get).',
+      'Switch the workspace tab: modeling, uv, paint, display, animation or render. "display" (Minecraft Java models only) shows the model where the game shows it (hands, head, ground, GUI, item frame, shelf) to edit its display transforms (see display_get). "animation" and "render" (general 3D models only) show the modelling view with the timeline and the animation tools, or with the render settings, in front; they change no document and are no undo step.',
     params: z.object({ workspace: z.enum(workspaces) }),
     run(ctx, p) {
       const doc = activeDoc(ctx.get());
       if (p.workspace === 'display' && doc && !isMinecraftFormat(docFormat(doc.state))) {
         throw new Error('The display workspace is only available in Minecraft Java documents');
       }
-      ctx.set((app) => ({ ...app, workspace: p.workspace }));
+      if ((p.workspace === 'animation' || p.workspace === 'render') && doc && isMinecraftFormat(docFormat(doc.state))) {
+        throw new Error(`The ${p.workspace} workspace is only available in general 3D (free) documents, not in Minecraft Java ones`);
+      }
+      ctx.set((app) => withWorkspace(app, p.workspace));
     },
   }),
 

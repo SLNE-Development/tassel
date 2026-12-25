@@ -11,6 +11,7 @@ import { notifyInfo } from '../toast';
 import { presetNames } from '../../core/animPresets';
 import { ANIM_TOOLS_PANEL, applyPresetTo, visibilityFromHere } from '../animation/animToolsUi';
 import { togglePanel } from '../layout/layoutStore';
+import { timelineRowIds } from './rows';
 
 /** Row id of the camera in the timeline; every other row is an object id. */
 export const CAMERA_ROW = '\u0000camera';
@@ -31,22 +32,27 @@ const playhead = () => frameOf(useApp.getState().activeDocId);
 /** The key marker at `row` / `frame` of the active document, as the timeline stores it. */
 export const pickKey = (row: string, frame: number, doc: string = useApp.getState().activeDocId): PickedKey => ({ doc, row, frame });
 
-/** A picked key only counts in the document it was picked in, and while its row is listed (the camera or a selected object). */
-export function isKeyShown(key: PickedKey, activeDocId: string, selection: readonly string[]): boolean {
-  return key.doc === activeDocId && (key.row === CAMERA_ROW || selection.includes(key.row));
+/** A picked key only counts in the document it was picked in, and while its row is listed (the camera, or an object of `rows`: see `timelineRowIds`). */
+export function isKeyShown(key: PickedKey, activeDocId: string, rows: readonly string[]): boolean {
+  return key.doc === activeDocId && (key.row === CAMERA_ROW || rows.includes(key.row));
 }
 
-// Forget the picked key as soon as another document or another selection is shown.
+/** The object rows the timeline shows in the active document, by the preference `timelineRows`. */
+const shownRows = (state: DocState, app = useApp.getState()): string[] => timelineRowIds(state, app.preferences.timelineRows);
+
+// Forget the picked key as soon as another document or another selection is shown (also when its row stays: "delete key" must act on what the new selection shows), or its row goes.
 useApp.subscribe((s, prev) => {
-  if (!useTimeline.getState().selectedKey) return;
-  if (s.activeDocId !== prev.activeDocId || selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000')) useTimeline.setState({ selectedKey: null });
+  const key = useTimeline.getState().selectedKey;
+  if (!key) return;
+  const selectionChanged = selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000');
+  if (s.activeDocId !== prev.activeDocId || selectionChanged || !isKeyShown(key, s.activeDocId, shownRows(selectDocState(s), s))) useTimeline.setState({ selectedKey: null });
 });
 
 /** The picked key if it is shown and still exists in the document, else null. */
 export function selectedKey(state: DocState = docState()): PickedKey | null {
   const key = useTimeline.getState().selectedKey;
   if (!key) return null;
-  if (!isKeyShown(key, useApp.getState().activeDocId, state.selection)) return null;
+  if (!isKeyShown(key, useApp.getState().activeDocId, shownRows(state))) return null;
   const animation = state.animation;
   if (!animation) return null;
   const lists = key.row === CAMERA_ROW ? [animation.camera] : trackChannels(own(animation.tracks, key.row));

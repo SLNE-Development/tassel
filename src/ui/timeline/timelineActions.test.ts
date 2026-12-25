@@ -36,7 +36,21 @@ describe('isKeyShown', () => {
 });
 
 describe('the remembered key marker (#228)', () => {
+  it('is kept in the rows of all animated objects while its row is shown, and forgotten when the row goes', async () => {
+    const a = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id as string;
+    await run('anim.set_pose', { frame: 10, items: [{ id: a }] });
+    const b = (await run('scene.add_primitive', { type: 'cube', name: 'B' })).id as string;
+    // B is selected, A has keys: both have a row.
+    useTimeline.setState({ selectedKey: pickKey(a, 10) });
+    expect(selectedKey()?.row).toBe(a);
+    await run('anim.delete_key', { ids: [a], frame: 10 });
+    expect(selectedKey()).toBeNull();
+    expect(useTimeline.getState().selectedKey).toBeNull();
+    expect(b).not.toBe(a);
+  });
+
   it('is forgotten when another object is selected, so Delete keyframe acts on the shown key', async () => {
+    await run('preferences.set', { timelineRows: 'selection' });
     const a = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id as string;
     for (const frame of [10, 40]) await run('anim.set_pose', { frame, items: [{ id: a }] });
     const b = (await run('scene.add_primitive', { type: 'cube', name: 'B' })).id as string;

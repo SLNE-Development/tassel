@@ -1,6 +1,8 @@
 import {
+  Aperture,
   ArrowUpFromLine,
   Box,
+  Clapperboard,
   CopyPlus,
   FlipHorizontal2,
   FlipVertical2,
@@ -65,6 +67,8 @@ export const workspaceIcons: Record<Workspace, LucideIcon> = {
   uv: Grid3x3,
   paint: Brush,
   display: Frame,
+  animation: Clapperboard,
+  render: Aperture,
 };
 
 /** Icons of the edit-mode tools, by action id. */
