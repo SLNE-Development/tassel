@@ -20,7 +20,7 @@ import {
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { frameOf, pause, usePlayback } from '../app/playback';
+import { blendPreviewState, frameOf, pause, stopBlendPreview, usePlayback } from '../app/playback';
 import { getT } from '../i18n';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
@@ -384,6 +384,7 @@ export class ViewportEngine {
 
   dispose(): void {
     if (this.disposed) return;
+    stopBlendPreview();
     // A lost device or a rebuild can end the engine in the middle of a drag: commit what the user sees.
     // (The paint views do the same for a stroke when they are disposed below.)
     try {
@@ -540,6 +541,9 @@ export class ViewportEngine {
    */
   private displayed(doc: { id: string; state: DocState }): DocState {
     const state = doc.state;
+    // A running blend preview (clip.preview_blend) replaces the pose at the playhead.
+    const blended = state.animation ? blendPreviewState(doc.id, state) : null;
+    if (blended) return blended;
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }
 
@@ -677,8 +681,8 @@ export class ViewportEngine {
 
     // The gizmo: on the active object, or in edit mode on the selected elements.
     let target: Object3D | null = null;
-    if (app.tool === 'select' || app.workspace === 'paint') {
-      // No gizmo.
+    if (app.tool === 'select' || app.workspace === 'paint' || (!edit && usePlayback.getState().blend?.docId === doc.id)) {
+      // No gizmo (while a blend preview runs the objects show a pose that is not in the document: nothing to drag).
     } else if (edit) {
       const entry = this.entries.get(edit.objectId);
       const box = entry?.edit && entry.obj.visible ? selectionBox(entry.edit, edit) : null;
@@ -1042,8 +1046,9 @@ export class ViewportEngine {
   };
 
   private beginDrag(): void {
-    // The pose is edited at the frame the playhead stands on.
+    // The pose is edited at the frame the playhead stands on, not on a blend preview.
     pause();
+    stopBlendPreview();
     const state = this.docState();
     if (this.gizmo.object === this.pivot) {
       const view = state?.edit ? this.entries.get(state.edit.objectId)?.edit : undefined;

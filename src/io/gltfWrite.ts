@@ -219,10 +219,12 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const animations = (animate?.animations ?? []).flatMap((animation, i) => {
     const { source, names, several, warnings } = animate!;
     const own: string[] = [];
-    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i]);
+    // `rootMotion: 'remove'` takes the horizontal movement of the root object out (without one it only warns).
+    const removeRoot = animation.clip?.rootMotion === 'remove';
+    if (removeRoot && source.rootObject === undefined) own.push('rootMotion "remove" needs a root object (scene.set_root): the movement of the root is written as animated.');
+    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot ? source.rootObject : undefined);
     const label = several ? `Clip "${names[i]}": ` : '';
     warnings.push(...own.map((w) => label + w));
-    if (written && animation.clip?.rootMotion === 'remove') warnings.push(`${label}rootMotion "remove" is not applied yet: the movement of the root is written as animated.`);
     if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
     return written ?? [];
   });

@@ -118,7 +118,7 @@ function vec3At(keys: readonly Key<Vec3>[], frame: number): Vec3 {
 }
 
 /** Unit quaternion (x, y, z, w) of Euler XYZ angles in degrees (R = Rx * Ry * Rz), written to `out` at `at`. */
-function eulerQuaternion(e: Vec3, out: Float64Array, at: number): void {
+export function eulerQuaternion(e: Vec3, out: Float64Array, at: number): void {
   const h = Math.PI / 360;
   const c1 = Math.cos(e[0] * h);
   const s1 = Math.sin(e[0] * h);
@@ -140,7 +140,7 @@ function tidyDegrees(radians: number): number {
 }
 
 /** Euler XYZ angles in degrees of a unit quaternion; the same result as `matrixEuler(quaternionMatrix(...))`. */
-function quaternionEuler(x: number, y: number, z: number, w: number): Vec3 {
+export function quaternionEuler(x: number, y: number, z: number, w: number): Vec3 {
   const m13 = Math.max(-1, Math.min(1, 2 * (x * z + y * w)));
   if (Math.abs(m13) < 0.9999999) {
     return [
@@ -264,7 +264,7 @@ export function worldTransformAt(state: DocState, id: string, frame: number): Tr
  * scale rigidly with the object instead of staying along the world axes. The converted list is cached per
  * static modifier list, so it is the same on every frame and evaluateObject does not recompute during playback.
  */
-function turned(obj: SceneObject, transform: Transform, visible: boolean): SceneObject {
+export function turned(obj: SceneObject, transform: Transform, visible: boolean): SceneObject {
   if (obj.modifiers.length === 0 || (transform.rotation === obj.transform.rotation && transform.scale === obj.transform.scale)) return { ...obj, transform, visible };
   return { ...obj, transform, visible, modifiers: localizeWorldOffsets(obj.modifiers, obj.transform) };
 }

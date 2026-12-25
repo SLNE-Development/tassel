@@ -176,10 +176,10 @@ describe('one glTF animation per clip', () => {
     expect(await file.compare(0, 'Animation', [0, 5, 10, 20])).toBeGreaterThan(0);
   });
 
-  it('warns for every written clip with rootMotion "remove", which is only stored for now', async () => {
+  it('warns for a written clip with rootMotion "remove" when the document has no root object', async () => {
     await threeClips();
     await run('clip.update', { clip: 'Run', rootMotion: 'remove' });
-    expect((await load()).warnings).toContain('Clip "Run": rootMotion "remove" is not applied yet: the movement of the root is written as animated.');
+    expect((await load()).warnings).toContain('Clip "Run": rootMotion "remove" needs a root object (scene.set_root): the movement of the root is written as animated.');
     expect((await load({ clips: ['Walk'] })).warnings.some((w) => w.includes('rootMotion'))).toBe(false);
   });
 

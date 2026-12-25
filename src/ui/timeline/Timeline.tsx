@@ -5,6 +5,7 @@ import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback 
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
+import { clipLoops } from '../../core/clips';
 import { docFormat, isMinecraftFormat } from '../../core/formats';
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
@@ -19,6 +20,8 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
+import { ClipBar } from './ClipBar';
+import { toggleLoop } from './clipActions';
 import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
@@ -50,7 +53,9 @@ const Divider = () => <div aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line
 function Transport() {
   const t = useT().timeline;
   const playing = usePlayback((s) => s.playing !== null);
-  const loop = usePlayback((s) => s.loop);
+  // The loop flag of the active clip if it has one, else the timeline's own (clipActions.ts `toggleLoop`).
+  const fallbackLoop = usePlayback((s) => s.loop);
+  const loop = useApp((s) => clipLoops(selectDocState(s).animation, fallbackLoop));
   const editing = useApp((s) => selectDocState(s).edit !== null);
   return (
     <div role="group" aria-label={t.title} className="flex items-center">
@@ -60,7 +65,7 @@ function Transport() {
       <ActionButton id="timeline.next_key" label={t.nextKey} icon={StepForward} disabled={editing} />
       <ActionButton id="timeline.end" label={t.toEnd} icon={SkipForward} />
       <Tip label={t.loop} side="top">
-        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => usePlayback.setState({ loop: !loop })}>
+        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => void toggleLoop()}>
           <Repeat size={15} strokeWidth={1.75} />
         </button>
       </Tip>
@@ -453,6 +458,7 @@ export function TimelineDock() {
   return (
     <section aria-label={t.title} className="@container flex shrink-0 flex-col border-t border-line-strong bg-panel">
       <Header />
+      <ClipBar />
       <Tracks />
     </section>
   );

@@ -146,3 +146,18 @@ describe('unlinking a placed asset', () => {
     add.mockRestore();
   });
 });
+
+describe('clip actions', () => {
+  const clipIds = ['clip.new', 'clip.duplicate', 'clip.rename', 'clip.delete', 'clip.next', 'clip.previous', 'clip.toggle_loop', 'clip.toggle_root_motion', 'clip.set_root', 'clip.blend_preview', 'clip.stop_preview'];
+
+  it('exist, are offered in free documents only and have no default shortcut (they can be bound in the keymap)', () => {
+    const free = allowedIn('free');
+    const minecraft = allowedIn('minecraft_java');
+    for (const id of clipIds) {
+      expect(byId(id), id).toBeDefined();
+      expect(free.has(id), `${id} in free`).toBe(true);
+      expect(minecraft.has(id), `${id} in minecraft`).toBe(false);
+      expect(byId(id).keys, id).toBeUndefined();
+    }
+  });
+});

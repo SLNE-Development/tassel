@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { checkDocumentKeys, pruneAnimation } from '../animation';
+import { pruneRootObject } from '../rootMotion';
 import { followParents, type FollowOptions } from '../followParents';
 import { originStep, stepDetail } from '../history';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
@@ -72,7 +73,9 @@ export function updateDocState(ctx: CommandContext, update: (state: DocState) =>
     const updated = followed.state;
     warnings = followed.warnings;
     // Animation tracks cannot outlive their objects (whichever command deleted them).
-    const next = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
+    const animated = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
+    // The root object of root motion cannot outlive its object either.
+    const next = animated.rootObject !== undefined && animated.objects !== doc.state.objects ? pruneRootObject(animated) : animated;
     // Edit mode cannot outlive its object (deleted, or removed by undoing its creation elsewhere).
     const state = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
     checkDocumentKeys(doc.state, state);

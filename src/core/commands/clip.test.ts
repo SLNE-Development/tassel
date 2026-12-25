@@ -40,7 +40,7 @@ describe('clip.list', () => {
     const list = await run('clip.list');
     expect(list.active).toBe('Animation');
     expect(list.clips).toHaveLength(1);
-    expect(list.clips[0]).toMatchObject({ name: 'Animation', active: true, fps: 24, frameCount: 120, duration: 5, keyCount: 0, loop: false, rootMotion: 'keep' });
+    expect(list.clips[0]).toMatchObject({ name: 'Animation', active: true, fps: 24, frameCount: 120, duration: 5, keyCount: 0, loop: null, rootMotion: 'keep' });
     expect(state()).toBe(before);
   });
 });
@@ -251,7 +251,7 @@ describe('clip.update', () => {
     await run('clip.create', { name: 'Run' });
     expect(await run('clip.update', { loop: true })).toEqual({ name: 'Animation', loop: true, rootMotion: 'keep' });
     expect(state().animation!.clip).toMatchObject({ name: 'Animation', loop: true });
-    expect(await run('clip.update', { clip: 'Run', rootMotion: 'remove' })).toEqual({ name: 'Run', loop: false, rootMotion: 'remove' });
+    expect(await run('clip.update', { clip: 'Run', rootMotion: 'remove' })).toEqual({ name: 'Run', loop: null, rootMotion: 'remove' });
     expect(Object.values(state().clips!.others)[0].clip).toMatchObject({ name: 'Run', rootMotion: 'remove' });
     await expect(run('clip.update', {})).rejects.toThrow(/at least one/);
   });
@@ -263,6 +263,31 @@ describe('clip.update', () => {
     expect(names()).toEqual(['Animation', 'Run']);
     expect(orderedClips(opened).map((c) => [c.clip!.name, c.clip!.loop])).toEqual([['Animation', undefined], ['Run', true]]);
     expect(opened.clips!.order).toEqual(state().clips!.order);
+  });
+
+  it('stores loop false on a clip without a setting as one undo step, and writing back what clip.list shows changes nothing', async () => {
+    await run('clip.create', { name: 'Run' });
+    const listed = (await run('clip.list')).clips.find((c: { name: string }) => c.name === 'Run');
+    expect(listed.loop).toBeNull();
+    const before = doc();
+    await run('clip.update', { clip: 'Run', loop: false });
+    expect(orderedClips(state()).find((c) => c.clip!.name === 'Run')!.clip!.loop).toBe(false);
+    expect(doc().past.length).toBe(before.past.length + 1);
+    await run('history.undo');
+    expect(orderedClips(state()).find((c) => c.clip!.name === 'Run')!.clip!.loop).toBeUndefined();
+  });
+
+  it('creates and duplicates a clip as the active one in one undo step with activate', async () => {
+    const past = doc().past.length;
+    await run('clip.create', { name: 'Run', activate: true });
+    expect(state().animation!.clip!.name).toBe('Run');
+    await run('clip.duplicate', { activate: true });
+    expect(state().animation!.clip!.name).toBe('Run.001');
+    expect(doc().past.length).toBe(past + 2);
+    await run('history.undo');
+    expect(state().animation!.clip!.name).toBe('Run');
+    await run('history.undo');
+    expect((await run('clip.list')).clips).toHaveLength(1);
   });
 
   it('writes no undo step when nothing changes', async () => {
