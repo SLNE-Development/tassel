@@ -33,6 +33,7 @@ import { GeometryStore } from '../geometry';
 import { loadSkin } from '../preview/controller';
 import { BlockKit } from '../preview/terrain';
 import { SurfaceMaterials } from '../surfaces';
+import { RendererGuard, type Unavailable } from '../rendererGuard';
 import { LatestBuild } from './latestBuild';
 import { buildBlocks, buildFox, buildFrame, buildGui, buildHolder, buildShelf, guiLayouts, type Built, type GuiKind } from './references';
 import {
@@ -81,6 +82,8 @@ export interface DisplayViewCallbacks {
   onGizmo(slot: DisplaySlot, transform: DisplayTransform): void;
   onGizmoEnd(): void;
   onOverlay(overlay: DisplayOverlay): void;
+  /** Called once if the renderer cannot start or loses its GPU device or WebGL context. */
+  onUnavailable(state: Unavailable): void;
 }
 
 type ViewPrefs = Pick<
@@ -188,6 +191,7 @@ export class DisplayView {
   private initialised = false;
   private disposed = false;
   private frameRequest = 0;
+  private readonly guard = new RendererGuard((state) => this.callbacks.onUnavailable(state));
   private readonly cameraByKind = new Map<string, { position: Vector3; target: Vector3; zoom: number }>();
   private currentCamera: PerspectiveCamera | OrthographicCamera = this.perspective;
   private start = performance.now();
@@ -197,7 +201,14 @@ export class DisplayView {
     private readonly container: HTMLElement,
     private readonly callbacks: DisplayViewCallbacks,
   ) {
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false });
+    // Reversed depth like the modelling viewport: without it some GPUs draw nothing but black.
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, reversedDepthBuffer: true });
+    // three.js stops drawing for good after a lost device; keep its own handling and report it.
+    const threeHandler = this.renderer.onDeviceLost;
+    this.renderer.onDeviceLost = (info) => {
+      threeHandler.call(this.renderer, info);
+      if (!this.disposed) this.guard.markLost(info.message);
+    };
     this.canvas = this.renderer.domElement as HTMLCanvasElement;
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', outline: 'none' });
     container.appendChild(this.canvas);
@@ -270,12 +281,16 @@ export class DisplayView {
       this.update();
     });
 
-    void this.renderer.init().then(() => {
+    const ready = this.renderer.init().then(() => {
       if (this.disposed) return;
       this.initialised = true;
       this.looks.surfaces.init(this.renderer);
       this.resize();
       this.update();
+    });
+    ready.catch((error) => {
+      console.error('Display view: renderer could not be initialised', error);
+      if (!this.disposed) this.guard.markInitFailed(error);
     });
   }
 
@@ -695,7 +710,7 @@ export class DisplayView {
   };
 
   private draw(): void {
-    if (!this.initialised || !this.prefs || !this.docState) return;
+    if (!this.initialised || this.guard.unavailable || !this.prefs || !this.docState) return;
     const animate = this.kind === 'ground' && this.prefs.displayGroundAnimation;
     if (animate) this.place();
     this.renderer.render(this.scene, this.currentCamera);

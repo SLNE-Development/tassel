@@ -9,12 +9,7 @@ import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { getT } from '../i18n';
 import { ViewportEngine } from './engine';
-import { RebuildCounter, unavailableNotice } from './rendererGuard';
-
-/** How often the viewport rebuilds itself after a lost graphics device before it stays down. */
-const MAX_REBUILDS = 3;
-/** An engine that ran this long without losing its device resets the rebuild count. */
-const HEALTHY_AFTER_MS = 30_000;
+import { HEALTHY_AFTER_MS, MAX_REBUILDS, RebuildCounter, unavailableNotice } from './rendererGuard';
 
 /** The 3D viewport of the active document. Fills its parent. */
 export function Viewport() {
