@@ -1,6 +1,7 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { shortcutsEn } from './shortcuts.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { workbenchCommandTitles, workbenchEn } from './workbench.en';
 import { viewportNoticesEn } from './viewportNotices.en';
@@ -93,7 +94,6 @@ export const en: Dictionary = {
     search: 'Search command or key …',
     none: 'No matching commands.',
     resetAll: 'Reset all',
-    hint: 'Press +, then the keys; Esc cancels.',
     conflict: 'used twice',
     conflictWith: (list) => `Same key as: ${list}`,
     remove: (combo) => `Remove ${combo}`,
@@ -1741,6 +1741,8 @@ export const en: Dictionary = {
   },
   agentTools: agentToolsEn,
   studio: studioEn,
+  /** Triggers, own commands and command dialogs (shortcuts.en.ts). */
+  shortcuts: shortcutsEn,
   /** Themes and appearance (workbench.en.ts). */
   workbench: workbenchEn,
   prefabs: {
