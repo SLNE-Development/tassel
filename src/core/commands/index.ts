@@ -6,6 +6,7 @@ import { animPoseCommands } from './animPose';
 import { animToolCommands } from './animTools';
 import { bakeCommands } from './bake';
 import { clipboardCommands } from './clipboard';
+import { parentingCommands } from './parenting';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
@@ -49,6 +50,7 @@ export const commands: readonly AnyCommand[] = [
   ...fileCommands,
   ...sceneCommands,
   ...sceneOpsCommands,
+  ...parentingCommands,
   ...shapeCommands,
   ...cuboidCommands,
   ...minecraftCommands,

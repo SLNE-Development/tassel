@@ -1,7 +1,7 @@
 // What a changed document means for parented objects (core/hierarchy.ts). `updateDocState` runs this after every
 // command, so it is the one place where children follow their parents and where deleted parents are resolved.
 // Undo, redo and transactions put back whole states and never come here. DOM-free, pure.
-import { hasZeroScale, inheritsScale, localTransform, moveChild, parentedIds, parentOf, sameTransform, tidyTransform, withoutParent, wouldCycle } from './hierarchy';
+import { hasZeroScale, inheritsScale, layersOf, localTransform, moveChild, parentedIds, parentOf, sameTransform, tidyTransform, withoutParent, wouldCycle } from './hierarchy';
 import { withTransform } from './modifiers/worldOffsets';
 import { convertTrack, movesObject, type Frame } from './parentKeys';
 import { own } from './state';
@@ -100,4 +100,15 @@ function adoptOrphans(before: DocState, after: DocState): { state: DocState; ado
         ? [`${list}: the deleted parent was animated, and its motion is lost for ${lostMotion.length === 1 ? 'this child' : 'these children'}. They stay at their static place and keep their own keys.`]
         : [],
   };
+}
+
+/**
+ * Applies a change to objects parents first: `change` gets the ids in layers (hierarchy.ts `layersOf`) and the
+ * document in which everything already follows the layers before. So a parent and its child can be placed in one
+ * command, and what the change does not say about the child comes from where its parent took it.
+ */
+export function changeTopDown(state: DocState, ids: Iterable<string>, change: (state: DocState, ids: readonly string[]) => DocState): DocState {
+  let draft = state;
+  for (const layer of layersOf(state, [...new Set(ids)])) draft = followParents(draft, change(draft, layer)).state;
+  return draft;
 }

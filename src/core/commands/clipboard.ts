@@ -12,11 +12,11 @@ export const clipboardCommands = [
     id: 'scene.paste_from',
     title: 'Einfügen',
     description:
-      'Copy objects from an open document (fromDocumentId; it may be the same one) into this document, with their materials, textures, modifiers and group structure: what Ctrl+C / Ctrl+V do in the editor. Materials and textures the document already has are reused. The copies get fresh ids and unique names and become the selection. `offset` moves the copies (meters). Returns { objects: [{ id, name }], groups, ... }.',
+      'Copy objects from an open document (fromDocumentId; it may be the same one) into this document, with their materials, textures, modifiers and group structure: what Ctrl+C / Ctrl+V do in the editor. Parent links (scene.set_parent) among the copied objects are kept; a copy whose parent is not copied has no parent (see `warnings`). Animation keys are not copied. Materials and textures the document already has are reused. The copies get fresh ids and unique names and become the selection. `offset` moves the copies (meters). Returns { objects: [{ id, name }], groups, ... }.',
     params: z.object({
       fromDocumentId: z.string().min(1).describe('The open document to copy from (see document_list).'),
       ids: z.array(z.string()).min(1).max(100000).describe('Objects to copy (ids, names or globs, looked up in the source document).'),
-      offset: vec3.optional().describe('Added to the position of every copy.'),
+      offset: vec3.optional().describe('Added to the position of every copy, in WORLD space (meters).'),
     }),
     formats: FREE_ONLY,
     run(ctx, p) {

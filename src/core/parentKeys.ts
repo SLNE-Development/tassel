@@ -1,9 +1,9 @@
 // Animation keys of parented objects: they are in the space of the parent (core/hierarchy.ts), while commands
 // compute and clients think in world space. This converts tracks when an object gets another parent frame, and
 // world motions into keys. DOM-free, pure.
-import { evaluateTrack, holdsBefore, worldTransformAt } from './animation';
+import { MAX_KEYS, defaultAnimation, evaluateTrack, holdsBefore, withTracks, worldTransformAt } from './animation';
 import { movingRanges } from './animTimeline';
-import { ancestorsOf, composeTransform, inheritsScale, localOf, localTransform, parentOf, sameTransform, tidyTransform } from './hierarchy';
+import { ancestorsOf, composeTransform, inheritsScale, layersOf, localOf, localTransform, parentOf, sameTransform, tidyTransform } from './hierarchy';
 import { transformChannels } from './playhead';
 import { own } from './state';
 import type { DocState, Key, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
@@ -61,16 +61,10 @@ function movesItself(state: DocState, obj: SceneObject, from: number, to: number
   });
 }
 
-/** The local transform that puts an object at `world` in the document as it is shown in `shown`; `world` itself without a parent. */
-export function localIn(shown: DocState, id: string, world: Transform): Transform {
-  const parent = parentOf(shown, id);
-  return parent ? localTransform(parent.transform, world, inheritsScale(shown.objects[id])) : world;
-}
-
-/** World poses of an object at some frames, and which frames those are. */
+/** Poses of an object at some frames, and which frames those are. */
 export interface Poses {
-  frames: number[];
-  poses: Transform[];
+  frames: readonly number[];
+  poses: readonly Transform[];
 }
 
 export interface LocalPoses extends Poses {
@@ -81,36 +75,67 @@ export interface LocalPoses extends Poses {
   how: 'sampled' | 'every' | 'rigid';
 }
 
+export interface MotionOptions {
+  from: number;
+  to: number;
+  /** The objects move as one rigid unit, so a child of one of them only has to keep its place in it. */
+  unit: boolean;
+  /** Number of channels that get a key at each frame. */
+  channels: number;
+  /** The WORLD poses of the motion: at the frames that describe it when nothing else moves, or at every frame. */
+  posesAt(id: string, every: boolean): Poses;
+  /** The track of the object with the motion written into it; the poses are in the space of its keys. */
+  write(id: string, local: LocalPoses): ObjectTrack;
+}
+
 /**
- * A motion computed in world space from frame `from` to `to`, in the space the keys of the object are in.
- * `original` is the document before the motion, `draft` the one in which the parents among `moving` (the objects
- * that make the motion together as one rigid unit; empty if each moves on its own) already have their new keys.
+ * Turns a motion computed in world space into tracks, parents first (a child has to know how its parent moves now).
+ * Returns the tracks in the order of `ids`, the frames that got keys and the ids that needed a key on every frame.
  */
-export function posesInParentSpace(
-  original: DocState,
-  draft: DocState,
-  id: string,
-  moving: ReadonlySet<string>,
-  from: number,
-  to: number,
-  posesAt: (every: boolean) => Poses,
-): LocalPoses {
+export function writeMotion(state: DocState, ids: readonly string[], motion: MotionOptions): { entries: [string, ObjectTrack][]; frames: number[]; keysWritten: number; every: string[] } {
+  const { from, to } = motion;
+  const moving: ReadonlySet<string> = new Set(motion.unit ? ids : []);
+  const tracks = new Map<string, ObjectTrack>();
+  const frames = new Set<number>();
+  const every: string[] = [];
+  let keysWritten = 0;
+  let draft = state;
+  for (const layer of layersOf(state, ids)) {
+    const fresh: [string, ObjectTrack][] = [];
+    for (const id of layer) {
+      const local = posesInParentSpace(state, draft, id, moving, motion, keysWritten);
+      keysWritten += local.frames.length * motion.channels;
+      if (local.how === 'every') every.push(id);
+      for (const frame of local.frames) frames.add(frame);
+      fresh.push([id, motion.write(id, local)]);
+    }
+    for (const [id, track] of fresh) tracks.set(id, track);
+    draft = { ...draft, animation: withTracks(draft.animation ?? defaultAnimation(), fresh) };
+  }
+  return { entries: ids.map((id) => [id, tracks.get(id)!]), frames: [...frames].sort((a, b) => a - b), keysWritten, every };
+}
+
+/** The motion of one object in the space of its keys. In `draft` the parents among the moved objects have their new keys already. */
+function posesInParentSpace(original: DocState, draft: DocState, id: string, moving: ReadonlySet<string>, { from, to, channels, posesAt }: MotionOptions, written: number): LocalPoses {
   const obj = original.objects[id];
   const parent = parentOf(original, id);
-  if (!parent) return { ...posesAt(false), how: 'sampled' };
+  if (!parent) return { ...posesAt(id, false), how: 'sampled' };
   const parentAt = (state: DocState, frame: number) => worldTransformAt(state, parent.id, frame);
   // Only a parent that moves needs keys on every frame.
   let animated = false;
   for (const ancestor of ancestorsOf(original, id)) {
-    if (moving.has(ancestor.id)) {
-      if (animated) break;
+    if (moving.has(ancestor.id) && !animated) {
       const local = localTransform(parentAt(original, from), worldTransformAt(original, id, from), inheritsScale(obj));
       return { frames: [from, to], poses: [local, local], how: 'rigid' };
     }
     animated ||= movesItself(draft, ancestor, from, to);
   }
-  animated ||= ancestorsOf(original, id).some((ancestor) => movesItself(draft, ancestor, from, to));
-  const { frames, poses } = posesAt(animated);
+  // Before any array of that length is made.
+  const count = written + (to - from + 1) * channels;
+  if (animated && count > MAX_KEYS) {
+    throw new Error(`A parent of "${obj.name}" moves in these frames, so every frame needs keys: that would be more than the ${MAX_KEYS} keys that are allowed. Use a shorter frame range or fewer objects.`);
+  }
+  const { frames, poses } = posesAt(id, animated);
   const fixed = animated ? null : parentAt(draft, from);
   return {
     frames,
@@ -121,6 +146,16 @@ export function posesInParentSpace(
 
 /** Every whole frame of a range. */
 export const everyFrame = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/**
+ * A world pose of an object at a frame in the space of its keys: the given channels, the others as the object is in
+ * `state` then. The given values themselves without a parent.
+ */
+export function keyPose(state: DocState, id: string, frame: number, given: Partial<Transform>): Partial<Transform> {
+  const parent = parentOf(state, id);
+  if (!parent) return given;
+  return localTransform(worldTransformAt(state, parent.id, frame), { ...worldTransformAt(state, id, frame), ...given }, inheritsScale(state.objects[id]));
+}
 
 const names = (state: DocState, ids: readonly string[]) =>
   ids

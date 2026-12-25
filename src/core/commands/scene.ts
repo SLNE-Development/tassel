@@ -3,13 +3,15 @@ import { animationWarning, duplicateTracks } from '../animation';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
+import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';
+import { composeTransform, inheritsScale, localOf, localTransform, parentInfo, parentOf, tidyTransform } from '../hierarchy';
 import { transformMatrix } from '../modifiers/boolean';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, uniqueName } from '../state';
-import type { DocState, SceneObject, Vec3 } from '../types';
-import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
+import type { DocState, SceneObject, Transform, Vec3 } from '../types';
+import { defineCommand, docState, updateDocState, vec3, withWarnings, type CommandContext } from './registry';
 import { boundsResult, objectResults } from './results';
 import { elementInfo } from './cuboid';
 import { matchesWhere } from '../meta';
@@ -42,7 +44,7 @@ function names(state: DocState): string[] {
   return Object.values(state.objects).map((o) => o.name);
 }
 
-function summary(obj: SceneObject) {
+function summary(state: DocState, obj: SceneObject) {
   return {
     id: obj.id,
     name: obj.name,
@@ -50,6 +52,8 @@ function summary(obj: SceneObject) {
     groupId: obj.groupId,
     materialId: obj.materialId,
     transform: obj.transform,
+    ...parentInfo(state, obj),
+    ...(obj.empty ? { empty: obj.empty } : {}),
     ...meshStats(obj.mesh),
     // Metadata, asset reference and instance count (core/meta.ts, core/assets, core/instances).
     ...(obj.meta ? { meta: obj.meta } : {}),
@@ -63,7 +67,7 @@ function summary(obj: SceneObject) {
 const idsParam = z.array(z.string()).optional().describe(`Objects: ${REFS_HINT}. Defaults to the current selection.`);
 const objectRef = z.string().describe('Object id, exact name, or a glob pattern that matches exactly one object.');
 
-const selectMode = z.enum(['replace', 'add', 'remove', 'toggle']).default('replace');
+export const selectMode = z.enum(['replace', 'add', 'remove', 'toggle']).default('replace');
 
 /** Filters shared by scene.list_objects and scene.select_by. */
 const objectFilters = {
@@ -122,7 +126,7 @@ function worldBounds(state: DocState, obj: SceneObject): { min: Vec3; max: Vec3 
 }
 
 /** Combines `ids` with the object selection as scene.select does and stores the result. */
-function applySelection(ctx: CommandContext, ids: readonly string[], mode: z.infer<typeof selectMode>) {
+export function applySelection(ctx: CommandContext, ids: readonly string[], mode: z.infer<typeof selectMode>) {
   const state = docState(ctx);
   const current = new Set(mode === 'replace' ? [] : state.selection);
   for (const id of ids) {
@@ -141,7 +145,7 @@ export const sceneCommands = [
     id: 'scene.list_objects',
     title: 'Objekte auflisten',
     description:
-      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
+      'List the objects of the active document in outliner order, each with id, name, visible, transform (WORLD space: position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). An object with a parent (scene.set_parent) also has parentId and localTransform, its transform in the space of that parent; an empty has empty { display, size }. Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
     params: z.object({
       ...objectFilters,
       visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
@@ -162,7 +166,7 @@ export const sceneCommands = [
       const state = docState(ctx);
       const objects = page
         .filter((id) => state.objects[id] !== undefined)
-        .map((id) => ({ ...summary(state.objects[id]), ...(p.includeBounds ? { bounds: worldBounds(state, state.objects[id]) } : {}) }));
+        .map((id) => ({ ...summary(state, state.objects[id]), ...(p.includeBounds ? { bounds: worldBounds(state, state.objects[id]) } : {}) }));
       return { total: ids.length, objects, selection: state.selection };
     },
   }),
@@ -171,7 +175,7 @@ export const sceneCommands = [
     id: 'scene.get_object',
     title: 'Objekt abfragen',
     description:
-      'Get one object: transform, groupId (its group or null), materialId (its material or null), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
+      'Get one object: transform (WORLD space; with a parent also parentId and localTransform in the space of the parent), groupId (its group or null), materialId (its material or null), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
     params: z.object({ id: objectRef, includeMesh: z.boolean().default(false) }),
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
@@ -181,7 +185,7 @@ export const sceneCommands = [
       const obj = requireObject(state, id);
       const evaluated = evaluateObject(state, id);
       return {
-        ...summary(obj),
+        ...summary(state, obj),
         boundingBox: boundingBox(obj.mesh),
         smooth: obj.smooth,
         modifiers: obj.modifiers,
@@ -239,11 +243,11 @@ export const sceneCommands = [
   defineCommand({
     id: 'scene.delete_objects',
     title: 'Objekte löschen',
-    description: 'Delete objects (defaults to the current selection). Groups they were in stay, even if now empty. Their animation keys are deleted with them.',
+    description: 'Delete objects (defaults to the current selection). Groups they were in stay, even if now empty. Their animation keys are deleted with them. Children of a deleted object (scene.set_parent) are NOT deleted: they are attached to its nearest remaining parent, or to none, and keep their place and their own motion; `warnings` says if they lose the motion of an animated parent.',
     params: z.object({ ids: idsParam }),
     run(ctx, p) {
       const remove = new Set(targetIds(docState(ctx), p.ids));
-      updateDocState(ctx, (s) => {
+      const warnings = updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
         remove.forEach((id) => delete objects[id]);
         const selection = s.selection.filter((id) => !remove.has(id));
@@ -255,7 +259,7 @@ export const sceneCommands = [
           activeId: s.activeId && !remove.has(s.activeId) ? s.activeId : (selection.at(-1) ?? null),
         };
       });
-      return { deleted: [...remove] };
+      return { deleted: [...remove], ...withWarnings(warnings) };
     },
   }),
 
@@ -263,24 +267,42 @@ export const sceneCommands = [
     id: 'scene.duplicate_objects',
     title: 'Objekte duplizieren',
     description:
-      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
-    params: z.object({ ids: idsParam, offset: vec3.default([0, 0, 0]).describe('Translation applied to the copies') }),
+      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Parent links among the duplicated objects point to the copies; the copy of a child whose parent is not duplicated is attached to the same parent. Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
+    params: z.object({ ids: idsParam, offset: vec3.default([0, 0, 0]).describe('Translation applied to the copies, in WORLD space (meters).') }),
     run(ctx, p) {
       const state = docState(ctx);
       const taken = names(state);
       // Each entry is resolved on its own: an object that is given twice is copied twice, as it always was.
       const sources = p.ids ? p.ids.flatMap((ref) => resolveObjectIds(state, [ref])) : targetIds(state, undefined);
       if (sources.length === 0) throw new Error('No objects given and nothing is selected');
-      const copies = sources.map((id): SceneObject => {
+      const copyIds = sources.map(() => newId());
+      const copiesOf = new Map<string, string[]>();
+      sources.forEach((id, i) => copiesOf.set(id, [...(copiesOf.get(id) ?? []), copyIds[i]]));
+      const seen = new Map<string, number>();
+      // How the position keys of a copy move, in the space they are in.
+      const keyOffsets: Vec3[] = [];
+      const copies = sources.map((id, i): SceneObject => {
         const src = state.objects[id];
         const name = uniqueName(taken, src.name);
         taken.push(name);
         const [x, y, z] = src.transform.position;
+        const transform: Transform = { ...src.transform, position: [x + p.offset[0], y + p.offset[1], z + p.offset[2]] };
+        const parent = parentOf(state, id);
+        const parentCopies = parent ? copiesOf.get(parent.id) : undefined;
+        const nth = seen.get(id) ?? 0;
+        seen.set(id, nth + 1);
+        if (!parent) keyOffsets.push(p.offset);
+        else if (parentCopies) keyOffsets.push([0, 0, 0]);
+        else {
+          const [from, to] = [localOf(state, src).position, localTransform(parent.transform, transform, inheritsScale(src)).position];
+          keyOffsets.push([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+        }
         return {
           ...src,
-          id: newId(),
+          id: copyIds[i],
           name,
-          transform: { ...src.transform, position: [x + p.offset[0], y + p.offset[1], z + p.offset[2]] },
+          transform,
+          ...(parentCopies ? { parentId: parentCopies[Math.min(nth, parentCopies.length - 1)] } : {}),
         };
       });
       updateDocState(ctx, (s) => ({
@@ -291,7 +313,7 @@ export const sceneCommands = [
         activeId: copies.at(-1)?.id ?? null,
         edit: null,
         // Animated originals give animated copies (position keys moved by the offset).
-        ...(s.animation ? { animation: duplicateTracks(s.animation, sources.map((id, i) => [id, copies[i].id] as const), p.offset) } : {}),
+        ...(s.animation ? { animation: duplicateTracks(s.animation, sources.map((id, i) => [id, copies[i].id, keyOffsets[i]] as const)) } : {}),
       }));
       return objectResults(
         ctx,
@@ -304,24 +326,31 @@ export const sceneCommands = [
     id: 'scene.set_transform',
     title: 'Transformation setzen',
     description:
-      'Set position, rotation (Euler XYZ in degrees) and/or scale of one or more objects. Omitted fields stay unchanged. Everything that belongs to the object turns and scales with it, including the copies of an array modifier with a world-space offset (its `offset` is rewritten for the new rotation / scale). All items form a single undo step. This is the STATIC transform: on an animated object, channels that have animation keys keep following their keys (the result then carries `warnings`).',
+      'Set position, rotation (Euler XYZ in degrees) and/or scale of one or more objects. `space` says what all values of the call are in: "world" (default) or "local" = the space of each object\'s parent (scene.set_parent; the same as world for an object without one). Omitted fields stay unchanged in that space. Children follow a parent that is changed; if a child is listed as well, its values count and its omitted fields are those after following the parent, whatever the order of the items. Everything that belongs to the object turns and scales with it, including the copies of an array modifier with a world-space offset (its `offset` is rewritten for the new rotation / scale). All items form a single undo step. This is the STATIC transform: on an animated object, channels that have animation keys keep following their keys (the result then carries `warnings`).',
     params: z.object({
       items: z
         .array(z.object({ id: objectRef, position: vec3.optional(), rotation: vec3.optional(), scale: vec3.optional() }))
         .min(1),
+      space: z.enum(['world', 'local']).default('world').describe('Space of all given values: world, or local = relative to the parent of each object.'),
     }),
     run(ctx, p) {
       const state = docState(ctx);
       const items = p.items.map((item) => ({ ...item, id: resolveObjectId(state, item.id) }));
-      updateDocState(ctx, (s) => {
+      const place = (s: DocState, layer: readonly string[]): DocState => {
+        const wanted = new Set(layer);
         const objects = { ...s.objects };
         for (const { id, position, rotation, scale } of items) {
-          const t = objects[id].transform;
+          if (!wanted.has(id)) continue;
+          const parent = p.space === 'local' ? parentOf(s, id) : null;
+          const inherit = inheritsScale(objects[id]);
+          const t = parent ? localTransform(parent.transform, objects[id].transform, inherit) : objects[id].transform;
+          const next: Transform = { position: position ?? t.position, rotation: rotation ?? t.rotation, scale: scale ?? t.scale };
           // World-space array offsets turn and scale with the object.
-          objects[id] = withTransform(objects[id], { position: position ?? t.position, rotation: rotation ?? t.rotation, scale: scale ?? t.scale });
+          objects[id] = withTransform(objects[id], parent ? tidyTransform(composeTransform(parent.transform, next, inherit)) : next);
         }
         return { ...s, objects };
-      });
+      };
+      updateDocState(ctx, (s) => changeTopDown(s, items.map((item) => item.id), place));
       const moved = items.filter((item) => item.position || item.rotation || item.scale).map((item) => item.id);
       const warning = animationWarning(
         state,

@@ -1954,6 +1954,9 @@ export const commandTitles: Record<string, string> = {
   'scene.get_bounds': 'Get Bounds',
   'scene.check_overlaps': 'Check Overlaps',
   'scene.select_by': 'Select by Property',
+  'scene.set_parent': 'Set Parent',
+  'scene.add_empty': 'Add Empty',
+  'scene.select_hierarchy': 'Select Hierarchy',
   'material.replace': 'Replace Material',
   'app.validate_commands': 'Validate Commands',
 

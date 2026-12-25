@@ -8,7 +8,7 @@ import { emptyDocState } from './state';
 import type { DocState, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 const t = (position: Vec3 = [0, 0, 0], rotation: Vec3 = [0, 0, 0], scale: Vec3 = [1, 1, 1]): Transform => ({ position, rotation, scale });
-const mesh = createPrimitive({ type: 'cube' });
+const mesh = createPrimitive('cube', {});
 const object = (id: string, transform: Transform, parentId?: string, extra: Partial<SceneObject> = {}): SceneObject => ({
   id, name: id, visible: true, smooth: false, groupId: null, materialId: null, modifiers: [], mesh, transform,
   ...(parentId !== undefined ? { parentId } : {}),

@@ -36,7 +36,7 @@ const times = (a: readonly number[], b: readonly number[]) =>
   [0, 1, 2].flatMap((r) => [0, 1, 2, 3].map((c) => a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + (c === 3 ? a[r * 4 + 3] : 0)));
 
 const object = (id: string, transform: Transform, parentId?: string, extra: Partial<SceneObject> = {}): SceneObject => ({
-  id, name: id, visible: true, smooth: false, groupId: null, materialId: null, modifiers: [], mesh: createPrimitive({ type: 'cube' }), transform,
+  id, name: id, visible: true, smooth: false, groupId: null, materialId: null, modifiers: [], mesh: createPrimitive('cube', {}), transform,
   ...(parentId !== undefined ? { parentId } : {}),
   ...extra,
 });

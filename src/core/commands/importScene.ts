@@ -6,7 +6,8 @@ import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
-import { placeObject, placementMatrix, type Placement } from '../placement';
+import { composeTransform, tidyTransform } from '../hierarchy';
+import { placeObject, placementMatrix, placementTransform, type Placement } from '../placement';
 import { globMatcher } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { textureMimeTypes, textureSlots } from '../types';
@@ -184,7 +185,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   if (parentId !== null && !own(state.groups, parentId)) throw new Error(`Group "${parentId}" does not exist`);
   const assets = addAssets(state, scene, fallbackName, options.reuseMaterials ?? true, warnings);
 
-  const sources = scene.keepEmptyGroups ? scene.objects : scene.objects.filter((o) => o.mesh.faces.length > 0);
+  const sources = scene.keepEmptyGroups ? scene.objects : scene.objects.filter((o) => o.mesh.faces.length > 0 || o.empty);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
 
   // Groups: all of them for a merged project, otherwise only those that end up with objects inside.
@@ -217,7 +218,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const objectNames = state.order.map((id) => state.objects[id].name);
   const idOfKey = new Map<string, string>();
   const newObjects: SceneObject[] = sources.map((source) => {
-    const placed = placement ? placeObject(source.transform, source.mesh, placement) : { transform: source.transform, mesh: source.mesh, baked: false };
+    // An empty has no vertices to bake into: where a placement would shear it, it gets the closest transform.
+    const placed = placement && source.empty
+      ? { transform: tidyTransform(composeTransform(placementTransform(options), source.transform)), mesh: source.mesh, baked: false }
+      : placement ? placeObject(source.transform, source.mesh, placement) : { transform: source.transform, mesh: source.mesh, baked: false };
     const object: SceneObject = {
       id: newId(),
       name: uniqueName(objectNames, source.name || fallbackName),
@@ -233,6 +237,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       smooth: source.smooth,
       groupId: (source.group !== null && groupIds.get(source.group)) || top,
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
+      ...(source.empty ? { empty: source.empty } : {}),
     };
     if (placed.baked && object.modifiers.length > 0) {
       warnings.push(
@@ -243,10 +248,19 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     objectNames.push(object.name);
     return object;
   });
-  for (const object of newObjects) {
+  const detached: string[] = [];
+  newObjects.forEach((unlinked, index) => {
+    const { parentKey, inheritScale } = sources[index];
+    const parent = parentKey === undefined ? undefined : idOfKey.get(parentKey);
+    if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
+    const object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
     // Boolean modifiers point at objects of the file: rewired to the new ids, or cleared.
     const modifiers = object.modifiers.map((m): Modifier => (m.type === 'boolean' && m.targetId !== null ? { ...m, targetId: idOfKey.get(m.targetId) ?? null } : m));
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
+  });
+  if (detached.length > 0) {
+    const listed = detached.slice(0, 3).map((name) => JSON.stringify(name)).join(', ') + (detached.length > 3 ? ` and ${detached.length - 3} more` : '');
+    warnings.push(`${listed}: the parent object was not copied along, so the copy has no parent (it stays at its place)`);
   }
 
   const ids = newObjects.map((o) => o.id);
@@ -321,6 +335,9 @@ export function projectToScene(state: DocState): ImportedScene {
       key: id,
       material: object.materialId === null ? null : (materialIndex.get(object.materialId) ?? null),
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),
+      ...(object.parentId !== undefined ? { parentKey: object.parentId } : {}),
+      ...(object.inheritScale === false ? { inheritScale: false as const } : {}),
+      ...(object.empty ? { empty: object.empty } : {}),
     });
   }
   return { objects, groups, keepEmptyGroups: true, materials, textures, warnings: [] };

@@ -17,7 +17,11 @@ import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../sta
 import type { AssetDef, DocState, Group, Material, SceneObject, Vec3 } from '../types';
 import { META_HINT } from './meta';
 import { FREE_ONLY } from '../formats';
-import { defineCommand, docState, updateDocState, vec3, type AnyCommand, type CommandContext } from './registry';
+import { childrenOf, parentInfo, parentOf } from '../hierarchy';
+import { defineCommand, docState, updateDocState, vec3, withWarnings, type AnyCommand, type CommandContext } from './registry';
+
+/** What asset.define says when the objects had parent links. */
+const FLATTENED = 'The objects are attached to one another or to other objects (scene.set_parent): an asset is one fixed mesh, so it shows them at their static place and does not contain those links.';
 import { boundsResult } from './results';
 
 const assetRef = z.string().min(1).describe('Asset id or asset name (exact, or a glob that matches exactly one asset).');
@@ -145,13 +149,15 @@ export const assetCommands = [
         const loaded = loadAssetFile(text, { id, name: uniqueName(taken, p.name ?? fileStem(p.path)), path: p.path, tags: p.tags });
         if (loaded.asset.mesh.faces.length === 0) throw new Error(`"${p.path}" has no visible geometry`);
         updateDocState(ctx, (s) => installAsset(s, loaded));
-        return { ...assetSummary(docState(ctx), loaded.asset), ...reportDropped(ctx.services, loaded.dropped, { name: loaded.asset.name, rewritesFile: false }) };
+        const { warnings } = reportDropped(ctx.services, loaded.dropped, { name: loaded.asset.name, rewritesFile: false });
+        return { ...assetSummary(docState(ctx), loaded.asset), ...withWarnings(warnings, loaded.linked ? [FLATTENED] : []) };
       }
       const ids = resolveObjectIds(before, p.fromIds!);
       if (ids.length === 0) throw new Error('fromIds names no objects');
       const { asset, origin, used } = assetFromObjects(before, ids, { id, name: p.name, tags: p.tags });
       const skipped = ids.filter((o) => !used.includes(o));
-      updateDocState(ctx, (s) => {
+      const linked = used.some((o) => parentOf(before, o) || childrenOf(before, o).length > 0);
+      const warnings = updateDocState(ctx, (s) => {
         let next = installAsset(s, { asset, materials: {}, textures: {} });
         if (!p.replace) return next;
         const remove = new Set(used);
@@ -163,7 +169,7 @@ export const assetCommands = [
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
-      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}) };
+      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], warnings) };
     },
   }),
 
@@ -293,6 +299,7 @@ export const assetCommands = [
             name: obj.name,
             groupId: obj.groupId,
             transform: obj.transform,
+            ...parentInfo(state, obj),
             ...(obj.asset?.overrides ? { overrides: obj.asset.overrides } : {}),
             ...(obj.instances ? { instanceSet: true, count: obj.instances.items.length } : {}),
           };
@@ -458,7 +465,7 @@ export const assetCommands = [
       const users = assetUsers(state, asset.id);
       if (users.length > 0 && !p.deleteInstances) throw new Error(`${users.length} objects still place the asset "${asset.name}"; pass deleteInstances: true or use asset.replace / asset.unlink first`);
       const remove = new Set(users);
-      updateDocState(ctx, (s) => {
+      const warnings = updateDocState(ctx, (s) => {
         const assets = { ...s.assets };
         delete assets[asset.id];
         const objects = { ...s.objects };
@@ -466,7 +473,7 @@ export const assetCommands = [
         const selection = s.selection.filter((id) => !remove.has(id));
         return { ...s, assets, objects, order: s.order.filter((id) => !remove.has(id)), selection, activeId: s.activeId && !remove.has(s.activeId) ? s.activeId : (selection.at(-1) ?? null) };
       });
-      return { deleted: asset.id, deletedObjects: users };
+      return { deleted: asset.id, deletedObjects: users, ...withWarnings(warnings) };
     },
   }),
 

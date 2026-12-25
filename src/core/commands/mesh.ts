@@ -127,6 +127,7 @@ function enterEdit(ctx: CommandContext, objectId: string | undefined) {
   const obj = own(state.objects, id);
   if (!obj) throw new Error(`Object "${id}" does not exist`);
   assertOwnMesh(state, obj);
+  if (obj.empty) throw new Error(`"${obj.name}" is an empty: it has no geometry to edit`);
   let edit = state.edit;
   if (edit?.objectId !== id) {
     const fresh: EditState = { objectId: id, ...makeSelection(lastElementMode.get(activeDoc(ctx.get()).id) ?? 'vertex', []) };

@@ -57,7 +57,7 @@ class Known {
 
 /** Parameter keys that hold references, per kind; `list` keys hold arrays of references. */
 const OBJECT_LISTS = ['ids', 'objectIds', 'onlyIds', 'hideIds', 'sourceIds', 'includeIds', 'highlight'];
-const OBJECT_SINGLE = ['objectId', 'targetId'];
+const OBJECT_SINGLE = ['objectId', 'targetId', 'parentObjectId'];
 const GROUP_SINGLE = ['groupId', 'targetGroupId', 'parentId'];
 const GROUP_LISTS = ['groupIds'];
 const MATERIAL_SINGLE = ['materialId'];
@@ -79,6 +79,7 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
     case 'scene.upsert_mesh':
       return { kind: 'object', names: [params.name ?? (command === 'scene.add_mesh' ? 'Netz' : undefined)] };
     case 'scene.add_primitive':
+    case 'scene.add_empty':
       return { kind: 'object', names: [params.name] };
     case 'scene.add_meshes':
       return { kind: 'object', names: Array.isArray(params.items) ? params.items.map((i) => (i as Record<string, unknown> | null)?.name ?? 'Netz') : [] };

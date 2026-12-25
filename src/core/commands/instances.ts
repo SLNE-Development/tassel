@@ -1,7 +1,7 @@
 // Instance set commands: thousands of copies of one asset (trees, windows, lamps) as ONE object drawn instanced,
 // each copy with its own transform, visibility and animation. The model is in core/instances/model.ts.
 import { z } from 'zod';
-import { animatedState, defaultAnimation, evaluateTrack, replaceRange } from '../animation';
+import { animatedState, defaultAnimation, replaceRange, worldTransformAt } from '../animation';
 import { assetInstance, buildAsset, documentSources, installAsset } from '../assets/model';
 import { findAsset } from '../assets/refs';
 import { freshItemIds, instanceWorldPosition, instanceWorldTransform, selectInstances, type Region } from '../instances/model';
@@ -390,9 +390,8 @@ export const instanceCommands = [
       const steps = Math.max(1, Math.ceil(angle / 90));
       let keys = 0;
       let lastFrame = p.toFrame;
-      // The set itself may be animated.
-      const setTrack = own(animation.tracks, set.id);
-      const setAt = (frame: number): Transform => (setTrack ? evaluateTrack(setTrack, set.transform, set.visible, frame).transform : set.transform);
+      // The set itself or a parent of it may be animated.
+      const setAt = (frame: number): Transform => worldTransformAt(state, set.id, frame);
       const atStart: SceneObject = { ...set, transform: setAt(p.fromFrame) };
       const posed = animatedInstancesAt(set, p.fromFrame);
       for (const item of posed) {

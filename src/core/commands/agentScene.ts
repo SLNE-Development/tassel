@@ -14,7 +14,8 @@ import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
 import { newId, own } from '../state';
 import { roundVec3 } from '../transformMath';
 import type { DocState } from '../types';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { parentInfo } from '../hierarchy';
+import { withWarnings, defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 const MESH_HINT =
   'Each object takes the parameters of scene_add_mesh: positions (flat or [[x, y, z], ...], local space), faces (vertex index loops, counter-clockwise from outside), uvs?, position, rotation (Euler XYZ degrees), scale, groupId?, materialId?, smooth?, plus visible? and meta? (free-form metadata such as { kind: "building" }).';
@@ -77,14 +78,15 @@ export const agentSceneCommands = [
     title: 'Netz aktualisieren oder hinzufügen',
     description:
       'Create or update ONE mesh object by name, replacing it only if something changed: the object called `name` (only looked for in `groupId` if that is given) is compared by a content hash of its geometry, uvs, transform, group, material, smooth shading, visibility and metadata (numbers compared to 1e-6). ' +
-      'Unchanged: nothing happens (no undo step). Changed: the object is replaced IN PLACE - same id, modifiers and animation keys kept. Missing: it is added. Fails if two objects have that name. ' +
+      'Unchanged: nothing happens (no undo step). Changed: the object is replaced IN PLACE - same id, parent, modifiers and animation keys kept. Missing: it is added. Fails if two objects have that name. ' +
+      'The transform is in WORLD space, also for an object with a parent; objects attached to this one that are not listed follow it. ' +
       'A placed asset that changes loses its asset reference (it gets the mesh given here); an instance set that would change is refused, as its instances would be lost. ' +
       MESH_HINT +
       ' Returns { id, status: "added" | "changed" | "unchanged", changed, unchanged, added, removed }.',
     params: z.object({ ...meshSpecShape, name: z.string().min(1).describe('The object to create or update (exact name).') }),
     run(ctx, p) {
       const result = upsertMesh(docState(ctx), p);
-      if (result.state !== docState(ctx)) updateDocState(ctx, () => result.state);
+      if (result.state !== docState(ctx)) updateDocState(ctx, () => result.state, { placed: result.placed });
       emitAgentEvent({ type: 'sync', command: 'scene.upsert_mesh', groupName: null, added: result.added, changed: result.changed, unchanged: result.unchanged, removed: 0 });
       return { id: result.id, status: result.status, changed: result.changed, unchanged: result.unchanged, added: result.added, removed: 0 };
     },
@@ -95,7 +97,8 @@ export const agentSceneCommands = [
     title: 'Gruppe abgleichen',
     description:
       'Bring a whole group in line with a list of objects, replacing only what changed - e.g. re-running a city generator after a window fix updates the 12 houses that changed and leaves 6,388 alone. ' +
-      'The objects DIRECTLY in group `groupId` (not in nested groups) are matched by name with `objects` (names must be unique in the list): an object whose content hash (geometry, uvs, transform, material, smooth, visibility, metadata) is the same stays untouched; a different one is replaced in place (id, modifiers and animation kept); a new name is added; ' +
+      'The objects DIRECTLY in group `groupId` (not in nested groups) are matched by name with `objects` (names must be unique in the list): an object whose content hash (geometry, uvs, transform, material, smooth, visibility, metadata) is the same stays untouched; a different one is replaced in place (id, parent, modifiers and animation kept); a new name is added; ' +
+      'transforms are in WORLD space, also for objects with a parent (a listed object is where the list says, whatever its parent does); ' +
       'a placed asset that is replaced loses its asset reference, and if an instance set would have to be replaced the whole call fails; ' +
       'with `removeMissing` (default true) the group\'s objects whose names are not in the list are deleted. The group is created at top level (or under `parentId`) if no group has that id or name and `create` is true (default). Each object\'s own groupId is ignored. ' +
       MESH_HINT +
@@ -119,10 +122,10 @@ export const agentSceneCommands = [
         state = { ...state, groups: { ...state.groups, [groupId]: { id: groupId, name: p.groupId, parentId } }, groupOrder: [...state.groupOrder, groupId] };
       }
       const result = syncGroup(state, groupId, p.objects, p.removeMissing);
-      if (result.state !== docState(ctx)) updateDocState(ctx, () => result.state);
+      const lost = result.state !== docState(ctx) ? updateDocState(ctx, () => result.state, { placed: result.placed }) : [];
       const name = own(result.state.groups, groupId)?.name ?? p.groupId;
       emitAgentEvent({ type: 'sync', command: 'group.sync', groupName: name, added: result.added, changed: result.changed, unchanged: result.unchanged, removed: result.removed });
-      return { groupId, name, ...syncSummary(result) };
+      return { groupId, name, ...syncSummary(result), ...withWarnings(lost) };
     },
   }),
 
@@ -133,7 +136,7 @@ export const agentSceneCommands = [
       'Find objects by place and properties in one call. ' +
       REGION_HINT +
       ' "where" filters by name (glob), groupId (nested groups included), materialId, visible, kind and meta (exact values; "*" = the key exists). "frame": evaluate positions and visibility at that animation frame (default: the static pose). ' +
-      '"fields" chooses what is reported per object: id, name, group ({ id, name }), material ({ id, name }), visible, transform, bounds ({ min, max }), center, size, meta, vertices, faces (default: id, name, center). ' +
+      '"fields" chooses what is reported per object: id, name, group ({ id, name }), material ({ id, name }), visible, transform, bounds ({ min, max }), center, size, meta, vertices, faces (default: id, name, center). transform is in WORLD space; an object with a parent then also has parentId and localTransform (in the space of that parent). ' +
       'Returns { total, objects } in outliner order, paged with offset / limit. Changes nothing.',
     params: z.object({
       inside: regionSchema.optional(),
@@ -167,7 +170,7 @@ export const agentSceneCommands = [
         if (fields.has('group')) out.group = o.groupId ? { id: o.groupId, name: state.groups[o.groupId]?.name ?? null } : null;
         if (fields.has('material')) out.material = o.materialId ? { id: o.materialId, name: state.materials[o.materialId]?.name ?? null } : null;
         if (fields.has('visible')) out.visible = o.visible;
-        if (fields.has('transform')) out.transform = { position: roundVec3(o.transform.position), rotation: roundVec3(o.transform.rotation), scale: roundVec3(o.transform.scale) };
+        if (fields.has('transform')) Object.assign(out, { transform: { position: roundVec3(o.transform.position), rotation: roundVec3(o.transform.rotation), scale: roundVec3(o.transform.scale) } }, parentInfo(state, o));
         if (fields.has('bounds')) out.bounds = described ? { min: described.min, max: described.max } : null;
         if (fields.has('center')) out.center = described?.center ?? null;
         if (fields.has('size')) out.size = described?.size ?? null;
