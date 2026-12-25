@@ -9,11 +9,9 @@ import { clipboardCommands } from './clipboard';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
-import { factoryCommands } from './factory';
 import { fileCommands } from './files';
 import { fontCommands } from './font';
 import { groupCommands } from './group';
-import { itemCommands } from './item';
 import { jobCommands } from './jobs';
 import { libraryCommands } from './library';
 import { materialCommands } from './material';
@@ -31,21 +29,14 @@ import { renderCommands } from './render';
 import { sceneCommands } from './scene';
 import { sceneOpsCommands } from './sceneOps';
 import { shapeCommands } from './shapes';
-import { shotCommands } from './shots';
 import { studioRenderCommands } from './studioRender';
 import { textureCommands } from './texture';
 import { transactionCommands } from './transaction';
 import { appInfoCommands } from './appInfo';
 import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
-import { videoCommands } from './video';
 import { viewCommands } from './view';
-import { worldCommands } from './world';
-import { setCommands } from './sets';
-import { mapCommands } from './map';
-import { particleCommands } from './particles';
-import { studioCommands } from './studio';
-import { figureCommands } from './figure';
+import { generatorCommands } from './generators';
 import { metaCommands } from './meta';
 import { assetCommands } from './assets';
 import { instanceCommands } from './instances';
@@ -63,9 +54,7 @@ export const commands: readonly AnyCommand[] = [
   ...minecraftCommands,
   ...minecraftParentCommands,
   ...modelImportCommands,
-  ...factoryCommands,
   ...displayCommands,
-  ...itemCommands,
   ...fontCommands,
   ...groupCommands,
   ...materialCommands,
@@ -82,25 +71,17 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...animToolCommands,
-  ...shotCommands,
-  ...videoCommands,
   ...studioRenderCommands,
   ...jobCommands,
   ...clipboardCommands,
   ...transactionCommands,
   ...appInfoCommands,
-  ...studioCommands,
-  ...figureCommands,
+  ...generatorCommands,
   ...createValidateCommands(() => commands),
   // Agent tools (Tessel v2 5.3-5.8): bulk meshes, sync, queries, checks, contact sheets, survey, scripts.
   ...agentSceneCommands,
   ...agentViewCommands,
   ...createScriptCommands(() => commands),
-  ...worldCommands,
-  // Sets, maps and particles (core/sets, core/map, core/particles).
-  ...setCommands,
-  ...mapCommands,
-  ...particleCommands,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   ...metaCommands,
   ...assetCommands,

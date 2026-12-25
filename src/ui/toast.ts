@@ -13,6 +13,7 @@ export function notifySuccess(title: string, description?: string): void {
   toastManager.add({ type: 'success', title, description, timeout: 3000 });
 }
 
-export function notifyInfo(title: string, description?: string): void {
-  toastManager.add({ type: 'info', title, description, timeout: 3000 });
+/** `timeout` in ms; 0 keeps the message until the user closes it. */
+export function notifyInfo(title: string, description?: string, timeout = 3000): void {
+  toastManager.add({ type: 'info', title, description, timeout });
 }

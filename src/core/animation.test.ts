@@ -206,18 +206,17 @@ describe('project files', () => {
     expect(animatedState(shown, 0).objects.a.visible).toBe(true);
   });
 
-  it('round-trip shots and the write log', () => {
+  it('round-trip the camera keys and the write log', () => {
     const animation: Animation = {
       ...defaultAnimation(),
       camera: [{ frame: 0, position: [0, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'step' }],
-      shots: [{ name: 'Totale', from: 0, to: 24, position: [0, 1, 5], target: [0, 0, 0], fov: 40, move: 'static', ease: 'smooth' }],
       writes: [
         { id: 'a', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
         { id: 'gone', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
       ],
     };
     const parsed = parseProject(fileOf(animation)).state.animation!;
-    expect(parsed.shots).toEqual(animation.shots);
+    expect(parsed.camera).toEqual(animation.camera);
     expect(parsed.writes).toEqual([animation.writes![0]]);
   });
 });

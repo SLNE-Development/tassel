@@ -28,8 +28,8 @@ import { z } from 'zod';
 import { withAnimatedInstanceSets } from './instances/animate';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
-import { keyInterpolations, shotMoves } from './types';
-import type { AnimWrite, Animation, CameraKey, CameraShot, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
+import { keyInterpolations } from './types';
+import type { AnimWrite, Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 export const DEFAULT_FPS = 24;
 export const DEFAULT_FRAME_COUNT = 120;
@@ -44,7 +44,7 @@ export const DEFAULT_CAMERA_FOV = 40;
 export const animationChannels = ['position', 'rotation', 'scale', 'visible'] as const;
 export type AnimationChannel = (typeof animationChannels)[number];
 
-export interface CameraFrame {
+interface CameraFrame {
   position: Vec3;
   target: Vec3;
   /** Vertical field of view in degrees. */
@@ -495,18 +495,6 @@ const holdBeforeSchema = z
   .object({ position: z.boolean().optional(), rotation: z.boolean().optional(), scale: z.boolean().optional(), visible: z.boolean().optional() })
   .optional();
 
-const shotSchema = z.object({
-  name: z.string().max(200),
-  from: frame,
-  to: frame,
-  position: vec3,
-  target: vec3,
-  fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV),
-  move: z.enum(shotMoves).default('static'),
-  ease: z.enum(['linear', 'smooth']).default('smooth'),
-  amount: finite.optional(),
-});
-
 const writeSchema = z.object({
   id: z.string(),
   channel: z.enum(['position', 'rotation', 'scale', 'visible', 'camera']),
@@ -535,7 +523,6 @@ export const animationSchema = z.object({
   camera: z
     .array(z.object({ frame, position: vec3, target: vec3, fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV), interpolation }))
     .default([]),
-  shots: z.array(shotSchema).max(10_000).optional(),
   writes: z.array(writeSchema).optional(),
 });
 
@@ -585,14 +572,12 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
     });
     if (clean) tracks[id] = clean;
   }
-  const shots: CameraShot[] | undefined = parsed.shots?.filter((s) => s.to > s.from).sort((a, b) => a.from - b.from);
   const writes: AnimWrite[] | undefined = parsed.writes?.filter((w) => w.to >= w.from && (w.id === '' || Object.hasOwn(objects, w.id)));
   return {
     fps: parsed.fps,
     frameCount: parsed.frameCount,
     tracks,
     camera: tidyKeys(parsed.camera),
-    ...(shots && shots.length > 0 ? { shots } : {}),
     ...(writes && writes.length > 0 ? { writes } : {}),
   };
 }

@@ -8,7 +8,6 @@ import type { DocState, KeyInterpolation } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
 import { notifyInfo } from '../toast';
-import { openVideoDialog } from './videoStore';
 import { presetNames } from '../../core/animPresets';
 import { ANIM_TOOLS_PANEL, applyPresetTo, visibilityFromHere } from '../animation/animToolsUi';
 import { togglePanel } from '../layout/layoutStore';
@@ -151,8 +150,7 @@ export const timelineActions = (action: Define): Action[] => [
   action({ id: 'timeline.delete_key', title: (t) => t.timeline.deleteKey, group: 'animation', keys: ['Alt+K'], when: 'object', command: 'anim.delete_key', run: deleteKey }),
   action({ id: 'timeline.set_camera_key', title: (t) => t.timeline.setCameraKey, group: 'animation', keys: ['Shift+K'], command: 'anim.set_camera_key', run: setCameraKey }),
   action({ id: 'timeline.camera_view', title: (t) => t.timeline.cameraView, group: 'animation', keys: ['Numpad0'], run: toggleCameraView }),
-  action({ id: 'video.export', title: (t) => t.video.open, group: 'file', command: 'render.video', run: openVideoDialog }),
-  // Animation tools (presets, shots, dope sheet, checks) and visibility intervals.
+  // Animation tools (presets, dope sheet, checks) and visibility intervals.
   action({ id: 'animtools.toggle', title: (t) => t.animTools.toggle, group: 'view', command: 'anim.preset', run: () => togglePanel(ANIM_TOOLS_PANEL) }),
   action({ id: 'timeline.show_from_here', title: (t) => t.animTools.showFromHere, group: 'animation', when: 'object', command: 'anim.show', run: () => visibilityFromHere(true) }),
   action({ id: 'timeline.hide_from_here', title: (t) => t.animTools.hideFromHere, group: 'animation', when: 'object', command: 'anim.hide', run: () => visibilityFromHere(false) }),

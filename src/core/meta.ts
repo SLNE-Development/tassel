@@ -1,6 +1,10 @@
 // Object metadata (`SceneObject.meta`): matching for `where` filters and the `@meta:` reference selector. DOM-free.
+import { z } from 'zod';
 import { globMatcher, isGlob } from './refs';
 import type { DocState, MetaValue } from './types';
+
+/** Validates the metadata of an object or an instance in a project file. */
+export const metaSchema = z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()]));
 
 /** A value of a `where` filter: equal to the value, any of a list, or a comparison. */
 export type WhereValue = MetaValue | readonly MetaValue[] | { readonly exists?: boolean; readonly gt?: number; readonly gte?: number; readonly lt?: number; readonly lte?: number; readonly not?: MetaValue };

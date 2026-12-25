@@ -156,7 +156,7 @@ function StudioSettingsBody() {
 
 /**
  * The renderer switch in the viewport's top centre: the editor look, the studio renderer (a WYSIWYG
- * preview of studio pictures and videos) or the path tracer (its dialog), plus the studio settings.
+ * preview of studio pictures) or the path tracer (its dialog), plus the studio settings.
  */
 export function RendererSwitch() {
   const t = useT().studioRender;

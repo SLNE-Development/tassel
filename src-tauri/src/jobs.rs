@@ -1,4 +1,4 @@
-//! Long-running native work (batches, async renders) as entries of the editor's activity list: ids,
+//! Long-running native work (batches) as entries of the editor's activity list: ids,
 //! cancellation requests and the events that keep the list up to date. The list itself lives in the
 //! frontend (src/app/jobs.ts); the backend only reports.
 
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::bridge::{Bridge, Frontend};
+use crate::bridge::Bridge;
 use crate::tools;
 
 /// Event the frontend listens to for native jobs: `{ jobId, phase: "start" | "progress" | "end", ... }`.
@@ -21,10 +21,10 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Job id -> why it was cancelled.
 static CANCELLED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// A new job id; unique for this run of the app.
-pub fn new_id(kind: &str) -> String {
+/// A new batch job id; unique for this run of the app.
+pub fn new_id() -> String {
   let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-  format!("{kind}-{millis:x}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+  format!("batch-{millis:x}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Asks a running native job to stop.
@@ -65,9 +65,6 @@ pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
   app.opener().open_path(&path, None::<&str>).map_err(|e| format!("Could not open the file: {e}"))
 }
 
-/// Tools that accept `"async": true`: they return `{ jobId }` at once and run in the background.
-pub const ASYNC_TOOLS: [&str; 2] = ["batch", "render_video"];
-
 /// Takes `async` out of the arguments; true when the call should run in the background.
 pub fn take_async(args: &mut Value) -> Result<bool, String> {
   let Some(map) = args.as_object_mut() else { return Ok(false) };
@@ -78,26 +75,17 @@ pub fn take_async(args: &mut Value) -> Result<bool, String> {
   }
 }
 
-/// Starts `tool` in the background and answers with its job id. The activity list shows its progress;
-/// `job_status` reports it, and the final result arrives as an "end" event with the result.
-pub fn spawn(bridge: Arc<Bridge>, tool: String, mut args: Value) -> Value {
-  let job_id = new_id(if tool == "batch" { "batch" } else { "render" });
+/// Starts a batch in the background and answers with its job id. The activity list shows its progress and
+/// `job_status` reports it, with the batch result once it has ended.
+pub fn spawn(bridge: Arc<Bridge>, mut args: Value) -> Value {
+  let job_id = new_id();
   if let Some(map) = args.as_object_mut() {
     map.insert("jobId".into(), json!(job_id));
   }
   let id = job_id.clone();
   tauri::async_runtime::spawn(async move {
-    let output = tools::call(bridge.as_ref(), &tool, args).await;
-    // Batches report their own end; for a video the frontend job ends when the frames are done and the
-    // file is written here, so the end event adds the file (or the error).
-    if tool != "batch" {
-      let payload = if output.is_error {
-        json!({ "jobId": id, "phase": "end", "status": "failed", "error": output.value })
-      } else {
-        json!({ "jobId": id, "phase": "end", "status": "done", "result": output.value })
-      };
-      bridge.notify(JOB_EVENT, payload);
-    }
+    // The batch reports its own end.
+    tools::call(bridge.as_ref(), "batch", args).await;
     forget(&id);
   });
   json!({
