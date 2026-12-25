@@ -3,6 +3,7 @@
 import type { PolyMesh, Vec3 } from '../types';
 import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
+import { triangleGrid } from './uvGrid';
 
 export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
 export type UnwrapMethod = (typeof unwrapMethods)[number];
@@ -158,73 +159,56 @@ function withoutOverlaps(
   chart: readonly number[],
   adjacent: ReadonlyMap<number, number[]>,
 ): number[] {
+  // The search runs on the chart turned to its smallest bounding rectangle (the UVs stay as they are): a long
+  // surface that lies at an angle would otherwise sit in the few cells along the diagonal of its rectangle.
+  const points: number[] = [];
+  for (const f of chart) points.push(...uvs[f]);
+  const angle = bestRotation(points);
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+
   let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
   let triangleCount = 0;
+  let [totalWidth, totalHeight] = [0, 0]; // of the bounding rectangles of the triangles
+  // Per face its turned triangles: [u0, v0, u1, v1, u2, v2, minU, maxU, minV, maxV, the latest lookup that compared it].
+  const faceTriangles = new Map<number, number[][]>();
+  const corners: number[] = [];
   for (const f of chart) {
     const uv = uvs[f];
-    let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (let i = 0; i < uv.length; i += 2) {
-      left = Math.min(left, uv[i]);
-      right = Math.max(right, uv[i]);
-      bottom = Math.min(bottom, uv[i + 1]);
-      top = Math.max(top, uv[i + 1]);
+    corners.length = 0;
+    triangulateFaceCorners(mesh, mesh.faces[f], corners);
+    const list: number[][] = [];
+    for (let k = 0; k < corners.length; k += 3) {
+      const t: number[] = [];
+      for (let n = k; n < k + 3; n++) {
+        const [u, v] = [uv[corners[n] * 2], uv[corners[n] * 2 + 1]];
+        t.push(u * cos - v * sin, u * sin + v * cos);
+      }
+      const [left, right] = [Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4])];
+      const [bottom, top] = [Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5])];
+      t.push(left, right, bottom, top, 0);
+      list.push(t);
+      totalWidth += right - left;
+      totalHeight += top - bottom;
+      minU = Math.min(minU, left);
+      maxU = Math.max(maxU, right);
+      minV = Math.min(minV, bottom);
+      maxV = Math.max(maxV, top);
     }
-    triangleCount += uv.length / 2 - 2;
-    minU = Math.min(minU, left);
-    maxU = Math.max(maxU, right);
-    minV = Math.min(minV, bottom);
-    maxV = Math.max(maxV, top);
+    triangleCount += list.length;
+    faceTriangles.set(f, list);
   }
   const extent = Math.max(maxU - minU, maxV - minV);
   if (!(extent > 0)) return [...chart]; // nothing has an area
 
   const eps = extent * 1e-6;
-  // A grid of square cells sized by how many triangles there are, not by how long they are: a long face
-  // then reaches into many small cells rather than a few crowded ones. At most 1,000 cells along the longer side.
-  const cell = Math.max(1.5 * Math.sqrt(((maxU - minU) * (maxV - minV)) / triangleCount), extent / 1000);
-  const rows = Math.floor((maxV - minV) / cell) + 1;
-  const grid = new Map<number, number[][]>();
-  /** The grid cells a triangle reaches into: column by column, the rows between its lowest and highest point there. */
-  const cells = (t: readonly number[]): number[] => {
-    const out: number[] = [];
-    const first = Math.floor((t[6] - minU) / cell);
-    const last = Math.floor((t[7] - minU) / cell);
-    for (let x = first; x <= last; x++) {
-      if (first === last) {
-        // Within one column the triangle reaches from its lowest to its highest corner.
-        const top = Math.floor((t[9] - minV) / cell);
-        for (let y = Math.floor((t[8] - minV) / cell); y <= top; y++) out.push(x * rows + y);
-        break;
-      }
-      const left = minU + x * cell;
-      let [low, high] = [Infinity, -Infinity];
-      for (let i = 0; i < 6; i += 2) {
-        const j = (i + 2) % 6;
-        const du = t[j] - t[i];
-        // The part of this side inside the column, as fractions of the way from its start to its end.
-        let [from, to] = [0, 1];
-        if (du !== 0) {
-          const [a, b] = [(left - t[i]) / du, (left + cell - t[i]) / du];
-          from = Math.max(0, Math.min(a, b));
-          to = Math.min(1, Math.max(a, b));
-        } else if (t[i] < left || t[i] > left + cell) continue;
-        if (from > to) continue;
-        const dv = t[j + 1] - t[i + 1];
-        low = Math.min(low, t[i + 1] + dv * from, t[i + 1] + dv * to);
-        high = Math.max(high, t[i + 1] + dv * from, t[i + 1] + dv * to);
-      }
-      const top = Math.floor((high - minV) / cell);
-      for (let y = Math.floor((low - minV) / cell); y <= top; y++) out.push(x * rows + y);
-    }
-    return out;
-  };
+  const grid = triangleGrid(minU, maxU, minV, maxV, triangleCount, totalWidth / triangleCount, totalHeight / triangleCount);
 
   // Numbers the triangles that are looked up, so that a kept one found in several cells is compared once.
   let lookup = 0;
   const covers = ({ t, keys }: { t: number[]; keys: number[] }): boolean => {
     lookup++;
     for (const key of keys) {
-      const list = grid.get(key);
+      const list = grid.at(key);
       if (!list) continue;
       for (const other of list) {
         if (other[10] === lookup) continue;
@@ -239,30 +223,17 @@ function withoutOverlaps(
   const kept: number[] = [];
   const queue = [chart[0]];
   free.delete(chart[0]);
-  const corners: number[] = [];
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
-    const uv = uvs[f];
-    corners.length = 0;
-    triangulateFaceCorners(mesh, mesh.faces[f], corners);
     const triangles: { t: number[]; keys: number[] }[] = [];
-    for (let k = 0; k < corners.length; k += 3) {
-      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
-      const t = [uv[a], uv[a + 1], uv[b], uv[b + 1], uv[c], uv[c + 1]];
+    for (const t of faceTriangles.get(f)!) {
       // Triangles thinner than the tolerance cover nothing.
       const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
-      if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
-      t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0); // the 0: the latest lookup that compared this triangle
-      triangles.push({ t, keys: cells(t) });
+      if (Math.abs(uvArea(t.slice(0, 6))) * 2 <= eps * longest) continue;
+      triangles.push({ t, keys: grid.cells(t) });
     }
     if (triangles.some(covers)) continue;
-    for (const { t, keys } of triangles) {
-      for (const key of keys) {
-        const list = grid.get(key);
-        if (list) list.push(t);
-        else grid.set(key, [t]);
-      }
-    }
+    for (const { t, keys } of triangles) grid.add(t, keys);
     kept.push(f);
     for (const other of adjacent.get(f)!) {
       if (!free.has(other)) continue;

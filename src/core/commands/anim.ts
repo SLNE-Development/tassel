@@ -5,13 +5,13 @@ import {
   DEFAULT_CAMERA_FOV,
   MAX_FPS,
   MAX_FRAME_COUNT,
-  MAX_KEYS,
   MAX_KEY_FRAME,
   animatedObjectIds,
   animatedState,
   animationChannels,
   animationSummary,
   cameraAt,
+  checkKeyLimit,
   clampFrameRange,
   holdsBefore,
   countKeys,
@@ -89,10 +89,7 @@ export const animationOf = (state: DocState): Animation => state.animation ?? de
 
 /** Stores the animation (one undo step) after checking the document-wide key limit. */
 export function commit(ctx: CommandContext, animation: Animation): void {
-  const count = countKeys(animation);
-  if (count > MAX_KEYS) {
-    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects, a shorter frame range, or remove keys with anim.clear.`);
-  }
+  checkKeyLimit(animation, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
   updateDocState(ctx, (s) => ({ ...s, animation }));
 }
 
