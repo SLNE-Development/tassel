@@ -29,7 +29,7 @@ import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
 import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { layersOf, localOf, parentInfo, parentOf } from '../hierarchy';
-import { everyFrame, everyFrameNote, keyPose, shownEnds, writeMotion } from '../parentKeys';
+import { everyFrame, everyFrameNote, keyPose, reportedEnds, writeMotion } from '../parentKeys';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
@@ -396,6 +396,7 @@ export const animCommands = [
       'Because the start is the evaluated pose at fromFrame, motions chain: add them in chronological order, each starting where (or after) the previous one ended. ' +
       'Before fromFrame and after toFrame the objects rest (unless other keys say otherwise). ' +
       "`interpolation` shapes the whole move: 'smooth' (default) eases in and out, 'linear' has constant speed, 'step' jumps at toFrame. " +
+      'A `scale` with different factors on an object that is turned against the world axes gives it the closest scale along its own axes; it is not sheared and its rotation stays. ' +
       'Keys written: position always, rotation if `rotate` is given, scale if `scale` is given; existing keys of those channels from fromFrame to toFrame are replaced, other channels and frames are untouched. ' +
       'A move without rotation is two keys per channel. A rotation is BAKED: every object gets a linear key at least every 5 degrees of the turn (more often far from the pivot, so that it stays within 1 mm of its circular arc, ' +
       'and for a smooth move at least every 1/32 of its duration), so objects swing along the arc instead of cutting straight across, and turns of any size work (rotate [0, 360, 0] is a full turn, 720 two turns). ' +
@@ -483,6 +484,7 @@ export const animCommands = [
           return track;
         },
       });
+      const ends = ids.map((id, n) => ({ id, name: state.objects[id].name, from: starts[n], to: poseAt(starts[n], stations[stations.length - 1]) }));
       const fresh = ids.flatMap((id) => channels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.add_motion' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -500,7 +502,7 @@ export const animCommands = [
         channels,
         keyFrames: frames,
         keysWritten,
-        objects: shownEnds({ ...state, animation: next }, ids, p.fromFrame, p.toFrame),
+        objects: reportedEnds({ ...state, animation: next }, ends, p.fromFrame, p.toFrame),
       };
     },
   }),
@@ -637,6 +639,7 @@ export const animCommands = [
           return track;
         },
       });
+      const ends = ids.map((id) => ({ id, name: state.objects[id].name, from: poseAt(id, stations[0]), to: poseAt(id, stations[stations.length - 1]) }));
       const fresh = ids.flatMap((id) => pathChannels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.follow_path' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -655,7 +658,7 @@ export const animCommands = [
         toTime: seconds(next, p.toFrame),
         keyFrames: writtenFrames,
         keysWritten,
-        objects: shownEnds({ ...state, animation: next }, ids, p.fromFrame, p.toFrame),
+        objects: reportedEnds({ ...state, animation: next }, ends, p.fromFrame, p.toFrame),
       };
     },
   }),

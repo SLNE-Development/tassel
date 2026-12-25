@@ -105,8 +105,17 @@ export function writeMotion(state: DocState, ids: readonly string[], motion: Mot
   let draft = state;
   for (const layer of layersOf(state, ids)) {
     const fresh: [string, ObjectTrack][] = [];
-    for (const id of layer) {
-      const local = posesInParentSpace(state, draft, id, moving, every, motion, keysWritten);
+    const plans = layer.map((id) => [id, planMotion(state, draft, id, moving, every, motion)] as const);
+    // Before the poses of that many frames are computed.
+    let count = keysWritten;
+    for (const [id, { how }] of plans) {
+      if (how === 'every') count += (to - from + 1) * motion.channels.length;
+      if (count > MAX_KEYS) {
+        throw new Error(`A parent of "${state.objects[id].name}" moves in these frames, so every frame needs keys: that would be more than the ${MAX_KEYS} keys that are allowed. Use a shorter frame range or fewer objects.`);
+      }
+    }
+    for (const [id, plan] of plans) {
+      const local = posesInParentSpace(state, draft, id, plan, motion);
       keysWritten += local.frames.length * motion.channels.length;
       if (local.how === 'every') every.push(id);
       for (const frame of local.frames) frames.add(frame);
@@ -119,50 +128,62 @@ export function writeMotion(state: DocState, ids: readonly string[], motion: Mot
 }
 
 /** Whether two poses agree in these channels but for rounding. Rotations are compared as such, not as angles. */
-function sameChannels(a: Transform, b: Transform, channels: readonly Channel[]): boolean {
-  const close = (x: readonly number[], y: readonly number[]) => {
-    const tolerance = 1e-5 * Math.max(1, ...y.map(Math.abs));
-    return x.every((v, i) => Math.abs(v - y[i]) <= tolerance);
-  };
-  return channels.every((channel) => (channel === 'rotation' ? close(eulerMatrix(a.rotation), eulerMatrix(b.rotation)) : close(a[channel], b[channel])));
+export function sameChannels(a: Transform, b: Transform, channels: readonly Channel[]): boolean {
+  const close = (x: readonly number[], y: readonly number[], tolerance: number) => x.every((v, i) => Math.abs(v - y[i]) <= tolerance);
+  const size = (v: Vec3) => Math.max(...v.map(Math.abs));
+  return channels.every((channel) => {
+    if (channel === 'rotation') return close(eulerMatrix(a.rotation), eulerMatrix(b.rotation), 1e-5);
+    // Scale relative to its size, but for the 6 decimals that computed poses are rounded to.
+    return close(a[channel], b[channel], channel === 'scale' ? 1e-6 + 1e-5 * size(b.scale) : 1e-5 * Math.max(1, size(b.position)));
+  });
 }
 
-/** The motion of one object in the space of its keys. In `draft` the parents among the moved objects have their new keys already. */
-function posesInParentSpace(original: DocState, draft: DocState, id: string, moving: ReadonlySet<string>, dense: readonly string[], { from, to, channels, posesAt }: MotionOptions, written: number): LocalPoses {
+/** How the motion of one object gets into the space of its keys. */
+interface MotionPlan {
+  how: LocalPoses['how'];
+  /** With `rigid`: the constant place below the parent. */
+  local?: Transform;
+}
+
+/** In `draft` the parents among the moved objects have their new keys already; `dense` are those with a key on every frame. */
+function planMotion(original: DocState, draft: DocState, id: string, moving: ReadonlySet<string>, dense: readonly string[], { from, to, channels, posesAt }: MotionOptions): MotionPlan {
   const obj = original.objects[id];
   const parent = parentOf(original, id);
-  if (!parent) return { ...posesAt(id, false), how: 'sampled' };
-  const parentAt = (state: DocState, frame: number) => worldTransformAt(state, parent.id, frame);
+  if (!parent) return { how: 'sampled' };
   const above = ancestorsOf(original, id);
   if (above.some((ancestor) => moving.has(ancestor.id))) {
+    const local = localTransform(worldTransformAt(original, parent.id, from), worldTransformAt(original, id, from), inheritsScale(obj));
+    const carried = ({ frames, poses }: Poses) =>
+      frames.every((frame, i) => sameChannels(composeTransform(worldTransformAt(draft, parent.id, frame), local, inheritsScale(obj)), poses[i], channels));
     // Between the frames of the motion the parents only follow it if nothing else moves them.
     const others = transformChannels.filter((channel) => !channels.includes(channel));
-    const strays = above.some((ancestor) => dense.includes(ancestor.id) || movesItself(draft, ancestor, from, to, moving.has(ancestor.id) ? others : transformChannels));
-    const local = localTransform(parentAt(original, from), worldTransformAt(original, id, from), inheritsScale(obj));
-    const wanted = posesAt(id, strays);
-    if (wanted.frames.every((frame, i) => sameChannels(composeTransform(parentAt(draft, frame), local, inheritsScale(obj)), wanted.poses[i], channels))) {
-      return { frames: [from, to], poses: [local, local], how: 'rigid' };
-    }
+    const strays = () => above.some((ancestor) => dense.includes(ancestor.id) || movesItself(draft, ancestor, from, to, moving.has(ancestor.id) ? others : transformChannels));
+    if (carried(posesAt(id, false)) && (!strays() || carried(posesAt(id, true)))) return { how: 'rigid', local };
   }
   // Only a parent that moves needs keys on every frame.
-  const animated = above.some((ancestor) => movesItself(draft, ancestor, from, to));
-  // Before any array of that length is made.
-  const count = written + (to - from + 1) * channels.length;
-  if (animated && count > MAX_KEYS) {
-    throw new Error(`A parent of "${obj.name}" moves in these frames, so every frame needs keys: that would be more than the ${MAX_KEYS} keys that are allowed. Use a shorter frame range or fewer objects.`);
-  }
-  const { frames, poses } = posesAt(id, animated);
-  const fixed = animated ? null : parentAt(draft, from);
+  return { how: above.some((ancestor) => movesItself(draft, ancestor, from, to)) ? 'every' : 'sampled' };
+}
+
+/** The motion of one object in the space of its keys, as planned. */
+function posesInParentSpace(state: DocState, draft: DocState, id: string, { how, local }: MotionPlan, { from, to, posesAt }: MotionOptions): LocalPoses {
+  if (local) return { frames: [from, to], poses: [local, local], how };
+  const { frames, poses } = posesAt(id, how === 'every');
+  const parent = parentOf(state, id);
+  if (!parent) return { frames, poses, how };
+  const fixed = how === 'every' ? null : worldTransformAt(draft, parent.id, from);
   return {
     frames,
-    poses: poses.map((pose, i) => localTransform(fixed ?? parentAt(draft, frames[i]), pose, inheritsScale(obj))),
-    how: animated ? 'every' : 'sampled',
+    poses: poses.map((pose, i) => localTransform(fixed ?? worldTransformAt(draft, parent.id, frames[i]), pose, inheritsScale(state.objects[id]))),
+    how,
   };
 }
 
-/** Where the objects are shown at both ends of a motion that was written into `state`, for results. */
-export const shownEnds = (state: DocState, ids: readonly string[], from: number, to: number) =>
-  ids.map((id) => ({ id, name: state.objects[id].name, from: worldTransformAt(state, id, from), to: worldTransformAt(state, id, to) }));
+/**
+ * The ends of a motion for results, given as computed in world space: an object with a parent is reported as it is
+ * shown once the motion is written into `state`.
+ */
+export const reportedEnds = <T extends { id: string; from: Transform; to: Transform }>(state: DocState, ends: readonly T[], from: number, to: number): T[] =>
+  ends.map((end) => (parentOf(state, end.id) ? { ...end, from: worldTransformAt(state, end.id, from), to: worldTransformAt(state, end.id, to) } : end));
 
 /** Every whole frame of a range. */
 export const everyFrame = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);

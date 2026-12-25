@@ -741,7 +741,7 @@ export class ViewportEngine {
       const t = this.entries.get(id)?.obj.transform;
       return t ? [[id, t] as const] : [];
     }));
-    const items = dragItems(state, shown, this.groupDragTransforms(drag));
+    const items = dragItems(this.displayed({ id: this.docId!, state }), shown, this.groupDragTransforms(drag));
     if (items.length === 0) return this.resetTransforms();
     this.commitTransforms(items);
   }

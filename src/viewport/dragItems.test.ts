@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { animatedState } from '../core/animation';
 import { commands } from '../core/commands';
 import { runCommand, type CommandContext } from '../core/commands/registry';
 import { transformMatrix } from '../core/modifiers/boolean';
 import { activeDoc, createAppState } from '../core/state';
-import { scaleAbout } from '../core/transformMath';
+import { eulerMatrix, rotateAbout, scaleAbout } from '../core/transformMath';
 import type { Transform } from '../core/types';
 import { dragItems } from './groupTransform';
 
@@ -22,6 +23,26 @@ describe('dragItems', () => {
     const dragged = new Map([...shown].map(([id, t]) => [id, scaleAbout(t, [1, 0, 0], [-1, 1, 1])]));
     await run('scene.set_transform', { items: dragItems(activeDoc(app).state, shown, dragged) });
     for (const [id, t] of dragged) transformMatrix(t as Transform).forEach((v, i) => expect(transformMatrix(objects()[id].transform)[i]).toBeCloseTo(v, 5));
+  });
+
+  it('leaves channels alone in which a child follows, so that their keys and easing stay', async () => {
+    app = createAppState();
+    const p = (await run('scene.add_primitive', { type: 'cube' })).id as string;
+    const c = (await run('scene.add_primitive', { type: 'cube', position: [2, 0, 0] })).id as string;
+    await run('scene.set_parent', { ids: [c], parentObjectId: p });
+    for (const id of [p, c]) for (const [frame, s] of [[0, 1], [20, 3]]) await run('anim.set_key', { ids: [id], frame, scale: [s, s, s], interpolation: 'smooth' });
+    const scaleAt = (frame: number) => animatedState(activeDoc(app).state, frame).objects[c].transform.scale[0];
+    const before = scaleAt(5);
+    const state = animatedState(activeDoc(app).state, 10);
+    const shown = new Map([p, c].map((id) => [id, state.objects[id].transform]));
+    const dragged = new Map([...shown].map(([id, t]) => [id, rotateAbout(t, [1, 0, 0], eulerMatrix([0, 40, 0]))]));
+    const items = dragItems(state, shown, dragged);
+    expect(items.map((item) => 'scale' in item)).toEqual([false, false]);
+    await run('anim.set_pose', { frame: 10, items, autoKey: true });
+    expect(activeDoc(app).state.animation!.tracks[c].scale).toHaveLength(2);
+    expect(scaleAt(5)).toBeCloseTo(before, 6);
+    const after = animatedState(activeDoc(app).state, 10).objects;
+    for (const [id, t] of dragged) transformMatrix(t).forEach((v, i) => expect(transformMatrix(after[id].transform)[i]).toBeCloseTo(v, 5));
   });
 
   it('names only what changed otherwise', async () => {

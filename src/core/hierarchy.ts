@@ -279,9 +279,15 @@ export function parentInfo(state: Pick<DocState, 'objects'>, obj: SceneObject): 
  * result those of everything below that is not in `moved` itself.
  */
 export function movedDescendants(state: Pick<DocState, 'objects'>, moved: ReadonlyMap<string, Transform>): Map<string, Transform> {
+  const result = followingPlaces(state, moved);
+  for (const id of moved.keys()) result.delete(id);
+  return result;
+}
+
+/** The same with those in `moved` that are below others: where they would be if they only followed. */
+export function followingPlaces(state: Pick<DocState, 'objects'>, moved: ReadonlyMap<string, Transform>): Map<string, Transform> {
   const result = new Map<string, Transform>();
   for (const id of parentedIds(state.objects)) {
-    if (moved.has(id)) continue;
     const obj = state.objects[id];
     const parent = state.objects[obj.parentId!];
     const to = moved.get(parent.id) ?? result.get(parent.id);

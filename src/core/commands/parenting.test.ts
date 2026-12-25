@@ -4,7 +4,7 @@ import { MAX_KEYS, animatedState, countAllKeys } from '../animation';
 import { box } from '../agent/shapes';
 import { ancestorsOf, composeTransform, localOf, localTransform, movedDescendants } from '../hierarchy';
 import { transformMatrix } from '../modifiers/boolean';
-import { isAnimated } from '../parentKeys';
+import { everyFrame, isAnimated, writeMotion } from '../parentKeys';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import type { AppState, ObjectTrack, Transform, Vec3 } from '../types';
@@ -611,10 +611,11 @@ describe('animation of children', () => {
 });
 
 describe('a unit whose parts cannot keep constant local values', () => {
-  /** What the result says about an object is what anim.evaluate shows. */
+  /** What the result says about an object with a parent is what anim.evaluate shows. */
   async function reported(result: { objects: { id: string; from: Transform; to: Transform }[] }, from: number, to: number) {
     const { samples } = await run('anim.evaluate', { frame: [from, to], ids: result.objects.map((o) => o.id) });
     result.objects.forEach((o, i) => {
+      if (!obj(o.id).parentId) return;
       for (const [k, pose] of [o.from, o.to].entries()) {
         const shown = samples[k].objects[i].transform;
         for (const channel of ['position', 'rotation', 'scale'] as const) near(pose[channel], shown[channel], 5);
@@ -663,6 +664,38 @@ describe('a unit whose parts cannot keep constant local values', () => {
     for (const [frame, y] of [[0, 0], [5, 90], [10, 0]]) await run('anim.set_key', { ids: [ids[0]], frame, rotation: [0, y, 0] });
     await run('anim.add_motion', { ids, fromFrame: 0, toFrame: 10, translate: [0, 5, 0], interpolation: 'linear' });
     near(at(ids[1], 5).position, [2, 2.5, 0], 4);
+  });
+
+  it('reports what the motion computed for an object without a parent, in channels it does not write too', async () => {
+    const a = await cube('A');
+    await run('anim.set_key', { ids: [a], frame: 0, rotation: [0, 0, 0], interpolation: 'linear' });
+    await run('anim.set_key', { ids: [a], frame: 10, rotation: [0, 90, 0] });
+    const moved = await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 10, translate: [5, 0, 0] });
+    expect(moved.objects[0]).toMatchObject({ from: t(), to: t([5, 0, 0]) });
+    const path = await run('anim.follow_path', { ids: [a], points: [[0, 0, 0], [5, 0, 0]], anchor: [0, 0, 0], fromFrame: 0, toFrame: 10 });
+    expect(path.objects[0]).toMatchObject({ from: t(), to: t([5, 0, 0]) });
+  });
+
+  it('refuses too many keys before it computes them', async () => {
+    const p = await cube('P');
+    const kids: string[] = [];
+    for (let i = 0; i < 50; i++) kids.push(await cube(`K${i}`, { position: [2, i, 0] }));
+    await parent(kids, p);
+    await run('anim.set_key', { ids: [p], frame: 0, rotation: [0, 0, 0] });
+    await run('anim.set_key', { ids: [p], frame: 40000, rotation: [0, 90, 0] });
+    let dense = 0;
+    const motion = {
+      from: 0, to: 40000, unit: true, channels: ['position'] as const,
+      posesAt: (id: string, every: boolean) => {
+        if (every) dense++;
+        const start = obj(id).transform;
+        const frames = every ? everyFrame(0, 40000) : [0, 40000];
+        return { frames, poses: frames.map((f) => ({ ...start, position: [start.position[0] + f / 8000, start.position[1], 0] as Vec3 })) };
+      },
+      write: (id: string) => state().animation!.tracks[id] ?? {},
+    };
+    expect(() => writeMotion(state(), [p, ...kids], motion)).toThrow(`more than the ${MAX_KEYS} keys`);
+    expect(dense).toBe(0);
   });
 
   it('a unit that can keep them still gets two keys per child', async () => {
