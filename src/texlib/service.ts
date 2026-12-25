@@ -110,6 +110,8 @@ let scannedKey = '';
 /** When the last full scan finished (ms), so that lookups of missing files do not rescan over and over. */
 let scannedAt = 0;
 let scanning: Promise<SourceScan[]> | null = null;
+/** The scan that starts when `scanning` is done, shared by every refresh asked for in the meantime. */
+let queued: Promise<SourceScan[]> | null = null;
 let vanillaCache: { key: string; entries: LibraryEntry[] } | null = null;
 const baselines = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -212,15 +214,33 @@ async function scanAll(): Promise<SourceScan[]> {
   return results;
 }
 
-async function ensureScans(refresh = false): Promise<SourceScan[]> {
-  if (scanning) return scanning;
-  // The project depends on the active document, so a different source list means a rescan.
-  const key = (await currentSources()).map((s) => `${s.id}=${s.available}`).join('|');
-  if (!refresh && key === scannedKey) return scans;
+function startScan(): Promise<SourceScan[]> {
   scanning = scanAll().finally(() => {
     scanning = null;
   });
   return scanning;
+}
+
+async function ensureScans(refresh = false): Promise<SourceScan[]> {
+  if (refresh) {
+    if (queued) return queued;
+    if (!scanning) return startScan();
+    // The running scan may have read the folders before the change the caller wants to see.
+    queued = scanning
+      .catch(() => undefined)
+      .then(() => {
+        queued = null;
+        return startScan();
+      });
+    return queued;
+  }
+  const pending = scanning ?? queued;
+  if (pending) return pending;
+  // The project depends on the active document, so a different source list means a rescan.
+  const key = (await currentSources()).map((s) => `${s.id}=${s.available}`).join('|');
+  if (key === scannedKey) return scans;
+  // Another caller may have started a scan while the sources were read.
+  return scanning ?? queued ?? startScan();
 }
 
 /** The cached entry a link resolves to (no rescan). */

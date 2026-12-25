@@ -88,6 +88,54 @@ async function load() {
   return import('./service');
 }
 
+const settle = () => new Promise((done) => setTimeout(done, 0));
+
+describe('library scans', () => {
+  it('finds a folder added while a scan is running', async () => {
+    const { textureLibrary } = await load();
+    fake.hold = true;
+    const first = textureLibrary.entries();
+    await settle();
+    const added = textureLibrary.addFolder('C:/extra');
+    await settle();
+    fake.release();
+    await expect(added).resolves.toMatchObject({ id: 'folder:f' });
+    await first;
+  });
+
+  it('shares one follow-up scan between refreshes requested during a scan', async () => {
+    const { textureLibrary } = await load();
+    fake.hold = true;
+    const first = textureLibrary.entries();
+    await settle();
+    fake.textures = [scanned('block/rock'), scanned('block/new')];
+    const refreshes = [1, 2, 3].map(() => textureLibrary.entries({ refresh: true }));
+    await settle();
+    fake.release();
+    for (const entries of await Promise.all(refreshes)) expect(entries).toHaveLength(2);
+    await first;
+    expect(fake.scans).toBe(2);
+  });
+
+  it('is not wedged by a failing scan', async () => {
+    const { textureLibrary, onLibraryChange } = await load();
+    const off = onLibraryChange(() => {
+      throw new Error('boom');
+    });
+    fake.hold = true;
+    const first = textureLibrary.entries();
+    const failed = expect(first).rejects.toThrow('boom');
+    await settle();
+    const second = textureLibrary.entries({ refresh: true });
+    const secondFailed = expect(second).rejects.toThrow('boom');
+    fake.release();
+    await failed;
+    await secondFailed;
+    off();
+    await expect(textureLibrary.entries({ refresh: true })).resolves.toHaveLength(1);
+  });
+});
+
 describe('vanilla textures', () => {
   it('reads the real animation of an animated texture', async () => {
     const png = new Uint8Array(33);
