@@ -1,4 +1,6 @@
 import { InheritedView } from './inheritedView';
+import * as spikeLib from './spikeSkin';
+import { boundsReport, buildSkinnedCylinder, pose as spikePose, type SpikeSkinned } from './spikeSkin';
 import {
   Box3,
   DoubleSide,
@@ -211,7 +213,9 @@ export class ViewportEngine {
     private readonly onUnavailable?: (state: Unavailable) => void,
   ) {
     // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    // SPIKE #325: ?spikeBackend=webgl2 forces the WebGL2 backend (dev only).
+    const spikeForceWebGL = import.meta.env.DEV && new URLSearchParams(location.search).get('spikeBackend') === 'webgl2';
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true, forceWebGL: spikeForceWebGL });
     // three.js stops drawing for good after a lost device; keep its own handling and tell the viewport.
     const threeHandler = this.renderer.onDeviceLost;
     this.renderer.onDeviceLost = (info) => {
@@ -354,6 +358,7 @@ export class ViewportEngine {
       this.invalidate();
     });
 
+    if (import.meta.env.DEV) Object.assign(window, { __tesselSpikeEngine: this, __tesselSpikeLib: spikeLib });
     this.service = {
       screenshot: (opts, doc) => this.screenshot(opts, doc),
       getCamera: (doc) => this.getCamera(doc),
@@ -381,6 +386,28 @@ export class ViewportEngine {
       if (!this.disposed) this.guard.markInitFailed(error);
     });
   }
+
+  /** SPIKE #325 (dev only): adds a posed SkinnedMesh with the surface material of a document material to the scene. */
+  spikeSkinned(materialId: string, angle = 0.9): Record<string, unknown> {
+    const app = useApp.getState();
+    const state = app.docs[app.activeDocId].state;
+    const source = state.materials[materialId];
+    const material = (this.surfaces as unknown as { material(m: unknown, t: unknown): MeshStandardMaterial }).material(source, state.textures);
+    this.spike?.group.removeFromParent();
+    const spike = buildSkinnedCylinder(material);
+    this.spike = spike;
+    this.docScene.content.add(spike.group);
+    spikePose(spike, angle);
+    this.invalidate();
+    return { backend: this.backend, boundsAtFirstPose: boundsReport(spike) };
+  }
+
+  /** SPIKE #325: whatever the spike needs from the live objects. */
+  spikeState(): { spike: SpikeSkinned | null; docScene: DocScene } {
+    return { spike: this.spike, docScene: this.docScene };
+  }
+
+  private spike: SpikeSkinned | null = null;
 
   dispose(): void {
     if (this.disposed) return;
