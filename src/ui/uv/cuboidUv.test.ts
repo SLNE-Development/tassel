@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxToUv, dragBox, snap, snapStep, topEdge, uvToBox } from './cuboidUv';
+import { boxToUv, dragBox, dragUv, snap, snapStep, topEdge, uvToBox } from './cuboidUv';
 
 describe('cuboid UV rectangle', () => {
   it('converts between the stored rectangle and a box, keeping mirroring', () => {
@@ -37,5 +37,13 @@ describe('cuboid UV rectangle', () => {
 
   it('puts the top of a rotated texture on the matching edge', () => {
     expect([0, 90, 180, 270].map(topEdge)).toEqual(['n', 'e', 's', 'w']);
+  });
+
+  it('keeps the mirroring when an edge is dragged to zero size and back', () => {
+    const start = [8, 0, 0, 8] as const;
+    expect(dragUv(start, 'e', -8, 0, 1, [16, 16])).toEqual([0, 0, 0, 8]);
+    expect(dragUv(start, 'e', 0, 0, 1, [16, 16])).toEqual([8, 0, 0, 8]);
+    expect(dragUv([0, 8, 8, 0], 's', 0, -8, 1, [16, 16])).toEqual([0, 0, 8, 0]);
+    expect(dragUv([0, 8, 8, 0], 's', 0, -2, 1, [16, 16])).toEqual([0, 6, 8, 0]);
   });
 });

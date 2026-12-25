@@ -11,7 +11,7 @@ import { useLiveEdit } from '../live';
 import { smallButton } from '../minecraft/fields';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
-import { boxToUv, dragBox, snapStep, topEdge, uvToBox, type Box, type Handle } from './cuboidUv';
+import { boxToUv, dragUv, snapStep, topEdge, uvToBox, type Box, type Handle, type UvRect } from './cuboidUv';
 
 /** Transient state of the cuboid UV editor. */
 export const useCuboidUv = create<{ face: CuboidFaceName }>(() => ({ face: 'north' }));
@@ -69,7 +69,7 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
   const t = useT().mc.uv;
   const data = element.cuboid.faces[face];
   const texture = useTextureUrl(data.texture);
-  const drag = useRef<{ handle: Handle; start: Box; x: number; y: number; scale: number } | null>(null);
+  const drag = useRef<{ handle: Handle; start: UvRect; x: number; y: number; scale: number } | null>(null);
 
   const scale = Math.max(0.01, Math.min((width - 2 * MARGIN) / size[0], (height - 2 * MARGIN) / size[1]));
   const left = (width - size[0] * scale) / 2;
@@ -81,13 +81,13 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
     event.preventDefault();
     event.stopPropagation();
     svg.current?.setPointerCapture(event.pointerId);
-    drag.current = { handle, start: box, x: event.clientX, y: event.clientY, scale };
+    drag.current = { handle, start: data.uv, x: event.clientX, y: event.clientY, scale };
   };
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
-    const next = dragBox(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
-    live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv: boxToUv(next, data.uv) });
+    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
+    live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv });
   };
   const end = () => {
     if (!drag.current) return;
@@ -199,6 +199,8 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
   const live = useLiveEdit();
   const data: CuboidFace = element.cuboid.faces[face];
   const box = uvToBox(data.uv);
+  /** The rectangle a scrub of one of the numbers started from: its mirroring holds while scrubbing through 0. */
+  const scrubFrom = useRef<UvRect | null>(null);
   const ids = [element.id];
   const setFace = (params: Record<string, unknown>) => void dispatch('cuboid.set_face', { ids, faces: [face], ...params });
   const op = (name: string, extra: Record<string, unknown> = {}) => void dispatch('cuboid.uv', { ids, faces: [face], op: name, ...extra });
@@ -212,8 +214,11 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
       step={0.25}
       min={key === 'w' || key === 'h' ? 0 : -Infinity}
       onCommit={(value) => setFace({ uv: boxToUv({ ...box, [key]: value }, data.uv) })}
-      onScrub={(value) => live.scrub('cuboid.set_face', { ids, faces: [face], uv: boxToUv({ ...box, [key]: value }, data.uv) })}
-      onScrubEnd={live.end}
+      onScrub={(value) => live.scrub('cuboid.set_face', { ids, faces: [face], uv: boxToUv({ ...box, [key]: value }, (scrubFrom.current ??= data.uv)) })}
+      onScrubEnd={() => {
+        scrubFrom.current = null;
+        live.end();
+      }}
     />
   );
   const textureOptions = [{ value: '', title: t.uv.noTexture }, ...Object.values(textures).map((tex) => ({ value: tex.id, title: tex.name }))];
