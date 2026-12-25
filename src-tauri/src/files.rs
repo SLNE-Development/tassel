@@ -92,15 +92,85 @@ pub fn write_bytes_blocking(path: &Path, bytes: &[u8]) -> Result<(), String> {
   atomic::write(path, bytes).map_err(|e| format!("Could not write \"{}\": {e}", path.display()))
 }
 
+/// Like `write_bytes_blocking`, but never replaces a file: an existing one is an error of kind
+/// `AlreadyExists`. The file appears complete or not at all.
+pub fn write_new_bytes_blocking(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+  if let Some(parent) = path.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    std::fs::create_dir_all(parent)?;
+  }
+  atomic::write_new(path, bytes)
+}
+
+/// Tries and pauses between them when a settings file cannot be read (a scanner or sync client holds it).
+const READ_RETRY_DELAYS_MS: [u64; 5] = [100, 100, 100, 100, 100];
+
+/// A settings file loaded at startup: its value, and why it must not be saved over.
+pub struct LoadedJson<T> {
+  pub value: T,
+  /// Set if the file exists but could not be read. The value is then only a default, and a save would
+  /// destroy the real file, so the owner must refuse to save.
+  pub unreadable: Option<String>,
+}
+
+/// The error a save returns instead of overwriting a file that could not be read at startup.
+pub fn refuse_if_unreadable(unreadable: &Option<String>, what: &str) -> Result<(), String> {
+  match unreadable {
+    Some(reason) => Err(format!("The {what} could not be read at startup ({reason}), so it is not overwritten. Restart Tessel once the file is readable.")),
+    None => Ok(()),
+  }
+}
+
+/// Loads a JSON settings file. Only a missing file (`NotFound`) means "nothing stored yet"; any other
+/// read error is retried briefly and, if it stays, reported in `unreadable`. A file that is not valid
+/// JSON of the expected shape is kept aside as `<name>.damaged` (see `keep_damaged`).
+pub fn load_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> LoadedJson<T> {
+  load_json_with(file, || std::fs::read(file), &READ_RETRY_DELAYS_MS)
+}
+
+fn load_json_with<T: serde::de::DeserializeOwned + Default>(
+  file: &Path,
+  read: impl FnMut() -> std::io::Result<Vec<u8>>,
+  delays_ms: &[u64],
+) -> LoadedJson<T> {
+  match read_with_retry(read, delays_ms) {
+    Ok(bytes) => match serde_json::from_slice(&bytes) {
+      Ok(value) => LoadedJson { value, unreadable: None },
+      Err(error) => {
+        // If it cannot be moved aside either, a save would destroy it: refuse like for an unreadable file.
+        let unreadable = keep_damaged(file, &error)
+          .err()
+          .map(|e| format!("it is damaged and could not be kept aside: {e}"));
+        LoadedJson { value: T::default(), unreadable }
+      }
+    },
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => LoadedJson { value: T::default(), unreadable: None },
+    Err(e) => {
+      log::warn!("\"{}\" could not be read and is left alone: {e}", file.display());
+      LoadedJson { value: T::default(), unreadable: Some(e.to_string()) }
+    }
+  }
+}
+
+/// Runs `read` again after each pause while it fails with anything but `NotFound`.
+fn read_with_retry(mut read: impl FnMut() -> std::io::Result<Vec<u8>>, delays_ms: &[u64]) -> std::io::Result<Vec<u8>> {
+  for delay in delays_ms {
+    match read() {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(*delay)),
+      result => return result,
+    }
+  }
+  read()
+}
+
 /// Renames a file whose content cannot be understood to `<name>.damaged`, so that the next save does
-/// not overwrite it.
-pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) {
+/// not overwrite it. An error means the file is still there.
+pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) -> std::io::Result<()> {
   let mut aside = file.as_os_str().to_owned();
   aside.push(".damaged");
   log::warn!("\"{}\" is damaged: {error}", file.display());
-  if let Err(error) = std::fs::rename(file, &aside) {
-    log::warn!("It could not be kept aside: {error}");
-  }
+  std::fs::rename(file, &aside).inspect_err(|error| log::warn!("It could not be kept aside: {error}"))
 }
 
 /// Whether `name` is that of a temporary file of `write_bytes`.
@@ -534,7 +604,92 @@ mod size_limit_tests;
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::testing::refused_spelling;
+  use crate::testing::{TempDir, refused_spelling};
+
+  #[derive(Debug, Default, PartialEq, serde::Deserialize)]
+  struct Sample {
+    #[serde(default)]
+    value: u32,
+  }
+
+  #[test]
+  fn a_missing_settings_file_loads_as_the_default() {
+    let dir = TempDir::new("load-json-missing");
+    let loaded = load_json::<Sample>(&dir.0.join("none.json"));
+    assert_eq!(loaded.value, Sample::default());
+    assert_eq!(loaded.unreadable, None);
+  }
+
+  #[test]
+  fn a_readable_settings_file_is_loaded() {
+    let dir = TempDir::new("load-json-ok");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, br#"{ "value": 7 }"#).unwrap();
+    assert_eq!(load_json::<Sample>(&file).value, Sample { value: 7 });
+  }
+
+  #[test]
+  fn a_file_that_cannot_be_read_is_not_an_empty_one() {
+    let dir = TempDir::new("load-json-unreadable");
+    // A folder in place of the file: reading fails with something other than NotFound.
+    let file = dir.0.join("s.json");
+    std::fs::create_dir(&file).unwrap();
+    let loaded = load_json_with::<Sample>(&file, || std::fs::read(&file), &[1, 1]);
+    assert!(loaded.unreadable.is_some());
+    assert!(refuse_if_unreadable(&loaded.unreadable, "settings file").unwrap_err().contains("not overwritten"));
+    assert!(refuse_if_unreadable(&None, "settings file").is_ok());
+    assert!(file.is_dir(), "the unreadable file is left alone");
+  }
+
+  #[test]
+  fn a_damaged_file_that_cannot_be_kept_aside_is_not_overwritten() {
+    let dir = TempDir::new("load-json-damaged-stuck");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, b"{ not json").unwrap();
+    // A folder in the way: the rename to `.damaged` fails.
+    std::fs::create_dir(dir.0.join("s.json.damaged")).unwrap();
+    let loaded = load_json::<Sample>(&file);
+    assert!(loaded.unreadable.is_some_and(|reason| reason.contains("could not be kept aside")));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
+  }
+
+  #[test]
+  fn a_transient_read_error_is_retried() {
+    let dir = TempDir::new("load-json-retry");
+    let file = dir.0.join("s.json");
+    let mut failures = 2;
+    let read = || {
+      if failures > 0 {
+        failures -= 1;
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+      }
+      Ok(br#"{ "value": 3 }"#.to_vec())
+    };
+    let loaded = load_json_with::<Sample>(&file, read, &[1, 1, 1]);
+    assert_eq!((loaded.value, loaded.unreadable), (Sample { value: 3 }, None));
+  }
+
+  #[test]
+  fn a_missing_file_is_not_retried() {
+    let dir = TempDir::new("load-json-no-retry");
+    let mut calls = 0;
+    let read = || {
+      calls += 1;
+      Err::<Vec<u8>, _>(std::io::Error::from(std::io::ErrorKind::NotFound))
+    };
+    let loaded = load_json_with::<Sample>(&dir.0.join("s.json"), read, &[1, 1, 1]);
+    assert_eq!(loaded.unreadable, None);
+    assert_eq!(calls, 1);
+  }
+
+  #[test]
+  fn new_bytes_are_written_without_replacing() {
+    let dir = TempDir::new("write-new-blocking");
+    let path = dir.0.join("sub").join("a.bin");
+    write_new_bytes_blocking(&path, b"one").unwrap();
+    assert_eq!(write_new_bytes_blocking(&path, b"two").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"one");
+  }
 
   #[test]
   fn large_project_files_are_gzipped_and_read_back() {
