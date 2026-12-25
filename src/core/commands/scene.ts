@@ -44,13 +44,15 @@ function names(state: DocState): string[] {
   return Object.values(state.objects).map((o) => o.name);
 }
 
-function summary(obj: SceneObject) {
+function summary(state: DocState, obj: SceneObject) {
   return {
     id: obj.id,
     name: obj.name,
     visible: obj.visible,
     groupId: obj.groupId,
     materialId: obj.materialId,
+    // A placed asset shows one material per part (and overrides): all of them, while materialId is the first part's.
+    ...(obj.asset ? { materials: [...materialsOf(state, obj)] } : {}),
     transform: obj.transform,
     ...meshStats(obj.mesh),
     // Metadata, asset reference and instance count (core/meta.ts, core/assets, core/instances).
@@ -125,7 +127,7 @@ export const sceneCommands = [
     id: 'scene.list_objects',
     title: 'Objekte auflisten',
     description:
-      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
+      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list; for a placed asset the first part\'s material, with "materials" listing the material ids of all its parts). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
     params: z.object({
       ...objectFilters,
       visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
@@ -146,7 +148,7 @@ export const sceneCommands = [
       const state = docState(ctx);
       const objects = page
         .filter((id) => state.objects[id] !== undefined)
-        .map((id) => ({ ...summary(state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
+        .map((id) => ({ ...summary(state, state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
       return { total: ids.length, objects, selection: state.selection };
     },
   }),
@@ -155,7 +157,7 @@ export const sceneCommands = [
     id: 'scene.get_object',
     title: 'Objekt abfragen',
     description:
-      'Get one object: transform, groupId (its group or null), materialId (its material or null), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
+      'Get one object: transform, groupId (its group or null), materialId (its material or null; for a placed asset the first part\'s, with "materials" listing those of all parts), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
     params: z.object({ id: objectRef, includeMesh: z.boolean().default(false) }),
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
@@ -165,7 +167,7 @@ export const sceneCommands = [
       const obj = requireObject(state, id);
       const evaluated = evaluateObject(state, id);
       return {
-        ...summary(obj),
+        ...summary(state, obj),
         boundingBox: boundingBox(obj.mesh),
         smooth: obj.smooth,
         modifiers: obj.modifiers,

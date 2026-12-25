@@ -183,7 +183,11 @@ export const materialCommands = [
     run(ctx, p) {
       const state = docState(ctx);
       p.id = requireMaterial(state, p.id).id;
-      const users = state.order.filter((id) => materialsOf(state, state.objects[id]).has(p.id));
+      // Also objects whose overrides name it (even shadowed ones): removeMaterial changes those too.
+      const users = state.order.filter((id) => {
+        const obj = state.objects[id];
+        return materialsOf(state, obj).has(p.id) || Object.values(obj.asset?.overrides ?? {}).includes(p.id);
+      });
       updateDocState(ctx, (s) => removeMaterial(s, p.id));
       return { deleted: p.id, unassigned: users };
     },

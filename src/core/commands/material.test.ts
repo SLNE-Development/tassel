@@ -577,6 +577,26 @@ describe('materials of placed assets', () => {
     expect(await queried(wood)).toEqual([]);
   });
 
+  it('scene.query and scene.list report the materials of every part of a placed asset', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const plain = await add({ name: 'Plain' });
+    const queried = (await run('scene.query', { fields: ['id', 'material'] })).objects as { id: string; materials?: { id: string }[] }[];
+    expect(queried.find((o) => o.id === id)!.materials!.map((m) => m.id)).toEqual(mats);
+    expect(queried.find((o) => o.id === plain)).not.toHaveProperty('materials');
+    const listed = (await run('scene.list_objects')).objects as { id: string; materials?: string[] }[];
+    expect(listed.find((o) => o.id === id)!.materials).toEqual(mats);
+    expect(listed.find((o) => o.id === plain)).not.toHaveProperty('materials');
+  });
+
+  it('delete reports objects that only have the material in a shadowed override', async () => {
+    const { id } = await placed('Holz', 'Glas');
+    const red = await material({ name: 'Rot' });
+    const blue = await material({ name: 'Blau' });
+    await run('asset.set_overrides', { ids: [id], overrides: { '*': blue, Holz: blue, Glas: blue } });
+    await run('asset.set_overrides', { ids: [id], overrides: { '*': red, Holz: blue, Glas: blue } });
+    expect(await run('material.delete', { id: red })).toEqual({ deleted: red, unassigned: [id] });
+  });
+
   it('a library texture assigned to a placed asset reaches every part', async () => {
     const { id, mats } = await placed('Holz', null);
     const tex = await texture({ name: 'Rinde' });

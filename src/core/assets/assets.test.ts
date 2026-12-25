@@ -135,6 +135,52 @@ describe('assets (prefabs)', () => {
     expect(state().objects[placed].asset!.overrides).toEqual({ Glas: red, Rahmen: red });
   });
 
+  it('reload keeps materials of the old revision that an override or another asset still uses', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const frame = `${assetId}~mr`;
+    expect(state().materials[glass]).toBeDefined();
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id as string;
+    const other = (await run('asset.define', { name: 'Kiste', fromIds: [cube] })).id as string;
+    // An override of another object (shadowed by a part override) names the glass; another asset has a part with the frame material.
+    const placed = (await run('asset.place', { asset: other, overrides: { '*': glass } })).id as string;
+    await run('asset.set_overrides', { ids: [placed], overrides: { '*': glass, [state().assets![other].parts[0].name]: glass } });
+    const def = state().assets![other];
+    app = {
+      ...app,
+      docs: { ...app.docs, [activeDoc(app).id]: { ...activeDoc(app), state: { ...state(), assets: { ...state().assets, [other]: { ...def, parts: [{ ...def.parts[0], materialId: frame }] } } } } },
+    };
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeDefined();
+    expect(state().materials[frame]).toBeDefined();
+  });
+
+  it('loading a file drops overrides of missing materials and clears missing part materials', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const placed = (await run('asset.place', { asset: assetId, overrides: { Glas: `${assetId}~mg` } })).id as string;
+    const def = state().assets![assetId];
+    const obj = state().objects[placed];
+    app = {
+      ...app,
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: {
+            ...state(),
+            objects: { ...state().objects, [placed]: { ...obj, asset: { id: assetId, overrides: { Rahmen: 'weg', Glas: `${assetId}~mg` } } } },
+            assets: { ...state().assets, [assetId]: { ...def, parts: [{ ...def.parts[0], materialId: 'fort' }, def.parts[1]] } },
+          },
+        },
+      },
+    };
+    const loaded = parseProject(serializeProject(activeDoc(app))).state;
+    expect(loaded.objects[placed].asset!.overrides).toEqual({ Glas: `${assetId}~mg` });
+    expect(loaded.assets![assetId].parts.map((p) => p.materialId)).toEqual([null, `${assetId}~mg`]);
+    expect(loaded.objects[placed].materialId).toBeNull();
+  });
+
   it('keeps the link and the geometry when the file cannot be read', async () => {
     files['C:/assets/fenster.tessel'] = windowFile();
     const { id } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });

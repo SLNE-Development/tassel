@@ -248,9 +248,13 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    // Every override counts, also one that is shadowed by a part override; the `materialId` of an instance of this asset only follows from the old parts.
+    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
   for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
@@ -268,6 +272,29 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const previous = own(state.assets ?? {}, asset.id);
   const stored = previous?.thumbnail && !loaded.asset.thumbnail && previous.revision === asset.revision ? { ...asset, thumbnail: previous.thumbnail } : asset;
   return { ...state, materials, textures, ...(objects ? { objects } : {}), assets: { ...state.assets, [asset.id]: stored } };
+}
+
+/**
+ * Makes the material references of loaded assets valid: a part whose material does not exist shows none, and
+ * overrides of placed assets that name a missing material or a part the asset does not have are dropped
+ * (an object's `materialId` follows again). The same objects and assets are returned when nothing is wrong.
+ */
+export function repairAssetMaterials(
+  objects: Record<string, SceneObject>,
+  assets: Record<string, AssetDef>,
+  materials: Readonly<Record<string, Material>>,
+): { objects: Record<string, SceneObject>; assets: Record<string, AssetDef> } {
+  const fixedAssets: Record<string, AssetDef> = {};
+  for (const asset of Object.values(assets)) {
+    const dangling = asset.parts.some((part) => part.materialId !== null && !own(materials, part.materialId));
+    fixedAssets[asset.id] = dangling ? { ...asset, parts: asset.parts.map((part) => (part.materialId !== null && !own(materials, part.materialId) ? { ...part, materialId: null } : part)) } : asset;
+  }
+  const fixedObjects: Record<string, SceneObject> = {};
+  for (const obj of Object.values(objects)) {
+    const asset = obj.asset ? own(fixedAssets, obj.asset.id) : undefined;
+    fixedObjects[obj.id] = asset ? syncInstance(withoutStaleOverrides(obj, asset, materials), asset) : obj;
+  }
+  return { objects: fixedObjects, assets: fixedAssets };
 }
 
 /** Re-links every asset instance to its asset's mesh (after loading a file, where instances carry no mesh). */
