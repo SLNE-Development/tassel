@@ -2,17 +2,23 @@
 import { z } from 'zod';
 import { assertOwnMesh } from '../assets/refs';
 import { bevelEdges } from '../mesh/ops/bevel';
+import { bridgeLoops } from '../mesh/ops/bridge';
 import { deleteElements } from '../mesh/ops/delete';
+import { dissolveEdges, dissolveFaces, dissolveVertices } from '../mesh/ops/dissolve';
 import { extrudeFaces, insetFaces } from '../mesh/ops/extrude';
 import { fillFace } from '../mesh/ops/fill';
 import { flipFaces } from '../mesh/ops/flip';
 import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
+import { connectVertices, knifeCut } from '../mesh/ops/knife';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
+import { ripEdges } from '../mesh/ops/rip';
+import { slideEdges, slideVertex } from '../mesh/ops/slide';
 import { subdivideFaces } from '../mesh/ops/subdivide';
 import { transformVertices } from '../mesh/ops/transform';
 import { carried, type MeshOpResult } from '../mesh/ops/types';
 import type { MeshSources } from '../mesh/attributes';
-import { meshStats } from '../mesh/polymesh';
+import { edges as meshEdges, meshStats } from '../mesh/polymesh';
+import { edgeFaces, makeEdge } from '../mesh/topology';
 import {
   checkElements,
   combineSelection,
@@ -547,6 +553,176 @@ export const meshCommands = [
             : { faces: selectedFaces(mesh, edit) };
       if (Object.values(elements)[0].length === 0) throw new Error(`mesh.delete: no ${kind} are selected`);
       return applyOp(ctx, deleteElements(mesh, elements));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.dissolve',
+    title: 'Auflösen',
+    description:
+      'Remove the selected elements without leaving a hole: dissolving an edge merges the two faces it separates into one face; ' +
+      'dissolving a vertex merges the faces around it (a vertex between exactly two edges is just removed from its faces); ' +
+      'dissolving faces merges each connected region of selected faces into one face. ' +
+      '`kind` defaults to the current element mode. `cleanup` (edges and faces only; dissolving vertices never cleans up) also removes vertices that are left between exactly two edges; ' +
+      'this can change the outline of a face where such a vertex is a non-straight corner. ' +
+      'Edges on the outline of the mesh, or that would leave a face with a hole, are skipped; the result lists them as `skipped`, and fails if nothing could be dissolved. ' +
+      'Use it to clean up triangulated boolean results (select the coplanar faces, dissolve faces). Unlike mesh.delete nothing opens. ' +
+      `${afterwards} the merged faces. ${addsFaces}`,
+    params: z.object({
+      kind: z.enum(['vertices', 'edges', 'faces']).optional(),
+      cleanup: z.boolean().default(true).describe('Also remove vertices that are left between exactly two edges.'),
+    }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      const kind = p.kind ?? (edit.elementMode === 'vertex' ? 'vertices' : edit.elementMode === 'edge' ? 'edges' : 'faces');
+      const selected = kind === 'vertices' ? selectedVertices(mesh, edit) : kind === 'edges' ? selectedEdges(mesh, edit) : selectedFaces(mesh, edit);
+      if (selected.length === 0) throw new Error(`mesh.dissolve: no ${kind} are selected`);
+      const result =
+        kind === 'vertices'
+          ? dissolveVertices(mesh, selected as number[])
+          : kind === 'edges'
+            ? dissolveEdges(mesh, selected as Edge[], p)
+            : dissolveFaces(mesh, selected as number[], p);
+      return { ...applyOp(ctx, result), skipped: result.skipped };
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.connect',
+    title: 'Eckpunkte verbinden',
+    description:
+      'Connect vertices with new edges that split the faces between them: each vertex is joined to the next one in order, like Blender\'s "connect vertex path" (J). ' +
+      '`vertices` defaults to the selected vertices in selection order (mesh.select remembers it). Each consecutive pair has to lie on a common face ' +
+      '(two opposite corners of a quad give two triangles); a pair that already is an edge is left as it is, and nothing to connect at all is an error. ' +
+      `${afterwards} the connected vertices (the new edges in edge mode, the split faces in face mode). ${addsFaces}`,
+    params: z.object({ vertices: z.array(index).min(2).optional().describe('Vertex indices in the order to join them. Default: the selected vertices.') }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (!p.vertices && edit.elementMode !== 'vertex') {
+        throw new Error('mesh.connect joins vertices in order: select vertices in order in vertex mode, or pass `vertices`');
+      }
+      const vertices = p.vertices ?? selectedVertices(mesh, edit);
+      if (vertices.length < 2) throw new Error(`mesh.connect needs at least two vertices (${vertices.length} selected)`);
+      return applyOp(ctx, connectVertices(mesh, vertices));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.knife',
+    title: 'Messer',
+    description:
+      'Cut new edges into the mesh along a path of points, like the knife tool. `points` (at least 2) are given in the LOCAL space of the object; each is one of ' +
+      '{ vertex: index } (an existing vertex), { edge: [a, b], t } (a point on an existing edge, t from a to b, 0 < t < 1; the new vertex is inserted into both faces of the edge) or ' +
+      '{ face: index, position: [x, y, z] } (a point inside a face; one on a corner or an edge of the face is snapped to that vertex / edge). ' +
+      'Indices come from mesh.get_elements. The path is cut into runs between points on an outline (vertex or edge point) with any face points of ONE face in between; ' +
+      'each run splits the face that holds both ends, so a cut across several faces needs a point on every edge it crosses. ' +
+      'The path has to start and end on a vertex or an edge point, and every segment stays inside one face; runs along existing edges are skipped. ' +
+      'Returns `newVertices` (the vertices created on edges and inside faces). ' +
+      `${afterwards} the new vertices (vertex mode), the cut edges (edge mode) or the split faces (face mode). ${addsFaces} Halves of a marked edge stay marked, the cut edges are not.`,
+    params: z.object({
+      points: z
+        .array(
+          z.union([
+            z.object({ vertex: index }),
+            z.object({ edge: edgeParam, t: z.number().min(0).max(1) }),
+            z.object({ face: index, position: vec3 }),
+          ]),
+        )
+        .min(2)
+        .max(1000),
+    }),
+    run(ctx, p) {
+      const { mesh } = requireEdit(docState(ctx));
+      const result = knifeCut(mesh, p.points);
+      return { ...applyOp(ctx, result), newVertices: result.newVertices };
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.bridge',
+    title: 'Kantenschleifen überbrücken',
+    description:
+      'Connect two edge loops (or two open edge chains) with quads, e.g. to join two holes into a tunnel or close the gap between two rims. ' +
+      'Select exactly two loops or chains with the same number of edges (in vertex mode: their vertices); the edges must be open (at most one face each) and may not share vertices. ' +
+      '`segments` is the number of rows of quads between them (more rows put extra vertices on the straight lines between the loops). ' +
+      'The quads are wound against the faces already at the loops, so a closed shell stays consistent; the loops are paired by the rotation and direction with the smallest distances. ' +
+      `Fails with an explanation if the selection is not two matching chains. ${afterwards} the new faces. ${addsFaces}`,
+    params: z.object({ segments: z.number().int().min(1).max(64).default(1).describe('Rows of quads between the loops.') }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'face') throw new Error('mesh.bridge works on edge loops: select the two loops as edges (or their vertices), not faces');
+      const edges = selectedEdges(mesh, edit);
+      if (edges.length === 0) throw new Error('mesh.bridge needs two selected edge loops, but nothing is selected');
+      return applyOp(ctx, bridgeLoops(mesh, edges, p));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.rip',
+    title: 'Aufreißen',
+    description:
+      'Tear the mesh open at the selection so that the faces on the two sides no longer share vertices. ' +
+      'Vertex mode: every face at a selected vertex gets its own copy of it ("rip apart"). ' +
+      'Edge mode: the mesh opens along the selected edges. ' +
+      'Face mode: the selected faces come loose from the rest along the outline of the selection. ' +
+      'The wedge with the lowest face index keeps the original vertices (in face mode the lowest unselected face), the others get copies at the same place. ' +
+      'An inner vertex at the end of a cut chain stays shared (a slit); a vertex on the outline of the mesh with one cut edge splits. ' +
+      'Fails with "nothing to rip" if the faces stay joined (e.g. one inner edge). Positions do not change: move one side afterwards with mesh.transform. ' +
+      `${afterwards} the copies (vertex mode), the edges that use them (edge mode) or the loose faces (face mode). ${keepsUvs}`,
+    params: z.object({}),
+    run(ctx) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'vertex') {
+        const set = new Set(selectedVertices(mesh, edit));
+        if (set.size === 0) throw new Error('mesh.rip needs at least one selected vertex');
+        return applyOp(ctx, ripEdges(mesh, meshEdges(mesh).filter(([a, b]) => set.has(a) || set.has(b)), undefined, set));
+      }
+      if (edit.elementMode === 'edge') {
+        if (edit.edges.length === 0) throw new Error('mesh.rip needs at least one selected edge');
+        return applyOp(ctx, ripEdges(mesh, edit.edges));
+      }
+      const faces = requireFaces(mesh, edit, 'mesh.rip');
+      const region = new Set(faces);
+      // The outline of the region: edges between a selected and an unselected face.
+      const outline = [...edgeFaces(mesh)]
+        .filter(([, list]) => list.length === 2 && list.filter((f) => region.has(f)).length === 1)
+        .map(([key]) => {
+          const [a, b] = key.split(':').map(Number);
+          return makeEdge(a, b);
+        });
+      return applyOp(ctx, ripEdges(mesh, outline, faces));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.slide',
+    title: 'Gleiten',
+    description:
+      'Slide the selected edges (or, in vertex mode, the edges between the selected vertices) sideways along the edges next to them without changing the topology, ' +
+      'e.g. to move an edge loop between its neighbours. Every vertex of a chain moves along its rail: the one edge at the vertex that lies on that side of the chain. ' +
+      '`factor` is the fraction of the rail (-1..1): positive slides to the left of the chain, negative to the right, where the chain is walked from its lowest-index end ' +
+      'and left is the face that runs along the edge in that direction. Instead of relying on the sign pass `toward`, a vertex that one of the rails ends at: the chain slides to that side by |factor|. ' +
+      'Vertices without a rail on that side (no face there) stay and are counted as `stuck`; the result also gives `moved`. Branching selections and face mode are refused. ' +
+      'With exactly one vertex selected in vertex mode it slides that vertex along its edge to the neighbour `toward` (required, factor 0..1). ' +
+      'The selection stays; UVs and marked edges are kept, the UVs are not corrected for the new position.',
+    params: z.object({
+      factor: z.number().min(-1).max(1).describe('Fraction of the way along the rail; the sign picks the side (see above).'),
+      toward: index.optional().describe('A vertex the slide goes towards: the end of a rail (edge slide), or the neighbour to slide to (single vertex).'),
+    }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'face') throw new Error('mesh.slide works on edges: select edges (or vertices) instead of faces');
+      const vertices = edit.elementMode === 'vertex' ? selectedVertices(mesh, edit) : [];
+      if (edit.elementMode === 'vertex' && vertices.length === 0) throw new Error('mesh.slide needs a selected vertex or edge');
+      if (vertices.length === 1) {
+        if (p.toward === undefined) throw new Error('mesh.slide needs `toward`, the neighbour to slide the selected vertex to');
+        const result = slideVertex(mesh, vertices[0], p.toward, p.factor);
+        return { ...applyOp(ctx, result, true), moved: result.moved, stuck: result.stuck };
+      }
+      const edges = selectedEdges(mesh, edit);
+      if (edges.length === 0) throw new Error('mesh.slide needs selected edges');
+      const result = slideEdges(mesh, edges, p.factor, p.toward);
+      return { ...applyOp(ctx, result, true), moved: result.moved, stuck: result.stuck };
     },
   }),
 

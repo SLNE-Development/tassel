@@ -245,6 +245,15 @@ export const de = {
     mergeFirst: 'Verschmelzen: Erster',
     mergeLast: 'Verschmelzen: Letzter',
     mergeByDistance: 'Verschmelzen: Nach Abstand',
+    dissolve: 'Auflösen',
+    connect: 'Eckpunkte verbinden',
+    bridge: 'Kantenschleifen überbrücken',
+    rip: 'Aufreißen',
+    knife: 'Messer',
+    slide: 'Gleiten',
+    toolBack: 'Letzten Messerpunkt entfernen',
+    toolConfirm: 'Werkzeug bestätigen',
+    toolCancel: 'Werkzeug abbrechen',
     fill: 'Füllen',
     flipNormals: 'Normalen umkehren',
     selectNone: 'Nichts auswählen',
@@ -628,6 +637,7 @@ export const de = {
     defaultValue: 'Standard',
     /** Names of command parameters, by parameter key. Unknown parameters show their own key. */
     params: {
+      factor: 'Faktor',
       distance: 'Abstand',
       thickness: 'Stärke',
       depth: 'Tiefe',
@@ -635,6 +645,7 @@ export const de = {
       width: 'Breite',
       segments: 'Segmente',
       cuts: 'Schnitte',
+      cleanup: 'Eckpunkte mit auflösen',
       at: 'Ziel',
       kind: 'Elemente',
       size: 'Größe',
@@ -1029,6 +1040,20 @@ export const de = {
     droppedHintUnchanged: 'Die Datei enthält Inhalte, die Tessel nicht mehr unterstützt. Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
     factoryExport: (file: string, model: string) =>
       `Export nach „${file}“ nicht möglich: .factory.json-Dateien enthalten die Maschinendaten von Factory-Modellen, die Tessel nicht mehr unterstützt und nicht überschreibt. Exportiere stattdessen nach „${model}“.`,
+  },
+
+  /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */
+  knife: {
+    hint: 'Messer: Eckpunkte, Kanten oder Flächen anklicken. Enter schneidet, Rücktaste entfernt den letzten Punkt, Esc oder Rechtsklick bricht ab.',
+    needTwoPoints: 'Ein Schnitt braucht mindestens zwei Punkte.',
+    refused: 'Dieser Punkt geht nicht',
+    startOnOutline: 'Ein Schnitt beginnt auf einem Eckpunkt oder einer Kante, nicht in einer Fläche.',
+  },
+  slide: {
+    hint: (percent: number) => `Gleiten ${percent} %: Maus bewegen. Klick oder Enter übernimmt, Esc bricht ab.`,
+    needsEdges: 'Gleiten arbeitet mit Kanten: Wähle Kanten (oder Eckpunkte) statt Flächen.',
+    nothingSelected: 'Wähle zum Gleiten Kanten oder einen Eckpunkt aus.',
+    notVisible: 'Die Auswahl ist im Viewport nicht zu sehen: Zum Gleiten muss sie im Bild liegen.',
   },
 
   toasts: {
