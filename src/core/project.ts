@@ -11,10 +11,11 @@ import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
+import { repairParents } from './hierarchy';
 import { metaSchema } from './meta';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
-import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
+import { blendModes, docFormats, emptyDisplays, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
 /** Most instances one instance set may hold. */
@@ -182,6 +183,10 @@ const projectSchema = z.object({
       meta: metaSchema.optional(),
       asset: assetRefSchema.optional(),
       instances: instanceSetSchema.optional(),
+      // Parent object and empties (core/hierarchy.ts); older files have none. Values that make no sense never reject a file.
+      parentId: z.string().optional().catch(undefined),
+      inheritScale: z.boolean().optional().catch(undefined),
+      empty: z.object({ display: z.enum(emptyDisplays), size: z.number().finite().positive() }).optional().catch(undefined),
       // Added after the first version of the format; older files simply lack them.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
@@ -288,7 +293,16 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   for (const raw of parsed.data.objects) {
     const id = Object.hasOwn(objects, raw.id) ? newId() : raw.id;
     // Cuboids only exist in Minecraft documents; their mesh is always derived, never trusted from the file.
-    const { cuboid, ...rest } = linkObject(raw, assets);
+    const { cuboid, parentId, inheritScale, empty, ...plain } = linkObject(raw, assets);
+    // Parents and empties only exist in free documents.
+    const rest = minecraft
+      ? plain
+      : {
+          ...plain,
+          ...(parentId !== undefined ? { parentId } : {}),
+          ...(parentId !== undefined && inheritScale === false ? { inheritScale } : {}),
+          ...(empty && plain.mesh.faces.length === 0 ? { empty, modifiers: [] } : {}),
+        };
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
     objects[id] = obj;
     order.push(id);
@@ -316,7 +330,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);
   const grouped = repairGroups(objects, groups);
-  const repaired = repairMaterials(grouped.objects, materials, textures);
+  const repaired = repairMaterials(repairParents(grouped.objects), materials, textures);
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {

@@ -3,9 +3,10 @@
 // animated pose there is taken and the preset's change is applied to it, so a preset never silently throws
 // away keys: keys inside its range are sampled into the new keys, and a pop on frames that already shrink
 // the object pops the shrunken object. DOM-free, pure.
-import { evaluateTrack, holdsBefore, withKey } from './animation';
+import { defaultAnimation, holdsBefore, withKey, withTracks, worldTransformAt } from './animation';
 import { meshWorldBounds, type Bounds } from './bounds';
 import { evaluateObject } from './modifiers/evaluate';
+import { everyFrame, reportedEnds, writeMotion, type LocalPoses } from './parentKeys';
 import { own } from './state';
 import { quaternionMatrix, rotateAbout, roundVec3, scaleAbout } from './transformMath';
 import { visibleOn } from './animVisibility';
@@ -186,40 +187,47 @@ export interface PresetOutcome {
   /** Frames that got transform keys. */
   keyFrames: number[];
   channels: string[];
-  /** Per object the pose at the start and at the end of the preset. */
+  /** Per object the world pose at the start and at the end of the preset. */
   objects: { id: string; name: string; from: Transform; to: Transform }[];
+  /** Objects keyed on every frame because a parent of theirs moves in the range. */
+  every: string[];
   /** Number of existing keys inside the range that were sampled into the new keys. */
   merged: number;
 }
 
 /**
  * Applies a preset to objects from frame `from` to frame `to` (> from), layered on their animation.
- * Every object moves on its own (its own box, its own base). Pure: returns the new tracks.
+ * Every object moves on its own (its own box, its own base), computed in world space; the keys of an object with
+ * a parent are then written in the space of that parent. Pure: returns the new tracks.
  */
 export function applyPreset(state: DocState, ids: readonly string[], name: PresetName, from: number, to: number, params: PresetParams = {}): PresetOutcome {
   if (to <= from) throw new Error('the preset needs a duration of at least one frame');
   const def = presets[name];
   const p: Required<PresetParams> = { ...defaults[name], ...Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined)) };
   const tracks = state.animation?.tracks ?? {};
-  const allFrames = new Set<number>();
-  const outcome: PresetOutcome = { tracks: [], keyFrames: [], channels: [...def.channels], objects: [], merged: 0 };
+  const outcome: PresetOutcome = { tracks: [], keyFrames: [], channels: [...def.channels], objects: [], every: [], merged: 0 };
   if (name === 'fall' ? p.hide : name === 'pop' ? p.hide : false) outcome.channels.push('visible');
 
-  for (const id of ids) {
-    const object = state.objects[id];
+  const ends = new Map<string, { id: string; name: string; from: Transform; to: Transform }>();
+  const posesAt = (id: string, every: boolean) => {
     const track: ObjectTrack = own(tracks, id) ?? {};
     // Existing keys inside the range are sampled, so that what they did is kept under the preset.
     const inside: number[] = [];
     for (const channel of def.channels) for (const k of track[channel] ?? []) if (k.frame > from && k.frame < to) inside.push(k.frame);
     outcome.merged += new Set(inside).size;
-    const frames = presetFrames(from, to, inside);
-    frames.forEach((f) => allFrames.add(f));
+    const frames = every ? everyFrame(from, to) : presetFrames(from, to, inside);
     const mesh = evaluateObject(state, id).mesh;
     const poses = frames.map((f) => {
-      const base = evaluateTrack(track, object.transform, object.visible, f).transform;
+      const base = worldTransformAt(state, id, f);
       const box = meshWorldBounds(mesh, base) ?? { min: base.position, max: base.position };
       return def.apply(base, (f - from) / (to - from), box, p);
     });
+    ends.set(id, { id, name: state.objects[id].name, from: poses[0], to: poses[poses.length - 1] });
+    return { frames, poses };
+  };
+  const write = (id: string, { frames, poses }: LocalPoses): ObjectTrack => {
+    const object = state.objects[id];
+    const track: ObjectTrack = own(tracks, id) ?? {};
     const next: { -readonly [K in keyof ObjectTrack]: ObjectTrack[K] } = { ...track };
     for (const channel of def.channels) {
       const existing = track[channel];
@@ -241,11 +249,10 @@ export function applyPreset(state: DocState, ids: readonly string[], name: Prese
       if (p.hide && !hasEarlier) next.visible = withPopVisibility(track, object.visible, from);
       else if (!visibleOn(track, object.visible, from)) next.visible = withKey(track.visible, { frame: from, value: true, interpolation: 'step' });
     }
-    outcome.tracks.push([id, next]);
-    outcome.objects.push({ id, name: object.name, from: poses[0], to: poses[poses.length - 1] });
-  }
-  outcome.keyFrames = [...allFrames].sort((a, b) => a - b);
-  return outcome;
+    return next;
+  };
+  const { entries, frames, every } = writeMotion(state, ids, { from, to, unit: false, channels: def.channels, posesAt, write });
+  return { ...outcome, tracks: entries, keyFrames: frames, every, objects: reportedEnds({ ...state, animation: withTracks(state.animation ?? defaultAnimation(), entries) }, ids.map((id) => ends.get(id)!), from, to) };
 }
 
 /** Visibility keys for a pop without earlier visibility keys: hidden before `from`, shown from it, later keys kept. */

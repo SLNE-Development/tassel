@@ -21,12 +21,16 @@ export interface Placement {
 
 /** The matrix T * R * S of a placement, or null if it changes nothing. */
 export function placementMatrix(placement: Placement): Mat | null {
-  const position = placement.position ?? [0, 0, 0];
-  const rotation = placement.rotation ?? [0, 0, 0];
-  const scale: Vec3 = typeof placement.scale === 'number' ? [placement.scale, placement.scale, placement.scale] : (placement.scale ?? [1, 1, 1]);
+  const { position, rotation, scale } = placementTransform(placement);
   if (position.every((v) => v === 0) && rotation.every((v) => v === 0) && scale.every((v) => v === 1)) return null;
   return transformMatrix({ position, rotation, scale });
 }
+
+export const placementTransform = ({ position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Placement): Transform => ({
+  position,
+  rotation,
+  scale: typeof scale === 'number' ? [scale, scale, scale] : scale,
+});
 
 /** a * b for affine 3x4 matrices (apply b first). */
 export function multiply(a: Mat, b: Mat): Mat {

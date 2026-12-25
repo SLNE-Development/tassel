@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { MAX_KEY_FRAME, animationChannels, holdsBefore, withTracks, type AnimationChannel } from '../animation';
 import { presetChannels, presetNames, PRESET_HINT, applyPreset, resolvePreset } from '../animPresets';
+import { everyFrameNote } from '../parentKeys';
 import { cameraRanges, animationTimeline } from '../animTimeline';
 import { visibilitySpans, writeVisibility } from '../animVisibility';
 import { checkAnimation, collisionWarnings, withWrites, withoutWrites } from '../animWrites';
@@ -114,7 +115,7 @@ function presetRun(ctx: CommandContext, p: z.infer<typeof presetParams>) {
   const next = withWrites(withTracks(animation, outcome.tracks), fresh);
   commit(ctx, next);
   const range = rangeWarning(next, to);
-  const warnings = [...collisions, ...(range.warnings ?? [])];
+  const warnings = [...collisions, ...everyFrameNote(state, outcome.every), ...(range.warnings ?? [])];
   return {
     preset: name,
     ids,

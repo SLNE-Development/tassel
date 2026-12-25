@@ -107,7 +107,8 @@ export function setKeyInterpolation(interpolation: KeyInterpolation): unknown {
     if (found?.frame === key.frame) values[channel] = found.value;
   }
   if (Object.keys(values).length === 0) return;
-  return execute('anim.set_key', { ids: [key.row], frame: key.frame, ...values, interpolation });
+  // The values are those of the keys, which are in the space of the object's parent.
+  return execute('anim.set_key', { ids: [key.row], frame: key.frame, ...values, interpolation, space: 'local' });
 }
 
 /** Jumps to the nearest key of the selection or the camera before / after the playhead. */

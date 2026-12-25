@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { pruneAnimation } from '../animation';
+import { checkDocumentKeys, pruneAnimation } from '../animation';
+import { followParents, type FollowOptions } from '../followParents';
 import { originStep, stepDetail } from '../history';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { syncCuboids } from '../minecraft/cuboid';
@@ -55,18 +56,33 @@ export function defineCommand<P extends z.ZodObject>(def: CommandDef<P>): Comman
 
 export const vec3 = z.tuple([z.number(), z.number(), z.number()]);
 
-/** Updates the active document's undoable state. */
-export function updateDocState(ctx: CommandContext, update: (state: DocState) => DocState): void {
+/**
+ * Updates the active document's undoable state. Whatever the command changed, children follow parents that moved and
+ * children of deleted parents are attached to what is left above them (core/followParents.ts, also for `options`).
+ * Returns warnings about that for the command's result, usually none. Nothing is changed if it throws.
+ */
+export function updateDocState(ctx: CommandContext, update: (state: DocState) => DocState, options?: FollowOptions): string[] {
+  let warnings: string[] = [];
   ctx.set((app) => {
     const doc = activeDoc(app);
     // Cuboid elements keep their derived mesh (and a unit scale) whatever the command changed.
-    const updated = syncCuboids(doc.state, update(doc.state));
+    const followed = followParents(doc.state, syncCuboids(doc.state, update(doc.state)), options);
+    const updated = followed.state;
+    warnings = followed.warnings;
     // Animation tracks cannot outlive their objects (whichever command deleted them).
     const next = updated.animation && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
     // Edit mode cannot outlive its object (deleted, or removed by undoing its creation elsewhere).
     const state = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
+    checkDocumentKeys(doc.state, state);
     return withDoc(app, { ...doc, state });
   });
+  return warnings;
+}
+
+/** `{ warnings }` for a command result, or nothing when there are none. */
+export function withWarnings(...lists: (readonly string[] | undefined)[]): { warnings?: string[] } {
+  const warnings = lists.flatMap((list) => list ?? []);
+  return warnings.length > 0 ? { warnings } : {};
 }
 
 export function docState(ctx: CommandContext): DocState {

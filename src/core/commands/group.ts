@@ -3,7 +3,7 @@ import { groupSummary, groupWithDescendants, objectsInGroup } from '../groups';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
 import { newId, uniqueName } from '../state';
 import type { DocState, Group } from '../types';
-import { defineCommand, docState, updateDocState } from './registry';
+import { defineCommand, docState, updateDocState, withWarnings } from './registry';
 
 /** The group for an id or a name (exact, or a glob that matches exactly one group). */
 function requireGroup(state: DocState, ref: string): Group {
@@ -99,7 +99,7 @@ export const groupCommands = [
       p.id = requireGroup(state, p.id).id;
       const goneGroups = groupWithDescendants(state, p.id);
       const goneObjects = new Set(objectsInGroup(state, p.id));
-      updateDocState(ctx, (s) => {
+      const warnings = updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
         goneObjects.forEach((id) => delete objects[id]);
         const groups = { ...s.groups };
@@ -115,7 +115,7 @@ export const groupCommands = [
           activeId: s.activeId && !goneObjects.has(s.activeId) ? s.activeId : (selection.at(-1) ?? null),
         };
       });
-      return { deletedGroups: [...goneGroups], deletedObjects: [...goneObjects] };
+      return { deletedGroups: [...goneGroups], deletedObjects: [...goneObjects], ...withWarnings(warnings) };
     },
   }),
 

@@ -80,6 +80,7 @@ export const modifierCommands = [
       const { objectId, type, ...given } = p;
       const state = docState(ctx);
       const object = requireObject(state, objectId);
+      if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to modify`);
       const defaults = modifierParams[type].parse({});
       const params = modifierParams[type].parse(mergeParams(state, object, type, defaults, given));
       const modifier = { id: newId(), enabled: true, type, ...params } as Modifier;
