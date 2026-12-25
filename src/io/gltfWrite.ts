@@ -133,7 +133,8 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       metallicFactor: material.metallic,
       roughnessFactor: material.roughness,
     };
-    const out: Json = { name: material.name, pbrMetallicRoughness: pbr };
+    // Double-sided, as the editor draws every surface.
+    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: true };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
     if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
     const baseColor = map('baseColor');
