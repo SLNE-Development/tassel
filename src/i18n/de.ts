@@ -956,6 +956,13 @@ export const de = {
     executed: 'Ausgeführt',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
+    resetPreferencesText:
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+    resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+  },
+
   dialogs: {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
@@ -970,6 +977,30 @@ export const de = {
           : `${num(names.length)} Dokumente haben ungespeicherte Änderungen: ${names.join(', ')}.`
       } Beim Beenden gehen sie verloren.`,
     quitWithoutSaving: 'Beenden ohne Speichern',
+  },
+
+  /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */
+  crash: {
+    panelTitle: (panel: string) => `Das Panel „${panel}“ ist ausgefallen`,
+    closePanel: 'Panel schließen',
+    dialogTitle: 'Ein Dialog ist ausgefallen',
+    retry: 'Erneut versuchen',
+    dismiss: 'Schließen',
+    quitWithoutSaving: 'Beenden ohne Speichern',
+    saveCancelled: 'Das Speichern wurde abgebrochen.',
+    saveError: (message: string) => `Speichern fehlgeschlagen: ${message}`,
+    appTitle: 'Etwas ist schiefgelaufen',
+    appText: 'Die Oberfläche funktioniert nicht mehr. Deine Dokumente sind noch im Speicher: Speichere sie, bevor du neu lädst.',
+    saveAll: 'Alle speichern',
+    saved: 'Alle Dokumente sind gespeichert.',
+    reload: 'Neu laden',
+    unknownError: 'Unbekannter Fehler',
+    unsavedDocuments: (names: string[]) => `Ungespeicherte Änderungen: ${names.join(', ')}.`,
+    closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
+    reloadConfirm: 'Neu laden und Änderungen verwerfen?',
+    quitConfirm: 'Beenden und Änderungen verwerfen?',
+    reloadCancel: 'Abbrechen',
+    unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },
 
   /** File formats: import and export actions, file dialogs and their toasts. */
@@ -1197,6 +1228,7 @@ export const de = {
     unsavedBeforeGit: (names: readonly string[]) =>
       `Ungespeicherte Änderungen: ${names.join(', ')}. Ändert sich dabei die Datei eines dieser Dokumente, wird es von ihr gelöst und du wählst beim Speichern einen Ort.`,
     proceed: 'Fortfahren',
+    rewriting: 'In diesem Projekt läuft gerade ein Pull oder Branchwechsel. Speichere danach erneut oder außerhalb des Projekts.',
     unlinkedTitle: 'Dokument von der Datei gelöst',
     unlinkedText: (names: readonly string[]) =>
       `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,

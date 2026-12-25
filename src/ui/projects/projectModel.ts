@@ -1,4 +1,5 @@
 import type { GitFileStatus, ProjectEntry, RepoStatus } from '../../bridge/projects';
+import { normalisePath } from '../../core/modelFiles';
 
 // Pure helpers of the Projects panel: paths inside a project, file kinds and the visible tree rows.
 
@@ -54,24 +55,24 @@ export function absolutePath(root: string, relative: string): string {
   return relative ? `${trimmed}${separator}${relative.split('/').join(separator)}` : trimmed;
 }
 
-/** `relative` if the absolute `path` lies inside the project folder `root`, otherwise null. */
+/** Drive and share paths ignore letter case. */
+const caseless = (normalised: string) => /^([a-zA-Z]:|\/\/)/.test(normalised);
+
+/** `relative` if the absolute `path` lies inside the project folder `root`, otherwise null; however both are spelled. */
 export function relativeTo(root: string, path: string): string | null {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
-  const base = norm(root);
-  const full = norm(path);
-  const caseless = /^[a-zA-Z]:/.test(base);
-  const prefix = `${base}/`;
-  const inside = caseless ? full.toLowerCase().startsWith(prefix.toLowerCase()) : full.startsWith(prefix);
-  return inside ? full.slice(prefix.length) : null;
+  const prefix = `${normalisePath(root).replace(/\/$/, '')}/`;
+  const full = normalisePath(path);
+  const inside = caseless(prefix) ? full.toLowerCase().startsWith(prefix.toLowerCase()) : full.startsWith(prefix);
+  return inside && full.length > prefix.length ? full.slice(prefix.length) : null;
 }
 
-/** Whether two absolute paths name the same file. Windows paths (drive or UNC) ignore letter case. */
+/** Whether two absolute paths name the same file. */
 export function samePath(a: string, b: string): boolean {
-  const norm = (p: string) => {
-    const slashed = p.replace(/\\/g, '/');
-    return /^([a-zA-Z]:|\/\/)/.test(slashed) ? slashed.toLowerCase() : slashed;
+  const key = (path: string) => {
+    const normalised = normalisePath(path);
+    return caseless(normalised) ? normalised.toLowerCase() : normalised;
   };
-  return norm(a) === norm(b);
+  return key(a) === key(b);
 }
 
 /** Adds `.extension` unless the name already ends with it. */

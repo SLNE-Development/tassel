@@ -16,6 +16,8 @@ use tokio::sync::oneshot;
 pub const MAIN_WINDOW: &str = "main";
 pub const CALL_EVENT: &str = "mcp://call";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Part of the error of a call that ran out of time; the editor may still finish it.
+pub const NO_ANSWER: &str = "did not answer";
 
 pub type Reply = Result<Value, String>;
 
@@ -133,7 +135,7 @@ impl Bridge {
       Err(_) => {
         self.pending.lock().unwrap().remove(&request_id);
         Err(format!(
-          "The editor did not answer \"{command}\" within {} seconds.",
+          "The editor {NO_ANSWER} \"{command}\" within {} seconds.",
           timeout.as_secs()
         ))
       }
