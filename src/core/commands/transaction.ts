@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pushHistory } from '../historyMemory';
 import { activeDoc, withDoc } from '../state';
 import type { Doc } from '../types';
 import { defineCommand } from './registry';
@@ -54,10 +55,7 @@ export const transactionCommands = [
       ctx.set((app) =>
         withDoc(app, {
           ...current,
-          past: [...before.past, before.state].slice(-app.preferences.undoSteps),
-          pastSteps: [...before.pastSteps, before.step].slice(-app.preferences.undoSteps),
-          future: [],
-          futureSteps: [],
+          ...pushHistory(before, current.state, app.preferences.undoSteps),
           step: { command: 'history.commit_transaction', detail: p.label, time: Date.now() },
         }),
       );

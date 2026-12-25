@@ -8,6 +8,7 @@ import { objectWorldBounds } from '../bounds';
 import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
+import { materialsOf } from '../assets/model';
 import { nameAllocator, newId, uniqueName } from '../state';
 import type { DocState, SceneObject } from '../types';
 import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
@@ -43,13 +44,15 @@ function names(state: DocState): string[] {
   return Object.values(state.objects).map((o) => o.name);
 }
 
-function summary(obj: SceneObject) {
+function summary(state: DocState, obj: SceneObject) {
   return {
     id: obj.id,
     name: obj.name,
     visible: obj.visible,
     groupId: obj.groupId,
     materialId: obj.materialId,
+    // A placed asset shows one material per part (and overrides): all of them, while materialId is the first part's.
+    ...(obj.asset ? { materials: [...materialsOf(state, obj)] } : {}),
     transform: obj.transform,
     ...meshStats(obj.mesh),
     // Metadata, asset reference and instance count (core/meta.ts, core/assets, core/instances).
@@ -73,7 +76,7 @@ const objectFilters = {
     .min(1)
     .optional()
     .describe('Only objects whose name matches this glob (* = any run of characters, ? = one character; case-sensitive, whole name), e.g. "Belt *".'),
-  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name); null = only objects without a material.'),
+  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name; placed assets when one of their parts shows it); null = only objects without a material.'),
   groupId: z
     .string()
     .nullable()
@@ -96,7 +99,7 @@ function filterObjects(state: DocState, filter: ObjectFilter): string[] {
   return state.order.filter((id) => {
     const obj = state.objects[id];
     if (matchesName && !matchesName(obj.name)) return false;
-    if (materialId !== undefined && obj.materialId !== materialId) return false;
+    if (materialId !== undefined && !(materialId === null ? materialsOf(state, obj).size === 0 : materialsOf(state, obj).has(materialId))) return false;
     if (filter.groupId === null && obj.groupId !== null) return false;
     if (groups && (obj.groupId === null || !groups.has(obj.groupId))) return false;
     if (filter.visible !== undefined && obj.visible !== filter.visible) return false;
@@ -124,7 +127,7 @@ export const sceneCommands = [
     id: 'scene.list_objects',
     title: 'Objekte auflisten',
     description:
-      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
+      'List the objects of the active document in outliner order, each with id, name, visible, transform (position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list; for a placed asset the first part\'s material, with "materials" listing the material ids of all its parts). Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
     params: z.object({
       ...objectFilters,
       visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
@@ -145,7 +148,7 @@ export const sceneCommands = [
       const state = docState(ctx);
       const objects = page
         .filter((id) => state.objects[id] !== undefined)
-        .map((id) => ({ ...summary(state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
+        .map((id) => ({ ...summary(state, state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
       return { total: ids.length, objects, selection: state.selection };
     },
   }),
@@ -154,7 +157,7 @@ export const sceneCommands = [
     id: 'scene.get_object',
     title: 'Objekt abfragen',
     description:
-      'Get one object: transform, groupId (its group or null), materialId (its material or null), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
+      'Get one object: transform, groupId (its group or null), materialId (its material or null; for a placed asset the first part\'s, with "materials" listing those of all parts), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
     params: z.object({ id: objectRef, includeMesh: z.boolean().default(false) }),
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
@@ -164,7 +167,7 @@ export const sceneCommands = [
       const obj = requireObject(state, id);
       const evaluated = evaluateObject(state, id);
       return {
-        ...summary(obj),
+        ...summary(state, obj),
         boundingBox: boundingBox(obj.mesh),
         smooth: obj.smooth,
         modifiers: obj.modifiers,
@@ -391,7 +394,7 @@ export const sceneCommands = [
     id: 'scene.select_by',
     title: 'Nach Eigenschaft auswählen',
     description:
-      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
+      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material, placed assets when one of their parts shows it; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
     params: z.object({ ...objectFilters, mode: selectMode }),
     history: false,
     run(ctx, p) {
