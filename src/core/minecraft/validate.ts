@@ -55,7 +55,8 @@ export function validateJavaModel(state: DocState): JavaIssue[] {
       if (face.uv[0] === face.uv[2] || face.uv[1] === face.uv[3]) {
         issues.push({ severity: 'warning', code: 'zero_uv', objectId: id, message: `Face ${name} of element "${obj.name}" has a UV area of zero width or height` });
       }
-      if (face.texture === null) {
+      // A face with a variable is exported with it; a child model provides the texture.
+      if (face.texture === null && face.variable === undefined) {
         issues.push({ severity: 'warning', code: 'missing_texture', objectId: id, message: `Face ${name} of element "${obj.name}" has no texture and shows as missing` });
       }
     }
