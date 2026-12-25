@@ -378,6 +378,28 @@ describe('syncing', () => {
     expect(JSON.stringify(result)).toContain('unchanged');
     expect(state().objects[id].mesh).toBe(before);
   });
+
+  // Saved files keep 7 significant digits, so what is loaded differs from what a script sends again.
+  it.each([100.1234567, -1234.567891, 0.1234567891])('keeps the data when a marked object at %s is reopened and upserted again', async (offset) => {
+    const id = await add();
+    const mesh = { ...markedCube(), positions: markedCube().positions.map((v) => v + offset) };
+    setMesh(id, mesh);
+    const loaded = parseProject(serializeProject(activeDoc(app), { compact: true }));
+    app = withDoc(app, { ...activeDoc(app), state: loaded.state });
+    await run('scene.upsert_mesh', { name: 'Block', positions: mesh.positions, faces: mesh.faces });
+    const after = state().objects[id].mesh;
+    expect(after.seams).toEqual(mesh.seams);
+    expect(after.sharp).toEqual(mesh.sharp);
+    expect(after.uvs).toHaveLength(6);
+  });
+
+  it('takes a moved vertex far from the origin as a changed mesh', async () => {
+    const id = await add();
+    const mesh = { ...markedCube(), positions: markedCube().positions.map((v) => v + 100) };
+    setMesh(id, mesh);
+    await run('scene.upsert_mesh', { name: 'Block', positions: mesh.positions.map((v, i) => (i === 0 ? v + 1e-3 : v)), faces: mesh.faces });
+    expect(state().objects[id].mesh.seams).toBeUndefined();
+  });
 });
 
 describe('the table', () => {
