@@ -161,6 +161,8 @@ function withoutOverlaps(
 ): number[] {
   let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
   let triangleCount = 0;
+  let [totalWidth, totalHeight] = [0, 0]; // of the bounding rectangles of the triangles
+  const corners: number[] = [];
   for (const f of chart) {
     const uv = uvs[f];
     let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -171,6 +173,13 @@ function withoutOverlaps(
       top = Math.max(top, uv[i + 1]);
     }
     triangleCount += uv.length / 2 - 2;
+    corners.length = 0;
+    triangulateFaceCorners(mesh, mesh.faces[f], corners);
+    for (let k = 0; k < corners.length; k += 3) {
+      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
+      totalWidth += Math.max(uv[a], uv[b], uv[c]) - Math.min(uv[a], uv[b], uv[c]);
+      totalHeight += Math.max(uv[a + 1], uv[b + 1], uv[c + 1]) - Math.min(uv[a + 1], uv[b + 1], uv[c + 1]);
+    }
     minU = Math.min(minU, left);
     maxU = Math.max(maxU, right);
     minV = Math.min(minV, bottom);
@@ -180,7 +189,7 @@ function withoutOverlaps(
   if (!(extent > 0)) return [...chart]; // nothing has an area
 
   const eps = extent * 1e-6;
-  const grid = triangleGrid(minU, maxU, minV, maxV, triangleCount);
+  const grid = triangleGrid(minU, maxU, minV, maxV, triangleCount, totalWidth / triangleCount, totalHeight / triangleCount);
 
   // Numbers the triangles that are looked up, so that a kept one found in several cells is compared once.
   let lookup = 0;
@@ -202,7 +211,6 @@ function withoutOverlaps(
   const kept: number[] = [];
   const queue = [chart[0]];
   free.delete(chart[0]);
-  const corners: number[] = [];
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
     const uv = uvs[f];

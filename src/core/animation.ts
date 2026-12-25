@@ -335,7 +335,7 @@ export function countKeys(animation: Animation): number {
 export function checkKeyLimit(animation: Animation): void {
   const count = countKeys(animation);
   if (count > MAX_KEYS) {
-    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects, a shorter frame range, or remove keys with anim.clear.`);
+    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects or remove keys with anim.clear.`);
   }
 }
 
