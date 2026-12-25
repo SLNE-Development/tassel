@@ -467,7 +467,7 @@ export function CameraViewBadge(): ReactNode {
   // The same condition under which Centre shows the renderer switch at this spot.
   const hasSwitch = useApp((s) => {
     const format = docFormat(selectDocState(s));
-    return s.workspace === 'modeling' && !isMinecraftFormat(format) && format !== 'minecraft_item';
+    return s.workspace === 'modeling' && !isMinecraftFormat(format);
   });
   if (!active || !possible) return null;
   return (
