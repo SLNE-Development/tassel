@@ -254,16 +254,14 @@ describe('instances.paint with minDistance', () => {
     // 3,000 instances 2 m apart and 1,000 new points between them: comparing all would read millions of values.
     const set = await instanceSet(Array.from({ length: 3000 }, (_, i) => ({ position: [(i % 60) * 2, 0, Math.floor(i / 60) * 2] })));
     let reads = 0;
+    // x and z are handed out as objects that count each time they are used in a calculation, so that a search
+    // through a copy of the positions is counted too.
+    const counted = (value: number) => ({ valueOf: () => (reads++, value) }) as unknown as number;
     const real = vi.mocked(instanceWorldPosition).getMockImplementation()!;
-    vi.mocked(instanceWorldPosition).mockImplementation(
-      (object, item) =>
-        new Proxy(real(object, item), {
-          get: (position, key) => {
-            if (key === '0' || key === '2') reads++;
-            return Reflect.get(position, key);
-          },
-        }),
-    );
+    vi.mocked(instanceWorldPosition).mockImplementation((object, item) => {
+      const [x, y, z] = real(object, item);
+      return [counted(x), y, counted(z)];
+    });
     const random = seededRandom('between');
     const points = Array.from({ length: 1000 }, () => [random() * 118, random() * 98]);
     const result = await run('instances.paint', { set, points, minDistance: 0.5 });
