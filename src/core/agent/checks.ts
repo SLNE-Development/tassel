@@ -157,7 +157,12 @@ function coplanarPair(state: DocState, a: Entry, b: Entry, o: CheckOptions): { b
   const inRegion = (f: Face) => boxesTouch(f.box, region);
   const facesA = worldFaces(state, a.id).filter(inRegion);
   const facesB = worldFaces(state, b.id).filter(inRegion);
-  const cell = [0, 1, 2].map((i) => Math.max((region.max[i] - region.min[i]) / GRID_CELLS, 1e-6));
+  // Cubic cells sized by the region's longest side: with per-axis sizes, a thin region (two stacked flat
+  // meshes, the typical z-fighting case) gets hair-thin cells on its short axis, every face then spans
+  // more than MAX_CELLS_PER_FACE cells and lands in `large`, and the check falls back to all pairs.
+  const longest = Math.max(...[0, 1, 2].map((i) => region.max[i] - region.min[i]));
+  const side = Math.max(longest / GRID_CELLS, 1e-6);
+  const cell = [side, side, side];
   const range = (box: Bounds, i: number): [number, number] => [
     Math.max(0, Math.min(GRID_CELLS - 1, Math.floor((box.min[i] - slack - region.min[i]) / cell[i]))),
     Math.max(0, Math.min(GRID_CELLS - 1, Math.floor((box.max[i] + slack - region.min[i]) / cell[i]))),

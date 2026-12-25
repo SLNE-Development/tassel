@@ -99,11 +99,15 @@ function gridObject(id: string, n: number, size: number, y: number, shift: numbe
 describe('coplanar check on dense meshes', () => {
   const dense = stateOf([gridObject('a', 140, 70, 0, 0), gridObject('b', 140, 70, 0.005, 0.1)]);
 
-  it('stays fast and still finds the z-fighting', () => {
-    const start = performance.now();
-    const found = runChecks(dense, dense.order, ['coplanar']);
-    expect(performance.now() - start).toBeLessThan(2000);
-    expect(found.some((f) => f.rule === 'coplanar' && !/truncated/.test(f.message))).toBe(true);
+  it('compares each face only with faces nearby and still finds the z-fighting', () => {
+    // Counted work instead of wall-clock time, so a slow or busy machine cannot fail it. Each object has
+    // 140 x 140 quads, so comparing every pair takes hundreds of millions of comparisons. A budget that grows
+    // linearly with the mesh size (50 per quad of both objects) is only enough when each face meets a bounded
+    // number of neighbours; quadratic behaviour runs out of it and reports the pair as truncated.
+    const quads = 2 * 140 * 140;
+    const found = runChecks(dense, dense.order, ['coplanar'], { coplanarMaxComparisons: 50 * quads });
+    expect(found.some((f) => /truncated/.test(f.message))).toBe(false);
+    expect(found.some((f) => f.rule === 'coplanar')).toBe(true);
   });
 
   it('reports when the comparison budget ran out', () => {
