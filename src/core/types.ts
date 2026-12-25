@@ -281,7 +281,11 @@ export interface CuboidFace {
   readonly enabled: boolean;
   /** Texture id (a key of `DocState.textures`), or null for none (exported as "#missing"). */
   readonly texture: string | null;
-  /** Texture variable (without "#") that the model does not define, e.g. in a template; only while `texture` is null. */
+  /**
+   * The texture variable (without "#") the face refers to. Without a texture: one the model does not define, e.g.
+   * in a template. With one: the name it uses for that texture, valid only while the texture has it as key or alias,
+   * or a reference leads to it; absent = the texture's own key.
+   */
   readonly variable?: string;
   /** [x1, y1, x2, y2] in UV pixels (the document's texture size; y down). x1 > x2 mirrors. */
   readonly uv: readonly [number, number, number, number];
@@ -615,6 +619,8 @@ export interface JavaTextureRef {
   readonly folder: string;
   /** The texture variable in the model's "textures", e.g. '0', 'side', 'all'. Unique per document. */
   readonly key: string;
+  /** The other variables that use the same image, written back like `key`; unique per document; absent = none. */
+  readonly aliases?: readonly string[];
   /** Other fields of a texture written as an object (`force_translucent`), written back on export; absent = plain string. */
   readonly extra?: Readonly<Record<string, unknown>>;
 }
