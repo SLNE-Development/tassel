@@ -262,7 +262,7 @@ function KeymapBody() {
       <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[calc(12px*var(--font-scale))] text-faint">
         <button
           disabled={Object.keys(overrides).length === 0}
-          className="flex h-8 items-center gap-2 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] text-dim hover:bg-raised hover:text-text disabled:text-faint/60 disabled:hover:bg-transparent"
+          className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] whitespace-nowrap text-dim hover:bg-raised hover:text-text disabled:text-faint/60 disabled:hover:bg-transparent"
           onClick={resetKeymap}
         >
           <RotateCcw size={14} strokeWidth={1.75} />

@@ -1,7 +1,7 @@
 // User-defined keyboard shortcuts. The defaults live with the actions (actions.ts); this module only
 // keeps what the user changed, per action id, and is persisted in localStorage.
 import { create } from 'zustand';
-import { presets, type PresetId } from './shortcuts/presets';
+import { presetIds, presets, type PresetId } from './shortcuts/presets';
 
 const STORAGE_KEY = 'tessel.keymap';
 /** Where a stored value that cannot be read goes before it is overwritten. */
@@ -49,14 +49,18 @@ export function sanitize(value: unknown): KeymapOverrides {
   return result;
 }
 
+/** Sets an unreadable stored value aside before it is overwritten. An earlier backup stays: each gets a key of its own. */
+export function keepAside(base: string, value: string): void {
+  let key = base;
+  for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${base}.${n}`;
+  localStorage.setItem(key, value);
+}
+
 function save(overrides: KeymapOverrides): void {
   try {
     if (typeof localStorage === 'undefined') return;
     if (unreadable !== null) {
-      // An earlier backup stays: each unreadable value gets a key of its own.
-      let key = BROKEN_KEY;
-      for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${BROKEN_KEY}.${n}`;
-      localStorage.setItem(key, unreadable);
+      keepAside(BROKEN_KEY, unreadable);
       unreadable = null;
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
@@ -65,9 +69,15 @@ function save(overrides: KeymapOverrides): void {
   }
 }
 
+/** A stored preset this version does not know, until the first save has set it aside. */
+let unknownPreset: string | null = null;
+
 function loadPreset(): PresetId {
   try {
-    return globalThis.localStorage?.getItem(PRESET_KEY) === 'blender' ? 'blender' : 'lowpo';
+    const raw = globalThis.localStorage?.getItem(PRESET_KEY) ?? null;
+    const known = presetIds.find((id) => id === raw);
+    if (raw !== null && !known) unknownPreset = raw;
+    return known ?? 'lowpo';
   } catch {
     return 'lowpo';
   }
@@ -78,6 +88,10 @@ export const useKeymap = create<{ overrides: KeymapOverrides; preset: PresetId }
 /** Switches the default shortcuts. The user's own stay. */
 export function setPreset(preset: PresetId): void {
   try {
+    if (unknownPreset !== null) {
+      keepAside(`${PRESET_KEY}.broken`, unknownPreset);
+      unknownPreset = null;
+    }
     globalThis.localStorage?.setItem(PRESET_KEY, preset);
   } catch {
     // Storage full or blocked: the preset still applies for this session.

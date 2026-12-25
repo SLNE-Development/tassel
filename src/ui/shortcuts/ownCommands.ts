@@ -2,7 +2,7 @@
 // command reaches them, so neither an MCP client nor a script can).
 import { create } from 'zustand';
 import { z } from 'zod';
-import { setActionKeys, useKeymap } from '../keymap';
+import { keepAside, setActionKeys, useKeymap } from '../keymap';
 import { validateParams } from './params';
 
 const STORAGE_KEY = 'tessel.commands';
@@ -46,7 +46,7 @@ export const useOwnCommands = create<{ commands: readonly OwnCommand[] }>(() => 
 export function setOwnCommands(commands: readonly OwnCommand[]): void {
   try {
     if (unreadable !== null) {
-      globalThis.localStorage?.setItem(BROKEN_KEY, unreadable);
+      keepAside(BROKEN_KEY, unreadable);
       unreadable = null;
     }
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(commands));
