@@ -1,12 +1,13 @@
 // What a changed document means for parented objects (core/hierarchy.ts). `updateDocState` runs this after every
 // command, so it is the one place where children follow their parents and where deleted parents are resolved.
 // Undo, redo and transactions put back whole states and never come here. DOM-free, pure.
+import { allClips, mapClipTracks } from './clips';
 import { hasZeroScale, inheritsScale, layersOf, localTransform, moveChild, parentedIds, parentOf, sameTransform, tidyTransform, withoutParent, wouldCycle } from './hierarchy';
 import { withTransform } from './modifiers/worldOffsets';
 import { objectIndex } from './objectIndex';
 import { convertTrack, movesObject, type Frame } from './parentKeys';
 import { own } from './state';
-import type { Animation, DocState, ObjectTrack, SceneObject, Transform } from './types';
+import type { DocState, ObjectTrack, SceneObject, Transform } from './types';
 
 export interface FollowOptions {
   /** 'stay': the command moved the origin of objects, not the objects (e.g. baked a transform into the mesh), so nothing follows. */
@@ -32,7 +33,7 @@ export function followParents(before: DocState, after: DocState, options: Follow
 
   // Copied when the first child moves.
   let objects: Record<string, SceneObject> = state.objects;
-  const tracks = new Map<string, ObjectTrack>();
+  const tracks: KeyConversions = new Map();
   const placed = new Set(options.placed);
   for (const id of parentedIds(state.objects)) {
     const child = objects[id];
@@ -45,9 +46,8 @@ export function followParents(before: DocState, after: DocState, options: Follow
     if (!from || sameTransform(from, to)) continue;
     if (hasZeroScale(to) && !hasZeroScale(from)) throw new Error(`"${parent.name}" has child objects, so its scale must not be 0 on any axis (they could not be placed any more)`);
     if (options.children === 'stay') {
-      const track = own(state.animation?.tracks ?? {}, id);
       const inheritScale = inheritsScale(child);
-      if (track) tracks.set(id, convertTrack(track, old.transform, { parent: from, inheritScale }, { parent: to, inheritScale }));
+      tracks.set(id, (track) => convertTrack(track, old.transform, { parent: from, inheritScale }, { parent: to, inheritScale }));
       continue;
     }
     if (child.transform !== old.transform || placed.has(id)) continue;
@@ -59,10 +59,10 @@ export function followParents(before: DocState, after: DocState, options: Follow
   return { state: tracks.size > 0 ? withConverted(state, tracks) : state, warnings: orphans.warnings };
 }
 
-const withConverted = (state: DocState, tracks: ReadonlyMap<string, ObjectTrack>): DocState => ({
-  ...state,
-  animation: { ...state.animation!, tracks: { ...state.animation!.tracks, ...Object.fromEntries(tracks) } } satisfies Animation,
-});
+/** How the keys of objects are converted; applied in every clip that has keys for them. */
+type KeyConversions = Map<string, (track: ObjectTrack) => ObjectTrack>;
+
+const withConverted = (state: DocState, conversions: KeyConversions): DocState => mapClipTracks(state, (id, track) => conversions.get(id)!(track), conversions.keys());
 
 /** Attaches objects whose parent is gone to the nearest ancestor that is left (`adopted`), or to nothing. */
 function adoptOrphans(before: DocState, after: DocState): { state: DocState; adopted: ReadonlySet<string>; warnings: string[] } {
@@ -70,26 +70,26 @@ function adoptOrphans(before: DocState, after: DocState): { state: DocState; ado
   const orphans = objectIndex(after.objects).linked.map((id) => after.objects[id]).filter((obj) => !own(after.objects, obj.parentId!));
   if (orphans.length === 0) return { state: after, adopted, warnings: [] };
   const objects: Record<string, SceneObject> = { ...after.objects };
-  const tracks = new Map<string, ObjectTrack>();
+  const tracks: KeyConversions = new Map();
   const lostMotion: string[] = [];
+  const clips = allClips(before);
   for (const obj of orphans) {
     const gone = own(before.objects, obj.parentId!);
     let animated = false;
     let heir = gone ?? null;
     while (heir && !own(after.objects, heir.id)) {
-      animated ||= movesObject(own(before.animation?.tracks ?? {}, heir.id));
+      animated ||= clips.some((clip) => movesObject(own(clip.tracks, heir!.id)));
       heir = parentOf(before, heir.id);
     }
     if (heir && wouldCycle(after, obj.id, heir.id)) heir = null;
     objects[obj.id] = heir ? { ...obj, parentId: heir.id } : withoutParent(obj);
     if (heir) adopted.add(obj.id);
     if (animated) lostMotion.push(obj.name);
-    const track = own(after.animation?.tracks ?? {}, obj.id);
-    if (!gone || !track) continue;
+    if (!gone) continue;
     const inheritScale = inheritsScale(obj);
     const frame = (parent: Transform): Frame => ({ parent, inheritScale });
     const rest = own(before.objects, obj.id)?.transform ?? obj.transform;
-    tracks.set(obj.id, convertTrack(track, rest, frame(gone.transform), heir ? frame(heir.transform) : null));
+    tracks.set(obj.id, (track) => convertTrack(track, rest, frame(gone.transform), heir ? frame(heir.transform) : null));
   }
   const state = { ...after, objects };
   return { state: tracks.size > 0 ? withConverted(state, tracks) : state, adopted, warnings: lostMotionWarning(lostMotion) };

@@ -423,6 +423,16 @@ export interface Animation {
   readonly camera: readonly CameraKey[];
   /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
   readonly writes?: readonly AnimWrite[];
+  /** Name and settings of this clip (core/clips.ts); absent while the document has one clip without a name. */
+  readonly clip?: ClipInfo;
+}
+
+/** What makes an `Animation` a named clip. `rootMotion` 'remove' takes the horizontal movement of the root out of the export. */
+export interface ClipInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly loop?: boolean;
+  readonly rootMotion?: 'keep' | 'remove';
 }
 
 /** The undoable part of a document. */
@@ -444,6 +454,13 @@ export interface DocState {
   readonly edit: EditState | null;
   /** Keyframe animation; absent = nothing is animated. `objects` always holds the static (un-animated) values. */
   readonly animation?: Animation;
+  /**
+   * The other clips next to the active one (`animation`); absent while there is one clip. `order` holds every clip
+   * id once, the active one included; `others` (by clip id) never holds the active one (core/clips.ts).
+   */
+  readonly clips?: { readonly order: readonly string[]; readonly others: Readonly<Record<string, Animation>> };
+  /** The object whose movement counts as root motion when the document has no armature. Absent = none. */
+  readonly rootObject?: string;
   /** How the document is rendered to pictures (render.* commands; see core/render.ts). Absent = the defaults. */
   readonly render?: RenderSettings;
   /** What kind of document this is (core/formats.ts). Absent = 'free'. Never changes after creation. */

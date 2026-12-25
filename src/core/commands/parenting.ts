@@ -1,7 +1,7 @@
 // Object parenting: attaching objects to others, empties as handles, selecting along the hierarchy.
 // The model is in core/hierarchy.ts, what a parent's change means for its children in core/followParents.ts.
 import { z } from 'zod';
-import { withTracks } from '../animation';
+import { allClips, mapClipTracks } from '../clips';
 import { FREE_ONLY } from '../formats';
 import { ancestorsOf, childrenOf, composeTransform, descendantsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, parentInfo, parentOf, tidyTransform, withoutParent, wouldCycle } from '../hierarchy';
 import { withTransform } from '../modifiers/worldOffsets';
@@ -12,7 +12,7 @@ import { emptyDisplays, type DocState, type ObjectTrack, type SceneObject } from
 import { defineCommand, docState, updateDocState, vec3, withWarnings, type AnyCommand } from './registry';
 import { applySelection, selectMode } from './scene';
 
-const isMoved = (state: DocState, obj: SceneObject) => movesObject(own(state.animation?.tracks ?? {}, obj.id));
+const isMoved = (state: DocState, obj: SceneObject) => allClips(state).some((clip) => movesObject(own(clip.tracks, obj.id)));
 
 export const parentingCommands = [
   defineCommand({
@@ -45,7 +45,8 @@ export const parentingCommands = [
       }
       const uniform = !parent || isUniformScale(parent.transform.scale);
       const objects: Record<string, SceneObject> = {};
-      const tracks: [string, ObjectTrack][] = [];
+      // How the keys of an object are converted, in every clip that has keys for it.
+      const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
       const unscaled: string[] = [];
       const left: string[] = [];
       for (const id of ids) {
@@ -59,9 +60,8 @@ export const parentingCommands = [
         if (!same && old && [old, ...ancestorsOf(state, old.id)].some((o) => isMoved(state, o))) left.push(id);
         if (p.keepTransform) {
           objects[id] = linked;
-          const track = own(state.animation?.tracks ?? {}, id);
           const from: Frame = old && { parent: old.transform, inheritScale: inheritsScale(obj) };
-          if (track) tracks.push([id, convertTrack(track, obj.transform, from, parent && { parent: parent.transform, inheritScale: inherit })]);
+          keys.set(id, (track) => convertTrack(track, obj.transform, from, parent && { parent: parent.transform, inheritScale: inherit }));
         } else {
           const local = localOf(state, obj);
           objects[id] = withTransform(linked, tidyTransform(parent ? composeTransform(parent.transform, local, inherit) : local));
@@ -69,7 +69,7 @@ export const parentingCommands = [
       }
       const changed = Object.keys(objects);
       if (changed.length > 0) {
-        updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...objects }, ...(tracks.length > 0 ? { animation: withTracks(s.animation!, tracks) } : {}) }));
+        updateDocState(ctx, (s) => mapClipTracks({ ...s, objects: { ...s.objects, ...objects } }, (id, track) => keys.get(id)!(track), keys.keys()));
       }
       const now = docState(ctx);
       const warnings: string[] = [];
