@@ -399,6 +399,7 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
  */
 function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels: readonly PanelDef[]; active: PanelDef; onSlot: (element: HTMLElement | null) => void }) {
   const t = useT();
+  const context = usePanelContext();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number) => {
     const next = event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1 : null;
     if (next !== null) {
@@ -409,7 +410,7 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
     else return;
     event.preventDefault();
   };
-  const activeTitle = active.title(t);
+  const activeTitle = active.title(t, context);
   return (
     <div
       data-dock-strip
@@ -425,7 +426,7 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
         {panels.map((panel, index) => {
           const selected = panel.id === active.id;
           const Icon = panel.icon;
-          const title = panel.title(t);
+          const title = panel.title(t, context);
           return (
             <div
               key={panel.id}
@@ -472,8 +473,9 @@ const PanelContent = memo(function PanelContent({ component: Component }: { comp
 
 function GroupView({ group, column, visible, scale }: { group: DockGroup; column: Pick<DockColumn, 'id'>; visible: readonly PanelDef[]; scale: number }) {
   const t = useT();
+  const context = usePanelContext();
   const active = visible.find((p) => p.id === group.active) ?? visible[0];
-  const title = active.title(t);
+  const title = active.title(t, context);
   const bottom = column.id === model.BOTTOM_ID;
   // Where the panel in front puts its extra header controls (see PanelHeader).
   const [slot, setSlot] = useState<HTMLElement | null>(null);

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { XYZ_LABEL_WIDTH, xyzStacked } from './xyzLayout';
+import { XYZ_LABEL_WIDTH, XYZ_SAMPLE, xyzStacked } from './xyzLayout';
+
+describe('XYZ_SAMPLE', () => {
+  it('is the widest value, with its sign', () => {
+    expect(XYZ_SAMPLE).toBe('-12,345');
+    expect(XYZ_SAMPLE.length).toBeGreaterThanOrEqual('12,345'.length + 1);
+  });
+});
 
 describe('xyzStacked', () => {
   it('keeps the name on the left while every field shows its value', () => {

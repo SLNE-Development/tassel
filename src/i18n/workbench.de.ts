@@ -47,7 +47,7 @@ export const workbenchDe = {
     mesh: 'Netz',
     material: 'Material',
     materials: 'Materialien',
-    shading: 'Darstellung',
+    surface: 'Oberfläche',
     noMesh: 'Das aktive Objekt hat kein Netz.',
     materialHint: 'Wähle ein Objekt aus, um sein Material zu sehen, oder ein Material in der Liste „Materialien“.',
     notAssigned: (name: string) => `„${name}“: nicht zugewiesen`,
@@ -65,13 +65,10 @@ export const workbenchDe = {
   },
   /** The head over the viewport: the mode switch on the left, the display on the right. */
   head: {
-    modes: 'Modus',
     mode: { object: 'Objekt', vertex: 'Punkte', edge: 'Kanten', face: 'Flächen' },
     modeMenu: 'Modus wählen',
-    shading: 'Darstellung',
     shadingMenu: 'Darstellung wählen',
     studio: 'Studio',
     pathTracer: 'Pfad-Tracer',
-    renderer: 'Renderer',
   },
 };

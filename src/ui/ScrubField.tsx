@@ -151,11 +151,13 @@ export function ScrubField({
 
   return (
     <label
-      className={`flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent ${axis ? (coloured ? axisEdge[axis] : axisEdgeNeutral) : ''}`}
+      className={`relative flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent ${axis ? (coloured ? axisEdge[axis] : axisEdgeNeutral) : ''}`}
     >
       <span
-        className={`flex h-full shrink-0 cursor-ew-resize touch-none items-center ${
-          axis ? 'w-2' : wide ? 'pr-1 pl-2 text-[calc(12px*var(--font-scale))]' : 'w-6 justify-center text-[calc(11.5px*var(--font-scale))] font-semibold'
+        className={`flex h-full cursor-ew-resize touch-none items-center ${
+          // The scrub handle of an axis field lies over the left of the field (20 px wide), so that it takes no room from the number.
+          axis ? 'absolute inset-y-0 left-0 z-10 w-5 pl-[5px] text-[calc(10px*var(--font-scale))] font-semibold' : 'shrink-0'
+        } ${axis ? '' : wide ? 'pr-1 pl-2 text-[calc(12px*var(--font-scale))]' : 'w-6 justify-center text-[calc(11.5px*var(--font-scale))] font-semibold'
         }`}
         style={{ color: !coloured && axisColour.test(color) ? 'var(--dim)' : color }}
         title={axis ? `${label}: ${t.controls.dragToChange}` : t.controls.dragToChange}
@@ -172,7 +174,8 @@ export function ScrubField({
           if (moved) onScrubEnd?.();
         }}
       >
-        {axis ? null : label}
+        {/* With the coloured edge the axis is told by colour; without it the letter stays, so that no field loses its axis. */}
+        {axis ? (coloured ? null : label) : label}
       </span>
       <input
         ref={inputRef}
@@ -180,7 +183,7 @@ export function ScrubField({
         inputMode="decimal"
         spellCheck={false}
         autoComplete="off"
-        className={`tnum h-full w-full min-w-0 bg-transparent text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none ${axis ? 'pr-[4px]' : 'pr-1.5'}`}
+        className={`tnum h-full w-full min-w-0 bg-transparent text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none ${axis ? `pr-[3px] ${coloured ? 'pl-[4px]' : 'pl-[16px]'}` : 'pr-1.5'}`}
         value={draft ?? format(value)}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.currentTarget.value)}

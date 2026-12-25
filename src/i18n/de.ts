@@ -507,7 +507,6 @@ export const de = {
     position: 'Position',
     rotation: 'Drehung',
     scale: 'Skalierung',
-    mesh: 'Netz',
     vertices: 'Eckpunkte',
     edges: 'Kanten',
     faces: 'Flächen',
@@ -1931,10 +1930,7 @@ export const de = {
   },
   /** The studio renderer: viewport renderer switch and its settings. */
   studioRender: {
-    renderer: 'Renderer',
-    renderers: { viewport: 'Ansicht', studio: 'Studio', path: 'Pfad-Tracer' },
     rendererTips: {
-      viewport: 'Schnelle Editor-Ansicht',
       studio: 'Echtzeit-Renderer mit Schatten, Himmel, Nebel und Kantenglättung – wie in Studio-Bildern',
       path: 'Fotorealistisches Bild rendern (F12)',
     },

@@ -2,7 +2,8 @@ import { Popover } from '@base-ui/react/popover';
 import { Aperture, ChevronDown, Lightbulb, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../app/store';
-import { shadings, type Shading } from '../core/types';
+import { shadings } from '../core/types';
+import { shadingActive, shadingSteps, type Renderer, type ShadingChoiceId } from './shadingChoices';
 import { useT } from '../i18n';
 import { dispatch, runAction, shortcutLabel } from './actions';
 import { activeMode, headModes, useHeadModeContext, type HeadMode, type HeadModeContext } from './headModes';
@@ -25,8 +26,6 @@ type Form = 'labels' | 'icons' | 'menu';
 
 // ---- shading ------------------------------------------------------------------------------------------
 
-type ShadingChoiceId = Shading | 'studio';
-
 interface ShadingChoice {
   id: ShadingChoiceId;
   label: string;
@@ -48,11 +47,15 @@ const studioIcon = Lightbulb;
 function useShadingChoices(studio: boolean): ShadingChoice[] {
   const t = useT();
   const shading = useApp((s) => s.shading);
-  const studioOn = useApp((s) => studio && s.renderer === 'studio');
-  const choose = async (id: Shading) => {
-    // Leaving the studio renderer for the editor look; the shading itself is the same command as ever.
-    if (studio && useApp.getState().renderer === 'studio') await dispatch('view.set_renderer', { renderer: 'viewport' });
-    await runAction(`shading.${id}`);
+  const renderer: Renderer = useApp((s) => s.renderer ?? 'viewport');
+  const state = { shading, renderer, studio };
+  const choose = async (id: ShadingChoiceId) => {
+    // Read when clicked, not when drawn.
+    const now = { renderer: useApp.getState().renderer ?? 'viewport', studio };
+    for (const step of shadingSteps(id, now)) {
+      if (step.kind === 'renderer') await dispatch('view.set_renderer', { renderer: step.renderer });
+      else await runAction(`shading.${step.shading}`);
+    }
   };
   const choices: ShadingChoice[] = shadings.map((id) => ({
     id,
@@ -60,7 +63,7 @@ function useShadingChoices(studio: boolean): ShadingChoice[] {
     tip: t.actions.shading(t.shadings[id]),
     shortcut: shortcutLabel('shading.cycle'),
     icon: shadingIcons[id],
-    active: !studioOn && shading === id,
+    active: shadingActive(id, state),
     run: () => void choose(id),
   }));
   if (studio) {
@@ -70,8 +73,8 @@ function useShadingChoices(studio: boolean): ShadingChoice[] {
       tip: t.studioRender.rendererTips.studio,
       shortcut: undefined,
       icon: studioIcon,
-      active: studioOn,
-      run: () => void dispatch('view.set_renderer', { renderer: 'studio' }),
+      active: shadingActive('studio', state),
+      run: () => void choose('studio'),
     });
   }
   return choices;
@@ -365,7 +368,14 @@ export function ViewportHead({ variant }: { variant: HeadVariant }) {
     const gap = right.current ? Number.parseFloat(getComputedStyle(right.current).columnGap) || 0 : 0;
     const next = headLevel(measure(hidden, gap, modes, render), container.clientWidth);
     if (next !== level) setLevel(next);
+    // Where the head ends (it may be two rows), for what floats below it: the camera badge, the last operation.
+    container.closest<HTMLElement>('[data-viewport-3d]')?.style.setProperty('--view-head-bottom', `${container.offsetTop + container.offsetHeight + 8}px`);
   });
+
+  useLayoutEffect(() => {
+    const view = box.current?.closest<HTMLElement>('[data-viewport-3d]');
+    return () => void view?.style.removeProperty("--view-head-bottom");
+  }, []);
 
   useEffect(() => {
     const container = box.current;

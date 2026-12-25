@@ -3,6 +3,9 @@
 /** Width of the name column of an XYZ row (CSS px), as in the mock-up. */
 export const XYZ_LABEL_WIDTH = 74;
 
+/** The widest value a field has to show in full: three decimals, five digits and a sign. */
+export const XYZ_SAMPLE = '-12,345';
+
 /**
  * Whether the row has to stack (name above the three fields) instead of putting the name on its left.
  * `inner` is the room of the row, `need` what one field needs to show its longest value in full (text

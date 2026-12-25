@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../app/store';
 import { getT } from '../i18n';
-import { requestConfirm } from './confirmPending';
+import { activeFormat } from './format';
 import { openPanel } from './layout/layoutStore';
-import { guards } from './shortcuts/guards';
+import { getPanel, isShown } from './layout/registry';
+import { runGuarded } from './shortcuts/guards';
 import { notifyError } from './toast';
 
 // What the materials panel (a swatch per material of the document) and the material tab share: which
@@ -26,10 +27,14 @@ export function shownMaterialId(state: ReturnType<typeof selectDocState>, focus:
   return own && state.materials[own] ? own : null;
 }
 
-/** Shows the material in the material tab (and brings that tab to the front). */
+/**
+ * Shows the material in the material tab and brings that tab to the front. Where the tab has nothing to show
+ * (the paint workspace, a Minecraft document) the layout stays as it is: only the focus is set.
+ */
 export function showMaterial(materialId: string): void {
-  useMaterialFocus.setState({ materialId, forObject: selectDocState(useApp.getState()).activeId });
-  openPanel(MATERIAL_PANEL);
+  const app = useApp.getState();
+  useMaterialFocus.setState({ materialId, forObject: selectDocState(app).activeId });
+  if (isShown(getPanel(MATERIAL_PANEL), { format: activeFormat(), workspace: app.workspace })) openPanel(MATERIAL_PANEL);
 }
 
 /**
@@ -69,10 +74,9 @@ export async function duplicateMaterial(id: string): Promise<void> {
   }
 }
 
-/** Deletes the material the way every way of starting the command does: a material in use asks first (the guard of `material.delete`). */
+/** Deletes the material the way every way of starting the command does: a material in use asks first (`runGuarded`, the guard of `material.delete`). */
 export function deleteMaterial(id: string): void {
-  const run = () => execute('material.delete', { id }).then(() => undefined, notifyError);
-  void guards['material.delete']({ id }, run, (confirm) => confirm && requestConfirm(confirm), () => {});
+  void runGuarded('material.delete', { id }).catch(notifyError);
 }
 
 // ---- dragging a material onto an object --------------------------------------------------------------

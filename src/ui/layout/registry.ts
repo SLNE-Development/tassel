@@ -18,7 +18,8 @@ export interface PanelContext {
  * and its accessible name stays on its own section (`aria-label`).
  */
 export interface PanelDef extends PanelDefaults {
-  title: (t: Dictionary) => string;
+  /** The name of the panel; `context` lets it differ by format (absent where only the language is known). */
+  title: (t: Dictionary, context?: PanelContext) => string;
   icon: LucideIcon;
   component: ComponentType;
   /** UI action that toggles the panel; its shortcut is shown in View > Panels. */

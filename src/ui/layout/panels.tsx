@@ -102,7 +102,8 @@ export function registerBuiltInPanels(): void {
     ...right,
     id: 'properties',
     order: 40,
-    title: (t) => t.workbench.panels.object,
+    // A Minecraft block keeps "Properties" over its Element, Model and Textures tabs.
+    title: (t, c) => (c && minecraft(c) ? t.properties.title : t.workbench.panels.object),
     icon: SlidersHorizontal,
     component: Properties,
     when: inspecting,

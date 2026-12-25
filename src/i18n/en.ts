@@ -445,7 +445,6 @@ export const en: Dictionary = {
     position: 'Position',
     rotation: 'Rotation',
     scale: 'Scale',
-    mesh: 'Mesh',
     vertices: 'Vertices',
     edges: 'Edges',
     faces: 'Faces',
@@ -1847,10 +1846,7 @@ export const en: Dictionary = {
     filterNone: 'No object matches the filter.',
   },
   studioRender: {
-    renderer: 'Renderer',
-    renderers: { viewport: 'Viewport', studio: 'Studio', path: 'Path tracer' },
     rendererTips: {
-      viewport: 'Fast editor view',
       studio: 'Real-time renderer with shadows, sky, fog and anti-aliasing – as in studio pictures',
       path: 'Render a photorealistic picture (F12)',
     },

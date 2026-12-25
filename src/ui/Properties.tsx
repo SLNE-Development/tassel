@@ -157,7 +157,7 @@ function ObjectProperties({ id }: { id: string }) {
       {editing ? mesh && <ElementSelection mesh={mesh} /> : <TransformRows id={id} />}
       {mesh && (
         <div>
-          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.shading}</h3>
+          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.surface}</h3>
           <div className="flex items-center justify-between">
             <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.properties.smooth}</span>
             <Switch label={t.properties.smooth} checked={smooth} onChange={(next) => void dispatch('scene.set_smooth', { ids: [id], smooth: next })} />
@@ -205,7 +205,7 @@ export function Properties() {
   const minecraft = useIsMinecraft();
   const t = useT();
   return (
-    <section aria-label={t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+    <section aria-label={minecraft ? t.properties.title : t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       {/* The fields edit the active object only; say so when more is selected. */}
       {activeId && selected > 1 && (
         <PanelHeader>

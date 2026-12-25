@@ -44,7 +44,7 @@ export const workbenchEn: typeof workbenchDe = {
     mesh: 'Mesh',
     material: 'Material',
     materials: 'Materials',
-    shading: 'Shading',
+    surface: 'Surface',
     noMesh: 'The active object has no mesh.',
     materialHint: 'Select an object to see its material, or a material in the Materials list.',
     notAssigned: (name: string) => `“${name}”: not assigned`,
@@ -61,14 +61,11 @@ export const workbenchEn: typeof workbenchDe = {
     noSelection: 'Select an object first',
   },
   head: {
-    modes: 'Mode',
     mode: { object: 'Object', vertex: 'Vertices', edge: 'Edges', face: 'Faces' },
     modeMenu: 'Choose mode',
-    shading: 'Shading',
     shadingMenu: 'Choose shading',
     studio: 'Studio',
     pathTracer: 'Path tracer',
-    renderer: 'Renderer',
   },
 };
 

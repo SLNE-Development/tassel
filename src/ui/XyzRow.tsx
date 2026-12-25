@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ScrubField, type Axis } from './ScrubField';
-import { XYZ_LABEL_WIDTH, xyzStacked } from './xyzLayout';
+import { XYZ_LABEL_WIDTH, XYZ_SAMPLE, xyzStacked } from './xyzLayout';
 
 const axes = [
   { axis: 'x', label: 'X', color: 'var(--axis-x)' },
@@ -8,8 +8,6 @@ const axes = [
   { axis: 'z', label: 'Z', color: 'var(--axis-z)' },
 ] as const satisfies readonly { axis: Axis; label: string; color: string }[];
 
-/** The longest value a field has to show in full, as it is written. */
-const WIDEST = '12,345';
 
 /**
  * One vector (position, rotation, size, ...) as a row: its name on the left, then the three axis fields,
@@ -52,8 +50,9 @@ export function XyzRow({
     const field = grid.current?.querySelector('label');
     const input = field?.querySelector('input');
     if (!el || !probe.current || !field || !input) return;
-    // The text, and what a field takes besides it: the scrub handle with the edge, and the padding of the input.
-    const chrome = field.offsetWidth - input.clientWidth + (Number.parseFloat(getComputedStyle(input).paddingRight) || 0);
+    // The text, and what a field takes besides it: whatever sits beside the input, and its padding on both sides.
+    const style = getComputedStyle(input);
+    const chrome = field.offsetWidth - input.clientWidth + (Number.parseFloat(style.paddingRight) || 0) + (Number.parseFloat(style.paddingLeft) || 0);
     const need = Math.ceil(probe.current.offsetWidth + chrome) + 1;
     const gap = Number.parseFloat(getComputedStyle(grid.current!).columnGap) || 0;
     const next = xyzStacked(el.clientWidth, need, gap);
@@ -110,7 +109,7 @@ export function XyzRow({
       </div>
       {/* The widest value in the text of the fields, invisible, to measure what a field needs. */}
       <span ref={probe} aria-hidden className="tnum pointer-events-none invisible absolute top-0 left-0 text-[calc(12.5px*var(--font-scale))] whitespace-nowrap">
-        {WIDEST}
+        {XYZ_SAMPLE}
       </span>
     </div>
   );

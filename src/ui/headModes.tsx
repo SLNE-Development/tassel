@@ -57,7 +57,8 @@ const elementMode = (mode: ElementMode): HeadMode => ({
   id: mode,
   label: (t) => t.workbench.head.mode[mode],
   tip: (t, c) => (c.hasActive || editing(c) ? t.elements[mode].title : t.modeSwitch.selectFirst),
-  shortcut: (c) => (editing(c) ? shortcutLabel(`element.${mode}`) : undefined),
+  // In edit mode its own key; from object mode the key that enters edit mode.
+  shortcut: (c) => shortcutLabel(editing(c) ? `element.${mode}` : 'mode.toggle'),
   icon: ({ size }) => <ElementIcon mode={mode} size={size} />,
   active: (c) => c.elementMode === mode,
   blocked: (c) => !c.hasActive && !editing(c),
