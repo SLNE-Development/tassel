@@ -1,5 +1,4 @@
 import { execute, selectDocState, useApp } from '../../app/store';
-import { newId } from '../../core/state';
 import type { BlendMode, PaintLayer, Texture } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
@@ -47,7 +46,6 @@ export const unwrapTarget = () =>
 /**
  * A new paint texture for the current slot. It starts with what the material shows there; the material's
  * own value then steps aside (it is multiplied with the map), so the look stays the same until paint lands.
- * Both happen in one undo step: undoing only the material value would apply it twice.
  */
 export const createTexture = () =>
   run(async () => {
@@ -55,35 +53,19 @@ export const createTexture = () =>
     if (!material) return;
     const t = getT().paint;
     const size = usePaint.getState().textureSize;
-    const start: Record<PaintSlot, { color: string; neutral?: Record<string, unknown> }> = {
-      baseColor: { color: material.baseColor, neutral: { baseColor: '#ffffff' } },
-      roughness: { color: greyHex(material.roughness), neutral: { roughness: 1 } },
-      metallic: { color: greyHex(material.metallic), neutral: { metallic: 1 } },
-      // Nothing glows until it is painted; the emission colour must be on for the map to show at all.
-      emissive: { color: '#000000', neutral: { emissive: '#ffffff' } },
-      occlusion: { color: '#ffffff' },
-      height: { color: '#808080' },
+    const start: Record<PaintSlot, string> = {
+      baseColor: material.baseColor,
+      roughness: greyHex(material.roughness),
+      metallic: greyHex(material.metallic),
+      // Nothing glows until it is painted.
+      emissive: '#000000',
+      occlusion: '#ffffff',
+      height: '#808080',
     };
-    const { color, neutral } = start[slot];
-    const bind = slot === 'height' ? {} : { materialId: material.id, slot };
-    const changed = neutral && Object.entries(neutral).some(([key, value]) => (material as unknown as Record<string, unknown>)[key] !== value);
-    // Every command goes to the document the material is in, even if the tab changes meanwhile.
-    const target = { documentId: useApp.getState().activeDocId };
-    // The history shows the label; the suffix keeps two runs apart.
-    const transaction = { label: `${t.createTexture} #${newId().slice(0, 4)}` };
-    if (changed) await execute('history.begin_transaction', transaction, target);
-    let created: { id: string; layerId: string };
-    try {
-      created = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color, ...bind }, target)) as typeof created;
-      if (changed) {
-        await execute('material.update', { id: material.id, ...neutral }, target);
-        await execute('history.commit_transaction', transaction, target);
-      }
-    } catch (error) {
-      if (changed) await execute('history.rollback_transaction', transaction, target).catch(() => undefined);
-      throw error;
-    }
-    const { id, layerId } = created;
+    const bind = slot === 'height' ? {} : { materialId: material.id, slot, neutralize: true };
+    // The document the material is in, even if the tab changes before the command starts.
+    const { activeDocId } = useApp.getState();
+    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color: start[slot], ...bind }, { documentId: activeDocId })) as { id: string; layerId: string };
     usePaint.setState((s) => ({
       activeLayer: { ...s.activeLayer, [id]: layerId },
       heightTexture: slot === 'height' ? { ...s.heightTexture, [material.id]: id } : s.heightTexture,

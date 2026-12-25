@@ -20,7 +20,7 @@ describe('createTexture', () => {
     await execute('uv.unwrap', { method: 'smart' });
   });
 
-  it('adds the texture and neutralises the material value in ONE undo step', async () => {
+  it('adds the texture and neutralises the material value in ONE undo step of that name', async () => {
     const before = state();
     const past = doc().past.length;
     await execute('document.mark_saved');
@@ -29,8 +29,12 @@ describe('createTexture', () => {
     expect(material().maps.baseColor).toBeDefined();
     expect(doc().past).toHaveLength(past + 1);
     expect(doc().dirty).toBe(true);
+    expect(doc().step?.command).toBe('paint.create_texture');
+    const after = state();
     await execute('history.undo');
     expect(state()).toBe(before);
+    await execute('history.redo');
+    expect(state()).toBe(after);
   });
 
   it('leaves the document as it was when a step fails', async () => {
