@@ -135,3 +135,36 @@ describe('swapped from / to (#43)', () => {
     expect(corners(JSON.parse(exportJavaModel(reopened)))).toEqual(exported());
   });
 });
+
+describe('chained texture aliases (#41)', () => {
+  const faces = (...variables: string[]) =>
+    element({ faces: Object.fromEntries(variables.map((v, i) => [['north', 'south', 'up', 'down'][i], { uv: [0, 0, 16, 16], texture: `#${v}` }])) });
+  const faceRefs = (model: Json) => Object.values(firstElement(model).faces as Record<string, { texture: string }>).map((f) => f.texture);
+
+  it('follows a chain in any order to the texture', () => {
+    for (const textures of [
+      { a: '#b', b: '#c', c: 'block/stone' },
+      { c: 'block/stone', b: '#c', a: '#b' },
+      { b: '#c', particle: '#a', c: 'block/stone', a: '#b' },
+    ]) {
+      const out = roundtrip({ textures, elements: [faces('a', 'b', 'c')] });
+      expect(faceRefs(out)).toEqual(['#c', '#c', '#c']);
+      expect(out.textures).toEqual({ c: 'block/stone', ...('particle' in textures ? { particle: 'block/stone' } : {}) });
+    }
+  });
+
+  it('keeps every link of a chain that ends in a variable of the parent', () => {
+    const textures = { a: '#b', b: '#c' };
+    const { state, warnings } = importJavaModel(JSON.stringify({ textures, elements: [faces('a')] }));
+    expect(JSON.parse(exportJavaModel(state)).textures).toEqual(textures);
+    expect(warnings.filter((w) => w.includes('does not define'))).toHaveLength(1);
+    expect(importJavaModel(JSON.stringify({ textures }), { inheritedVariables: new Set(['c']) }).warnings).toEqual([]);
+  });
+
+  it('does not hang on a cycle and keeps it', () => {
+    const textures = { a: '#b', b: '#a', s: '#s' };
+    const { state, warnings } = importJavaModel(JSON.stringify({ textures }));
+    expect(JSON.parse(exportJavaModel(state)).textures).toEqual(textures);
+    expect(warnings.some((w) => w.includes('cycle'))).toBe(true);
+  });
+});

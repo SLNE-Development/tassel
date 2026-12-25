@@ -11,6 +11,7 @@ import { blankFace, createCuboid, syncCuboidObject } from './cuboid';
 import { displayIssues } from './display';
 import { defaultJavaSettings } from './schema';
 import { modelToWorld, subVec, tidy } from './space';
+import { followVariable } from './textures';
 import { fromMinecraftRotation } from './transforms';
 import { DEFAULT_VERSION, inRange, isJavaVersion, type Ranged } from './versions';
 
@@ -270,20 +271,26 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     else textureIds.set(key, id);
   }
   const textureRefs: Record<string, string> = {};
+  // Aliases are followed through the whole chain, in whatever order the file lists them: a variable holds its
+  // texture id here, an alias the "#name" it refers to.
+  const variables: Record<string, string> = { ...Object.fromEntries(aliases.map(([key, target]) => [key, `#${target}`])), ...Object.fromEntries(textureIds) };
   for (const [key, target] of aliases) {
-    const id = textureIds.get(target);
-    if (!id) {
-      // Defined by the parent model: kept as a reference and written back on export.
+    const end = followVariable(variables, `#${target}`);
+    if (end.startsWith('#')) {
+      // Defined by the parent model (or a cycle): kept as a reference and written back on export.
       textureRefs[key] = `#${target}`;
-      if (!opts.inheritedVariables?.has(target)) {
+      const last = end.slice(1);
+      if (Object.hasOwn(variables, last)) warnings.push(`Texture variable "${key}" is part of a cycle of references and has no texture`);
+      else if (last === target && !opts.inheritedVariables?.has(target)) {
         warnings.push(`Texture variable "${key}" refers to "#${target}", which the model does not define (it may come from the parent model)`);
       }
       continue;
     }
-    if (key === 'particle') particle = id;
+    if (key === 'particle') particle = end;
     else {
-      textureIds.set(key, id);
-      warnings.push(`Texture variable "${key}" is an alias of "#${target}"; faces using it now use "#${target}"`);
+      const name = textures[end].java!.key;
+      textureIds.set(key, end);
+      warnings.push(`Texture variable "${key}" is an alias of "#${name}"; faces using it now use "#${name}"`);
     }
   }
   // Faces that use a variable only the parent model defines get that texture (written out explicitly on export).

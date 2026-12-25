@@ -16,6 +16,7 @@ import { blankFace, syncCuboidObject } from './cuboid';
 import { textureLocation } from './javaExport';
 import { MISSING_TEXTURE_PNG, importJavaModel, parseLocation } from './javaImport';
 import { modelToWorld, subVec, tidy } from './space';
+import { followVariable } from './textures';
 
 /** Where parent models and their textures come from. Missing files resolve to null. */
 export interface JavaModelSource {
@@ -44,19 +45,6 @@ export function normaliseId(id: string): string | null {
 }
 
 const isBuiltin = (id: string) => /^(minecraft:)?builtin\//.test(id.trim().toLowerCase());
-
-/** Follows `#var` references; returns the final value, or the last `#var` if the chain leads nowhere. */
-export function followVariable(textures: Readonly<Record<string, string>>, value: string): string {
-  let current = value;
-  const seen = new Set<string>();
-  while (current.startsWith('#')) {
-    const name = current.slice(1);
-    if (seen.has(name) || !Object.hasOwn(textures, name)) return current;
-    seen.add(name);
-    current = textures[name];
-  }
-  return current;
-}
 
 /** Every variable of `textures` resolved to a normalised texture id; unresolved and invalid ones are left out. */
 export function resolveVariables(textures: Readonly<Record<string, string>>): Record<string, string> {
