@@ -18,7 +18,7 @@ function camera(reversed = true): PerspectiveCamera {
 }
 
 const frustumsOf = (rig: ReturnType<typeof createSunRig>): number[][] =>
-  rig.csm.frustums.map((f) => [f.vertices.near[0].z, f.vertices.far[0].z]);
+  rig.csm.frustums.map((f) => [...f.vertices.near, ...f.vertices.far].flatMap((v) => [v.x, v.y, v.z]));
 
 describe('studio sun rig', () => {
   it('has its cascades with the shadow softness before the first draw', () => {

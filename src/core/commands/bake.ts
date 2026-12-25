@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { ASSET_ID_SEPARATOR, partMaterial, syncInstance } from '../assets/model';
+import { partMaterial, syncInstance } from '../assets/model';
 import { defaultMaterial, textureDataProblem } from '../materials';
 import { evaluateObject } from '../modifiers/evaluate';
 import { REFS_HINT, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import type { BakeOutput, BakeRequest, DocState, Material, SceneObject, Texture, TextureSlot } from '../types';
+import { isAssetOwnedId } from './assets';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 /** Runs a reference lookup and names the role ("Target", "Source", ...) in its error. */
@@ -103,7 +104,7 @@ function storeResult(ctx: CommandContext, output: BakeOutput, size: number, targ
       const found = shownId === null ? undefined : own(state.materials, shownId);
       // A material any asset brought would be replaced by that asset's reload, and one other objects show would
       // change for them too: work on a copy.
-      const shared = found && (found.id.includes(ASSET_ID_SEPARATOR) || usedByOthers(state, targetId, found.id));
+      const shared = found && (isAssetOwnedId(found.id) ||usedByOthers(state, targetId, found.id));
       let base: Material;
       if (found && !shared) base = found;
       else if (found) base = { ...found, id: newId(), name: uniqueName(names, found.name) };

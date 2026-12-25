@@ -23,12 +23,15 @@ export function ColorRow({ label, value, onCommit, onScrub, onScrubEnd }: { labe
   useEffect(() => {
     const input = picker.current;
     if (!input) return;
-    const onChange = () => {
+    // On `document`, not on the input: React delegates at the root, so a listener on the input would run before
+    // React's own onChange for a `change` without a preceding `input`, and the drag would end before its colour came.
+    const onChange = (event: Event) => {
+      if (event.target !== input) return;
       drag.current.end(`${input.value}${alphaRef.current}`);
       setDraft(null);
     };
-    input.addEventListener('change', onChange);
-    return () => input.removeEventListener('change', onChange);
+    document.addEventListener('change', onChange);
+    return () => document.removeEventListener('change', onChange);
   }, []);
 
   const shown = draft ?? (value ? value.slice(0, 7) : '#000000');
