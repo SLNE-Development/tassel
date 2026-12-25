@@ -166,7 +166,9 @@ class PaintSession {
         // An image without layers (imported, generated) gets them on the first stroke.
         if (!stroke.layerId && !texture.layers?.length) {
           const { layerId } = (await execute('paint.add_layer', { textureId }, { documentId: docId })) as { layerId: string };
-          usePaint.setState((s) => ({ activeLayer: { ...s.activeLayer, [textureId]: layerId } }));
+          stroke.layerId = layerId;
+          // The choice is kept per texture id, which another visible document may share.
+          if (useApp.getState().activeDocId === docId) usePaint.setState((s) => ({ activeLayer: { ...s.activeLayer, [textureId]: layerId } }));
           texture = textureIn(docId, textureId)!;
         }
         const layer = stroke.layerId ? texture.layers?.find((l) => l.id === stroke.layerId) : activeLayerOf(texture);

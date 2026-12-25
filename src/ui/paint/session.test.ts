@@ -287,6 +287,23 @@ describe('PaintSession when the tab changes', () => {
     expect(Object.keys(useApp.getState().docs)).toEqual([second]);
   });
 
+  it('selects the layer it adds only while its document is visible', async () => {
+    await open({ layers: false });
+    const release = holdQueue();
+    paintSession.begin(brush);
+    paintSession.add(line);
+    paintSession.end();
+    show(second);
+    // The other document's choice for the texture with the same id.
+    const choice = { [start.id]: 'chosen-there' };
+    usePaint.setState({ activeLayer: choice });
+    await release();
+    await settled();
+    expect(usePaint.getState().activeLayer).toEqual(choice);
+    const [image, added] = textureOf(first).layers!;
+    expect(added.data).not.toBe(image.data);
+  });
+
   it('stays on the layer that was selected when it began', async () => {
     await open();
     const bottom = start.layers![0].id;
