@@ -179,10 +179,12 @@ function applyMove(out: Uint8ClampedArray, layer: Uint8ClampedArray, w: number, 
   for (let y = 0; y < h; y++) {
     const ty = y + dy;
     if (ty < 0 || ty >= h) continue;
+    if (op.within && (ty < op.within.y || ty >= op.within.y + op.within.height)) continue;
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
       const tx = x + dx;
       if (!sel[p] || tx < 0 || tx >= w) continue;
+      if (op.within && (tx < op.within.x || tx >= op.within.x + op.within.width)) continue;
       const i = p * 4;
       if (layer[i + 3] === 0) continue;
       paintPixel(out, (ty * w + tx) * 4, layer[i], layer[i + 1], layer[i + 2], layer[i + 3] / 255, mode);

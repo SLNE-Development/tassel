@@ -98,6 +98,7 @@ pub fn run() {
       files::read_java_model_file,
       files::read_binary_file,
       files::write_text_file,
+      files::write_palette_file,
       files::project_file_times,
       files::refused_paths,
       files::write_binary_file,

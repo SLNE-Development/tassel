@@ -4,7 +4,7 @@ import { tryTextureLocation, validFolder, validNamespace } from '../../core/text
 import { useT } from '../../i18n';
 import { inputClass, labelClass, primaryButton, ProjectDialog, quietButton } from '../projects/dialogParts';
 import { notifyError, notifySuccess } from '../toast';
-import { refreshLibrary, useLibraryUi } from './libraryUi';
+import { importIntoLibrary, refreshLibrary, useLibraryUi } from './libraryUi';
 
 /** The file as a PNG (base64); JPEG and WebP are converted, as resource packs only use PNG. */
 async function pngBase64(file: File): Promise<string> {
@@ -60,16 +60,11 @@ function ImportDialog() {
   const submit = async () => {
     if (!files || !okNamespace || !okFolder) return;
     close();
-    let imported = 0;
-    for (const file of files) {
-      try {
-        const data = await pngBase64(file);
-        await execute('library.import', { name: textureFileName(file.name) || 'texture', data, namespace, folder: cleanFolder });
-        imported++;
-      } catch (error) {
-        notifyError(error);
-      }
-    }
+    const imported = await importIntoLibrary(
+      files.map((file) => ({ name: textureFileName(file.name) || 'texture', data: () => pngBase64(file) })),
+      namespace,
+      cleanFolder,
+    );
     if (imported > 0) notifySuccess(t.library.imported(imported), `${namespace}:${cleanFolder}`);
     await refreshLibrary(false);
   };
