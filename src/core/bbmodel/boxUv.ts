@@ -11,8 +11,8 @@ export function boxUvFaces(offset: readonly [number, number], size: readonly [nu
   const north: UvRect = [u + dz, v + dz, u + dz + dx, v + dz + dy];
   const west: UvRect = [u + dz + dx, v + dz, u + 2 * dz + dx, v + dz + dy];
   const south: UvRect = [u + 2 * dz + dx, v + dz, u + 2 * dz + 2 * dx, v + dz + dy];
-  const up: UvRect = [u + dz, v, u + dz + dx, v + dz];
-  const down: UvRect = [u + dz + dx, v + dz, u + dz + 2 * dx, v];
+  const up: UvRect = [u + dz + dx, v + dz, u + dz, v];
+  const down: UvRect = [u + dz + 2 * dx, v, u + dz + dx, v + dz];
   const faces: Record<CuboidFaceName, UvRect> = mirror ? { east: west, west: east, north, south, up, down } : { east, west, north, south, up, down };
   if (mirror) for (const name of Object.keys(faces) as CuboidFaceName[]) faces[name] = [faces[name][2], faces[name][1], faces[name][0], faces[name][3]];
   return faces;
