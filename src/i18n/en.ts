@@ -2089,6 +2089,7 @@ export const commandTitles: Record<string, string> = {
   'mesh.fill': 'Fill Face',
   'mesh.dissolve': 'Dissolve',
   'mesh.rip': 'Rip',
+  'mesh.slide': 'Slide',
 
   'uv.unwrap': 'Unwrap UVs',
   'uv.clear': 'Clear UVs',

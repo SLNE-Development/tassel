@@ -10,6 +10,7 @@ import { flipFaces } from '../mesh/ops/flip';
 import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
 import { ripEdges } from '../mesh/ops/rip';
+import { slideEdges, slideVertex } from '../mesh/ops/slide';
 import { subdivideFaces } from '../mesh/ops/subdivide';
 import { transformVertices } from '../mesh/ops/transform';
 import { carried, type MeshOpResult } from '../mesh/ops/types';
@@ -617,6 +618,38 @@ export const meshCommands = [
           return makeEdge(a, b);
         });
       return applyOp(ctx, ripEdges(mesh, outline, faces));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.slide',
+    title: 'Gleiten',
+    description:
+      'Slide the selected edges (or, in vertex mode, the edges between the selected vertices) sideways along the edges next to them without changing the topology, ' +
+      'e.g. to move an edge loop between its neighbours. Every vertex of a chain moves along its rail: the one edge at the vertex that lies on that side of the chain. ' +
+      '`factor` is the fraction of the rail (-1..1): positive slides to the left of the chain, negative to the right, where the chain is walked from its lowest-index end ' +
+      'and left is the face that runs along the edge in that direction. Instead of relying on the sign pass `toward`, a vertex that one of the rails ends at: the chain slides to that side by |factor|. ' +
+      'Vertices without a rail on that side (no face there) stay and are counted as `stuck`; the result also gives `moved`. Branching selections and face mode are refused. ' +
+      'With exactly one vertex selected in vertex mode it slides that vertex along its edge to the neighbour `toward` (required, factor 0..1). ' +
+      'The selection stays; UVs and marked edges are kept, the UVs are not corrected for the new position.',
+    params: z.object({
+      factor: z.number().min(-1).max(1).describe('Fraction of the way along the rail; the sign picks the side (see above).'),
+      toward: index.optional().describe('A vertex the slide goes towards: the end of a rail (edge slide), or the neighbour to slide to (single vertex).'),
+    }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'face') throw new Error('mesh.slide works on edges: select edges (or vertices) instead of faces');
+      const vertices = edit.elementMode === 'vertex' ? selectedVertices(mesh, edit) : [];
+      if (edit.elementMode === 'vertex' && vertices.length === 0) throw new Error('mesh.slide needs a selected vertex or edge');
+      if (vertices.length === 1) {
+        if (p.toward === undefined) throw new Error('mesh.slide needs `toward`, the neighbour to slide the selected vertex to');
+        const result = slideVertex(mesh, vertices[0], p.toward, p.factor);
+        return { ...applyOp(ctx, result, true), moved: result.moved, stuck: result.stuck };
+      }
+      const edges = selectedEdges(mesh, edit);
+      if (edges.length === 0) throw new Error('mesh.slide needs selected edges');
+      const result = slideEdges(mesh, edges, p.factor, p.toward);
+      return { ...applyOp(ctx, result, true), moved: result.moved, stuck: result.stuck };
     },
   }),
 

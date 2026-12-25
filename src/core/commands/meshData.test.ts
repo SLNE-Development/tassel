@@ -144,6 +144,8 @@ const rows: Row[] = [
   // The loose face keeps its marked edges, and so does the face it came loose from.
   { command: 'mesh.rip', carries: true, apply: edit('face', [4], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
   { command: 'mesh.rip', carries: true, note: 'a vertex', apply: edit('vertex', [6], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
+  // The rails of the front edge run along the front face, so it moves; the UVs stay as they are.
+  { command: 'mesh.slide', carries: true, sameCorners: true, apply: edit('edge', [[6, 7]], 'mesh.slide', { factor: 0.5 }), seams: 2, sharp: 2 },
   { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
   { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {

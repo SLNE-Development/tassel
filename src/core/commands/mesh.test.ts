@@ -170,7 +170,7 @@ describe('everything else requires edit mode', () => {
         'mesh.select_less', 'mesh.select_loop', 'mesh.select_ring', 'mesh.select_by', 'mesh.get_elements',
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
-        'mesh.dissolve', 'mesh.rip',
+        'mesh.dissolve', 'mesh.rip', 'mesh.slide',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -180,7 +180,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
@@ -738,6 +738,58 @@ describe('mesh.transform with objectId and vertices', () => {
     expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
     expect(app.activeDocId).toBe(second);
     expect(mesh()).toBe(untouched);
+  });
+});
+
+describe('mesh.slide', () => {
+  it('slides the selected edge along the faces next to it and keeps the selection', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = mesh();
+    const result = await run('mesh.slide', { factor: 0.5 });
+    expect(result).toMatchObject({ vertices: 8, faces: 6, moved: 2, stuck: 0, elementMode: 'edge', selected: 1 });
+    // The +Z face is on the left of the walk 6 -> 7: the edge moves down along it.
+    expect(positionsOf([6, 7])).toEqual([[-1, 0, 1], [1, 0, 1]]);
+    expect(mesh().faces).toBe(before.faces);
+    expect(edit().edges).toEqual([[6, 7]]);
+    expect(result.selectionBounds).toEqual({ min: [-1, 0, 1], max: [1, 0, 1] });
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+  });
+
+  it('a negative factor slides to the other side, `toward` names it by a vertex', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    await run('mesh.slide', { factor: -0.5 });
+    expect(positionsOf([6, 7])).toEqual([[-1, 1, 0], [1, 1, 0]]);
+    await run('history.undo');
+    await run('mesh.slide', { factor: 1, toward: 5 });
+    expect(positionsOf([6, 7])).toEqual([[-1, -1, 1], [1, -1, 1]]);
+    await expect(run('mesh.slide', { factor: 1, toward: 0 })).rejects.toThrow('not at the end of any rail');
+  });
+
+  it('slides a single vertex towards a neighbour', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [6] });
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs `toward`');
+    await expect(run('mesh.slide', { factor: -0.5, toward: 7 })).rejects.toThrow('between 0 and 1');
+    await expect(run('mesh.slide', { factor: 0.5, toward: 0 })).rejects.toThrow('not a neighbour');
+    expect(await run('mesh.slide', { factor: 0.5, toward: 7 })).toMatchObject({ moved: 1, elementMode: 'vertex', selected: 1 });
+    expect(positionsOf([6])).toEqual([[0, 1, 1]]);
+    expect(edit().vertices).toEqual([6]);
+  });
+
+  it('refuses face mode and an empty selection and changes nothing', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0] });
+    const before = app;
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('select edges');
+    await run('edit.set_element_mode', { mode: 'edge' });
+    await run('mesh.select_none');
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs selected edges');
+    expect(mesh()).toBe(before.docs[before.activeDocId].state.objects[cube].mesh);
+    await expect(run('mesh.slide', {})).rejects.toThrow();
+    await expect(run('mesh.slide', { factor: 2 })).rejects.toThrow();
   });
 });
 
