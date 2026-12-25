@@ -218,6 +218,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   });
 
   const placement = placementMatrix(options);
+  // Objects that are attached to others or have some attached keep their origin when they are placed.
+  const keys = new Set(sources.map((o) => o.key));
+  const parents = new Set(minecraft ? [] : sources.map((o) => o.parentKey).filter((key) => key !== undefined && keys.has(key)));
+  const isLinked = (o: (typeof sources)[number]) => !minecraft && (parents.has(o.key) || parents.has(o.parentKey));
   const objects: Record<string, SceneObject> = { ...state.objects };
   const objectNames = state.order.map((id) => state.objects[id].name);
   const idOfKey = new Map<string, string>();
@@ -225,7 +229,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     // An empty has no vertices to bake into: where a placement would shear it, it gets the closest transform.
     const placed = placement && source.empty
       ? { transform: tidyTransform(composeTransform(placementTransform(options), source.transform)), mesh: source.mesh, baked: false }
-      : placement ? placeObject(source.transform, source.mesh, placement) : { transform: source.transform, mesh: source.mesh, baked: false };
+      : placement ? placeObject(source.transform, source.mesh, placement, isLinked(source) ? placementTransform(options).scale : undefined) : { transform: source.transform, mesh: source.mesh, baked: false };
     const object: SceneObject = {
       id: newId(),
       name: uniqueName(objectNames, source.name || fallbackName),
