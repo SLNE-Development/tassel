@@ -5,7 +5,7 @@ import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
-import { LiveEdit } from '../live';
+import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
 import { layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
@@ -213,28 +213,6 @@ function Height({ materialId, textureId }: { materialId: string; textureId: stri
 }
 
 // --- Layers ----------------------------------------------------------------------------------
-
-/**
- * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command
- * re-encodes the texture, so it is still running when the next drag (or key press) starts: that one
- * waits for it instead of running into it.
- */
-function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
-  const state = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous: Promise<void> }>({ edit: null, last: Promise.resolve(), previous: Promise.resolve() });
-  return {
-    scrub(params) {
-      const s = state.current;
-      const edit = (s.edit ??= new LiveEdit());
-      s.last = s.previous.then(() => edit.apply('paint.update_layer', params));
-      return s.last;
-    },
-    end() {
-      const s = state.current;
-      s.previous = s.last;
-      s.edit = null;
-    },
-  };
-}
 
 function ActionButton({ id, icon, disabled }: { id: string; icon: ReactNode; disabled?: boolean }) {
   const { title } = getAction(id);
