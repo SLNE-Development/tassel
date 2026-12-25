@@ -24,6 +24,11 @@ export function answerDiskChange(choice: DiskChoice): void {
   answer?.(choice);
 }
 
+/** Cancels the open question, if any: for a dialog that opens on top of it and then saves itself. */
+export function cancelDiskQuestion(): void {
+  if (usePendingDiskChange.getState().answer) answerDiskChange('cancel');
+}
+
 /** How many dialogs that show the question are mounted (none in a crashed editor). */
 let dialogs = 0;
 

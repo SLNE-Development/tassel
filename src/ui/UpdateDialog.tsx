@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Download, RotateCcw, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp } from '../app/store';
+import { cancelDiskQuestion } from '../bridge/saveGuard';
 import { deferUpdate, downloadUpdate, installUpdate, keepVersion, rollback, skipUpdate, unsavedDocuments, useUpdater } from '../app/updater';
 import { getT, useT } from '../i18n';
 import { describeSaveResult, saveAllDocuments } from './saveAll';
@@ -12,7 +13,10 @@ const quietButton = `${buttonBase} text-dim hover:bg-raised hover:text-text`;
 const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-110`;
 
 /** For the updater: false if cancelled. What is only still unsaved stops it there, with the names. */
-async function saveAll(): Promise<boolean> {
+export async function saveAll(): Promise<boolean> {
+  // This dialog may have opened on top of a question about a changed file, which would cancel the save silently.
+  cancelDiskQuestion();
+  // This dialog may have opened on top of a question about a changed file, which would cancel the save silently.
   const result = await saveAllDocuments();
   if (result.status !== 'saved' && result.failed.length + result.textures.length > 0) throw new Error(describeSaveResult(result, getT().crash));
   return result.status !== 'cancelled';

@@ -114,6 +114,13 @@ describe('saving a file that changed on disk when nobody can be asked (crash scr
     expect(written).toEqual([]);
   });
 
+  it('does not point to an Overwrite button, which the crash screen does not have', async () => {
+    const { en } = await import('../i18n/en');
+    const { de } = await import('../i18n/de');
+    expect(en.files.changedFileKept).toContain('save again');
+    expect(de.files.changedFileKept).toContain('erneut');
+  });
+
   it('suggests the copy name in the language of the app', async () => {
     await changedDocument();
     const original = useApp.getState().preferences.language;

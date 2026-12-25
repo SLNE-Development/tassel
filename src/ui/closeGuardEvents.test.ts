@@ -71,6 +71,21 @@ describe('the desktop close guard', () => {
     store.useApp.setState((app) => ({ docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], dirty: false } } }));
   });
 
+  it('keeps a question that "Save All and Quit" itself opened when another close request comes', async () => {
+    const { usePendingDiskChange } = await import('../bridge/saveGuard');
+    const { useUi } = await import('./uiStore');
+    useUi.setState({ quitOpen: true });
+    store.useApp.setState((app) => ({ docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], dirty: true } } }));
+    const answer = vi.fn();
+    usePendingDiskChange.setState({ name: 'Chair', answer });
+    mocks.handlers[0]({ preventDefault: () => {} });
+    expect(answer).not.toHaveBeenCalled();
+    expect(usePendingDiskChange.getState().answer).toBe(answer);
+    usePendingDiskChange.setState({ name: null, answer: null });
+    useUi.setState({ quitOpen: false });
+    store.useApp.setState((app) => ({ docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], dirty: false } } }));
+  });
+
   it('does not block a reload the user confirmed', () => {
     jobs.startJob({ kind: 'render', title: 'Video', total: null });
     guard.reloadNow();

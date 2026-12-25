@@ -2,7 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { create } from 'zustand';
 import { useApp } from '../app/store';
-import { answerDiskChange, usePendingDiskChange } from '../bridge/saveGuard';
+import { cancelDiskQuestion } from '../bridge/saveGuard';
 import { busyWork } from '../app/updater';
 import { documentName } from '../i18n';
 import type { SaveAllResult } from './saveAll';
@@ -74,7 +74,10 @@ export function mayQuitAfterSave(result: SaveAllResult, named: readonly string[]
  * later is drawn on top, and "Save All and Quit" would otherwise meet that question and be cancelled silently.
  */
 export function openQuitDialog(): void {
-  if (usePendingDiskChange.getState().answer) answerDiskChange('cancel');
+  // Open already: a question now open comes from its own "Save All and Quit" and must stay.
+  // Open already: a question now open comes from its own "Save All and Quit" and must stay.
+  if (useUi.getState().quitOpen) return;
+  cancelDiskQuestion();
   useUi.setState({ quitOpen: true });
 }
 
