@@ -690,7 +690,8 @@ describe('asset.define with replace in a hierarchy', () => {
     const [p, a, b, kid] = [await cube('P'), await cube('A', { position: [2, 0, 0] }), await cube('B', { position: [3, 0, 0] }), await cube('Kid', { position: [2, 3, 0] })];
     await parent(a, p);
     await parent(kid, a);
-    const { instanceId } = await run('asset.define', { fromIds: [a, b], replace: true });
+    const { instanceId, warnings } = await run('asset.define', { fromIds: [a, b], replace: true });
+    expect(warnings.join(' ')).toContain('no common parent');
     expect('parentId' in obj(instanceId)).toBe(false);
     expect(obj(kid).parentId).toBe(p);
   });

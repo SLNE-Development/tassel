@@ -121,12 +121,14 @@ function assetFromObjects(
   return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin, used };
 }
 
+const DETACHED = 'The replaced objects had no common parent that the instance could be attached to, so it has none (scene.set_parent attaches it), and objects below them went to their nearest remaining parent.';
+
 /**
  * The place of an instance in the hierarchy when it replaces the objects `used`: below the parent that is left above
  * all of them, if there is one. Objects attached to a replaced one move over to the instance (`children`, with their
  * keys converted) if the same parent is left above them; the others keep what is left (core/followParents.ts).
  */
-function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; tracks: [string, ObjectTrack][]; lostMotion: string[] } {
+function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; tracks: [string, ObjectTrack][]; lostMotion: string[]; detached: boolean } {
   const removed = new Set(used);
   const left = (id: string) => ancestorsOf(state, id).find((ancestor) => !removed.has(ancestor.id));
   const above = left(used[0]);
@@ -148,7 +150,7 @@ function replacedFamily(state: DocState, used: readonly string[], instance: Scen
       if (gone.some((ancestor) => movesObject(own(state.animation?.tracks ?? {}, ancestor.id)))) lostMotion.push(child.name);
     }
   }
-  return { instance: placed, children, tracks, lostMotion };
+  return { instance: placed, children, tracks, lostMotion, detached: !parent && used.some((id) => left(id) !== undefined) };
 }
 
 export const assetCommands = [
@@ -190,6 +192,7 @@ export const assetCommands = [
       const skipped = ids.filter((o) => !used.includes(o));
       const linked = used.some((o) => parentOf(before, o) || childrenOf(before, o).length > 0);
       let lost: string[] = [];
+      let detached = false;
       const warnings = updateDocState(ctx, (s) => {
         let next = installAsset(s, { asset, materials: {}, textures: {} });
         if (!p.replace) return next;
@@ -202,12 +205,13 @@ export const assetCommands = [
         objects[placed.id] = family.instance;
         for (const child of family.children) objects[child.id] = child;
         lost = family.lostMotion;
+        detached = family.detached;
         const instance = family.instance;
         if (family.tracks.length > 0) next = { ...next, animation: withTracks(next.animation!, family.tracks) };
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
-      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], lostMotionWarning(lost), warnings) };
+      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], detached ? [DETACHED] : [], lostMotionWarning(lost), warnings) };
     },
   }),
 
