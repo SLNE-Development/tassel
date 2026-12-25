@@ -192,3 +192,139 @@ describe('Shift+click', () => {
     expect(await painted(a)).toBe(2);
   });
 });
+
+describe('a drag over a change of frame', () => {
+  async function strip() {
+    const id = await addTexture('fire', 16, 32, 100, 200);
+    await execute('texture.set_animation', { id, animation: { frametime: 1, interpolate: false } });
+    await show(id);
+    const before = await bytes(id);
+    return { id, before, half: before.length / 2 };
+  }
+
+  it('stops the playback when it starts', async () => {
+    const t = await strip();
+    usePixel.setState({ playing: true });
+    pixelTools.down(at(1, 1));
+    expect(usePixel.getState().playing).toBe(false);
+    pixelTools.cancel();
+    await settled(t.id);
+  });
+
+  it.each(['2D', '3D'])('paints the frame it started in (%s: the pointer is offset by the frame shown)', async (view) => {
+    const t = await strip();
+    pixelTools.down(at(1, 1));
+    usePixel.setState({ frame: 1 });
+    // The 2D editor sends the release position again, the 3D view does not.
+    if (view === '2D') pixelTools.move(at(4, 17));
+    pixelTools.up();
+    await settled(t.id);
+    const after = await bytes(t.id);
+    expect(after.slice(t.half)).toEqual(t.before.slice(t.half));
+    const red = (x: number) => Array.from(after.subarray((16 + x) * 4, (16 + x) * 4 + 4));
+    expect(red(1)).toEqual([255, 0, 0, 255]);
+    expect(red(4)).toEqual(view === '2D' ? [255, 0, 0, 255] : [100, 100, 100, 255]);
+  });
+
+  it('does not erase anything on a plain click with the move tool', async () => {
+    const t = await strip();
+    usePixel.setState({ tool: 'move' });
+    pixelTools.down(at(1, 1));
+    usePixel.setState({ frame: 1 });
+    pixelTools.move(at(1, 17));
+    pixelTools.up();
+    await settled(t.id);
+    expect(await bytes(t.id)).toEqual(t.before);
+  });
+});
+
+describe('a drag whose target changes', () => {
+  async function two() {
+    const a = await addTexture('a', 16, 16, 100);
+    const b = await addTexture('b', 16, 16, 100);
+    await show(a);
+    return { a, b };
+  }
+  const untouched = async (id: string) => expect(await painted(id)).toBe(0);
+  const painted = async (id: string) => {
+    const pixels = await bytes(id);
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 255 && pixels[i + 1] === 0) count++;
+    return count;
+  };
+
+  it.each(['move', 'up'] as const)('is dropped on %s after another texture was chosen', async (end) => {
+    const { a, b } = await two();
+    pixelTools.down(at(1, 1));
+    await show(b);
+    if (end === 'move') {
+      pixelTools.move(at(5, 1));
+      expect(pixelTools.active).toBe(false);
+    }
+    pixelTools.up();
+    await settled(b);
+    await untouched(a);
+    await untouched(b);
+    expect(pixelSession.sample(1, 1)).toEqual([100, 100, 100, 255]);
+  });
+
+  it('is dropped while the other texture is still loading', async () => {
+    const { a, b } = await two();
+    pixelTools.down(at(1, 1));
+    usePixel.setState({ textureId: b });
+    pixelTools.up();
+    await settled(b);
+    await untouched(a);
+    await untouched(b);
+  });
+
+  it('is dropped when the element made active shows another texture', async () => {
+    const { a, b } = await two();
+    usePixel.setState({ textureId: null });
+    await settled(a);
+    pixelTools.down(at(1, 1));
+    await execute('cuboid.add', { from: [0, 0, 0], to: [4, 4, 4], texture: b });
+    await settled(b);
+    pixelTools.up();
+    await settled(b);
+    await untouched(a);
+    await untouched(b);
+  });
+
+  it('is dropped when an undo takes its layer away', async () => {
+    const { a } = await two();
+    await execute('paint.add_layer', { textureId: a, name: 'one' });
+    await settled(a);
+    await execute('paint.add_layer', { textureId: a, name: 'two' });
+    await settled(a);
+    pixelTools.down(at(1, 1));
+    await execute('history.undo');
+    await settled(a);
+    pixelTools.up();
+    await settled(a);
+    await untouched(a);
+  });
+
+  it('is dropped in another document holding the same texture', async () => {
+    const { a } = await two();
+    pixelTools.down(at(1, 1));
+    const copy = state();
+    await execute('document.new', { format: 'minecraft_java' });
+    useApp.setState((s) => ({ docs: { ...s.docs, [s.activeDocId]: { ...s.docs[s.activeDocId], state: copy } } }));
+    await settled(a);
+    pixelTools.up();
+    await settled(a);
+    await untouched(a);
+  });
+
+  it('goes on when the texture was only painted on meanwhile', async () => {
+    const { a } = await two();
+    pixelTools.down(at(1, 1));
+    await execute('paint.pixel_stroke', { textureId: a, points: [[8, 8]], color: '#ff0000' });
+    await settled(a);
+    pixelTools.move(at(3, 1));
+    pixelTools.up();
+    await settled(a);
+    expect(await painted(a)).toBe(4);
+  });
+});
