@@ -1,5 +1,6 @@
 // From the document to bake jobs: evaluated meshes in world space. DOM-free.
-import { Matrix3 } from 'three';
+import { Matrix3, type Matrix4 } from 'three';
+import { instanceWorldTransform } from '../core/instances/model';
 import { triangulate } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { BakeRequest, DocState } from '../core/types';
@@ -9,14 +10,11 @@ import type { BakeJob, Soup } from './bake';
 type WorldSoup = Soup & { uvs?: Float32Array };
 
 /**
- * An object's evaluated mesh (after modifiers) as world-space triangles with smooth or flat normals,
- * transformed the way the viewport does it (normals by the normal matrix). A mirroring transform turns
- * the winding around, so that triangles always wind counter-clockwise seen from their front.
+ * Transforms local-space triangles in place, the way the viewport does it (normals by the normal matrix).
+ * A mirroring transform turns the winding around, so that triangles always wind counter-clockwise seen
+ * from their front.
  */
-export function worldSoup(state: DocState, id: string, smooth: boolean): WorldSoup {
-  const object = state.objects[id];
-  const soup = triangulate(evaluateObject(state, id).mesh, smooth);
-  const matrix = transformMatrix(object.transform);
+function toWorld(soup: WorldSoup, matrix: Matrix4): WorldSoup {
   const e = matrix.elements;
   const k = new Matrix3().getNormalMatrix(matrix).elements;
   const { positions, normals, uvs } = soup;
@@ -56,18 +54,52 @@ export function worldSoup(state: DocState, id: string, smooth: boolean): WorldSo
   return uvs ? { positions, normals, uvs } : { positions, normals };
 }
 
-function merge(soups: readonly Soup[]): Soup {
+/**
+ * An object's evaluated mesh (after modifiers) as world-space triangles with smooth or flat normals: one
+ * soup, or for an instance set one per visible instance.
+ */
+function copySoups(state: DocState, id: string, smooth: boolean): WorldSoup[] {
+  const object = state.objects[id];
+  const soup = triangulate(evaluateObject(state, id).mesh, smooth);
+  if (!object.instances) return [toWorld(soup, transformMatrix(object.transform))];
+  return object.instances.items
+    .filter((item) => item.visible !== false)
+    .map((item) => {
+      const copy = { positions: soup.positions.slice(), normals: soup.normals.slice(), uvs: soup.uvs?.slice() };
+      return toWorld(copy, transformMatrix(instanceWorldTransform(object, item)));
+    });
+}
+
+/** All of an object's triangles in world space: see `copySoups`. */
+export function worldSoup(state: DocState, id: string, smooth: boolean): WorldSoup {
+  return merge(copySoups(state, id, smooth));
+}
+
+function merge(soups: readonly WorldSoup[]): WorldSoup {
   if (soups.length === 1) return soups[0];
   const length = soups.reduce((n, s) => n + s.positions.length, 0);
   const positions = new Float32Array(length);
   const normals = new Float32Array(length);
+  // Only copies of one mesh keep UVs (worldSoup of an instance set); scenes of several objects need none.
+  const uvs = soups.every((s) => s.uvs) ? new Float32Array((length / 9) * 6) : undefined;
   let offset = 0;
   for (const soup of soups) {
     positions.set(soup.positions, offset);
     normals.set(soup.normals, offset);
+    uvs?.set(soup.uvs!, (offset / 9) * 6);
     offset += soup.positions.length;
   }
-  return { positions, normals };
+  return uvs ? { positions, normals, uvs } : { positions, normals };
+}
+
+/**
+ * The target of a bake: the copy whose texels are baked, and all copies (what occludes and counts for the
+ * distances). The copies of an instance set share their UVs, so only the first visible one is baked onto.
+ */
+function targetSoups(state: DocState, id: string, smooth: boolean): { target: WorldSoup; all: WorldSoup } {
+  const copies = copySoups(state, id, smooth);
+  if (copies.length === 0) throw new Error('The target instance set has no visible instances');
+  return { target: copies[0], all: merge(copies) };
 }
 
 /** Length of the diagonal of the bounding box of all the positions; 0 without any. */
@@ -106,17 +138,17 @@ export function buildJob(state: DocState, request: BakeRequest): BakeJob & { dis
   const size = request.size;
   if (request.type === 'normal') {
     // Always smooth: the ray directions and the tangent frame must vary continuously over the surface.
-    const target = worldSoup(state, request.targetId, true);
+    const { target, all } = targetSoups(state, request.targetId, true);
     if (!target.uvs) throw new Error('The target object has no UVs');
     const scene = merge(request.sourceIds.map((id) => worldSoup(state, id, state.objects[id].smooth)));
     if (scene.positions.length === 0) throw new Error('The source objects have no faces');
-    const maxDistance = request.maxDistance ?? diagonal(target.positions) * NORMAL_DISTANCE;
+    const maxDistance = request.maxDistance ?? diagonal(all.positions) * NORMAL_DISTANCE;
     if (!(maxDistance > 0)) throw new Error('The target object has no size, so there is nothing to bake onto');
     return { type: 'normal', size, target: { ...target, uvs: target.uvs }, scene, maxDistance, distanceUsed: maxDistance };
   }
-  const target = worldSoup(state, request.targetId, state.objects[request.targetId].smooth);
+  const { target, all } = targetSoups(state, request.targetId, state.objects[request.targetId].smooth);
   if (!target.uvs) throw new Error('The target object has no UVs');
-  const scene = merge([target, ...request.includeIds.map((id) => worldSoup(state, id, false))]);
+  const scene = merge([all, ...request.includeIds.map((id) => worldSoup(state, id, false))]);
   const extent = diagonal(scene.positions);
   const distance = request.distance ?? extent * AO_DISTANCE;
   if (!(distance > 0)) throw new Error('The target object has no size, so there is nothing to bake onto');

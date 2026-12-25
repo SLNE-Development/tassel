@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createPrimitive } from '../core/mesh/primitives';
 import { emptyDocState } from '../core/state';
-import type { DocState, PolyMesh, SceneObject, Transform } from '../core/types';
+import type { DocState, InstanceItem, PolyMesh, SceneObject, Transform } from '../core/types';
 import { assemble, bakeBand, runBake, type BakeResult } from './bake';
 import { Bvh } from './bvh';
 import { dilate } from './dilate';
@@ -591,5 +591,84 @@ describe('bake.ao', () => {
     expect(grey(10, 16)).toBeGreaterThan(100);
     expect(grey(6, 16)).toBeGreaterThan(grey(10, 16)); // fading with distance
     expect(grey(0, 0)).toBeGreaterThan(245);
+  });
+});
+
+describe('instance sets', () => {
+  const size = 32;
+  const box = createPrimitive('cube', { size: 1 });
+  const corners: [number, number, number][] = [
+    [-3, 0.5, -3],
+    [3, 0.5, -3],
+    [-3, 0.5, 3],
+    [3, 0.5, 3],
+  ];
+  const items = corners.map((position, i): InstanceItem => ({ id: `i${i}`, position, rotation: [0, 0, 0], scale: [1, 1, 1] }));
+  const floor = { mesh: plane(10) };
+  const boxes = Object.fromEntries(corners.map((position, i) => [`box${i}`, { mesh: box, transform: { ...identity, position } }]));
+  const separate = docWith({ floor, ...boxes });
+  const set = (list: InstanceItem[] = items) => docWith({ floor, set: { mesh: box, instances: { items: list } } });
+  const ids = Object.keys(boxes);
+  const ao = (state: DocState, includeIds: string[], targetId = 'floor') => buildJob(state, { type: 'ao', targetId, includeIds, size, samples: 16 });
+  const triangles = (soup: { positions: Float32Array }) => soup.positions.length / 9;
+
+  it('occludes with every instance, like separate objects', () => {
+    const job = ao(set(), ['set']);
+    expect(triangles(job.scene)).toBe(50);
+    const result = runBake(job);
+    expect(result.pixels).toEqual(runBake(ao(separate, ids)).pixels);
+    expect(result.pixels).not.toEqual(runBake(ao(set(), [])).pixels);
+  });
+
+  it('bakes normals from every instance, like separate objects', () => {
+    // Tilted, so that the hits differ from the flat normal of a miss.
+    const rotation: [number, number, number] = [0, 0, 20];
+    const tilted = docWith({ floor, ...Object.fromEntries(Object.entries(boxes).map(([id, b]) => [id, { ...b, transform: { ...b.transform, rotation } }])) });
+    const bakeNormal = (state: DocState, sourceIds: string[]) => runBake(buildJob(state, { type: 'normal', targetId: 'floor', sourceIds, size, maxDistance: 2 }));
+    const result = bakeNormal(set(items.map((item) => ({ ...item, rotation }))), ['set']);
+    expect(result.pixels).toEqual(bakeNormal(tilted, ids).pixels);
+    expect(result.pixels).not.toEqual(bakeNormal(tilted, ['box0']).pixels);
+  });
+
+  it('leaves out hidden instances', () => {
+    const job = ao(set(items.map((item, i) => (i === 2 ? { ...item, visible: false } : item))), ['set']);
+    expect(triangles(job.scene)).toBe(38);
+    expect(runBake(job).pixels).toEqual(runBake(ao(separate, ['box0', 'box1', 'box3'])).pixels);
+  });
+
+  it('applies the transform of the set and of each instance, mirrored or not', () => {
+    const state = docWith({
+      set: { mesh: plane(), transform: { ...identity, position: [0, 1, 0] }, instances: { items: [items[0], { ...items[1], scale: [-1, 1, 1] }] } },
+    });
+    const soup = worldSoup(state, 'set', false);
+    expect(triangles(soup)).toBe(4);
+    expect(soup.uvs).toHaveLength(4 * 6);
+    for (let t = 0; t < 4; t++) {
+      const p = [...soup.positions.subarray(t * 9, t * 9 + 9)];
+      expect(p[1]).toBeCloseTo(1.5, 6);
+      expect(cross([p[3] - p[0], p[4] - p[1], p[5] - p[2]], [p[6] - p[0], p[7] - p[1], p[8] - p[2]])[1]).toBeGreaterThan(0);
+    }
+  });
+
+  it('derives the default distances from every instance', () => {
+    expect(defaultDistance(set(), 'ao', 'floor', ['set'])).toBeCloseTo(defaultDistance(separate, 'ao', 'floor', ids), 6);
+    // Boxes of 1 m with their centres 6 m apart: 7 x 1 x 7 m.
+    expect(defaultDistance(set(), 'normal', 'set')).toBeCloseTo(Math.hypot(7, 1, 7) * 0.05, 6);
+    expect(defaultDistance(set(), 'ao', 'set')).toBeCloseTo(Math.hypot(7, 1, 7) * 0.25, 6);
+    expect(ao(set(), ['set']).distanceUsed).toBe(defaultDistance(set(), 'ao', 'floor', ['set']));
+  });
+
+  it('bakes a target set onto its first visible instance, occluded by all of them', () => {
+    const uvBox: PolyMesh = { ...box, uvs: box.faces.map((_, f) => [f / 6, 0, (f + 1) / 6, 0, (f + 1) / 6, 1, f / 6, 1]) };
+    const target = (list: InstanceItem[]) => docWith({ set: { mesh: uvBox, instances: { items: list } } });
+    const state = target([{ ...items[0], visible: false }, ...items.slice(1)]);
+    const job = ao(state, [], 'set');
+    expect(triangles(job.target)).toBe(12);
+    expect([...job.target.positions]).toEqual([...worldSoup(target([items[1]]), 'set', false).positions]);
+    expect(triangles(job.scene)).toBe(36);
+    const normal = buildJob(state, { type: 'normal', targetId: 'set', sourceIds: ['set'], size });
+    expect(triangles(normal.target)).toBe(12);
+    expect(normal.distanceUsed).toBe(defaultDistance(state, 'normal', 'set'));
+    expect(() => ao(target([]), [], 'set')).toThrow(/no visible instances/);
   });
 });
