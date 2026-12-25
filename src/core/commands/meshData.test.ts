@@ -335,6 +335,7 @@ const others = ids(`
   scene.check_overlaps scene.add_primitive scene.add_mesh scene.add_meshes scene.add_tube scene.add_text
   scene.delete_objects scene.set_transform scene.transform_objects scene.rename_object scene.set_visible
   scene.set_smooth scene.select scene.select_by scene.select_all scene.set_meta scene.list_meta
+  scene.set_parent scene.add_empty scene.select_hierarchy
   texture.add texture.remove texture.rename texture.normal_from_height texture.list texture.get texture.link
   texture.unlink texture.add_from_library texture.set_animation texture.export
   uv.get
