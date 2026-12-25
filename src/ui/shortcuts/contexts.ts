@@ -6,7 +6,7 @@ import { isMinecraft } from '../../core/formats';
 import { useSceneUi } from '../scene/sceneUi';
 
 interface Context {
-  /** The higher rank wins. */
+  /** The higher rank wins; `bindingScore` says what comes between two ranks. */
   rank: number;
   /** Contexts of one group are never active together. */
   group?: 'workspace' | 'mode';
@@ -20,10 +20,10 @@ export const contexts = {
   pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },
   edit: { rank: 4, group: 'mode', active: editing },
-  paint: { rank: 3, group: 'workspace', active: () => workspace() === 'paint' },
-  uv: { rank: 3, group: 'workspace', active: () => workspace() === 'uv' },
-  display: { rank: 3, group: 'workspace', active: () => workspace() === 'display' },
-  object: { rank: 2, group: 'mode', active: () => !editing() },
+  object: { rank: 3, group: 'mode', active: () => !editing() },
+  paint: { rank: 2, group: 'workspace', active: () => workspace() === 'paint' },
+  uv: { rank: 2, group: 'workspace', active: () => workspace() === 'uv' },
+  display: { rank: 2, group: 'workspace', active: () => workspace() === 'display' },
   everywhere: { rank: 1, active: () => true },
 } satisfies Record<string, Context>;
 
@@ -31,8 +31,9 @@ export type ContextId = keyof typeof contexts;
 
 /** Actions whose fields do not say where they belong. */
 const explicit: Readonly<Record<string, readonly ContextId[]>> = {
-  // Its `run` acts in the UV workspace and in edit mode only.
-  'uv.unwrap_menu': ['uv', 'edit'],
+  // Its `run` acts in the UV workspace and in edit mode only. Not listed as 'edit': it must not beat
+  // what a key does in edit mode.
+  'uv.unwrap_menu': ['uv', 'everywhere'],
 };
 
 /** Families whose members are tied to a workspace when they have an `available` condition. */
@@ -45,7 +46,12 @@ export function contextsOf(action: { id: string; available?(): boolean }, mode: 
   return [family ?? mode ?? 'everywhere'];
 }
 
-/** The rank a binding has right now. */
-export function activeRank(ids: readonly ContextId[]): number {
-  return Math.max(contexts.everywhere.rank, ...ids.filter((id) => contexts[id].active()).map((id) => contexts[id].rank));
+/**
+ * How strong a binding is right now. In this order: pixel > scene tool > edit > object > everything else;
+ * among equals a key the user assigned beats a default or preset key; then a work area beats "everywhere".
+ */
+export function bindingScore(ids: readonly ContextId[], assigned: boolean): number {
+  const rank = Math.max(contexts.everywhere.rank, ...ids.filter((id) => contexts[id].active()).map((id) => contexts[id].rank));
+  const tier = rank > contexts.paint.rank ? rank : contexts.everywhere.rank;
+  return tier * 4 + (assigned ? 2 : 0) + (rank === contexts.paint.rank ? 1 : 0);
 }

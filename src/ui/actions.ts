@@ -24,8 +24,8 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
-import { defaultKeys, effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
-import { activeRank, contextsOf } from './shortcuts/contexts';
+import { defaultKeys, effectiveKeys, splitCombo, useKeymap, type KeymapOverrides, normalizeCombo } from './keymap';
+import { bindingScore, contextsOf } from './shortcuts/contexts';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
@@ -487,8 +487,12 @@ function editModeKeys(action: Action, overrides: KeymapOverrides = useKeymap.get
 function buildBindings(overrides: KeymapOverrides) {
   return [...actions, ...extra()].flatMap((action) => {
     if (action.disabled) return [];
+    // A key is the user's own when it is stored and none of the action's defaults.
+    const defaults = Object.hasOwn(overrides, action.id)
+      ? [...(defaultKeys(action.id, action.keys) ?? []), ...(defaultKeys(action.id, action.editKeys) ?? [])].map((k) => normalizeCombo(k).toLowerCase())
+      : null;
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) =>
-      (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode, contexts: contextsOf(action, mode) }));
+      (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.includes(normalizeCombo(k).toLowerCase()) }));
     return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
@@ -536,15 +540,12 @@ if (typeof navigator !== 'undefined') {
 /** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
 const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
 
-/**
- * The binding that wins: the highest-ranked context that is active; among equals the one tied to a mode,
- * then the first of the list.
- */
+/** The binding that wins (`bindingScore`), the first of the list among equals. */
 function best(candidates: ReturnType<typeof buildBindings>) {
   let winner: (typeof candidates)[number] | undefined;
   let score = 0;
   for (const binding of candidates) {
-    const next = activeRank(binding.contexts) * 2 + (binding.mode ? 1 : 0);
+    const next = bindingScore(binding.contexts, binding.assigned);
     if (next > score) [winner, score] = [binding, next];
   }
   return winner;
