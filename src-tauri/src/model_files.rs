@@ -12,23 +12,10 @@ pub const MAX_BBMODEL_BYTES: u64 = 128 * 1024 * 1024;
 /// Most files a folder listing returns.
 pub const MAX_LISTED_FILES: usize = 20_000;
 
-fn safe_part(part: &str) -> bool {
-  !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':'])
-}
-
-/// Splits `namespace:path` (namespace minecraft when absent); None for ids that try to leave their folder.
-fn split_location(location: &str) -> Option<(&str, &str)> {
-  let (namespace, path) = match location.split_once(':') {
-    Some((ns, rest)) => (if ns.is_empty() { "minecraft" } else { ns }, rest),
-    None => ("minecraft", location),
-  };
-  (safe_part(namespace) && path.split('/').all(safe_part)).then_some((namespace, path))
-}
-
 /// Where a parent model `namespace:path` of a model at `anchor` may be: in the resource pack the model is
 /// part of (`.../assets/<namespace>/models/<path>.json`), else under the model's folder (`<path>.json`).
 pub fn java_model_candidates(anchor: &Path, location: &str) -> Vec<PathBuf> {
-  let Some((namespace, path)) = split_location(location) else {
+  let Some((namespace, path)) = files::split_location(location) else {
     return Vec::new();
   };
   let path = path.strip_suffix(".json").unwrap_or(path);
@@ -53,13 +40,24 @@ async fn read_png(path: &Path) -> Option<Value> {
   }
 }
 
+/// Where `read_java_asset` looks, in order. Nowhere for a network or device `anchor`: it can come from a saved
+/// document (`java.sourcePath`).
+pub fn java_asset_candidates(anchor: &str, kind: &str, location: &str) -> Result<Vec<PathBuf>, String> {
+  let candidates = match kind {
+    "model" => java_model_candidates,
+    "texture" => files::java_texture_candidates,
+    other => return Err(format!("Unknown asset kind \"{other}\" (model or texture)")),
+  };
+  Ok(if files::is_remote_path(anchor) { Vec::new() } else { candidates(Path::new(anchor), location) })
+}
+
 /// A parent model (`kind` "model": its JSON text) or texture (`kind` "texture": `{ data, width, height }`) of
 /// the model at `anchor`, looked up in its resource pack; null when not found.
 pub async fn read_java_asset(anchor: &str, kind: &str, location: &str) -> Result<Value, String> {
-  let anchor = Path::new(anchor);
+  let candidates = java_asset_candidates(anchor, kind, location)?;
   match kind {
     "model" => {
-      for candidate in java_model_candidates(anchor, location) {
+      for candidate in candidates {
         let Ok(bytes) = files::read_bytes_capped(&candidate.to_string_lossy(), MAX_JAVA_MODEL_BYTES, "open").await else {
           continue;
         };
@@ -69,16 +67,30 @@ pub async fn read_java_asset(anchor: &str, kind: &str, location: &str) -> Result
       }
       Ok(Value::Null)
     }
-    "texture" => {
-      for candidate in files::java_texture_candidates(anchor, location) {
+    _ => {
+      for candidate in candidates {
         if let Some(image) = read_png(&candidate).await {
           return Ok(image);
         }
       }
       Ok(Value::Null)
     }
-    other => Err(format!("Unknown asset kind \"{other}\" (model or texture)")),
   }
+}
+
+/// Where the PNG of a Blockbench texture that is not embedded may be: its `relative_path` next to the project
+/// in `dir`, then its absolute `path`. Both come from the file, so network and device paths are left out; `dir`
+/// is where the user opened the project from and may be one.
+pub fn bbmodel_texture_candidates(dir: &Path, texture: &Value) -> Vec<PathBuf> {
+  let local = |key: &str| texture.get(key).and_then(Value::as_str).filter(|p| !p.is_empty() && !files::is_remote_path(p));
+  let mut candidates = Vec::new();
+  if let Some(rel) = local("relative_path") {
+    candidates.push(dir.join(rel));
+  }
+  if let Some(abs) = local("path").filter(|p| Path::new(p).is_absolute()) {
+    candidates.push(PathBuf::from(abs));
+  }
+  candidates
 }
 
 /// Reads a Blockbench project and the PNGs of its textures that are not embedded, found through the texture's
@@ -96,14 +108,7 @@ pub async fn read_bbmodel(path: &str) -> Result<Value, String> {
       if embedded {
         continue;
       }
-      let mut candidates = Vec::new();
-      if let Some(rel) = texture.get("relative_path").and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        candidates.push(dir.join(rel));
-      }
-      if let Some(abs) = texture.get("path").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute()) {
-        candidates.push(PathBuf::from(abs));
-      }
-      for candidate in candidates {
+      for candidate in bbmodel_texture_candidates(&dir, texture) {
         if let Some(image) = read_png(&candidate).await {
           images.insert(index.to_string(), image);
           break;
@@ -213,6 +218,35 @@ mod tests {
   }
 
   #[test]
+  fn bbmodel_textures_never_come_from_remote_paths() {
+    let dir = Path::new("/projects/p");
+    let none = |texture: Value| assert!(bbmodel_texture_candidates(dir, &texture).is_empty(), "{texture}");
+    for remote in [r"\\server\share\a.png", "//server/share/a.png", r"\\?\UNC\server\share\a.png", r"\??\UNC\server\a.png"] {
+      none(json!({ "relative_path": remote }));
+      none(json!({ "path": remote }));
+      none(json!({ "relative_path": remote, "path": remote }));
+    }
+    assert_eq!(bbmodel_texture_candidates(dir, &json!({ "relative_path": "../x.png" })), [dir.join("../x.png")]);
+    // A project the user opened from a network drive still finds the textures next to it.
+    let share = Path::new(r"\\nas\models");
+    assert_eq!(bbmodel_texture_candidates(share, &json!({ "relative_path": "tex.png" })), [share.join("tex.png")]);
+    let local = std::env::temp_dir().join("tex.png");
+    let texture = json!({ "relative_path": "//server/a.png", "path": local.to_string_lossy() });
+    assert_eq!(bbmodel_texture_candidates(dir, &texture), [local]);
+  }
+
+  #[test]
+  fn java_assets_are_not_looked_up_next_to_a_remote_anchor() {
+    for anchor in [r"\\server\share\assets\m\models\a.json", "//server/share/a.json", r"\??\UNC\server\a.json"] {
+      for kind in ["model", "texture"] {
+        assert!(java_asset_candidates(anchor, kind, "block/stone").unwrap().is_empty(), "{anchor} {kind}");
+      }
+    }
+    assert!(!java_asset_candidates("/p/a.json", "model", "block/stone").unwrap().is_empty());
+    assert!(java_asset_candidates("/p/a.json", "sound", "x").is_err());
+  }
+
+  #[test]
   fn assets_bbmodels_folders_and_writes() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     runtime.block_on(async {
@@ -246,6 +280,13 @@ mod tests {
       assert!(write_model_file(&out, "{}", false).await.unwrap_err().contains("already exists"));
       write_model_file(&out, "{ }", true).await.unwrap();
       assert!(write_model_file(&dir.join("x.exe").to_string_lossy(), "", true).await.is_err());
+      // Callers that get a remote path read nothing (`refused_spelling` would find these files).
+      let refused = crate::testing::refused_spelling(&anchor);
+      assert_eq!(read_java_asset(&refused, "model", "mymod:item/base").await.unwrap(), Value::Null);
+      assert_eq!(read_java_asset(&refused, "texture", "mymod:item/gear").await.unwrap(), Value::Null);
+      let texture = crate::testing::refused_spelling(&dir.join("tex.png").to_string_lossy());
+      std::fs::write(&bb, json!({ "textures": [{ "relative_path": texture }, { "path": texture }] }).to_string()).unwrap();
+      assert_eq!(read_bbmodel(&bb.to_string_lossy()).await.unwrap()["images"], json!({}));
       std::fs::remove_dir_all(&dir).unwrap();
     });
   }
