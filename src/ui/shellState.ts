@@ -2,7 +2,10 @@
 // the object clipboard (Ctrl+C / Ctrl+V), and stopping the work that runs in a document when its tab closes.
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
+import { fileHolds } from '../bridge/files';
 import { serializeProject } from '../core/project';
+import { sameFileContent } from '../core/savedState';
+import { own, withDoc } from '../core/state';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
 import { notifyInfo } from './toast';
@@ -47,7 +50,17 @@ export function canReopenClosed(): boolean {
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
   if (!doc) return notifyInfo(getT().shell.nothingClosed);
-  await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
+  // Unsaved until its file is known to hold it. Nothing is awaited before this: quick presses keep their order.
+  const { id } = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}), unsaved: true })) as { id: string };
+  const loaded = useApp.getState().docs[id];
+  if (!loaded || doc.dirty || !(await fileHolds(doc))) return;
+  useApp.setState((app) => {
+    const now = own(app.docs, id);
+    // Only the tab as it was loaded: what happened to it since may not be in the file.
+    const untouched =
+      now && !now.savedState && now.name === loaded.name && now.filePath === loaded.filePath && now.past.length === 0 && now.future.length === 0 && sameFileContent(now.state, loaded.state);
+    return untouched ? withDoc(app, { ...now, dirty: false, savedState: now.state }) : app;
+  }, true);
 }
 
 /** Ctrl+C: remembers the selected objects of the active document. */
