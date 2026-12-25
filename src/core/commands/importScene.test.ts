@@ -454,9 +454,13 @@ describe('transparency of imported materials', () => {
   it('is compared with the defaults filled in', () => {
     const same = (extra: Partial<Material>) => sameMaterial(base, { ...base, ...extra }, {});
     expect(same({ alphaMode: 'opaque', opacity: 1, alphaCutoff: 0.5, doubleSided: true })).toBe(true);
-    for (const extra of [{ alphaMode: 'blend' as const }, { opacity: 0.5 }, { alphaCutoff: 0.2 }, { doubleSided: false }]) {
+    for (const extra of [{ alphaMode: 'blend' as const }, { opacity: 0.5 }, { doubleSided: false }]) {
       expect(same(extra), JSON.stringify(extra)).toBe(false);
     }
+    // The cutoff counts for a cutout only; glTF does not keep it in the other modes.
+    expect(same({ alphaCutoff: 0.2 })).toBe(true);
+    const cut: Material = { ...base, alphaMode: 'mask' };
+    expect(sameMaterial(cut, { ...cut, alphaCutoff: 0.2 }, {})).toBe(false);
   });
 
   it('comes over from a project file, and only an equal material is reused', async () => {
