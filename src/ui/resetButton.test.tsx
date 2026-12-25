@@ -3,14 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { elements, fire, installDom } from './testDom';
 
 const dom = installDom();
+// The appearance module follows the system colour scheme as soon as it loads.
+const media = { matches: true, addEventListener() {}, removeEventListener() {} };
+Object.assign(window, { matchMedia: () => media });
 
 // The dialog, sliders, menus and the other sections need a real DOM; only the reset button matters here.
 vi.mock('@base-ui/react/dialog', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>;
   return { Dialog: { Root: Pass, Portal: Pass, Backdrop: Pass, Popup: Pass, Title: Pass, Close: Pass } };
 });
+vi.mock('@base-ui/react/alert-dialog', () => ({ AlertDialog: { Root: () => null } }));
 vi.mock('@base-ui/react/slider', () => ({ Slider: { Root: () => null } }));
-vi.mock('./controls', () => ({ Segmented: () => null, Switch: () => null }));
+vi.mock('./controls', () => ({ PickMenu: () => null, Segmented: () => null, Switch: () => null }));
+vi.mock('./FontPicker', () => ({ FontPicker: () => null }));
 vi.mock('./ScrubField', () => ({ ScrubField: () => null }));
 vi.mock('./preview/MinecraftAssetsSection', () => ({ MinecraftAssetsSection: () => null }));
 vi.mock('./agentTools/McpSection', () => ({ McpSection: () => null }));

@@ -69,9 +69,10 @@ function size(handle: TestElement, shown: number, centre: number) {
     setPointerCapture: () => {},
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     removeEventListener: (type: string) => listeners.delete(type),
-    parentElement: handle.parentNode,
   });
-  Object.assign(handle.parentNode!, { offsetHeight: shown, offsetWidth: 100, getBoundingClientRect: () => ({ width: 100 }), parentElement: { offsetHeight: centre } });
+  // `parentElement` is a getter of the fake DOM: the handle's already returns its parent; the zone's is overridden.
+  Object.assign(handle.parentNode!, { offsetHeight: shown, offsetWidth: 100, getBoundingClientRect: () => ({ width: 100 }) });
+  Object.defineProperty(handle.parentNode!, 'parentElement', { value: { offsetHeight: centre }, configurable: true });
   return listeners;
 }
 
