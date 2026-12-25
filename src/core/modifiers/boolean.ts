@@ -322,63 +322,77 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
  * sources of a vertex say nothing about the marked edges of the other.
  */
 function marksOnEdges(before: PolyMesh, result: PolyMesh): EdgeMarks {
-  const marks: { seams?: Edge[]; sharp?: Edge[] } = {};
-  for (const name of markNames) {
-    const lines = before[name];
-    if (!lines) continue;
-    const linesAt = lineFinder(before.positions, lines);
-    const at: (readonly number[])[] = [];
-    for (let v = 0; v < result.positions.length / 3; v++) at.push(linesAt(result.positions, v));
-    const list: Edge[] = [];
-    for (const face of result.faces) {
-      for (let i = 0; i < face.length; i++) {
-        const u = face[i];
-        const v = face[(i + 1) % face.length];
-        // An edge lies on a segment if both its ends do.
-        if (at[u].length > 0 && at[u].some((line) => at[v].includes(line))) list.push([u, v]);
-      }
+  // One search for all names: most marked edges of a mesh are both a seam and sharp, or near such edges.
+  const lines = new Map<number, { edge: Edge; names: number }>();
+  markNames.forEach((name, n) => {
+    for (const edge of before[name] ?? []) {
+      const key = edge[0] * (before.positions.length / 3) + edge[1];
+      const line = lines.get(key);
+      if (line) line.names |= 1 << n;
+      else lines.set(key, { edge, names: 1 << n });
     }
-    marks[name] = list;
+  });
+  if (lines.size === 0) return {};
+  const all = [...lines.values()];
+  const linesAt = lineFinder(before.positions, all.map((line) => line.edge));
+  const at: (readonly number[])[] = [];
+  for (let v = 0; v < result.positions.length / 3; v++) at.push(linesAt(result.positions, v));
+
+  const marks: Edge[][] = markNames.map(() => []);
+  for (const face of result.faces) {
+    for (let i = 0; i < face.length; i++) {
+      const u = face[i];
+      const v = face[(i + 1) % face.length];
+      // An edge lies on a segment if both its ends do.
+      let names = 0;
+      for (const line of at[u]) if (at[v].includes(line)) names |= all[line].names;
+      if (names !== 0) marks.forEach((list, n) => (names & (1 << n)) !== 0 && list.push([u, v]));
+    }
   }
-  return marks;
+  return Object.fromEntries(markNames.map((name, n) => [name, marks[n]]));
 }
 
 /** A box around some segments: two halves, or at the bottom the segments themselves. */
-type Node = { readonly box: readonly number[] } & ({ readonly lines: readonly number[] } | { readonly halves: readonly [Node, Node] });
+type Node = { readonly box: readonly number[] } & ({ readonly lines: Int32Array } | { readonly halves: readonly [Node, Node] });
 
 const LEAF = 8;
 
 /** A function that names the segments a point lies on, through a tree of boxes so that many marks stay cheap. */
 function lineFinder(p: readonly number[], segments: readonly Edge[]): (points: readonly number[], v: number) => number[] {
-  // Positions are float32 in manifold: the rounding grows with the distance from the origin.
-  const tolerances = segments.map(([a, b]) => {
+  const tolerances = new Float64Array(segments.length);
+  /** Per segment its box: the lower corner, then the upper one. */
+  const boxes = new Float64Array(segments.length * 6);
+  segments.forEach(([a, b], i) => {
     let length = 0;
     let far = 0;
     for (let k = 0; k < 3; k++) {
       length += (p[b * 3 + k] - p[a * 3 + k]) ** 2;
       far = Math.max(far, Math.abs(p[a * 3 + k]), Math.abs(p[b * 3 + k]));
     }
-    return 1e-6 * Math.sqrt(length) + 5e-7 * far;
+    // Positions are float32 in manifold: the rounding grows with the distance from the origin.
+    tolerances[i] = 1e-6 * Math.sqrt(length) + 5e-7 * far;
+    for (let k = 0; k < 3; k++) {
+      boxes[i * 6 + k] = Math.min(p[a * 3 + k], p[b * 3 + k]) - tolerances[i];
+      boxes[i * 6 + k + 3] = Math.max(p[a * 3 + k], p[b * 3 + k]) + tolerances[i];
+    }
   });
-  const boxes = segments.map(([a, b], i) => [0, 1, 2, 0, 1, 2].map((k, side) => (side < 3 ? Math.min : Math.max)(p[a * 3 + k], p[b * 3 + k]) + (side < 3 ? -1 : 1) * tolerances[i]));
 
-  const build = (lines: number[]): Node => {
+  const build = (lines: Int32Array): Node => {
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const i of lines) {
       for (let k = 0; k < 3; k++) {
-        box[k] = Math.min(box[k], boxes[i][k]);
-        box[k + 3] = Math.max(box[k + 3], boxes[i][k + 3]);
+        box[k] = Math.min(box[k], boxes[i * 6 + k]);
+        box[k + 3] = Math.max(box[k + 3], boxes[i * 6 + k + 3]);
       }
     }
     if (lines.length <= LEAF) return { box, lines };
     // Halved across the longest side, by the middles of the segments.
     const axis = [0, 1, 2].reduce((best, k) => (box[k + 3] - box[k] > box[best + 3] - box[best] ? k : best), 0);
-    const middle = (i: number) => boxes[i][axis] + boxes[i][axis + 3];
-    lines.sort((a, b) => middle(a) - middle(b));
+    lines.sort((a, b) => boxes[a * 6 + axis] + boxes[a * 6 + axis + 3] - boxes[b * 6 + axis] - boxes[b * 6 + axis + 3]);
     const half = lines.length >> 1;
-    return { box, halves: [build(lines.slice(0, half)), build(lines.slice(half))] };
+    return { box, halves: [build(lines.subarray(0, half)), build(lines.subarray(half))] };
   };
-  const root = build(segments.map((_, i) => i));
+  const root = build(Int32Array.from(segments, (_, i) => i));
 
   return (points, v) => {
     const x = points[v * 3];
@@ -389,7 +403,8 @@ function lineFinder(p: readonly number[], segments: readonly Edge[]): (points: r
       const { box } = node;
       if (x < box[0] || y < box[1] || z < box[2] || x > box[3] || y > box[4] || z > box[5]) return;
       if ('halves' in node) {
-        node.halves.forEach(visit);
+        visit(node.halves[0]);
+        visit(node.halves[1]);
         return;
       }
       for (const i of node.lines) {
