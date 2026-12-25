@@ -107,6 +107,16 @@ describe('assets (prefabs)', () => {
     expect(state().assets![assetId].revision).toBe(1);
   });
 
+  it('keeps the link and the geometry when the file cannot be read', async () => {
+    files['C:/assets/fenster.tessel'] = windowFile();
+    const { id } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const before = state().assets![id];
+    delete files['C:/assets/fenster.tessel'];
+    await expect(run('asset.reload', { asset: id })).rejects.toThrow('Could not read');
+    expect(state().assets![id]).toBe(before);
+    expect(before.path).toBe('C:/assets/fenster.tessel');
+  });
+
   it('lists, selects and replaces instances, keeping overrides of parts the new asset has', async () => {
     await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
     files['C:/assets/fenster2.tessel'] = windowFile(0.02, '#ff0000');

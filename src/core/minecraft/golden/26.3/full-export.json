@@ -45,13 +45,12 @@
 		{
 			"from": [6.75, 3.75, 6.75],
 			"to": [9.25, 14.25, 9.25],
-			"shade": false,
 			"light_emission": 12,
 			"shade_direction_override": "up",
 			"rotation": {
-				"x": 30,
-				"y": 45,
-				"z": 0,
+				"x": 39.2315,
+				"y": 37.7612,
+				"z": 26.5651,
 				"origin": [8, 4, 8],
 				"rescale": true
 			},

@@ -62,7 +62,3 @@ export function round(n: number, digits = 4): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
-/** Blockbench Euler (ZYX order) -> Tessel Euler XYZ with the same orientation. */
-export function blockbenchToTesselEuler(rot: Readonly<Vec3>): Vec3 {
-  return eulerXyz(matrixFromBlockbench(rot));
-}
