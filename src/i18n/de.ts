@@ -1373,7 +1373,7 @@ export const de = {
     outdated: (location: string) => `Die Bibliotheksdatei hat ein anderes Bild: ${location}. Beim Speichern des Dokuments wird dieses nicht geschrieben.`,
     takeLibraryVersion: 'Bibliotheksversion übernehmen (verwirft die Malebenen, rückgängig machbar)',
     outdatedTitle: 'Textur weicht von der Bibliothek ab',
-    outdatedKept: (locations: string) => `${locations} hat in der Bibliothek ein anderes Bild. Wegen der Malebenen wurde nichts ersetzt, und beim Speichern des Dokuments wird dein Bild nicht geschrieben. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Malst du weiter und speicherst, wird die Datei ebenfalls überschrieben.`,
+    outdatedKept: (locations: string) => `${locations} hat in der Bibliothek ein anderes Bild. Wegen der Malebenen, oder weil die Datei zu groß für ein Dokument ist, wurde nichts ersetzt, und beim Speichern des Dokuments wird dein Bild nicht geschrieben. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Malst du weiter und speicherst, wird die Datei ebenfalls überschrieben.`,
     onlyPng: 'Nur PNG-Texturen können in die Bibliothek.',
     fromLibrary: 'Aus Bibliothek…',
     linkAll: 'Mit Bibliothek verknüpfen',

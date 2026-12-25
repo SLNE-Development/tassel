@@ -79,6 +79,32 @@ function pngSize(data: string): { width: number; height: number } {
   return size;
 }
 
+/**
+ * For a library file that no document takes. Reading it made it the baseline, so the images that open
+ * documents (and their histories) hold for it would count as painting and be written over it. `before` is
+ * the baseline from before that read: once a file has been refused, a later read marks only documents
+ * without history (opened since), so that what was painted in the meantime is still written.
+ */
+function keepFromWriting(ctx: CommandContext, link: TextureLink, before: string | undefined, data: string): void {
+  const lib = library(ctx);
+  for (const doc of Object.values(ctx.get().docs)) {
+    if (before === data && hasHistory(doc)) continue;
+    for (const state of [doc.state, ...doc.past, ...doc.future]) {
+      for (const t of Object.values(state.textures)) if (sameLink(t.link, link)) lib.markOutdated(doc.id, t.id, t.data);
+    }
+  }
+}
+
+/** pngSize of a library file that was just read, for a command that refuses a file it cannot use. */
+function fileSize(ctx: CommandContext, link: TextureLink, before: string | undefined, data: string): { width: number; height: number } {
+  try {
+    return pngSize(data);
+  } catch (error) {
+    keepFromWriting(ctx, link, before, data);
+    throw error;
+  }
+}
+
 interface Image {
   data: string;
   width: number;
@@ -185,7 +211,7 @@ export interface SyncReport {
   conflicts: { documentId: string; textureId: string; location: string }[];
   /** Linked textures with pixel changes not yet written to their file. */
   unsaved: { documentId: string; textureId: string; location: string }[];
-  /** Linked textures with paint layers that keep their image although their file has a different one. */
+  /** Linked textures that keep their image although their file has a different one: with paint layers, or too large a file. */
   outdated: { documentId: string; textureId: string; location: string }[];
 }
 
@@ -195,7 +221,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
   if (opts.rescan !== false) await lib.entries({ refresh: true });
   const report: SyncReport = { updated: [], missing: [], conflicts: [], unsaved: [], outdated: [] };
   const wanted = opts.locations ? new Set(opts.locations) : null;
-  const files = new Map<string, Promise<(Image & { animation: LibraryEntry['animation']; readOnly: boolean }) | null>>();
+  const files = new Map<string, Promise<(Image & { animation: LibraryEntry['animation']; readOnly: boolean }) | 'tooLarge' | null>>();
   const baselines = new Map<string, string | undefined>();
   const docs = Object.values(ctx.get().docs).filter((d) => !opts.documentIds || opts.documentIds.includes(d.id));
   // One unreadable file must not leave the other textures unchecked: thrown after all of them.
@@ -214,7 +240,10 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
             if (!file) return null;
             const size = base64ImageSize(file.data) ?? { width: file.entry.width, height: file.entry.height };
             // An image no document can hold is left alone: the file with it would not open again.
-            if (!fitsInDocument(size) || textureDataProblem('image/png', file.data) === 'tooLarge') return null;
+            if (!fitsInDocument(size) || textureDataProblem('image/png', file.data) === 'tooLarge') {
+              keepFromWriting(ctx, link, baselines.get(location), file.data);
+              return 'tooLarge';
+            }
             return { data: file.data, ...size, animation: file.entry.animation, readOnly: file.entry.readOnly };
           }),
         );
@@ -229,6 +258,10 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       const item = { documentId: doc.id, textureId: texture.id, location };
       if (!file) {
         report.missing.push(item);
+        continue;
+      }
+      if (file === 'tooLarge') {
+        report.outdated.push(item);
         continue;
       }
       // Re-read: an earlier await may have let another change in.
@@ -538,7 +571,7 @@ export const libraryCommands = [
     id: 'library.refresh',
     title: 'Bibliothek aktualisieren',
     description:
-      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). A texture with paint layers is never replaced: it keeps its image and layers and is reported as outdated when the file has a different image (also one in a just opened document, which may be unsaved painting or an old image). Saving the document does not write an outdated texture; texture_link with its own location takes the library version (an undo step that drops the layers), library_save_texture writes its image to the file, and painting on it and saving overwrites the file too. Returns { updated, missing, conflicts, unsaved, outdated }.',
+      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). A texture with paint layers is never replaced, and no texture takes a file that is too large for a document: it keeps its image and layers and is reported as outdated when the file has a different image (also one in a just opened document, which may be unsaved painting or an old image). Saving the document does not write an outdated texture; texture_link with its own location takes the library version (an undo step that drops the layers), library_save_texture writes its image to the file, and painting on it and saving overwrites the file too. Returns { updated, missing, conflicts, unsaved, outdated }.',
     params: z.object({ locations: z.array(z.string()).optional(), documentIds: z.array(z.string()).optional() }),
     history: false,
     async run(ctx, p) {
@@ -641,9 +674,10 @@ export const libraryCommands = [
       let id = Object.values(docState(ctx).textures).find((t) => sameLink(t.link, link))?.id;
       const reused = !!id;
       if (!id) {
+        const before = lib.baseline(linkLocation(link));
         const file = await lib.read(link, { source: p.source });
         if (!file) throw new Error(`The texture library has no ${linkLocation(link)} (see library_list)`);
-        const size = pngSize(file.data);
+        const size = fileSize(ctx, link, before, file.data);
         let added = '';
         updateDocState(ctx, (s) => {
           const result = addLinkedTexture(s, link, { data: file.data, ...size }, file.entry.animation);
@@ -662,12 +696,13 @@ export const libraryCommands = [
 
 /** Links a texture to a library file and loads its image. */
 async function linkTexture(ctx: CommandContext, id: string, link: TextureLink, source: string | undefined, required: boolean): Promise<void> {
+  const before = library(ctx).baseline(linkLocation(link));
   const file = await library(ctx).read(link, { source });
   if (!file) {
     if (required) throw new Error(`The texture library has no ${linkLocation(link)} (see library_list)`);
     return;
   }
-  const size = pngSize(file.data);
+  const size = fileSize(ctx, link, before, file.data);
   updateDocState(ctx, (s) => {
     const texture = own(s.textures, id);
     if (!texture) return s;

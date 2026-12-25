@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineCommand, runCommand, updateDocState } from './registry';
+import type { SyncReport } from './library';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
 import { parseProject } from '../project';
@@ -856,5 +857,84 @@ describe('painted textures and images older than their file', () => {
     await t.run('history.redo', {});
     expect(await save(t)).toHaveLength(1);
     expect(file()).toBe(PAINTED);
+  });
+});
+
+describe('a library file that is too large for a document', () => {
+  const HUGE = png(20000, 16, 4);
+  const location = 'surf_textures:block/rock';
+
+  /** Saves every open document and checks that the file still has its newer content. */
+  async function savesKeepTheFile(t: TestApp, content: string) {
+    for (const id of t.app().docOrder) await t.run('document.mark_saved', { id });
+    expect(lib.files.get(location)!.data).toBe(content);
+  }
+
+  it('is reported as outdated by a refresh and not written over by saving', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, HUGE);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location }]);
+    expect(report.missing).toEqual([]);
+    await savesKeepTheFile(t, HUGE);
+  });
+
+  it.each([
+    ['texture.link', (id: string) => ({ id, location })],
+    ['texture.add_from_library', () => ({ location })],
+  ])('is not written over after %s refused it', async (command, params) => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    // add_from_library reuses a texture the document already has: ask from another one.
+    if (command === 'texture.add_from_library') await t.run('document.new', { format: 'minecraft_java' });
+    lib.put(location, HUGE);
+    await expect(t.run(command, params(id))).rejects.toThrow(/limit of a texture/);
+    expect(t.app().docs[first].state.textures[id].data).toBe(ROCK);
+    await savesKeepTheFile(t, HUGE);
+  });
+
+  it('is overwritten by painting done after it was refused, also after another refresh', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, HUGE);
+    await t.run('library.refresh', {});
+    patchTexture(t, id, { data: PAINTED });
+    await t.run('library.refresh', {});
+    await t.run('document.mark_saved', {});
+    expect(lib.files.get(location)!.data).toBe(PAINTED);
+  });
+
+  it('stays in a document that was opened after it was first refused', async () => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    await t.run('texture.add_from_library', { location });
+    await t.run('document.new', { format: 'minecraft_java' });
+    await t.run('texture.add_from_library', { location });
+    // As just opened from disk: no history.
+    t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], past: [], future: [] } } }));
+    lib.put(location, HUGE);
+    await t.run('library.refresh', { documentIds: [first] });
+    await t.run('library.refresh', {});
+    await savesKeepTheFile(t, HUGE);
+  });
+});
+
+describe('a command that fails after it wrote a library file', () => {
+  const location = 'surf_textures:block/rock';
+
+  it('keeps the new image in the linked copies when library.import cannot link', async () => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const a = (await t.run('texture.add_from_library', { location })).id;
+    await t.run('document.new', { format: 'minecraft_java' });
+    const b = await addPlain(t, 'other', PAINTED);
+    lib.broken.add(location);
+    await expect(t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true, link: b })).rejects.toThrow(/access denied/);
+    lib.broken.clear();
+    expect(t.app().docs[first].state.textures[a].data).toBe(ROCK_V2);
+    await t.run('document.mark_saved', { id: first });
+    expect(lib.files.get(location)!.data).toBe(ROCK_V2);
   });
 });
