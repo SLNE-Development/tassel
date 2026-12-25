@@ -127,7 +127,6 @@ describe('registration', () => {
       'anim.delete_key',
       'anim.evaluate',
       'anim.follow_path',
-      'anim.follow_road',
       'anim.get',
       'anim.hide',
       'anim.move_key',

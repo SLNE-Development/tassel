@@ -416,7 +416,7 @@ async function reloadOpenProjectDocs(): Promise<void> {
     try {
       const json = await projectsApi.readText(project.id, relative);
       const wasActive = useApp.getState().activeDocId === doc.id;
-      await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive });
+      await execute('document.load', { json, filePath: doc.filePath ?? undefined, name: doc.name, activate: wasActive });
       await execute('document.close', { id: doc.id });
     } catch {
       // The file is gone on this branch: leave the document open as it is.

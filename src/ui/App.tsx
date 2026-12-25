@@ -3,7 +3,6 @@ import { Tooltip } from '@base-ui/react/tooltip';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
-import { VideoDialog } from './timeline/VideoDialog';
 import { CommandPalette } from './CommandPalette';
 import { Dialogs } from './Dialogs';
 import { NewDocDialog } from './minecraft/NewDocDialog';
@@ -15,9 +14,6 @@ import { Toasts } from './Toasts';
 import { ToolRail } from './ToolRail';
 import { TopBar } from './TopBar';
 import { useFormatGuards } from './formatGuards';
-import { ItemWizard } from './items/ItemWizard';
-import { registerItemFileOpener } from './items/itemActions';
-import { useEffect } from 'react';
 import { useShortcuts } from './useShortcuts';
 import { GitHubDialog } from './projects/GitHubDialog';
 import { ProjectDialogs } from './projects/ProjectDialogs';
@@ -36,8 +32,6 @@ import { SceneDialogs } from './scene/SceneDialogs';
 export function App() {
   useShortcuts();
   useFormatGuards();
-  // Item definitions in the project tree open in the item editor.
-  useEffect(() => registerItemFileOpener(), []);
   return (
     <Toast.Provider toastManager={toastManager} limit={4}>
       <Tooltip.Provider delay={450} closeDelay={0}>
@@ -55,11 +49,9 @@ export function App() {
         <Dialogs />
         <NewDocDialog />
         <ModelImportDialogs />
-        <ItemWizard />
         <Preferences />
         <BakeDialog />
         <RenderDialog />
-        <VideoDialog />
         <GitHubDialog />
         <ProjectDialogs />
         <LayoutsDialog />

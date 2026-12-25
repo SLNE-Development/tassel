@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getLastRender } from '../app/lastRender';
 import { checkForUpdates, useUpdater } from '../app/updater';
 import { execute, selectDocState, useApp } from '../app/store';
-import { saveImage, saveVideo } from '../bridge/files';
+import { saveImage } from '../bridge/files';
 import { documentName, getT, type Dictionary } from '../i18n';
 import { toggleActivityPanel } from './activity/activityUi';
 import type { Action } from './actions';
@@ -29,22 +29,20 @@ async function repeatLastRender(): Promise<void> {
   const params = { ...(last.params as Record<string, unknown>) };
   const outputPath = typeof params.outputPath === 'string' ? params.outputPath : undefined;
   delete params.jobId;
-  const result = (await execute(last.command, params, last.documentId ? { documentId: last.documentId } : undefined)) as {
-    video?: { mimeType: 'video/mp4' | 'video/webm'; base64: string };
+  const result = (await execute('render.image', params, last.documentId ? { documentId: last.documentId } : undefined)) as {
     image?: { mimeType: 'image/png'; base64: string };
   };
   const doc = useApp.getState().docs[last.documentId ?? useApp.getState().activeDocId];
   const name = doc ? documentName(doc) : 'render';
   if (outputPath && isTauri()) {
-    const base64 = result.video?.base64 ?? result.image?.base64;
+    const base64 = result.image?.base64;
     if (base64) {
       await invoke('write_binary_file', { path: outputPath, base64 });
       notifySuccess(getT().shell.renderRepeated, outputPath);
       return;
     }
   }
-  if (result.video) await saveVideo(result.video, name);
-  else if (result.image) await saveImage(result.image, name);
+  if (result.image) await saveImage(result.image, name);
 }
 
 export const shellActions = (action: Define): Action[] => [

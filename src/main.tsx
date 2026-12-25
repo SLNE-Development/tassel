@@ -13,7 +13,6 @@ import { createFontService } from './bridge/fonts';
 import { createAssetFileService, startAssetWatch } from './bridge/assets';
 import { createModelFileService } from './bridge/javaModels';
 import { startMcpBridge } from './bridge/mcp';
-import { createOutputFileService } from './bridge/outputFiles';
 import { initModifiers } from './core/modifiers/evaluate';
 import { syncDocumentLanguage } from './i18n';
 import { imaging } from './imaging';
@@ -21,17 +20,14 @@ import { createExporter, createImporter } from './io';
 import { initMinecraftAssets } from './mcassets';
 import { createRenderer } from './render';
 import { installTextureLibrary, startLibraryWatch } from './texlib';
-import { createVideoService } from './video';
-import { createStudioService } from './studio';
 import { registerStudioPanels } from './ui/studio/studioPanels';
 import { App } from './ui/App';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
+import { droppedNotice } from './ui/droppedNotice';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
-import { registerSetPanels } from './ui/sets/panels';
-import { installSets } from './bridge/sets';
 import { notifyError } from './ui/toast';
 import { installAgentTools } from './ui/agentTools/install';
 import './index.css';
@@ -43,13 +39,12 @@ services.importer = createImporter();
 services.imaging = imaging;
 services.baker = createBaker();
 services.renderer = createRenderer();
-services.video = createVideoService();
 services.fonts = createFontService();
 services.modelFiles = createModelFileService();
-services.studio = createStudioService();
 services.assetFiles = createAssetFileService();
+// Before anything opens files (startup files, MCP).
+services.notices = droppedNotice;
 startAssetWatch();
-services.outputFiles = createOutputFileService();
 registerModelFileOpeners();
 installModelDrop();
 initMinecraftAssets();
@@ -67,11 +62,8 @@ startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
 registerBuiltInPanels();
 installAgentTools();
-registerSetPanels();
 registerStudioPanels();
 initLayout();
-// Sets included by reference: file reading and keeping inclusions up to date (src/bridge/sets.ts).
-installSets();
 // Boolean modifiers need their WASM kernel; everything else works without waiting for it.
 // Once it is loaded, notify the store's subscribers so the viewport re-evaluates objects with booleans.
 initModifiers().then(() => useApp.setState((app) => ({ ...app })), notifyError);

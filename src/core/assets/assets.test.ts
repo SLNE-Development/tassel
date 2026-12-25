@@ -201,6 +201,17 @@ describe('assets (prefabs)', () => {
     expect(state().order).toHaveLength(1);
   });
 
+  it('names the dropped data when it opens the file of an asset', async () => {
+    const asset = await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
+    expect(await run('asset.open', { asset: asset.id })).not.toHaveProperty('warnings');
+    files['C:/assets/fenster.tessel'] = JSON.stringify({ ...JSON.parse(windowFile()), figures: [{ id: 'f' }] });
+    await run('document.switch', { id: app.docOrder[0] });
+    const opened = await run('asset.open', { asset: asset.id });
+    expect(opened.warnings).toEqual(parseProject(files['C:/assets/fenster.tessel']).warnings);
+    expect(opened.warnings).toHaveLength(1);
+    expect(app.activeDocId).toBe(opened.id);
+  });
+
   it('only works in free documents', async () => {
     expect(commandsById.get('asset.place')!.formats).toEqual(['free']);
     expect(commandsById.get('scatter')!.formats).toEqual(['free']);

@@ -1,5 +1,5 @@
 import { Menu } from '@base-ui/react/menu';
-import { AlertTriangle, Check, Clapperboard, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
@@ -8,9 +8,8 @@ import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRA
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
 import { keyInterpolations, type Animation } from '../../core/types';
-import { animationIssues } from '../../core/animIssues';
 import { visibilitySpans } from '../../core/animVisibility';
-import type { AnimIssue } from '../../core/animWrites';
+import { checkAnimation, type AnimIssue } from '../../core/animWrites';
 import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { useT } from '../../i18n';
@@ -167,7 +166,6 @@ function Header() {
         <RangeFields />
         <Divider />
         <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={toolsOpen} />
-        <ActionButton id="video.export" label={t.exportVideo} icon={Clapperboard} text />
         <ActionButton id="timeline.toggle" label={t.close} icon={X} />
       </div>
     </header>
@@ -175,17 +173,15 @@ function Header() {
 }
 
 /**
- * A row with what is drawn besides its keys: the shots of the camera row, the visibility bar of an object
- * with visibility keys (`staticVisible` null = the camera row) and the frames anim.check finds a problem on.
+ * A row with what is drawn besides its keys: the visibility bar of an object with visibility keys
+ * (`staticVisible` null = the camera row) and the frames anim.check finds a problem on.
  */
 function withExtras(row: Row, animation: Animation | undefined, staticVisible: boolean | null, issues: readonly AnimIssue[]): Row {
   const own_ = row.id === CAMERA_ROW ? '' : row.id;
   const found = issues.filter((i) => i.id === own_);
   const extra: Partial<Row> = {};
   if (found.length > 0) extra.warnings = found.map((i) => ({ from: i.from, to: i.to }));
-  if (staticVisible === null) {
-    if (animation?.shots && animation.shots.length > 0) extra.segments = animation.shots.map((s) => ({ from: s.from, to: s.to, label: s.name }));
-  } else {
+  if (staticVisible !== null) {
     const track = animation ? own(animation.tracks, row.id) : undefined;
     if (track?.visible && track.visible.length > 0) extra.visibility = visibilitySpans(track, staticVisible);
   }
@@ -205,7 +201,7 @@ function Tracks() {
   const { animation, selection, objects } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
-  const issues = useMemo(() => animationIssues(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
+  const issues = useMemo(() => checkAnimation(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo((): Row[] => {
     const camera: Row = { id: CAMERA_ROW, label: t.cameraRow, lists: animation && animation.camera.length > 0 ? [animation.camera] : [] };
     const list: Row[] = [withExtras(camera, animation, null, issues)];
@@ -250,7 +246,7 @@ function Tracks() {
   useEffect(() => {
     if (!palette || size.width === 0) return;
     if (ruler.current) drawRuler(ruler.current, scale, frameCount, frame, fontScale, palette);
-    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag, fontScale }, palette);
+    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
   }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, picked, drag]);
 
   // Ctrl + wheel (or the wheel over the ruler) zooms about the pointer, Shift + wheel moves along the time.

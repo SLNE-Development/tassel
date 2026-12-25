@@ -27,7 +27,6 @@ import { defineCommand, docState, updateDocState, type CommandContext } from './
 // view options. Values are stored in `JavaModelSettings.display` (undoable, part of the document); view
 // options and user presets are preferences (app-wide, not undoable).
 
-// Factory models are Minecraft Java models too.
 const MC = MINECRAFT_ONLY;
 const slotEnum = z.enum(displaySlots);
 const finite = z.number().finite();

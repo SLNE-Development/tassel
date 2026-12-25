@@ -29,6 +29,8 @@ vi.mock('@tauri-apps/api/core', () => ({
         return [project];
       case 'project_list_dir':
         return listDir(args.dir as string);
+      case 'read_java_model_file':
+        return { json: files[(args.path as string).slice(ROOT.length + 1).replace(/\\/g, '/')], images: {} };
       case 'project_read_text':
         return files[args.path as string];
       case 'project_write_text':
@@ -57,6 +59,11 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }));
 
 const store = await import('./projectsStore');
+const { services } = await import('../../app/store');
+const { createModelFileService } = await import('../../bridge/javaModels');
+const { registerModelFileOpeners } = await import('../modelImport/modelImportActions');
+const { toastManager } = await import('../toast');
+services.modelFiles = createModelFileService();
 const { useProjects } = store;
 
 const doc = () => useApp.getState().docs[useApp.getState().activeDocId];
@@ -109,6 +116,18 @@ describe('projects panel', () => {
     await store.openEntry('assets/survival/models/block/stairs.json');
     unregister();
     expect(seen).toEqual(['assets/survival/models/block/stairs.json {"parent":"block/block"}']);
+  });
+
+  it('says why an item definition cannot be opened', async () => {
+    files['assets/survival/items/gear.json'] = '{"model":{"type":"minecraft:model","model":"survival:item/gear"}}';
+    // Registered here, not for the whole file: the model opener takes .json files before the test openers above.
+    registerModelFileOpeners();
+    const add = vi.spyOn(toastManager, 'add');
+    const before = Object.keys(useApp.getState().docs);
+    await store.openEntry('assets/survival/items/gear.json');
+    expect(Object.keys(useApp.getState().docs)).toEqual(before);
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', description: expect.stringContaining('is a Minecraft item definition, which Tessel does not support.') }));
+    add.mockRestore();
   });
 
   it('moves open documents along with a renamed folder', async () => {

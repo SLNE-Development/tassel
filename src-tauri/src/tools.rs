@@ -42,8 +42,8 @@ const PLACE_FORMATS: &str = ".tessel (a Tessel project), .glb, .gltf, .obj, .stl
 /// Parsing or writing a large file in the editor can take a while.
 pub const FILE_TIMEOUT: Duration = Duration::from_secs(180);
 
-const NATIVE_NAMES: [&str; 9] =
-  ["file_save", "file_open", "file_export", "file_import", "scene_place_model", "material_import", "render_image", "render_video", "batch"];
+const NATIVE_NAMES: [&str; 8] =
+  ["file_save", "file_open", "file_export", "file_import", "scene_place_model", "material_import", "render_image", "batch"];
 
 pub fn is_native(tool: &str) -> bool {
   NATIVE_NAMES.contains(&tool) || workspace_tools::is_workspace_tool(tool)
@@ -91,9 +91,10 @@ pub fn native_tools() -> Vec<NativeTool> {
         warnings). Its parent model chain is found the same way and shown read-only (see minecraft_get_parent, \
         minecraft_merge_parent, minecraft_hide_parent). A .bbmodel becomes a Minecraft Java document (Java \
         Block/Item projects) or a free document; what could not be imported (animations, locators, ...) is listed \
-        in dropped. An item model definition (assets/<namespace>/items/<id>.json) opens as a Minecraft item \
-        definition document (item_* tools) instead. A model with a factory sidecar (<name>.factory.json) next \
-        to it - or the sidecar itself - opens as a factory document (model plus machine and ports). Returns \
+        in dropped. Data of features Tessel no longer supports is dropped when a .tessel file is opened and \
+        listed in warnings; saving the document then removes it from the file for good. Item model definitions (assets/<namespace>/items/<id>.json) and factory sidecars \
+        (<name>.factory.json) are not supported; to open a model that has a sidecar next to it, pass the model \
+        itself. Returns \
         { opened, path, id, name, active }: id is the new document's id, to be passed as documentId to other \
         tools. By default the visible tab switches to it; with activate: false it opens in the background and \
         the user keeps looking at their current tab, while you can still work in it and take screenshots of it \
@@ -102,7 +103,7 @@ pub fn native_tools() -> Vec<NativeTool> {
       input_schema: json!({
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "Absolute path of the project file (.tessel), Minecraft Java model (.json), factory sidecar (.factory.json) or Blockbench project (.bbmodel)." },
+          "path": { "type": "string", "description": "Absolute path of the project file (.tessel), Minecraft Java model (.json) or Blockbench project (.bbmodel)." },
           "activate": {
             "type": "boolean",
             "description": "true (default): switch the visible tab to the opened document. false: open it as a tab in the background and leave the user where they are."
@@ -125,10 +126,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         embedded as base64), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
         texture images <name>_<texture>.png are written into the same folder), .stl (binary, triangles only, for 3D \
         printing), .ply (binary, triangles with normals and UVs), .usdz (USD archive for AR viewers) or .json (a \
-        Minecraft Java block/item model; only from Minecraft Java and factory documents, written for their target version with \
-        every element whose export flag is on; texture images are not written; a factory document also writes \
-        its sidecar <name>.factory.json for the server plugin next to it; from a Minecraft item definition document \
-        .json writes its items/<id>.json file, the only format there). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
+        Minecraft Java block/item model; only from Minecraft Java documents, written for their target version with \
+        every element whose export flag is on; texture images are not written; names ending in .factory.json are \
+        refused). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
         written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
         created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
         files lists the absolute path of every file written (the main file first). This does not save the project \
@@ -235,99 +235,6 @@ pub fn native_tools() -> Vec<NativeTool> {
             "items": { "type": "string" },
             "description": "Names of the materials to copy. Default: all materials of that project."
           },
-          "documentId": document_id_schema()
-        },
-        "required": ["path"],
-        "additionalProperties": false
-      }),
-    },
-    NativeTool {
-      name: "render_video",
-      description: "Export the animation of a document as a video file on disk: one picture per animation frame from \
-        fromFrame to toFrame (default: the whole animation, frames 0 .. frameCount - 1) at the animation's frame rate, \
-        so the video lasts (toFrame - fromFrame + 1) / fps seconds. Workflow: animate with the anim_* tools, check the \
-        timing with anim_evaluate and single pictures with view_screenshot { frame }, then call this. The file \
-        extension chooses the container: .mp4 (H.264, plays everywhere; on a system without an H.264 encoder VP9 or \
-        AV1 in MP4 - the result says which codec was used) or .webm (VP9). Missing folders are created, an existing \
-        file is overwritten. quality \"viewport\" (default) is the editor look of view_screenshot (studio light, \
-        grid, the chosen shading) and fast: typically dozens of frames per second at 1280 x 720. quality \"render\" \
-        path traces every frame like render_image with the render settings of the document; each frame gets samples \
-        samples per pixel but at most maxSecondsPerFrame seconds, so the export takes about frames x \
-        maxSecondsPerFrame seconds and is refused above one hour of that budget. quality \"studio\" draws every frame \
-        with the real-time studio renderer and the studio settings of the document (render_set_studio): sun with \
-        cascaded soft shadows, sky light and reflections, ambient occlusion, distance fog fading into a hazy horizon, \
-        a cloud layer high in the sky, bloom, tone mapping, anti-aliasing against flickering thin lines, optional \
-        depth of field and motion blur; preset draft / standard / high (default: the document's) trades speed for \
-        quality, roughly 10-30+ frames per second at 1080 x 1920 on a current graphics card. EXTRA OUTPUTS: track \
-        [{ name, position: [x, y, z] } or { name, objectId, anchor?: center | top | bottom | origin, offset?: [x, y, z] }] \
-        writes <name>.track.json next to the video: per frame the camera and every point's pixel position (x from \
-        the left, y from the top, depth in meters, inFront, visible = in front and inside the picture), computed \
-        with exactly the camera of that frame - use it to place name tags that do not wobble. depth: true writes a \
-        16-bit greyscale PNG per frame into the folder <name>_depth (distance along the viewing direction from near \
-        = 0 to far = 65535, given in its depth.json); objectIds: true writes an RGB mask per frame into <name>_ids \
-        (every object in its own flat colour, black = nothing; colours in ids.json). Both need quality viewport or \
-        studio; files are named frame_000042.png by animation frame. aspects [\"9:16\", \"16:9\", \"1:1\"] makes one \
-        video per aspect ratio in one call, written as <name>_9x16.mp4, <name>_16x9.mp4, ... (track files and \
-        sequences per aspect too): each keeps the short side of width x height and the angle the camera sees across \
-        it, so the centre of the frame is in every format; the result then lists videos [{ aspect, path, bytes, \
-        width, height, ... }]. With camera keys in the document \
-        (anim_set_camera_key, anim_camera_orbit) the video looks through the animated camera; otherwise, or when \
-        view or camera is given, one fixed camera is used for the whole video (view \"current\" = the camera of that \
-        document's viewport; a preset frames the scene once on the first frame). Pictures show no selection \
-        highlight, gizmo or edit-mode overlay. Width and height are rounded to even numbers. Limits: at most 10 \
-        minutes of 3840 x 2160 at 30 fps (frames x pixels) and at most 256 MB by bitrate x length; beyond that the \
-        call fails and says what fits. Nothing in the document or in what the user sees changes, other tool calls \
-        are not blocked while it runs, and documentId exports a document in the background. Returns { exported, \
-        path, bytes, frames, fps, seconds (length of the video), width, height, codec, codecName, format, bitrate, \
-        quality, preset?, camera (\"animated\" or \"fixed\"), fromFrame, toFrame, elapsedSeconds, framesPerSecond, \
-        track?: { path, frames, points }, depth?: { dir, files, near, far }, ids?: { dir, files, legend }, warnings? }.",
-      input_schema: json!({
-        "type": "object",
-        "properties": {
-          "path": { "type": "string", "description": "Absolute path of the video file, ending in .mp4 or .webm." },
-          "fromFrame": { "type": "integer", "minimum": 0, "description": "First frame. Default 0." },
-          "toFrame": { "type": "integer", "minimum": 0, "description": "Last frame (included). Default: the last frame of the animation, frameCount - 1 (see anim_get)." },
-          "width": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 1280, "description": "Width in pixels (rounded to an even number)." },
-          "height": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 720, "description": "Height in pixels (rounded to an even number)." },
-          "quality": { "type": "string", "enum": ["viewport", "studio", "render"], "default": "viewport", "description": "viewport: editor look, fast. studio: real-time renderer with shadows, sky, AO, fog and anti-aliasing. render: path traced, each frame takes up to maxSecondsPerFrame." },
-          "preset": { "type": "string", "enum": ["draft", "standard", "high"], "description": "Studio quality only: draft (fastest: shadows, sky, fog), standard (adds AO, bloom, 4x MSAA), high (bigger shadow maps, screen-space reflections, temporal anti-aliasing). Default: the document's studio preset." },
-          "studio": { "type": "object", "description": "Studio quality only: studio settings for this video only, e.g. { fogDistance: 800, clouds: 0.5, aoStrength: 1.2, bloom: 0.3, motionBlur: 0.5 } (see render_set_studio)." },
-          "track": {
-            "type": "array",
-            "description": "Points to follow: their pixel position per frame goes into <name>.track.json next to the video.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": { "type": "string" },
-                "position": vec3("A fixed world position."),
-                "objectId": { "type": "string", "description": "An object (id or name), followed where the animation has it." },
-                "anchor": { "type": "string", "enum": ["center", "top", "bottom", "origin"], "description": "Point of the object's bounding box (default center; top suits name tags)." },
-                "offset": vec3("Added in world space, e.g. [0, 0.5, 0].")
-              },
-              "required": ["name"]
-            }
-          },
-          "depth": { "type": "boolean", "description": "Also write a 16-bit depth PNG per frame into the folder <name>_depth (viewport / studio quality)." },
-          "objectIds": { "type": "boolean", "description": "Also write an object-id mask PNG per frame into the folder <name>_ids (viewport / studio quality)." },
-          "aspects": { "type": "array", "items": { "type": "string" }, "description": "Several aspect ratios from one job, e.g. [\"9:16\", \"16:9\", \"1:1\"]: one file each, <name>_9x16.mp4 and so on." },
-          "format": { "type": "string", "enum": ["mp4", "webm"], "description": "Follows from the file extension; if given it must agree with it." },
-          "bitrate": { "type": "number", "minimum": 100000, "maximum": 200000000, "description": "Bits per second. Default: about 0.12 bits per pixel and frame (3.3 Mbit/s for 1280 x 720 at 30 fps)." },
-          "samples": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Render quality only: samples per pixel and frame. Default 24." },
-          "maxSecondsPerFrame": { "type": "number", "minimum": 1, "maximum": 600, "description": "Render quality only: time budget per frame in seconds. Default 3." },
-          "view": {
-            "type": "string",
-            "enum": ["current", "front", "back", "left", "right", "top", "bottom", "iso"],
-            "description": "A fixed view for the whole video instead of the animated camera: \"current\" = the camera of that document's viewport; a preset names the side the camera is on (front = on +Z, right = on +X, top = on +Y) and frames the scene."
-          },
-          "camera": {
-            "type": "object",
-            "description": "A fixed camera for the whole video instead of the animated one: { position: [x, y, z], target: [x, y, z], fov?: vertical degrees }. World coordinates, Y up.",
-            "properties": { "position": vec3("Where the camera is."), "target": vec3("The point it looks at."), "fov": { "type": "number", "minimum": 5, "maximum": 120 } },
-            "required": ["position", "target"]
-          },
-          "shading": { "type": "string", "enum": ["solid", "wireframe", "material"], "description": "Viewport quality only: solid (neutral clay), wireframe or material (PBR materials and textures). Default: the current viewport shading." },
-          "hideIds": { "type": "array", "items": { "type": "string" }, "description": "Objects (ids or names, * and ? globs) left out of the video." },
-          "async": { "type": "boolean", "default": false, "description": "Return { jobId } at once and render in the background. Renders queue up in the activity list and run one after another; poll job_status { jobId } (outputPath and result when done), job_cancel stops it." },
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -458,8 +365,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         camera: { position, target, fov, direction, imageRight, imageUp } }; converged false means the time ran out \
         before the sample count was reached (raise maxSeconds or lower the size if it looks grainy). An image \
         written to path that is larger than about 4 MB is not also returned inline unless returnImage is true. \
-        quality \"studio\" draws the picture with the real-time studio renderer instead (the look of render_video \
-        quality studio, see render_set_studio) in well under a second, with preset draft / standard / high.",
+        quality \"studio\" draws the picture with the real-time studio renderer instead (with the studio settings of the \
+        document, see render_set_studio) in well under a second, with preset draft / standard / high.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -537,7 +444,6 @@ pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> 
     "scene_place_model" => scene_place_model(frontend, &args).await,
     "material_import" => material_import(frontend, &args).await,
     "render_image" => render_image(frontend, &args).await,
-    "render_video" => render_video(frontend, &args).await,
     "batch" => Err(NESTED_BATCH.into()),
     _ if workspace_tools::is_workspace_tool(tool) => workspace_tools::call(frontend, tool, args).await,
     _ => match frontend.command_id(tool) {
@@ -572,7 +478,6 @@ pub fn check_native(tool: &str, args: &Value) -> Result<(), String> {
     "scene_place_model" => PlaceArgs::parse(args).map(drop),
     "material_import" => MaterialImportArgs::parse(args).map(drop),
     "render_image" => RenderArgs::parse(args).map(drop),
-    "render_video" => VideoArgs::parse(args).map(drop),
     _ if workspace_tools::is_workspace_tool(tool) => workspace_tools::check(tool, args),
     _ => Ok(()),
   }
@@ -777,6 +682,11 @@ impl<'a> ExportArgs<'a> {
     if !files::EXPORT_EXTENSIONS.contains(&format.as_str()) {
       return Err(format!("Cannot export to .{format}. Supported export formats: {EXPORT_FORMATS}."));
     }
+    if let Some(model) = files::factory_model_name(path) {
+      return Err(format!(
+        "Cannot export to \"{path}\": .factory.json files hold the machine data of factory models, which Tessel no longer supports and does not overwrite. Export to \"{model}\" instead."
+      ));
+    }
     Ok(Self {
       path,
       format,
@@ -966,22 +876,15 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
   let args = OpenArgs::parse(args)?;
   let path = args.path;
   if files::extension(path) == "json" {
-    // A Minecraft Java model: a new Minecraft document, with the texture images that can be found. With a
-    // factory sidecar next to it (or when the sidecar itself is opened) it becomes a factory document.
-    let read = files::read_model_bundle(path).await?;
-    let stem = read["name"].clone();
-    // sourcePath finds parent models; filePath lets item definitions (items/<id>.json) know their id and be saved back.
-    let mut params = json!({ "json": read["json"], "images": read["images"], "name": stem, "fileName": stem, "sourcePath": path, "filePath": path });
-    let command = if read["sidecar"].is_string() {
-      params["sidecar"] = read["sidecar"].clone();
-      "document.import_factory"
-    } else {
-      "document.import_java"
-    };
+    // A Minecraft Java model: a new Minecraft document, with the texture images that can be found.
+    let read = files::read_java_model(path).await?;
+    let stem = file_stem(path);
+    // sourcePath finds parent models.
+    let mut params = json!({ "json": read["json"], "images": read["images"], "name": stem, "fileName": stem, "sourcePath": path });
     if let Some(activate) = args.activate {
       params["activate"] = json!(activate);
     }
-    let opened = frontend.call(command, with_document(params, args.document_id), FILE_TIMEOUT).await?;
+    let opened = frontend.call("document.import_java", with_document(params, args.document_id), FILE_TIMEOUT).await?;
     return finish_open(frontend, path, args.locked, opened).await;
   }
   if files::extension(path) == "bbmodel" {
@@ -1043,14 +946,6 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     text.len()
   } else if let Some(text) = exported.get("text").and_then(Value::as_str) {
     files::write_bytes(path, text.as_bytes()).await?;
-    // A factory model also writes its sidecar for the server plugin, named after the chosen model file.
-    if let Some(sidecar) = exported.get("sidecar").filter(|s| !s.is_null()) {
-      let contents = field(sidecar, "text", "export.file")?;
-      let target = Path::new(path).with_file_name(format!("{}{}", file_stem(path), files::FACTORY_SUFFIX));
-      let target = target.to_string_lossy().into_owned();
-      files::write_bytes(&target, contents.as_bytes()).await?;
-      written.push(target);
-    }
     text.len()
   } else {
     let bytes = files::decode_base64(field(&exported, "base64", "export.file")?)?;
@@ -1148,6 +1043,7 @@ async fn material_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Valu
   Ok(merged(result, &imported))
 }
 
+const STUDIO_PRESETS: [&str; 3] = ["draft", "standard", "high"];
 const RENDER_PARAMS: [&str; 24] = [
   "path", "returnImage", "width", "height", "samples", "maxSeconds", "view", "camera", "fit", "hideIds", "focusOn",
   "format", "environment", "sun", "background", "ground", "depthOfField", "output", "documentId",
@@ -1250,171 +1146,6 @@ async fn render_image<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, 
     }
   }
   Ok(merged(result, &rendered))
-}
-
-const VIDEO_PARAMS: [&str; 22] = [
-  "path", "fromFrame", "toFrame", "width", "height", "quality", "format", "bitrate", "samples", "maxSecondsPerFrame",
-  "view", "camera", "shading", "hideIds", "documentId", "preset", "studio", "track", "depth", "objectIds", "aspects",
-  "jobId",
-];
-const STUDIO_PRESETS: [&str; 3] = ["draft", "standard", "high"];
-/// Most aspect ratios one export may produce.
-const MAX_ASPECTS: usize = 6;
-
-/// A file next to `path` named after it: `C:\out\clip.mp4` with "_9x16" and "mp4" is `C:\out\clip_9x16.mp4`.
-fn sibling(path: &str, suffix: &str, extension: &str) -> String {
-  let name = if extension.is_empty() { format!("{}{suffix}", file_stem(path)) } else { format!("{}{suffix}.{extension}", file_stem(path)) };
-  Path::new(path).with_file_name(name).to_string_lossy().into_owned()
-}
-
-/// The file-name part of an aspect ratio: "9:16" -> "9x16" (as the editor names it).
-fn aspect_suffix(aspect: &str) -> String {
-  aspect.trim().replace(':', "x").replace('.', "_")
-}
-
-/// Checks `aspects`: a list of 1 to 6 different "w:h" strings.
-fn parse_aspects(map: &Map<String, Value>) -> Result<Option<Vec<String>>, String> {
-  let Some(value) = map.get("aspects").filter(|v| !v.is_null()) else { return Ok(None) };
-  let Some(items) = value.as_array().filter(|items| !items.is_empty() && items.len() <= MAX_ASPECTS) else {
-    return Err(format!("\"aspects\" must be a list of 1 to {MAX_ASPECTS} aspect ratios such as [\"9:16\", \"16:9\", \"1:1\"]"));
-  };
-  let mut aspects: Vec<String> = Vec::new();
-  for item in items {
-    let text = item.as_str().map(str::trim).unwrap_or_default();
-    let valid = text.split_once(':').is_some_and(|(w, h)| [w, h].iter().all(|n| n.parse::<f64>().is_ok_and(|n| n > 0.0)));
-    if !valid {
-      return Err(format!("\"{}\" in \"aspects\" is not an aspect ratio: write width:height, e.g. \"9:16\"", short(&item.to_string())));
-    }
-    if !aspects.iter().any(|a| a == text) {
-      aspects.push(text.to_string());
-    }
-  }
-  Ok(Some(aspects))
-}
-/// How long to wait for a video in viewport quality: the largest one allowed (10 minutes of 4K) at a few frames per second.
-const VIDEO_TIMEOUT: Duration = Duration::from_secs(3600);
-/// In render quality the editor refuses more than one hour of sampling budget; scene preparation per frame comes on top.
-const VIDEO_RENDER_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
-
-struct VideoArgs<'a> {
-  path: &'a str,
-  /// The arguments for `render.video`: everything but `path`, with `format` set from the path and the
-  /// folders of the depth / id sequences worked out from it.
-  params: Value,
-  timeout: Duration,
-  /// Several aspect ratios: one file each, named with the ratio.
-  aspects: Option<Vec<String>>,
-}
-
-impl<'a> VideoArgs<'a> {
-  fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "render_video", &VIDEO_PARAMS)?;
-    let path = req_str(map, "path")?;
-    require_absolute(path)?;
-    let extension = files::extension(path);
-    if !files::VIDEO_EXTENSIONS.contains(&extension.as_str()) {
-      return Err(if extension.is_empty() {
-        format!("\"{path}\" has no file extension. A video is written as .mp4 or .webm.")
-      } else {
-        format!("Cannot write a video as .{extension}. Use .mp4 (H.264) or .webm (VP9).")
-      });
-    }
-    if let Some(format) = opt_str(map, "format")? {
-      if !files::VIDEO_EXTENSIONS.contains(&format) {
-        return Err(format!("\"format\" must be mp4 or webm, not \"{}\"", short(format)));
-      }
-      if format != extension {
-        return Err(format!("\"format\" is {format} but the path ends in .{extension}: leave format out or make them agree."));
-      }
-    }
-    let quality = opt_str(map, "quality")?.unwrap_or("viewport");
-    if !["viewport", "render", "studio"].contains(&quality) {
-      return Err(format!("\"quality\" must be viewport, studio or render, not \"{}\"", short(quality)));
-    }
-    if let Some(preset) = opt_str(map, "preset")? {
-      if quality != "studio" {
-        return Err("\"preset\" belongs to quality \"studio\".".into());
-      }
-      if !STUDIO_PRESETS.contains(&preset) {
-        return Err(format!("\"preset\" must be draft, standard or high, not \"{}\"", short(preset)));
-      }
-    }
-    let depth = opt_bool(map, "depth")?.unwrap_or(false);
-    let object_ids = opt_bool(map, "objectIds")?.unwrap_or(false);
-    if (depth || object_ids) && quality == "render" {
-      return Err("Depth and object-id sequences come from the real-time renderers: use quality \"viewport\" or \"studio\".".into());
-    }
-    if map.get("track").is_some_and(|t| !t.is_null() && !t.is_array()) {
-      return Err("\"track\" must be a list of points: [{ name, position: [x, y, z] } or { name, objectId }]".into());
-    }
-    let aspects = parse_aspects(map)?;
-    let mut params = map.clone();
-    params.remove("path");
-    params.remove("depth");
-    params.remove("objectIds");
-    params.insert("format".into(), json!(extension));
-    // For the activity list: where the video goes (the command itself ignores it).
-    params.insert("outputPath".into(), json!(path));
-    // The sequences go into folders next to the video, named after it.
-    if depth {
-      params.insert("depthDir".into(), json!(sibling(path, "_depth", "")));
-    }
-    if object_ids {
-      params.insert("idsDir".into(), json!(sibling(path, "_ids", "")));
-    }
-    if let Some(aspects) = &aspects {
-      params.insert("aspects".into(), json!(aspects));
-    }
-    let files = aspects.as_ref().map_or(1, Vec::len) as u32;
-    let timeout = if quality == "render" { VIDEO_RENDER_TIMEOUT } else { VIDEO_TIMEOUT * files };
-    Ok(Self { path, params: Value::Object(params), timeout, aspects })
-  }
-}
-
-/// Writes one video of a `render.video` answer (and its track sidecar) and returns what is left of the answer.
-async fn write_video(path: &str, mut exported: Value) -> Result<Value, String> {
-  let video = exported.get("video").ok_or("The editor returned no video from render.video")?;
-  let bytes = files::decode_base64(field(video, "base64", "render.video")?)?;
-  if bytes.is_empty() {
-    return Err("The editor returned an empty video from render.video".into());
-  }
-  files::write_bytes(path, &bytes).await?;
-  let mut result = json!({ "path": path, "bytes": bytes.len() });
-  // Tracked screen positions go into a JSON file next to the video; the answer says where.
-  if let Some(track) = exported.get("track").filter(|t| !t.is_null()) {
-    let track_path = sibling(path, ".track", "json");
-    let text = serde_json::to_string_pretty(track).map_err(|e| e.to_string())?;
-    files::write_bytes(&track_path, text.as_bytes()).await?;
-    let frames = track.get("frames").and_then(Value::as_array).map_or(0, Vec::len);
-    result["track"] = json!({ "path": track_path, "frames": frames, "points": track.get("points").cloned().unwrap_or(Value::Null) });
-  }
-  // The file is on disk; the answer carries the numbers only.
-  if let Some(map) = exported.as_object_mut() {
-    map.remove("video");
-    map.remove("bytes");
-    map.remove("track");
-  }
-  Ok(merged(result, &exported))
-}
-
-async fn render_video<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let VideoArgs { path, params, timeout, aspects } = VideoArgs::parse(args)?;
-  let mut exported = frontend.call("render.video", params, timeout).await?;
-  let Some(aspects) = aspects else {
-    let written = write_video(path, exported).await?;
-    return Ok(merged(json!({ "exported": true }), &written));
-  };
-  let videos = match exported.as_object_mut().and_then(|map| map.remove("videos")) {
-    Some(Value::Array(videos)) if videos.len() == aspects.len() => videos,
-    _ => return Err("The editor returned no videos for the aspect ratios from render.video".into()),
-  };
-  let mut written = Vec::new();
-  for (video, aspect) in videos.into_iter().zip(&aspects) {
-    let suffix = video.get("suffix").and_then(Value::as_str).map_or_else(|| aspect_suffix(aspect), str::to_string);
-    let file = sibling(path, &format!("_{suffix}"), &files::extension(path));
-    written.push(write_video(&file, video).await?);
-  }
-  Ok(merged(json!({ "exported": true, "videos": written }), &exported))
 }
 
 #[cfg(test)]

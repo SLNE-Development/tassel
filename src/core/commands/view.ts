@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { docFormat, isMinecraftFormat } from '../formats';
-import { DEFAULT_FPS, MAX_KEY_FRAME } from '../animation';
-import { hasReferences, sceneAt } from '../sets/compose';
+import { animatedState, DEFAULT_FPS, MAX_KEY_FRAME } from '../animation';
 import { FRAME_HINT, pictureCamera } from '../playhead';
 import { REFS_HINT, resolveObjectIds } from '../refs';
 import { MAX_SHEET_VIEWS, PRESET_DIRECTIONS_HINT } from '../screenshotViews';
@@ -36,7 +35,7 @@ export const viewCommands = [
     id: 'app.get_state',
     title: 'Editor-Zustand abfragen',
     description:
-      `Get the current editor state: open documents, active document, workspace, tool, shading, selection and camera. Call this first to find out where you are. "documents" lists every open document (tab) in tab order with id, name, format ("free" for a general 3D model, "minecraft_java" for a Minecraft Java block/item model made of cuboid elements, "minecraft_factory" for such a model plus ports and machine data for a server plugin: the tools that only work in one of them say so first in their description), objectCount (the number of scene objects in it; groups, materials and textures are not counted), dirty (has unsaved changes), filePath (null if never saved) and active; activeDocument and visibleDocumentId are the tab the user is looking at right now (it can change at any time). "document" is the document this answer is about - the one given as documentId, else the visible one - and objectCount, selection, activeObjectId, editMode ({ objectId, elementMode } or null in object mode), canUndo, canRedo and camera (for a document in the background: its remembered camera) describe that document. So if you work in a document of your own, call this with its documentId to see where you are in it. ${DOCUMENT_ID_HINT}`,
+      `Get the current editor state: open documents, active document, workspace, tool, shading, selection and camera. Call this first to find out where you are. "documents" lists every open document (tab) in tab order with id, name, format ("free" for a general 3D model, "minecraft_java" for a Minecraft Java block/item model made of cuboid elements: the tools that only work in one of them say so first in their description), objectCount (the number of scene objects in it; groups, materials and textures are not counted), dirty (has unsaved changes), filePath (null if never saved) and active; activeDocument and visibleDocumentId are the tab the user is looking at right now (it can change at any time). "document" is the document this answer is about - the one given as documentId, else the visible one - and objectCount, selection, activeObjectId, editMode ({ objectId, elementMode } or null in object mode), canUndo, canRedo and camera (for a document in the background: its remembered camera) describe that document. So if you work in a document of your own, call this with its documentId to see where you are in it. ${DOCUMENT_ID_HINT}`,
     params: z.object({
       documentId: z.string().optional().describe('Optional: id of an open document (see "documents") to report on as "document" instead of the visible one.'),
     }),
@@ -116,7 +115,7 @@ export const viewCommands = [
       PRESET_DIRECTIONS_HINT +
       ' ANIMATION: ' +
       FRAME_HINT +
-      ' The result then also has frame, time (seconds) and animationCamera (whether the animated camera was used). Use it to check the timing of an animation before render_video.' +
+      ' The result then also has frame, time (seconds) and animationCamera (whether the animated camera was used). Use it to check the timing of an animation.' +
       ' Selected objects keep their highlight (accent-coloured outline and edges), in every tile, and an object in edit mode shows its edit-mode display with the selected elements; the transform gizmo is never drawn. ' +
       SCREENSHOT_EXTENSIONS_HINT +
       ' ' +
@@ -165,8 +164,7 @@ export const viewCommands = [
           // The viewport shows the document at its playhead; a picture of a given frame is drawn apart from it.
           ...(frame !== undefined ? { offscreen: true } : {}),
         },
-        // Set inclusions, particles and set shots are resolved (core/sets/compose.ts).
-        frame !== undefined ? { id: doc.id, state: sceneAt(state, frame) } : hasReferences(state) ? { id: doc.id, state: sceneAt(state, 0, { animate: false, shots: false }) } : doc,
+        frame !== undefined ? { id: doc.id, state: animatedState(state, frame) } : doc,
       );
       if (frame === undefined) return { image: { mimeType: 'image/png', base64 }, ...info };
       const fps = state.animation?.fps ?? DEFAULT_FPS;

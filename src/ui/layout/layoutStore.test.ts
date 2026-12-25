@@ -167,4 +167,16 @@ describe('stored layouts', () => {
     expect(parseStoredLayouts(broken)).toEqual({ version: 1, layout, saved: {}, current: null });
     expect(parseStoredLayouts({ layout: null })).toBeNull();
   });
+
+  it('ignores saved panels that no longer exist, also as the active tab', async () => {
+    const { parseStoredLayouts, serializeLayouts, isShown, model } = await load();
+    const defs = [panel('outliner'), panel('properties', { order: 20 })];
+    const saved = model.defaultLayout([...defs, panel('gone', { group: 'properties', order: 30 }), panel('alone', { side: 'left', order: 40 })]);
+    saved.right[0].groups[1].active = 'gone';
+    const parsed = parseStoredLayouts(JSON.parse(serializeLayouts({ layout: saved, saved: {}, current: null })))!;
+    const layout = model.reconcile(parsed.layout, defs);
+    const context = { format: 'free' } as Parameters<typeof isShown>[1];
+    const shown = [...layout.left, ...layout.right].flatMap((c) => c.groups).map((g) => g.panels.filter((id) => isShown(defs.find((d) => d.id === id), context))).filter((ids) => ids.length > 0);
+    expect(shown).toEqual([['outliner'], ['properties']]);
+  });
 });
