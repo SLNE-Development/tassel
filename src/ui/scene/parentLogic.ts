@@ -12,7 +12,9 @@ export type TransformSpace = 'world' | 'local';
 export function parentPlan(state: Pick<DocState, 'selection' | 'activeId' | 'objects'>): { ids: string[]; parentId: string } | null {
   const { activeId } = state;
   if (!activeId || !state.selection.includes(activeId)) return null;
-  const ids = parentDropIds(state, state.selection, activeId);
+  // The active object is the target, not one of the "dragged" ones: a selected grandchild of it is attached directly.
+  // Direct children of the active object are left out: nothing would change for them.
+  const ids = parentDropIds(state, state.selection.filter((id) => id !== activeId), activeId).filter((id) => state.objects[id]?.parentId !== activeId);
   return ids.length > 0 ? { ids, parentId: activeId } : null;
 }
 

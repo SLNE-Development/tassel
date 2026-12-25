@@ -51,6 +51,15 @@ describe('parentPlan', () => {
     expect(state().objects[b].parentId).toBe(a);
     expect(state().objects[a].parentId).toBe(c);
   });
+
+  it('attaches a selected grandchild of the active object directly, like dragging it onto the active row', async () => {
+    await run('scene.set_parent', { ids: [b], parentObjectId: a });
+    await run('scene.set_parent', { ids: [c], parentObjectId: b });
+    await run('scene.select', { ids: [c, a] });
+    expect(parentPlan(state())).toEqual({ ids: [c], parentId: a });
+    await run('scene.select', { ids: [b, a] });
+    expect(parentPlan(state())).toBeNull();
+  });
 });
 
 describe('selectedChildren and hasParent', () => {
