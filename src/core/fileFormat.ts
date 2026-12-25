@@ -79,7 +79,9 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
 
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */
 export function decodeMesh(value: Record<string, unknown>): PolyMesh {
-  const positions = readFloats(value.p, 'mesh positions');
+  // A coordinate too large for float32 was stored as infinity, which no mesh may hold.
+  const finite = (v: number) => (Number.isFinite(v) ? v : 0);
+  const positions = readFloats(value.p, 'mesh positions').map(finite);
   const indices = value.i === 32 ? fromBase64(value.f, (b) => new Uint32Array(b), 4, 'mesh faces') : fromBase64(value.f, (b) => new Uint16Array(b), 2, 'mesh faces');
   const counts: number[] | number =
     typeof value.n === 'number'
@@ -100,7 +102,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     if (at !== indices.length) throw new Error('mesh face sizes do not add up to the number of indices');
   }
   if (value.uv === undefined) return { positions, faces };
-  const flat = readFloats(value.uv, 'mesh uvs');
+  const flat = readFloats(value.uv, 'mesh uvs').map(finite);
   const uvs: number[][] = [];
   let at = 0;
   for (const face of faces) {

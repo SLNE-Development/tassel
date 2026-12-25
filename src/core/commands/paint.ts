@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { resolveMaterialId } from '../refs';
-import { colorSchema, textureBytes } from '../materials';
+import { MAX_TEXTURE_BASE64, colorSchema, textureBytes } from '../materials';
 import { newId, own, uniqueName } from '../state';
 import { blendModes, textureSlots } from '../types';
 import type { DocState, ImagingService, Material, PaintLayer, Texture, TextureSlot } from '../types';
@@ -51,6 +51,10 @@ function requireLayer(texture: Layered, layerId: string): number {
 function commit(ctx: CommandContext, before: Texture, after: Texture, update: (state: DocState) => DocState = (s) => s): void {
   if (own(docState(ctx).textures, before.id) !== before) {
     throw new Error(`Texture "${before.name}" was changed or removed while this command was working, so nothing was changed. Run one paint command at a time.`);
+  }
+  // Painted pixels compress worse than the image they started from; a larger file would not open again.
+  if (after !== before && [after.data, ...(after.layers ?? []).map((layer) => layer.data)].some((data) => data.length > MAX_TEXTURE_BASE64)) {
+    throw new Error(`Texture "${before.name}" would be larger than ${MAX_TEXTURE_BASE64 / (1024 * 1024)} MB of image data, so nothing was changed. Use a smaller texture.`);
   }
   if (after !== before) updateDocState(ctx, (s) => update({ ...s, textures: { ...s.textures, [after.id]: after } }));
 }

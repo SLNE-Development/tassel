@@ -67,8 +67,9 @@ export const javaSettingsSchema = z.object({
 export const javaTextureRefSchema = z.object({
   namespace: z.string().default('minecraft'),
   folder: z.string().default('block'),
-  key: z.string().min(1),
-  aliases: z.array(z.string().min(1)).optional(),
+  // A model file can name a texture variable "", so a document can hold one.
+  key: z.string(),
+  aliases: z.array(z.string()).optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 });
 

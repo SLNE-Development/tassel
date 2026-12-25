@@ -1,7 +1,7 @@
 import { isMinecraft, MINECRAFT_ONLY } from '../formats';
 import { z } from 'zod';
 import { base64ImageSize } from '../imageInfo';
-import { defaultMaterial, textureDataProblem } from '../materials';
+import { MAX_TEXTURE_SIZE, defaultMaterial, textureDataProblem } from '../materials';
 import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
@@ -67,12 +67,15 @@ function entrySummary(entry: LibraryEntry) {
   };
 }
 
+const fitsInDocument = (size: { width: number; height: number }) => size.width <= MAX_TEXTURE_SIZE && size.height <= MAX_TEXTURE_SIZE;
+
 /** Size of a PNG from its header, checked against the data. */
 function pngSize(data: string): { width: number; height: number } {
   const problem = textureDataProblem('image/png', data);
   if (problem) throw new Error(problem === 'signature' ? 'The image is not a PNG file' : `The image data is ${problem === 'tooLarge' ? 'too large' : problem === 'empty' ? 'empty' : 'not valid base64'}`);
   const size = base64ImageSize(data);
   if (!size) throw new Error('The PNG has no readable size (damaged file?)');
+  if (!fitsInDocument(size)) throw new Error(`The image is ${size.width} x ${size.height} pixels; the limit of a texture is ${MAX_TEXTURE_SIZE} x ${MAX_TEXTURE_SIZE}`);
   return size;
 }
 
@@ -210,6 +213,8 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
           lib.read(link).then((file) => {
             if (!file) return null;
             const size = base64ImageSize(file.data) ?? { width: file.entry.width, height: file.entry.height };
+            // An image no document can hold is left alone: the file with it would not open again.
+            if (!fitsInDocument(size) || textureDataProblem('image/png', file.data) === 'tooLarge') return null;
             return { data: file.data, ...size, animation: file.entry.animation, readOnly: file.entry.readOnly };
           }),
         );

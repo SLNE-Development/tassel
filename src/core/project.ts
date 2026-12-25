@@ -12,7 +12,8 @@ import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
-import { newId } from './state';
+import { newId, reserveIds } from './state';
+import { repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
 import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
@@ -276,6 +277,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  repairFileValues(raw);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -283,6 +285,8 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
+  // Before anything gets a new id: an earlier run may have counted through the numbers this one is at.
+  reserveIds(fileIds(parsed.data));
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
   for (const raw of parsed.data.objects) {
@@ -344,6 +348,14 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/** Every id of a file that `newId` may have made (instance ids are numbered per set). */
+function* fileIds(data: z.infer<typeof projectSchema>): Iterable<string> {
+  const { objects, groups, materials, textures, assets = [], areas = [] } = data;
+  for (const list of [objects, groups, materials, textures, assets, areas]) for (const entry of list) yield entry.id;
+  for (const object of objects) for (const modifier of object.modifiers) yield modifier.id;
+  for (const texture of textures) for (const layer of texture.layers ?? []) yield layer.id;
 }
 
 /** The assets of a file by id (a duplicate id keeps the first). */
