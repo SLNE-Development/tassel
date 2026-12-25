@@ -35,6 +35,7 @@ function press(combo: string): KeyboardEvent {
 
 describe('default shortcuts in every situation', () => {
   const actual = new Map<string, string[]>();
+  const offered = new Set<string>();
 
   beforeAll(async () => {
     const { matchShortcut } = await import('../actions');
@@ -45,16 +46,17 @@ describe('default shortcuts in every situation', () => {
         useApp.setState(createAppState(), true);
         await execute('document.new', { format });
         const object = (await execute(format === 'free' ? 'scene.add_primitive' : 'cuboid.add', format === 'free' ? { type: 'cube' } : {})) as { id: string };
-        if (painted) {
-          // Put into the state directly: creating a texture needs the imaging service, and Minecraft has no materials.
-          const app = useApp.getState();
-          const doc = app.docs[app.activeDocId];
-          const texture = { id: 'texture', name: 'Paint', mimeType: 'image/png' as const, data: '', width: 16, height: 16 };
-          const material = { id: 'material', name: 'Paint', baseColor: '#ffffff', metallic: 0, roughness: 1, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: { baseColor: texture.id } };
-          const painted = { ...doc.state.objects[object.id], materialId: material.id };
-          const state = { ...doc.state, objects: { ...doc.state.objects, [object.id]: painted }, materials: { [material.id]: material }, textures: { [texture.id]: texture } };
-          useApp.setState({ ...app, docs: { ...app.docs, [doc.id]: { ...doc, state } } }, true);
-        }
+        // Painting needs UVs.
+        if (format === 'free') await execute('uv.unwrap', { objectId: object.id, method: 'box' });
+        // A material on the object, without a texture or with one. Put into the state directly: creating a
+        // texture needs the imaging service, and Minecraft has no material commands.
+        const app = useApp.getState();
+        const doc = app.docs[app.activeDocId];
+        const texture = { id: 'texture', name: 'Paint', mimeType: 'image/png' as const, data: '', width: 16, height: 16 };
+        const material = { id: 'material', name: 'Paint', baseColor: '#ffffff', metallic: 0, roughness: 1, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: painted ? { baseColor: texture.id } : {} };
+        const objects = { ...doc.state.objects, [object.id]: { ...doc.state.objects[object.id], materialId: material.id } };
+        const state = { ...doc.state, objects, materials: { [material.id]: material }, textures: painted ? { [texture.id]: texture } : {} };
+        useApp.setState({ ...app, docs: { ...app.docs, [doc.id]: { ...doc, state } } }, true);
         const base = useApp.getState();
         for (const workspace of workspaces) {
           for (const mode of modes) {
@@ -62,6 +64,9 @@ describe('default shortcuts in every situation', () => {
             const id = Object.keys(doc.state.objects)[0];
             const edit = mode === 'edit' ? { objectId: id, elementMode: 'vertex' as const, vertices: [], edges: [], faces: [] } : null;
             useApp.setState({ ...base, workspace, docs: { ...base.docs, [doc.id]: { ...doc, state: { ...doc.state, edit } } } }, true);
+            const { getAction, isAvailable } = await import('../actions');
+            // Asked in object mode: edit mode has no paint target.
+            if (mode === 'object' && workspace === 'paint') offered.add(`${painted ? 'painted' : 'bare'} ${format} ${isAvailable(getAction('paint.create_texture'))}`);
             const situation = `${format} ${painted ? 'painted' : 'bare'} ${workspace} ${mode}`;
             actual.set(
               situation,
@@ -75,6 +80,10 @@ describe('default shortcuts in every situation', () => {
 
   it('covers every situation', () => {
     expect(actual.size).toBe(formats.length * paintable.length * workspaces.length * modes.length);
+  });
+
+  it('has both a paint target that lacks a texture and one that has it', () => {
+    expect([...offered]).toEqual(['bare free true', 'painted free false', 'bare minecraft_java false', 'painted minecraft_java false']);
   });
 
   it('covers every default key', async () => {
