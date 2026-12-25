@@ -25,6 +25,9 @@ export function allClips(state: ClipState): Animation[] {
 /** Name of a clip that has none. */
 export const DEFAULT_CLIP_NAME = 'Animation';
 
+/** The id of the clip of a document that has no clip data yet (and of a nameless active clip that gets data next to others, if free). */
+export const IMPLICIT_CLIP_ID = 'animation';
+
 /** The name of a clip; a clip without clip data is called "Animation". */
 export const clipName = (clip: Animation): string => clip.clip?.name ?? DEFAULT_CLIP_NAME;
 
@@ -135,9 +138,9 @@ export function normalizeClips<S extends ClipState>(state: S): S & ClipState {
     others = rest;
   } else if (!clipId(active)) {
     // A single clip stays as it is (no id, no name). Next to real other clips the nameless active clip gets a
-    // GENERATED id, so a hand-written file like that has no stable id across loads.
+    // fixed id IMPLICIT_CLIP_ID (a generated one only if another clip already has it), the id clip.list reports before.
     if (Object.keys(others).length === 0) return strip(state);
-    active = withClip(active, newId());
+    active = withClip(active, Object.hasOwn(others, IMPLICIT_CLIP_ID) ? newId() : IMPLICIT_CLIP_ID);
   }
   const activeId = clipId(active)!;
   delete others[activeId];

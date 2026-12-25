@@ -222,6 +222,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i]);
     const label = several ? `Clip "${names[i]}": ` : '';
     warnings.push(...own.map((w) => label + w));
+    if (written && animation.clip?.rootMotion === 'remove') warnings.push(`${label}rootMotion "remove" is not applied yet: the movement of the root is written as animated.`);
     if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
     return written ?? [];
   });

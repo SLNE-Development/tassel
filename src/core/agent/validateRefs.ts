@@ -2,7 +2,7 @@
 // material references of a list of commands resolve - against the document as it is now plus everything the
 // commands before them create by name? DOM-free and pure: nothing is run.
 import { ASSET_PREFIX, META_PREFIX } from '../meta';
-import { DEFAULT_CLIP_NAME, orderedClips } from '../clips';
+import { DEFAULT_CLIP_NAME, IMPLICIT_CLIP_ID, orderedClips } from '../clips';
 import { globMatcher, isGlob } from '../refs';
 import type { DocState } from '../types';
 
@@ -33,7 +33,7 @@ class Known {
     // A document without clip data has the one clip "Animation" (core/clips.ts).
     const clips = orderedClips(state);
     for (const clip of clips.length > 0 ? clips : [{ clip: undefined }]) {
-      if (clip.clip) this.ids.clip.add(clip.clip.id);
+      this.ids.clip.add(clip.clip?.id ?? IMPLICIT_CLIP_ID);
       this.names.clip.push(clip.clip?.name ?? DEFAULT_CLIP_NAME);
     }
     for (const id of state.order) {
@@ -53,6 +53,8 @@ class Known {
   matches(kind: Kind, ref: string): number {
     if (this.ids[kind].has(ref)) return 1;
     const exact = this.names[kind].filter((n) => n === ref).length;
+    // Clip names are found in any case (core/clips.ts findClip); there are no patterns for clips.
+    if (kind === 'clip') return exact > 0 ? exact : this.names.clip.filter((n) => n.toLowerCase() === ref.toLowerCase()).length;
     if (exact > 0 || !isGlob(ref)) return exact;
     const match = globMatcher(ref);
     return this.names[kind].filter(match).length;

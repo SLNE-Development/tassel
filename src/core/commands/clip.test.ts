@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { checkReferences } from '../agent/validateRefs';
 import { orderedClips, pickClips } from '../clips';
-import { serializeProject } from '../project';
+import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import type { Animation, AppState, DocState, Key, ObjectTrack, Vec3 } from '../types';
 import { commandsById } from './index';
@@ -45,7 +45,52 @@ describe('clip.list', () => {
   });
 });
 
+describe('clip.list with several clips and the implicit id', () => {
+  it('reports a fixed id for the clip of a document without clips, that stays valid when more clips exist', async () => {
+    const first = (await run('clip.list')).clips[0].id;
+    expect(first).toBe('animation');
+    expect((await run('clip.list')).clips[0].id).toBe(first);
+    expect(await run('clip.update', { clip: first, loop: true })).toMatchObject({ name: 'Animation', loop: true });
+    await run('clip.create', { name: 'Run' });
+    const list = await run('clip.list');
+    expect(list.clips.map((c: { id: string; name: string; active: boolean }) => [c.id === first, c.name, c.active])).toEqual([[true, 'Animation', true], [false, 'Run', false]]);
+    expect(list.clips[0].loop).toBe(true);
+    expect((await run('clip.activate', { clip: first })).active).toBe('Animation');
+    // The same on a document whose active clip is nameless next to other clips (a hand-made file).
+    expect(checkReferences([{ command: 'clip.activate', params: { clip: 'animation' } }], () => state())).toEqual([]);
+  });
+});
+
 describe('clip.create', () => {
+  it('refuses a range longer than a clip may be unless a frameCount is given', async () => {
+    const a = await cube('A');
+    setActive({ fps: 24, frameCount: 120, tracks: { [a]: move([0, 0], [5, 1]) }, camera: [] });
+    await expect(run('clip.create', { name: 'Big', fromFrames: [0, 500000] })).rejects.toThrow(/more than the 100000/);
+    expect(state().clips).toBeUndefined();
+    expect((await run('clip.create', { name: 'Big', fromFrames: [0, 500000], frameCount: 100 })).frameCount).toBe(100);
+  });
+
+  it('refuses clip.create fromFrames and clip.duplicate that would take the document over the key limit', async () => {
+    const a = await cube('A');
+    const many: ObjectTrack = { position: Array.from({ length: 600_000 }, (_, f) => key(f, 0)) };
+    setActive({ fps: 24, frameCount: 100_000, tracks: { [a]: many }, camera: [] });
+    await expect(run('clip.duplicate', { name: 'Copy' })).rejects.toThrow(/keys, more than/);
+    await expect(run('clip.create', { name: 'Part', fromFrames: [0, 599_999], frameCount: 100_000 })).rejects.toThrow(/keys, more than/);
+    expect(state().clips).toBeUndefined();
+  });
+
+  it('shifts camera keys and keeps holdBefore of the copied channels', async () => {
+    const a = await cube('A');
+    const camera = [10, 20, 40].map((frame) => ({ frame, position: [frame, 0, 0] as Vec3, target: [0, 0, 0] as Vec3, fov: 40, interpolation: 'linear' as const }));
+    setActive({ fps: 24, frameCount: 120, tracks: { [a]: { ...move([5, 0], [20, 1]), holdBefore: { position: false } } }, camera });
+    const made = await run('clip.create', { name: 'Cut', fromFrames: [10, 30] });
+    const copy = state().clips!.others[made.id];
+    expect(copy.camera.map((k) => k.frame)).toEqual([0, 10]);
+    expect(copy.tracks[a].position!.map((k) => k.frame)).toEqual([10]);
+    expect(copy.tracks[a].holdBefore).toEqual({ position: false });
+    expect(copy.frameCount).toBe(21);
+  });
+
   it('adds an empty clip that does not become active, with the fps and length of the active clip by default', async () => {
     setActive({ fps: 30, frameCount: 60, tracks: {}, camera: [] });
     const made = await run('clip.create', { name: 'Run' });
@@ -136,6 +181,17 @@ describe('clip.delete', () => {
     await expect(run('clip.delete', { clip: 'Jump' })).rejects.toThrow(/last clip/);
   });
 
+  it('deletes a clip in the middle, and the active clip in the middle gives way to the next one', async () => {
+    await run('clip.create', { name: 'Run' });
+    await run('clip.create', { name: 'Jump' });
+    await run('clip.create', { name: 'Fall' });
+    await run('clip.activate', { clip: 'Jump' });
+    expect(await run('clip.delete', { clip: 'Run' })).toMatchObject({ clips: ['Animation', 'Jump', 'Fall'], active: 'Jump' });
+    expect(await run('clip.delete', { clip: 'Jump' })).toMatchObject({ clips: ['Animation', 'Fall'], active: 'Fall' });
+    const list = await run('clip.list');
+    expect(list.clips.map((c: { name: string; active: boolean }) => [c.name, c.active])).toEqual([['Animation', false], ['Fall', true]]);
+  });
+
   it('activates the previous clip when the last one of several is deleted, and undo brings it back', async () => {
     await run('clip.create', { name: 'Run' });
     await run('clip.activate', { clip: 'Run' });
@@ -203,8 +259,19 @@ describe('clip.update', () => {
   it('saves and loads with the clips', async () => {
     await run('clip.create', { name: 'Run' });
     await run('clip.update', { clip: 'Run', loop: true });
-    const text = serializeProject(doc());
-    expect(text).toContain('"Run"');
+    const opened = parseProject(serializeProject(doc())).state;
+    expect(names()).toEqual(['Animation', 'Run']);
+    expect(orderedClips(opened).map((c) => [c.clip!.name, c.clip!.loop])).toEqual([['Animation', undefined], ['Run', true]]);
+    expect(opened.clips!.order).toEqual(state().clips!.order);
+  });
+
+  it('writes no undo step when nothing changes', async () => {
+    await run('clip.create', { name: 'Run' });
+    await run('clip.update', { clip: 'Run', loop: true, rootMotion: 'keep' });
+    const same = doc();
+    await run('clip.update', { clip: 'Run', loop: true });
+    await run('clip.rename', { clip: 'Run', name: 'Run' });
+    expect(doc()).toBe(same);
   });
 });
 
@@ -224,6 +291,9 @@ describe('references', () => {
     const check = (commands: { command: string; params: unknown }[]) => checkReferences(commands, () => state());
     expect(check([{ command: 'clip.activate', params: { clip: 'Run' } }, { command: 'clip.activate', params: { clip: 'Animation' } }])).toEqual([]);
     expect(check([{ command: 'clip.create', params: { name: 'Jump' } }, { command: 'clip.activate', params: { clip: 'Jump' } }])).toEqual([]);
+    // Names are found in any case, as the commands do.
+    expect(check([{ command: 'clip.activate', params: { clip: 'run' } }])).toEqual([]);
+    expect((await run('clip.activate', { clip: 'run' })).active).toBe('Run');
     const problems = check([{ command: 'clip.delete', params: { clip: 'Walk' } }, { command: 'export.file', params: { format: 'glb', clips: ['Run', 'Nope'] } }]);
     expect(problems.map((p) => [p.index, p.certain])).toEqual([
       [0, true],

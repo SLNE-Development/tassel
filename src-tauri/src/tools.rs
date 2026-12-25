@@ -159,7 +159,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           "clips": {
             "type": "array",
             "items": { "type": "string" },
-            "description": "Only for .glb and .gltf: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]. Default: all clips, in their order."
+            "description": "Only for .glb and .gltf: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]; at least one. Default: all clips, in their order. Ignored when animations is false."
           },
           "documentId": document_id_schema()
         },
@@ -581,6 +581,7 @@ fn opt_bool(map: &Map<String, Value>, key: &str) -> Result<Option<bool>, String>
 fn opt_str_list(map: &Map<String, Value>, key: &str) -> Result<Option<Vec<String>>, String> {
   match map.get(key) {
     None | Some(Value::Null) => Ok(None),
+    Some(Value::Array(items)) if items.is_empty() => Err(format!("\"{key}\" must be a list of non-empty strings (at least one)")),
     Some(Value::Array(items)) => items
       .iter()
       .map(|item| match item {

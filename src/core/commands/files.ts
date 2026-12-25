@@ -53,10 +53,11 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
 
 const clipsParam = z
   .array(z.string().min(1))
+  .min(1)
   .optional()
-  .describe('glb and gltf: which clips to write, by id or name (clip.list), e.g. ["Walk", "Run"]. Default: all clips, in their order.');
+  .describe('glb and gltf: which clips to write, by id or name (clip.list), e.g. ["Walk", "Run"]; at least one. Default: all clips, in their order. Ignored (also unknown names) when animations is false; use animations false for no clips.');
 
-const finiteVec3 =z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
+const finiteVec3 = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 
 /** Base64 of a UTF-8 text file -> the text. */
 function utf8FromBase64(base64: string): string {

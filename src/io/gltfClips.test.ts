@@ -176,6 +176,18 @@ describe('one glTF animation per clip', () => {
     expect(await file.compare(0, 'Animation', [0, 5, 10, 20])).toBeGreaterThan(0);
   });
 
+  it('warns for every written clip with rootMotion "remove", which is only stored for now', async () => {
+    await threeClips();
+    await run('clip.update', { clip: 'Run', rootMotion: 'remove' });
+    expect((await load()).warnings).toContain('Clip "Run": rootMotion "remove" is not applied yet: the movement of the root is written as animated.');
+    expect((await load({ clips: ['Walk'] })).warnings.some((w) => w.includes('rootMotion'))).toBe(false);
+  });
+
+  it('refuses an empty list of clips', async () => {
+    await threeClips();
+    await expect(run('export.file', { format: 'glb', clips: [] })).rejects.toThrow();
+  });
+
   it('names the single clip of a renamed document after it', async () => {
     const a = await cube('A');
     fill({ [a]: { position: [key(0, [0, 0, 0]), key(10, [1, 0, 0])] } }, 20, 24);
