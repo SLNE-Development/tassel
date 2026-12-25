@@ -2088,6 +2088,7 @@ export const commandTitles: Record<string, string> = {
   'mesh.flip_normals': 'Flip Normals',
   'mesh.fill': 'Fill Face',
   'mesh.dissolve': 'Dissolve',
+  'mesh.bridge': 'Bridge',
   'mesh.rip': 'Rip',
   'mesh.slide': 'Slide',
 

@@ -1,4 +1,4 @@
-import type { PolyMesh, Vec3 } from '../../types';
+import type { Edge, PolyMesh, Vec3 } from '../../types';
 import { faceNormal } from '../polymesh';
 import { renumberedMarks } from '../topology';
 
@@ -118,6 +118,46 @@ function simpleLoops(loop: readonly number[]): number[][] {
     path.length = at + 1;
   }
   if (path.length >= 3) out.push(path);
+  return out;
+}
+
+/**
+ * The chains the edges form, each walked from its lowest-index end (a closed loop from its lowest vertex towards the
+ * lower-index neighbour). Throws if three or more edges meet at a vertex.
+ */
+export function edgeChains(edges: readonly Edge[]): { vertices: number[]; closed: boolean }[] {
+  const next = new Map<number, number[]>();
+  for (const [a, b] of edges) {
+    if (!next.get(a)?.includes(b)) {
+      next.set(a, [...(next.get(a) ?? []), b]);
+      next.set(b, [...(next.get(b) ?? []), a]);
+    }
+  }
+  for (const [v, list] of next) {
+    if (list.length > 2) throw new Error(`The selected edges branch at vertex ${v} (${list.length} of them meet there): select simple chains or loops of edges`);
+  }
+  const seen = new Set<number>();
+  const out: { vertices: number[]; closed: boolean }[] = [];
+  const walk = (start: number, first: number, closed: boolean) => {
+    const vertices = [start];
+    seen.add(start);
+    let previous = start;
+    let current: number | undefined = first;
+    while (current !== undefined && current !== start) {
+      vertices.push(current);
+      seen.add(current);
+      const step: number | undefined = next.get(current)!.find((w) => w !== previous);
+      previous = current;
+      current = step;
+    }
+    out.push({ vertices, closed });
+  };
+  const vertices = [...next.keys()].sort((a, b) => a - b);
+  for (const v of vertices) {
+    if (seen.has(v) || next.get(v)!.length !== 1) continue;
+    walk(v, next.get(v)![0], false);
+  }
+  for (const v of vertices) if (!seen.has(v)) walk(v, Math.min(...next.get(v)!), true);
   return out;
 }
 

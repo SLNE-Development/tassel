@@ -7,6 +7,7 @@ import { documentCommands } from './document';
 import { meshCommands } from './mesh';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
+import { sceneOpsCommands } from './sceneOps';
 import { runCommandOn } from './targeting';
 
 // Bevel and the loop tools are implemented elsewhere; here only the wiring is tested.
@@ -15,7 +16,7 @@ vi.mock('../mesh/ops/loops', () => ({ edgeLoop: vi.fn(), edgeRing: vi.fn(), loop
 const { bevelEdges } = await import('../mesh/ops/bevel');
 const { edgeLoop, edgeRing, loopCut } = await import('../mesh/ops/loops');
 
-const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...meshCommands].map((c) => [c.id, c]));
+const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...sceneOpsCommands, ...meshCommands].map((c) => [c.id, c]));
 
 let app: AppState;
 const ctx: CommandContext = {
@@ -170,7 +171,7 @@ describe('everything else requires edit mode', () => {
         'mesh.select_less', 'mesh.select_loop', 'mesh.select_ring', 'mesh.select_by', 'mesh.get_elements',
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
-        'mesh.dissolve', 'mesh.rip', 'mesh.slide',
+        'mesh.dissolve', 'mesh.rip', 'mesh.slide', 'mesh.bridge',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -180,7 +181,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide', 'bridge'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
@@ -738,6 +739,50 @@ describe('mesh.transform with objectId and vertices', () => {
     expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
     expect(app.activeDocId).toBe(second);
     expect(mesh()).toBe(untouched);
+  });
+});
+
+describe('mesh.bridge', () => {
+  /** Two strips of four quads each, 2 m apart, facing +Z; the chains are the top of the lower and the bottom of the upper strip. */
+  async function editStrips(mode: 'vertex' | 'edge' | 'face') {
+    const row = (y: number) => Array.from({ length: 5 }, (_, i) => [i, y, 0]).flat();
+    const quads = (base: number) => Array.from({ length: 4 }, (_, i) => [base + i, base + i + 1, base + i + 6, base + i + 5]);
+    cube = (await run('scene.add_mesh', {
+      name: 'Streifen',
+      positions: [...row(0), ...row(1), ...row(3), ...row(4)],
+      faces: [...quads(0), ...quads(10)],
+    })).id;
+    await run('edit.enter');
+    await run('edit.set_element_mode', { mode });
+  }
+  const chains: [number, number][] = [[5, 6], [6, 7], [7, 8], [8, 9], [10, 11], [11, 12], [12, 13], [13, 14]];
+
+  it('bridges two open edge chains with quads in one undo step', async () => {
+    await editStrips('edge');
+    await run('mesh.select', { edges: chains });
+    const before = mesh();
+    const result = await run('mesh.bridge');
+    expect(result).toMatchObject({ vertices: 20, faces: 12, elementMode: 'edge' });
+    expect(mesh().faces.slice(8).every((f) => f.length === 4)).toBe(true);
+    expect(mesh().faces.slice(8).every((f) => faceNormal(mesh(), f)[2] > 0.99)).toBe(true);
+    expect(meshProblems(mesh(), false)).toEqual([]);
+    expect(result.selectionBounds).toEqual({ min: [0, 1, 0], max: [4, 3, 0] });
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().edges).toHaveLength(8);
+  });
+
+  it('takes selected vertices, several rows, and reports problems', async () => {
+    await editStrips('vertex');
+    await run('mesh.select', { indices: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14] });
+    expect(await run('mesh.bridge', { segments: 2 })).toMatchObject({ vertices: 25, faces: 16 });
+    await run('history.undo');
+    await run('mesh.select', { indices: [5, 6, 7, 8, 9] });
+    await expect(run('mesh.bridge')).rejects.toThrow('exactly two');
+    await run('edit.set_element_mode', { mode: 'face' });
+    await expect(run('mesh.bridge')).rejects.toThrow('not faces');
+    await expect(run('mesh.bridge', { segments: 0 })).rejects.toThrow();
+    await expect(run('mesh.bridge', { segments: 65 })).rejects.toThrow();
   });
 });
 

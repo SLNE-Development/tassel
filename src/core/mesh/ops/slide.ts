@@ -2,7 +2,7 @@ import type { Edge, PolyMesh } from '../../types';
 import { sameSources } from '../attributes';
 import { edgeFaces, edgeKey } from '../topology';
 import type { MeshOpResult } from './types';
-import { vertexCount } from './util';
+import { edgeChains, vertexCount } from './util';
 
 export interface SlideResult extends MeshOpResult {
   /** Vertices that moved. */
@@ -21,43 +21,6 @@ function moveTowards(mesh: PolyMesh, moves: ReadonlyMap<number, number>, t: numb
     for (let a = 0; a < 3; a++) positions[v * 3 + a] = mesh.positions[v * 3 + a] + t * (mesh.positions[to * 3 + a] - mesh.positions[v * 3 + a]);
   }
   return positions;
-}
-
-/** The chains the edges form, each walked from its lowest end (a closed loop from its lowest vertex towards the lower neighbour). */
-function chains(edges: readonly Edge[]): { vertices: number[]; closed: boolean }[] {
-  const next = new Map<number, number[]>();
-  for (const [a, b] of edges) {
-    if (!next.get(a)?.includes(b)) {
-      next.set(a, [...(next.get(a) ?? []), b]);
-      next.set(b, [...(next.get(b) ?? []), a]);
-    }
-  }
-  for (const [v, list] of next) {
-    if (list.length > 2) throw new Error(`The selected edges branch at vertex ${v} (${list.length} of them meet there): select simple chains or loops of edges`);
-  }
-  const seen = new Set<number>();
-  const out: { vertices: number[]; closed: boolean }[] = [];
-  const walk = (start: number, first: number, closed: boolean) => {
-    const vertices = [start];
-    seen.add(start);
-    let previous = start;
-    let current = first;
-    while (current !== start && current !== undefined) {
-      vertices.push(current);
-      seen.add(current);
-      const step: number | undefined = next.get(current)!.find((w) => w !== previous);
-      previous = current;
-      current = step as number;
-    }
-    out.push({ vertices, closed });
-  };
-  const vertices = [...next.keys()].sort((a, b) => a - b);
-  for (const v of vertices) {
-    if (seen.has(v) || next.get(v)!.length !== 1) continue;
-    walk(v, next.get(v)![0], false);
-  }
-  for (const v of vertices) if (!seen.has(v)) walk(v, Math.min(...next.get(v)!), true);
-  return out;
 }
 
 /**
@@ -105,7 +68,7 @@ export function slideEdges(mesh: PolyMesh, edges: readonly Edge[], factor: numbe
     return end === n || end === p ? -1 : end;
   };
 
-  const walks = chains(edges);
+  const walks = edgeChains(edges);
   const rails = (left: boolean) => {
     const out = new Map<number, number>();
     let stuck = 0;

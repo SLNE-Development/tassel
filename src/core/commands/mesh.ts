@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { assertOwnMesh } from '../assets/refs';
 import { bevelEdges } from '../mesh/ops/bevel';
+import { bridgeLoops } from '../mesh/ops/bridge';
 import { deleteElements } from '../mesh/ops/delete';
 import { dissolveEdges, dissolveFaces, dissolveVertices } from '../mesh/ops/dissolve';
 import { extrudeFaces, insetFaces } from '../mesh/ops/extrude';
@@ -581,6 +582,25 @@ export const meshCommands = [
             ? dissolveEdges(mesh, selected as Edge[], p)
             : dissolveFaces(mesh, selected as number[]);
       return { ...applyOp(ctx, result), skipped: result.skipped };
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.bridge',
+    title: 'Brücke',
+    description:
+      'Connect two edge loops (or two open edge chains) with quads, e.g. to join two holes into a tunnel or close the gap between two rims. ' +
+      'Select exactly two loops or chains with the same number of edges (in vertex mode: their vertices); the edges must be open (at most one face each) and may not share vertices. ' +
+      '`segments` is the number of rows of quads between them (more rows put extra vertices on the straight lines between the loops). ' +
+      'The quads are wound against the faces already at the loops, so a closed shell stays consistent; the loops are paired by the rotation and direction with the smallest distances. ' +
+      `Fails with an explanation if the selection is not two matching chains. ${afterwards} the new faces. ${addsFaces}`,
+    params: z.object({ segments: z.number().int().min(1).max(64).default(1).describe('Rows of quads between the loops.') }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'face') throw new Error('mesh.bridge works on edge loops: select the two loops as edges (or their vertices), not faces');
+      const edges = selectedEdges(mesh, edit);
+      if (edges.length === 0) throw new Error('mesh.bridge needs two selected edge loops, but nothing is selected');
+      return applyOp(ctx, bridgeLoops(mesh, edges, p));
     },
   }),
 
