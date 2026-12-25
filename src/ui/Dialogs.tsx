@@ -14,6 +14,7 @@ import { useUi } from './uiStore';
 const buttonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
 const quietButton = `${buttonBase} text-dim hover:bg-raised hover:text-text`;
 const dangerButton = `${buttonBase} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`;
+const outlineButton = `${buttonBase} text-text ring-1 ring-line-strong ring-inset hover:bg-raised`;
 const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-110`;
 
 function Confirm({
@@ -163,7 +164,7 @@ function ChangedOnDiskDialog() {
       title={t.dialogs.changedOnDiskTitle}
       actions={
         <>
-          <button className={quietButton} onClick={() => answerDiskChange('saveAs')}>
+          <button className={outlineButton} onClick={() => answerDiskChange('saveAs')}>
             {t.dialogs.saveAsOther}
           </button>
           <button className={dangerButton} onClick={() => answerDiskChange('overwrite')}>

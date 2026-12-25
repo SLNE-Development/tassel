@@ -14,7 +14,7 @@ interface PendingChoice {
   answer: ((choice: DiskChoice) => void) | null;
 }
 
-/** The question the dialog shows (ui/ChangedOnDiskDialog.tsx). */
+/** The question the dialog shows (ChangedOnDiskDialog in ui/Dialogs.tsx). */
 export const usePendingDiskChange = create<PendingChoice>(() => ({ name: null, answer: null }));
 
 /** Settles the open question; the dialog calls it. */
@@ -32,12 +32,16 @@ export function registerDiskDialog(): () => void {
   dialogs++;
   return () => {
     dialogs--;
+    // Nobody is left to answer: the save does not go on.
+    if (dialogs === 0) answerDiskChange('cancel');
   };
 }
 
 function ask(name: string): Promise<DiskChoice> {
-  // Nobody to ask (the editor crashed and only offers Save All), or a question is open already: nothing is written.
-  if (dialogs === 0 || usePendingDiskChange.getState().answer) return Promise.resolve('cancel');
+  // A question is open already: nothing is written.
+  if (usePendingDiskChange.getState().answer) return Promise.resolve('cancel');
+  // Nobody to ask (the editor crashed and only offers Save All): a copy under another name is safe, so go on with that.
+  if (dialogs === 0) return Promise.resolve('saveAs');
   return new Promise((resolve) => usePendingDiskChange.setState({ name, answer: resolve }));
 }
 

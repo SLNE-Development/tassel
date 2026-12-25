@@ -5,6 +5,7 @@ import { execute, selectDocState, useApp } from '../app/store';
 import { peekFileTime, restoreFileTime, type Remembered } from '../bridge/fileTimes';
 import { findOpenDoc } from '../bridge/openFile';
 import { serializeProject } from '../core/project';
+import { sameFileContent } from '../core/savedState';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
 import { notifyInfo } from './toast';
@@ -53,13 +54,15 @@ export function canReopenClosed(): boolean {
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
   if (!doc) return notifyInfo(getT().shell.nothingClosed);
-  // Its file was opened again in the meantime: that tab is the one to show.
+  // Its file was opened again in the meantime: that tab is the one to show, if it lacks nothing the closed one held.
   const open = doc.filePath ? findOpenDoc(doc.filePath) : undefined;
-  if (open) return void (await execute('document.switch', { id: open.id }));
-  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) })) as { id: string };
+  if (open && (!doc.dirty || sameFileContent(doc.state, open.state))) return void (await execute('document.switch', { id: open.id }));
+  // Otherwise as a tab of its own that is not tied to the file, so that it cannot overwrite the open tab's file.
+  const path = doc.filePath && !open ? { filePath: doc.filePath } : {};
+  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...path })) as { id: string };
   // The file is as the closed tab last knew it, not as it is now: no fresh time.
   const time = closedTimes.get(doc);
-  if (time) restoreFileTime(opened.id, time);
+  if (time && !open) restoreFileTime(opened.id, time);
 }
 
 /** Ctrl+C: remembers the selected objects of the active document. */

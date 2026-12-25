@@ -139,6 +139,22 @@ describe('the other ways to open a project file', () => {
     expect(docs().filter((doc) => doc.filePath === FILE)).toHaveLength(1);
   });
 
+  it('reopening a closed tab with edits the open tab lacks brings them back detached from the file', async () => {
+    const { installShellWatch, reopenClosed } = await import('../ui/shellState');
+    installShellWatch();
+    await openFiles([FILE]);
+    await execute('scene.add_primitive', { type: 'uv_sphere' });
+    const edited = active();
+    await execute('document.close', { id: edited.id });
+    await openFiles([FILE]);
+    const open = active().id;
+    await reopenClosed();
+    expect(active().id).not.toBe(open);
+    expect(active().filePath).toBeNull();
+    expect(active().state.order).toHaveLength(edited.state.order.length);
+    expect(docs().filter((doc) => doc.filePath === FILE)).toHaveLength(1);
+  });
+
   it('file_open says when the tab it shows is older than the file', async () => {
     const text = disk.get(FILE)!.text;
     await agentOpenProject({ json: text, path: FILE, name: 'house' });
@@ -149,12 +165,29 @@ describe('the other ways to open a project file', () => {
 });
 
 describe('without a dialog to ask in', () => {
-  it('cancels the save instead of waiting forever (the crash screen)', async () => {
+  it('saves a copy under another name instead of waiting forever or overwriting (the crash screen)', async () => {
     picked = FILE;
     await openProject();
     disk.get(FILE)!.time = 900;
     unregister();
+    chosenSavePath = null;
     await expect(saveProject()).resolves.toBe(false);
+    expect(writes).toEqual([]);
+    chosenSavePath = 'C:/models/copy';
+    await expect(saveProject()).resolves.toBe(true);
+    expect(writes).toEqual(['C:/models/copy.tessel']);
+    unregister = registerDiskDialog();
+  });
+
+  it('settles a question that is open when the last dialog goes away', async () => {
+    picked = FILE;
+    await openProject();
+    disk.get(FILE)!.time = 900;
+    const saving = saveProject();
+    await vi.waitFor(() => expect(usePendingDiskChange.getState().name).not.toBeNull());
+    unregister();
+    await expect(saving).resolves.toBe(false);
+    expect(usePendingDiskChange.getState().name).toBeNull();
     expect(writes).toEqual([]);
     unregister = registerDiskDialog();
   });
