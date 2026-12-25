@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -441,7 +441,7 @@ fn opens_in_editor(path: &str) -> bool {
 }
 
 /// `path` without `.` and `..`, resolved by name only (no canonicalize, which gives \\?\ paths on Windows), so
-/// that one file has one path however it was written.
+/// that one file has one path however it was written. Drive letters are written in upper case.
 fn normalized(path: &Path) -> PathBuf {
   let mut out = PathBuf::new();
   for part in path.components() {
@@ -453,6 +453,10 @@ fn normalized(path: &Path) -> PathBuf {
         }
         // There is nothing above the root.
         Some(Component::RootDir) => {}
+        _ => out.push(part),
+      },
+      Component::Prefix(prefix) => match prefix.kind() {
+        Prefix::Disk(letter) => out.push(format!("{}:", char::from(letter.to_ascii_uppercase()))),
         _ => out.push(part),
       },
       _ => out.push(part),
@@ -665,6 +669,13 @@ mod tests {
     assert_eq!(file_arguments(&args, &cwd), expected);
     let absolute = ["tessel".to_string(), cwd.join("..").join("x.tessel").to_string_lossy().into_owned()];
     assert_eq!(file_arguments(&absolute, &cwd), expected[..1]);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn writes_drive_letters_in_upper_case() {
+    let args = ["tessel", "c:\\a\\x.tessel", "C:\\a\\x.tessel", "x.tessel"].map(String::from);
+    assert_eq!(file_arguments(&args, Path::new("c:\\a")), ["C:\\a\\x.tessel"; 3]);
   }
 
   #[cfg(windows)]

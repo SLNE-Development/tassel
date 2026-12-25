@@ -91,7 +91,8 @@ function onItsOwn(dialog: UpdaterUi['dialog']): UpdaterUi['dialog'] {
 function offerWhenIdle(dialog: 'offer' | 'ready'): void {
   // Meanwhile the update may have been downloaded, or dropped for one of another channel.
   const show = () => {
-    if (useUpdater.getState().phase === (dialog === 'ready' ? 'ready' : 'idle')) useUpdater.setState({ dialog: onItsOwn(dialog) });
+    const { phase, available } = useUpdater.getState();
+    if (available && phase === (dialog === 'ready' ? 'ready' : 'idle')) useUpdater.setState({ dialog: onItsOwn(dialog) });
   };
   if (busyReason() === null) {
     show();

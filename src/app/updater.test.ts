@@ -334,6 +334,18 @@ describe('a waiting offer', () => {
     await download;
   });
 
+  it('does not open without an update, when the new channel has none', async () => {
+    newestBeta = '0.5.0-beta.1';
+    newest = null;
+    setUpdateSettings({ channel: 'beta' });
+    const job = startJob({ kind: 'render', title: 'Still' });
+    await checkForUpdates(false);
+    setUpdateSettings({ channel: 'stable' });
+    await checkForUpdates(false);
+    job.finish();
+    expect(useUpdater.getState()).toMatchObject({ available: null, dialog: null });
+  });
+
   it('closes an open restart dialog when a check starts', async () => {
     await checkForUpdates(true);
     await downloadUpdate();
