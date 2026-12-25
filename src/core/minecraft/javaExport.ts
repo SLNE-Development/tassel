@@ -104,7 +104,8 @@ interface RootInput {
 const rootRules: readonly Rule<RootInput>[] = [
   { key: 'credit', since: '26.3', write: ({ java }) => java.credit || undefined },
   { key: 'parent', since: '26.3', write: ({ java }) => java.parent || undefined },
-  { key: 'ambientocclusion', since: '26.3', write: ({ java }) => (java.ambientOcclusion ? undefined : false) },
+  // true is the default and only written when the imported file had it (it then overrides the parent's).
+  { key: 'ambientocclusion', since: '26.3', write: ({ java }) => (!java.ambientOcclusion ? false : java.extra?.ambientocclusion === true ? true : undefined) },
   {
     key: 'texture_size',
     since: '26.3',

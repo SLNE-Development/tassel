@@ -351,6 +351,8 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
 
   const extra: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) if (!KNOWN_ROOT_KEYS.has(key)) extra[key] = value;
+  // The setting is a boolean, but an explicit true overrides a parent's false; remember that it was written.
+  if (raw.ambientocclusion === true) extra.ambientocclusion = true;
   const java: JavaModelSettings = defaultJavaSettings({
     version,
     fileName: opts.fileName ?? 'model',

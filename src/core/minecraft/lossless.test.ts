@@ -51,3 +51,24 @@ describe('left-hand display at its defaults (#42)', () => {
     expect(JSON.parse(exportJavaModel(t.state())).display.thirdperson_lefthand).toEqual({});
   });
 });
+
+describe('explicit ambient occlusion (#46)', () => {
+  const carpet = { parent: 'mymod:block/no_ao', ambientocclusion: true, textures: { a: 'block/moss' }, elements: [element()] };
+
+  it('keeps "ambientocclusion": true in its place', () => {
+    const out = roundtrip(carpet);
+    expect(out.ambientocclusion).toBe(true);
+    expect(Object.keys(out)).toEqual(['parent', 'ambientocclusion', 'textures', 'elements']);
+  });
+
+  it('writes false when the setting is turned off, and true again when turned back on', () => {
+    const { state } = importJavaModel(JSON.stringify(carpet));
+    const set = (ambientOcclusion: boolean) => JSON.parse(exportJavaModel({ ...state, java: { ...state.java!, ambientOcclusion } })).ambientocclusion;
+    expect(set(false)).toBe(false);
+    expect(set(true)).toBe(true);
+  });
+
+  it('does not add the key to a file without it', () => {
+    expect(roundtrip({ parent: 'block/block' })).not.toHaveProperty('ambientocclusion');
+  });
+});

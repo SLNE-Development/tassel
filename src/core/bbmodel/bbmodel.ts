@@ -390,7 +390,8 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
   const synthetic: Json = isObject(root.unhandled_root_fields) ? { ...root.unhandled_root_fields } : {};
   for (const known of ['parent', 'ambientocclusion', 'gui_light', 'texture_size', 'display', 'credit']) delete synthetic[known];
   if (typeof root.parent === 'string' && root.parent) synthetic.parent = root.parent;
-  if (typeof root.ambientocclusion === 'boolean') synthetic.ambientocclusion = root.ambientocclusion;
+  // Blockbench stores true as its default and never writes it into a Java model, so only false is taken over.
+  if (root.ambientocclusion === false) synthetic.ambientocclusion = false;
   if (root.front_gui_light === true) synthetic.gui_light = 'front';
   if (res[0] !== 16 || res[1] !== 16) synthetic.texture_size = res;
   synthetic.textures = javaTextures;

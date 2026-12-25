@@ -87,6 +87,12 @@ describe('importBbmodel (java_block)', () => {
     expect(state.java?.display).toEqual({ gui: { rotation: [30, 225, 0], translation: [0, 0, 0], scale: [-0.5, 0.5, 0.5] } });
   });
 
+  it('does not turn Blockbench\'s default "ambientocclusion": true into an explicit key', () => {
+    const on = importBbmodel(JSON.stringify({ ...javaProject, ambientocclusion: true }), { name: 'a.bbmodel' }).state.java!;
+    expect(on.ambientOcclusion).toBe(true);
+    expect(on.extra).not.toHaveProperty('ambientocclusion');
+  });
+
   it('maps textures and the particle', () => {
     const tex = Object.values(state.textures);
     expect(tex).toHaveLength(2);
