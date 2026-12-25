@@ -252,8 +252,8 @@ describe('a face only changes when its variable or itself is changed', () => {
   const shown = (t: Awaited<ReturnType<typeof open>>, face: CuboidFaceName = 'north') => t.cuboid().faces[face].texture;
 
   it('keeps the particle and its faces when a variable is renamed behind a shadowed reference', async () => {
-    const m = await open({ textures: { particle: '#all', all: 'block/s', x: '#up', q: 'block/q' }, elements: [element({ north: 'particle' })] });
-    const [s, q] = m.textures().map((t) => t.id);
+    const m = await open({ textures: { particle: '#all', all: 'block/s', x: '#up', '0': 'block/q' }, elements: [element({ north: 'particle' })] });
+    const [s, q] = ['all', '0'].map((key) => m.textures().find((t) => t.java!.key === key)!.id);
     await m.t.run('minecraft.set_texture', { texture: q, key: 'up' });
     await m.t.run('minecraft.set_texture', { texture: q, key: 'a' });
     await m.t.run('minecraft.set_texture', { texture: s, key: 'x' });
@@ -267,13 +267,15 @@ describe('a face only changes when its variable or itself is changed', () => {
     const m = await open({ textures: { x: 'block/dirt', a: 'block/dirt', particle: '#x', s: '#side' }, elements: [element({ north: 'a', up: 't', down: 'x' })] });
     const faces = m.cuboid().faces;
     const before = m.exported();
-    await m.t.run('import.file', { format: 'tessel', name: 'other.tessel', text: project.replace('"objects":[]', `"objects":${JSON.stringify(JSON.parse(serializeProject(activeDoc((await open()).t.app()))).objects)}`) });
+    const count = m.textures().length;
+    // All placeholder images are equal, so reusing them would add nothing.
+    await m.t.run('import.file', { format: 'tessel', reuseMaterials: false, name: 'other.tessel', text: project.replace('"objects":[]', `"objects":${JSON.stringify(JSON.parse(serializeProject(activeDoc((await open()).t.app()))).objects)}`) });
     expect(m.t.state().objects[m.id].cuboid!.faces).toEqual(faces);
     expect(m.exported().textures).toMatchObject(before.textures as Json);
     const names = m.textures().flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])]);
     expect(new Set([...names, 's']).size).toBe(names.length + 1);
-    expect(names).not.toContain('side');
-    expect(names).not.toContain('t');
+    expect(m.textures()).toHaveLength(count + 3);
+    expect(names.slice(-4).sort()).toEqual(['a_2', 'particle_texture', 'side_2', 't_2']);
   });
 
   it('keeps a painted face when the particle is set, and moves the "#particle" faces', async () => {
@@ -292,6 +294,23 @@ describe('a face only changes when its variable or itself is changed', () => {
     await m.t.run('minecraft.set_settings', { particle: 'a' });
     expect(shown(m)).toBe(stone);
     expect(shown(m, 'up')).not.toBe(stone);
+  });
+
+  it('moves a face painted with a variable that another texture takes over, as it exports that variable', async () => {
+    const m = await open({ textures: { a: 'block/x', b: 'block/x', c: 'block/y' }, elements: [element({ north: 'c' })] });
+    const other = shown(m)!;
+    const shared = m.textures().find((t) => t.java!.key === 'a')!.id;
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['north'], texture: shared });
+    await m.t.run('minecraft.set_texture', { texture: other, key: 'a' });
+    expect(shown(m)).toBe(other);
+    expect(faceRefs(m.exported()).north).toBe('#a');
+  });
+
+  it('refers to a reference by its name, and does not rename through it', async () => {
+    const m = await open({ textures: { a: 'block/x', end: '#a' }, elements: [element({ north: 'a' })] });
+    await m.t.run('cuboid.set_face', { ids: [m.id], faces: ['north'], texture: 'end' });
+    expect(faceRefs(m.exported()).north).toBe('#end');
+    await expect(m.t.run('minecraft.set_texture', { texture: 'end', key: 'z' })).rejects.toThrow('reference');
   });
 
   it('does not list an alias twice', async () => {

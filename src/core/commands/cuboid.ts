@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize, withFaceTexture } from '../minecraft/cuboid';
 import { direction, pxVec3, uvRect, uvRotation } from '../minecraft/schema';
-import { textureNames } from '../minecraft/textures';
+import { textureNames, variableTexture } from '../minecraft/textures';
 import { MODEL_ORIGIN_PX, addVec, modelToWorld, subVec, tidy, worldToModel } from '../minecraft/space';
 import { apply, eulerMatrix, mapDirection, mapFaces, matrixEuler, mirrorMatrix, multiply, quarterTurn, transpose, type Mat3 } from '../minecraft/transforms';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
@@ -25,7 +25,7 @@ export function elementInfo(obj: CuboidObject) {
 /** The texture for an id or exact name. */
 export function resolveTextureId(state: DocState, ref: string): string {
   if (own(state.textures, ref)) return ref;
-  const variable = textureNames(state.textures, state.java?.particle).get(ref);
+  const variable = variableTexture(textureNames(state.textures, state.java?.particle), state.java?.textureRefs ?? {}, ref);
   const byName = Object.values(state.textures).filter((t) => t.name === ref || t.id === variable);
   if (byName.length === 1) return byName[0].id;
   if (byName.length > 1) throw new Error(`Texture name "${ref}" is ambiguous; use its id`);
@@ -35,7 +35,10 @@ export function resolveTextureId(state: DocState, ref: string): string {
 /** The texture for `ref`, and the variable a face names it by if `ref` is one other than the texture's own. */
 function faceTexture(state: DocState, ref: string): { id: string; variable?: string } {
   const id = resolveTextureId(state, ref);
-  const other = !own(state.textures, ref) && (state.textures[id].java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id));
+  const java = state.textures[id].java;
+  const other =
+    !own(state.textures, ref) &&
+    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && state.java?.textureRefs?.[ref] !== undefined));
   return { id, ...(other ? { variable: ref } : {}) };
 }
 
