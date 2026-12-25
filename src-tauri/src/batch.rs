@@ -169,7 +169,7 @@ fn parse_args(args: Value) -> Result<(Options, Source), String> {
     },
   };
   let (job_id, job_id_given) = match take("jobId") {
-    None => (jobs::new_id("batch"), false),
+    None => (jobs::new_id(), false),
     Some(Value::String(id)) if !id.trim().is_empty() => (id, true),
     Some(_) => return Err("\"jobId\" must be a string".into()),
   };

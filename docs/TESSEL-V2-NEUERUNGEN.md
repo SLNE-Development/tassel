@@ -6,8 +6,8 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 
 ## 1 Aktivität, Jobs
 - Panel „Aktivität“ (`Strg+J`): Renders (Warteschlange, Pause, Abbrechen, Umsortieren, Vorschau, fps, ETA,
-  Ordner öffnen, Video abspielen), Batches (Befehl n/N, Fehler), Generatoren, Prüfungen, Updates; Herkunft Agent/Benutzer.
-- `render_video { async: true }`, `batch { async: true }` → `{ jobId }`; `jobs_list`, `job_status { jobId }`,
+  Ordner öffnen), Batches (Befehl n/N, Fehler), Generatoren, Prüfungen, Updates; Herkunft Agent/Benutzer.
+- `batch { async: true }` → `{ jobId }`; `jobs_list`, `job_status { jobId }`,
   `job_cancel`, `job_pause`, `job_move`, `jobs_clear_finished`.
 
 ## 2 Bedienung
@@ -46,14 +46,13 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   Bloom, Nebel/Dunst ohne Horizontkante, Wolkenebene, Tonemapping, MSAA/TRAA; Umschalter im Viewport-Kopf,
   `render_set_studio`, `view_set_renderer`. Gemessen 45–150 fps bei 1080 × 1920 auf Testszenen.
 - Tiefe: Reversed-Z, Near/Far automatisch pro Bild.
-- `render_video`: `track` (Bildschirmpositionen als JSON), `depth`, `objectIds`, `aspects: ["9:16","16:9","1:1"]`.
 - Partikel: `particles_add { laub|regen|funken|rauch }`, deterministisch pro Frame.
 
 ## 7 Animation
 - Sichtbarkeit: vor dem ersten Key gilt der statische Wert (`holdBefore`, alte Dateien sehen gleich aus);
   `anim_show`/`anim_hide { from, to }`.
-- `anim_preset` (fallen, umkippen, aufploppen, hüpfen, wackeln, schweben), `camera_shots_set` (mit Warnungen
-  „Kamera im Objekt“/„Ziel verdeckt“), `anim_timeline`, `anim_check` (Überlappungen, einzelner Sichtbarkeits-Key).
+- `anim_preset` (fallen, umkippen, aufploppen, hüpfen, wackeln, schweben),
+  `anim_timeline`, `anim_check` (Überlappungen, einzelner Sichtbarkeits-Key).
 
 ## 8 Neue Dokumenttypen
 - **Set** (`set_new`, `set_insert { params }`, Ausgänge, Regeln, Set-Shots), **Karte** (`map_import_geojson`,
