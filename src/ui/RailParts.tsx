@@ -29,14 +29,14 @@ export function railButtonClass(active: boolean, { vertical, labels }: RailLook,
 }
 
 /**
- * The icon of a rail button, with the tool's name when labels are on. `fill` defaults to "none" on purpose: passing
- * `fill={undefined}` to a lucide icon replaces its own `fill="none"` with nothing, and the browser fills the shapes black.
+ * The icon of a rail button, with the tool's name when labels are on. No `fill` prop: passing `fill={undefined}` to a
+ * lucide icon replaces its own `fill="none"` with nothing, and the browser fills the shapes black.
  */
-export function RailContent({ icon: Icon, label, size = 17, fill = 'none' }:{ icon: LucideIcon; label: string; size?: number; fill?: string }) {
+export function RailContent({ icon: Icon, label, size = 17 }: { icon: LucideIcon; label: string; size?: number }) {
   const { labels, vertical } = useRailLook();
   return (
     <>
-      <Icon size={size} strokeWidth={1.75} fill={fill} className="shrink-0" />
+      <Icon size={size} strokeWidth={1.75} className="shrink-0" />
       {labels && (
         <span className={`text-[calc(10.5px*var(--font-scale))] leading-tight ${vertical ? 'max-w-26 truncate' : 'whitespace-nowrap'}`}>{label}</span>
       )}

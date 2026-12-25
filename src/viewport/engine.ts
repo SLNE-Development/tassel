@@ -1,6 +1,7 @@
 import { InheritedView } from './inheritedView';
 import {
   Box3,
+  Color,
   DoubleSide,
   Line2NodeMaterial,
   LineBasicMaterial,
@@ -99,7 +100,12 @@ const PICK_TOLERANCE_PX = 10;
 const BASE_ZOOM_SPEED = 1.2;
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
-const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
+/** How much the accent glows on the clay of [not selected, selected, active] objects (dark themes). */
+const GLOW = [0, 0.06, 0.1];
+/** How far the clay is mixed towards the accent for [not selected, selected, active] objects (light themes). */
+const LIGHT_SELECTION_MIX = [0, 0.35, 0.55];
+
+const plainLook =(app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
 
 /**
  * The imperative three.js side of the viewport. It mirrors the active document into a three scene
@@ -241,7 +247,7 @@ export class ViewportEngine {
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       });
-    this.clay = [0, 0.06, 0.1].map(clay);
+    this.clay = GLOW.map(clay);
     this.clayDim = clay(0);
     this.outlineMaterials = [0, 1].map(() => {
       const material = new Line2NodeMaterial({ linewidth: 2, worldUnits: false });
@@ -598,10 +604,16 @@ export class ViewportEngine {
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
     this.preview.setPalette(palette);
-    for (const material of this.clay) {
+    // Selected and active objects: on a dark theme the accent glows on the clay; a glow barely shows on the bright clay
+    // of a light theme, so there the clay itself is mixed towards the accent, and the outline is a little thicker.
+    const light = appearance.base === 'light';
+    this.clay.forEach((material, i) => {
       material.color.set(palette.clay);
+      if (light && i > 0) material.color.lerp(new Color(accent), LIGHT_SELECTION_MIX[i]);
       material.emissive.set(accent);
-    }
+      material.emissiveIntensity = light ? 0 : GLOW[i];
+    });
+    for (const material of this.outlineMaterials) material.linewidth = light ? 3 : 2;
     this.clayDim.color.set(palette.clayDim);
     this.wireDim.color.set(palette.wireDim);
     [palette.wire, accent, accentActive].forEach((color, i) => this.wireMaterials[i].color.set(color));

@@ -99,12 +99,17 @@ function RenderBody() {
   };
 
   // "Render image" in the Render panel opens the dialog and starts the picture.
+  // Also when the dialog is open already. Started in a timer, so that a mount that is cancelled at once (StrictMode) does not use the request up.
+  const autostart = useRenderDialog((s) => s.autostart);
   useEffect(() => {
-    if (!useRenderDialog.getState().autostart) return;
-    useRenderDialog.setState({ autostart: false });
-    void start();
+    if (!autostart) return;
+    const timer = setTimeout(() => {
+      useRenderDialog.setState({ autostart: false });
+      void start();
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [autostart]);
 
   // What the picture depends on; the file format and quality only matter when it is saved.
   const key = useMemo(() => JSON.stringify({ ...settings, output: { ...settings.output, format: 0, quality: 0 } }), [settings]);

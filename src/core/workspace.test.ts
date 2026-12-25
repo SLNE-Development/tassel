@@ -36,12 +36,20 @@ describe('withWorkspace', () => {
   it('remembers the renderer of every area that shows the scene', () => {
     let app: AppState = { ...createAppState(), renderer: 'studio' };
     app = withWorkspace(app, 'animation');
-    // The animation area starts with the renderer that was on screen.
+    // The animation area starts with the renderer modelling had.
     expect(app.renderer).toBe('studio');
     app = { ...app, renderer: 'viewport' };
     app = withWorkspace(app, 'render');
     expect(app.renderer).toBe('studio');
     app = withWorkspace(app, 'modeling');
+    expect(app.renderer).toBe('studio');
+    app = withWorkspace(app, 'animation');
+    expect(app.renderer).toBe('viewport');
+  });
+
+  it('starts Animation with the renderer modelling had, not the one of the area before', () => {
+    let app: AppState = { ...createAppState(), renderer: 'viewport' };
+    app = withWorkspace(app, 'render');
     expect(app.renderer).toBe('studio');
     app = withWorkspace(app, 'animation');
     expect(app.renderer).toBe('viewport');

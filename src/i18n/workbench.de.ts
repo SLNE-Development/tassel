@@ -68,7 +68,6 @@ export const workbenchDe = {
   renderPanel: {
     renderImage: 'Bild rendern',
     renderImageTip: 'Öffnet das Renderfenster und startet das Bild',
-    empty: 'Rendern gibt es nur in allgemeinen 3D-Dokumenten.',
   },
   /** The switch in the timeline's header: which objects get a row. */
   timelineRows: {

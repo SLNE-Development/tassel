@@ -21,14 +21,15 @@ export function workspaceAvailable(workspace: Workspace, format: DocFormat): boo
 /**
  * The app state after switching to another work area. The areas that show the scene each remember the
  * renderer they were left with (going back to modelling shows what was there); the Render area starts
- * in the Studio renderer, the others with the one on screen. Nothing of any document changes.
+ * in the Studio renderer, Animation with the one modelling had, then the one on screen. Nothing of any
+ * document changes.
  */
 export function withWorkspace(app: AppState, workspace: Workspace): AppState {
   if (workspace === app.workspace) return app;
   if (!showsScene(app.workspace) && !showsScene(workspace)) return { ...app, workspace };
   const current = app.renderer ?? 'viewport';
   const remembered = { ...app.areaRenderers, ...(showsScene(app.workspace) ? { [app.workspace]: current } : undefined) };
-  const renderer = showsScene(workspace) ? (remembered[workspace] ?? (workspace === 'render' ? 'studio' : current)) : current;
+  const renderer = showsScene(workspace) ? (remembered[workspace] ?? (workspace === 'render' ? 'studio' : (remembered.modeling ?? current))) : current;
   return { ...app, workspace, areaRenderers: remembered, renderer: renderer === current ? app.renderer : renderer };
 }
 

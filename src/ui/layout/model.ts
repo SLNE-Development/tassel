@@ -144,9 +144,11 @@ export function defaultLayout(defs: readonly PanelDefaults[], area?: string): Do
     if (def.open === false) layout.closed[def.id] = place;
     else {
       insertAt(layout, def.id, place, def.weight ?? 1, true);
-      if (def.side === 'bottom' && def.height !== undefined) layout.bottom.height = Math.max(layout.bottom.height === DEFAULT_BOTTOM_HEIGHT ? 0 : layout.bottom.height, clampBottomHeight(def.height));
     }
   }
+  // The bottom zone is as high as the highest of its open panels wants (default height for those that name none).
+  const wanted = sorted.filter((d) => d.side === 'bottom' && d.open !== false).map((d) => d.height ?? DEFAULT_BOTTOM_HEIGHT);
+  layout.bottom.height = clampBottomHeight(Math.max(DEFAULT_BOTTOM_HEIGHT, ...wanted));
   for (const def of sorted) {
     const at = area !== undefined && def.areas?.[area]?.active ? locatePanel(layout, def.id) : null;
     if (at) at.group.active = def.id;

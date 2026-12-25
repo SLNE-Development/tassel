@@ -64,7 +64,6 @@ export const workbenchEn: typeof workbenchDe = {
   renderPanel: {
     renderImage: 'Render image',
     renderImageTip: 'Opens the render window and starts the picture',
-    empty: 'Rendering is only available in general 3D documents.',
   },
   timelineRows: {
     label: 'Rows',

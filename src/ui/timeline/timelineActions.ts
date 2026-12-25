@@ -44,6 +44,8 @@ const shownRows = (state: DocState, app = useApp.getState()): string[] => timeli
 useApp.subscribe((s, prev) => {
   const key = useTimeline.getState().selectedKey;
   if (!key) return;
+  // Only the documents, the active one and the rows preference can change what is shown.
+  if (s.docs === prev.docs && s.activeDocId === prev.activeDocId && s.preferences.timelineRows === prev.preferences.timelineRows) return;
   const selectionChanged = selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000');
   if (s.activeDocId !== prev.activeDocId || selectionChanged || !isKeyShown(key, s.activeDocId, shownRows(selectDocState(s), s))) useTimeline.setState({ selectedKey: null });
 });

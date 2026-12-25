@@ -420,11 +420,7 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
   // Where the tabs do not all fit, the one in front is scrolled into view (switching the work area can bring a tab that is out of sight to the front).
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const list = tabs.current;
-    const tab = list?.querySelector?.<HTMLElement>('[aria-selected="true"]');
-    if (!list || !tab) return;
-    if (tab.offsetLeft < list.scrollLeft) list.scrollLeft = tab.offsetLeft;
-    else if (tab.offsetLeft + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = tab.offsetLeft + tab.offsetWidth - list.clientWidth;
+    tabs.current?.querySelector?.<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active.id, panels.length]);
   // Controls in the slot are not React children of the strip, so their right click is caught on the element: it opens the panel menu, as the old header did.
   useEffect(() => {
