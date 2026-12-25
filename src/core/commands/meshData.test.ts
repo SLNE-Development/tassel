@@ -114,6 +114,14 @@ interface Row {
   linear?: boolean;
   /** UVs are gone or changed by design. */
   uvs?: 'removed' | 'rewritten';
+  /** The old faces keep their place in the list and their vertex numbers, so every corner keeps its UV. */
+  sameCorners?: boolean;
+  /** The first faces of the result are the old ones with their corners in the same order. */
+  sameUvs?: boolean;
+  /** No face of the result is one of the old ones (split or triangulated). */
+  allNew?: boolean;
+  /** The command goes through `carry`. */
+  carries?: boolean;
   /** The last face of the result is new, so it has UVs of its own. */
   newLastFace?: boolean;
   /** Undo steps the row takes after adding the cube (default 1; 0: the result is in another document). */
@@ -121,20 +129,20 @@ interface Row {
 }
 
 const rows: Row[] = [
-  { command: 'mesh.extrude', apply: edit('face', [4], 'mesh.extrude'), seams: 4, sharp: 2 },
-  { command: 'mesh.inset', apply: edit('face', [4], 'mesh.inset'), seams: 2, sharp: 2 },
-  { command: 'mesh.inset', note: 'two faces as a region', apply: edit('face', [0, 4], 'mesh.inset'), seams: 2, sharp: 2 },
+  { command: 'mesh.extrude', carries: true, apply: edit('face', [4], 'mesh.extrude'), seams: 4, sharp: 2 },
+  { command: 'mesh.inset', carries: true, apply: edit('face', [4], 'mesh.inset'), seams: 2, sharp: 2 },
+  { command: 'mesh.inset', carries: true, note: 'two faces as a region', apply: edit('face', [0, 4], 'mesh.inset'), seams: 2, sharp: 2 },
   // The seam along the bevelled edge goes to one rail; the seam that met it goes on across the strip to that rail.
-  { command: 'mesh.bevel', apply: edit('edge', [[6, 7]], 'mesh.bevel'), seams: 3, sharp: 2, linear: true },
-  { command: 'mesh.loop_cut', apply: edit('edge', [[6, 7]], 'mesh.loop_cut'), seams: 3, sharp: 3, linear: true },
-  { command: 'mesh.subdivide', apply: edit('face', [0, 1, 2, 3, 4, 5], 'mesh.subdivide'), seams: 4, sharp: 4, linear: true },
-  { command: 'mesh.merge', apply: edit('vertex', [6, 7], 'mesh.merge'), seams: 1, sharp: 2, linear: true },
-  { command: 'mesh.merge_by_distance', apply: edit('vertex', [6, 7], 'mesh.merge_by_distance', { distance: 2.5 }), seams: 1, sharp: 2, linear: true },
-  { command: 'mesh.delete', apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
-  { command: 'mesh.transform', apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
-  { command: 'mesh.flip_normals', apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
+  { command: 'mesh.bevel', carries: true, apply: edit('edge', [[6, 7]], 'mesh.bevel'), seams: 3, sharp: 2, linear: true },
+  { command: 'mesh.loop_cut', carries: true, apply: edit('edge', [[6, 7]], 'mesh.loop_cut'), seams: 3, sharp: 3, linear: true },
+  { command: 'mesh.subdivide', carries: true, allNew: true, apply: edit('face', [0, 1, 2, 3, 4, 5], 'mesh.subdivide'), seams: 4, sharp: 4, linear: true },
+  { command: 'mesh.merge', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge'), seams: 1, sharp: 2, linear: true },
+  { command: 'mesh.merge_by_distance', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge_by_distance', { distance: 2.5 }), seams: 1, sharp: 2, linear: true },
+  { command: 'mesh.delete', carries: true, apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
+  { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
+  { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {
-    command: 'mesh.fill',
+    command: 'mesh.fill', carries: true,
     apply: async (id) => {
       await edit('face', [4], 'mesh.delete')(id);
       return edit('vertex', [2, 3, 6, 7], 'mesh.fill')(id);
@@ -146,12 +154,12 @@ const rows: Row[] = [
     newLastFace: true,
     steps: 2,
   },
-  { command: 'modifier.apply', note: 'mirror', apply: modifier({ type: 'mirror', x: true }), seams: 4, sharp: 4, steps: 2 },
-  { command: 'modifier.apply', note: 'array', apply: modifier({ type: 'array', count: 3, offset: [0, 5, 0] }), seams: 6, sharp: 6, steps: 2 },
-  { command: 'modifier.apply', note: 'subdivision', apply: modifier({ type: 'subdivision', levels: 1 }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'mirror', apply: modifier({ type: 'mirror', x: true }), seams: 4, sharp: 4, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'array', apply: modifier({ type: 'array', count: 3, offset: [0, 5, 0] }), seams: 6, sharp: 6, steps: 2 },
+  { command: 'modifier.apply', carries: true, note: 'subdivision', allNew: true, apply: modifier({ type: 'subdivision', levels: 1 }), seams: 4, sharp: 4, steps: 2 },
   {
-    command: 'modifier.apply',
-    note: 'boolean',
+    command: 'modifier.apply', carries: true,
+    note: 'boolean', allNew: true,
     apply: async (id) => modifier({ type: 'boolean', operation: 'union', targetId: await otherCube() })(id),
     seams: 4,
     sharp: 4,
@@ -160,7 +168,7 @@ const rows: Row[] = [
     steps: 4,
   },
   {
-    command: 'scene.boolean',
+    command: 'scene.boolean', carries: true, allNew: true,
     apply: async (id) => {
       const targetId = await otherCube();
       return on('scene.boolean', () => ({ objectId: id, targetId, operation: 'union' }))(id);
@@ -171,7 +179,7 @@ const rows: Row[] = [
     steps: 3,
   },
   {
-    command: 'scene.apply_transform',
+    command: 'scene.apply_transform', sameCorners: true,
     note: 'mirroring',
     apply: async (id) => {
       await run('scene.set_transform', { items: [{ id, scale: [-1, 2, 1] }] });
@@ -181,7 +189,7 @@ const rows: Row[] = [
     sharp: 2,
     steps: 2,
   },
-  { command: 'scene.mirror_objects', apply: on('scene.mirror_objects', (id) => ({ ids: [id], axis: 'x', duplicate: false })), seams: 2, sharp: 2 },
+  { command: 'scene.mirror_objects', sameCorners: true, apply: on('scene.mirror_objects', (id) => ({ ids: [id], axis: 'x', duplicate: false })), seams: 2, sharp: 2 },
   { command: 'scene.duplicate_objects', apply: async (id) => (await run('scene.duplicate_objects', { ids: [id] }), state().order.at(-1)!), seams: 2, sharp: 2 },
   {
     command: 'scene.paste_from',
@@ -217,7 +225,7 @@ const rows: Row[] = [
   { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },
   {
-    command: 'asset.define',
+    command: 'asset.define', sameUvs: true,
     note: 'two objects become one asset',
     apply: async (id) => {
       await run('asset.define', { name: 'Haus', fromIds: [id, await otherCube()], replace: true });
@@ -228,7 +236,7 @@ const rows: Row[] = [
     steps: 3,
   },
   {
-    command: 'asset.unlink',
+    command: 'asset.unlink', carries: true, sameUvs: true,
     note: 'parts of different materials',
     apply: async (id) => {
       const other = await otherCube();
@@ -242,7 +250,7 @@ const rows: Row[] = [
     steps: 6,
   },
   {
-    command: 'asset.open',
+    command: 'asset.open', sameUvs: true,
     apply: async (id) => {
       const { id: asset } = await run('asset.define', { name: 'Haus', fromIds: [id] });
       await run('asset.open', { asset });
@@ -309,11 +317,26 @@ describe.each(rows.map((row) => [`${row.command}${row.note ? ` (${row.note})` : 
     if (!row.uvs) {
       // Faces that are where they were still show the same part of the texture.
       const old = new Map(before.faces.map((_, f) => [faceKey(before, f), faceUvs(before, f)]));
+      let compared = 0;
       mesh.faces.forEach((_, f) => {
         const same = row.newLastFace && f === mesh.faces.length - 1 ? undefined : old.get(faceKey(mesh, f));
-        if (same) expect(faceUvs(mesh, f)).toEqual(same);
+        if (!same) return;
+        compared++;
+        expect(faceUvs(mesh, f)).toEqual(same);
       });
+      // A part of an asset numbers its vertices anew, but keeps its faces and their loops.
+      if (row.sameUvs) expect(mesh.uvs!.slice(0, before.faces.length)).toEqual(before.uvs);
+      // Where the command moves or triangulates every face, the corners are compared by their vertices instead.
+      if (row.sameCorners) {
+        expect(mesh.faces.length).toBeGreaterThanOrEqual(before.faces.length);
+        mesh.faces.slice(0, before.faces.length).forEach((face, f) => {
+          const uvOf = (m: PolyMesh, loop: readonly number[]) => new Map(loop.map((v, i) => [v, m.uvs![f].slice(i * 2, i * 2 + 2)]));
+          expect(uvOf(mesh, face)).toEqual(uvOf(before, before.faces[f]));
+        });
+      } else if (!row.allNew && !row.sameUvs) expect(compared).toBeGreaterThan(0);
     }
+    // The weight and position checks below look at what the operation reported.
+    if (row.carries) expect(calls.length).toBeGreaterThan(0);
 
     for (const call of calls) {
       expect(call.sources.vertices).toHaveLength(call.after.positions.length / 3);
