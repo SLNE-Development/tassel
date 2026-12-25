@@ -5,7 +5,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { execute, services } from '../../app/store';
 import type { ParentMode } from '../../core/minecraft/openModel';
-import { modelFileKind } from '../../core/modelFiles';
+import { factorySidecarByName, modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
 import { loadDocument } from '../loadDocument';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
@@ -109,6 +109,9 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
         notifyInfo(getT().modelImport.dropUnsupported(file.name));
         continue;
       }
+      // The command only gets the content, so the file name is checked here.
+      const refused = factorySidecarByName(file.name);
+      if (refused) throw new Error(refused);
       const text = await file.text();
       if (kind === 'tessel') {
         await loadDocument({ json: text, name: stem });

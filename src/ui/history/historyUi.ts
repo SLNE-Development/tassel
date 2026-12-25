@@ -3,7 +3,6 @@ import {
   Brush,
   Camera,
   Copy,
-  Factory,
   FilePlus,
   Film,
   Folder,
@@ -94,7 +93,6 @@ const prefixIcons: [string, LucideIcon][] = [
   ['display.', Monitor],
   ['item.', Package],
   ['render.', Camera],
-  ['factory.', Factory],
   ['cuboid.', Box],
   ['mc.', Box],
 ];
