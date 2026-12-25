@@ -23,3 +23,18 @@ describe('a command whose result no file can hold', () => {
     expect(t.state()).toBe(before);
   });
 });
+
+describe('an image from a model import that the loader would refuse', () => {
+  const json = JSON.stringify({ textures: { '0': 'block/x' }, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { north: { texture: '#0' } } }] });
+
+  it.each([
+    ['is no base64', 'not base64!'],
+    ['is no PNG', Buffer.from('plain text, no image').toString('base64')],
+  ])('opens nothing when it %s', async (_, data) => {
+    const t = testApp();
+    const before = t.app().docOrder;
+    await expect(t.run('document.import_java', { json, images: { 'block/x': { data, width: 16, height: 16 } } })).rejects.toThrow(/so nothing was changed/);
+    expect(t.app().docOrder).toEqual(before);
+  });
+});
+

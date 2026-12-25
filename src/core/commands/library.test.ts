@@ -1035,7 +1035,8 @@ describe('a library file that is too large for a document', () => {
 
   /** Saves every open document and checks that the file still has its newer content. */
   async function savesKeepTheFile(t: TestApp, content: string) {
-    for (const id of t.app().docOrder) await t.run('document.mark_saved', { id });
+    // Twice: a save that left a texture out must not write it the next time.
+    for (const id of [...t.app().docOrder, ...t.app().docOrder]) await t.run('document.mark_saved', { id });
     expect(lib.files.get(location)!.data).toBe(content);
   }
 
@@ -1062,6 +1063,17 @@ describe('a library file that is too large for a document', () => {
     await expect(t.run(command, params(id))).rejects.toThrow(/limit of a texture/);
     expect(t.app().docs[first].state.textures[id].data).toBe(ROCK);
     await savesKeepTheFile(t, HUGE);
+  });
+
+  it('is not written over by painting from before it was refused, which the document keeps', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    patchTexture(t, id, { data: PAINTED });
+    lib.put(location, HUGE);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason: 'tooLarge' }]);
+    await savesKeepTheFile(t, HUGE);
+    expect(t.state().textures[id].data).toBe(PAINTED);
   });
 
   it('is overwritten by painting done after it was refused, also after another refresh', async () => {
