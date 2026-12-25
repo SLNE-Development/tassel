@@ -53,24 +53,23 @@ export const createTexture = () =>
     if (!material) return;
     const t = getT().paint;
     const size = usePaint.getState().textureSize;
-    const start: Record<PaintSlot, { color: string; neutral?: Record<string, unknown> }> = {
-      baseColor: { color: material.baseColor, neutral: { baseColor: '#ffffff' } },
-      roughness: { color: greyHex(material.roughness), neutral: { roughness: 1 } },
-      metallic: { color: greyHex(material.metallic), neutral: { metallic: 1 } },
-      // Nothing glows until it is painted; the emission colour must be on for the map to show at all.
-      emissive: { color: '#000000', neutral: { emissive: '#ffffff' } },
-      occlusion: { color: '#ffffff' },
-      height: { color: '#808080' },
+    const start: Record<PaintSlot, string> = {
+      baseColor: material.baseColor,
+      roughness: greyHex(material.roughness),
+      metallic: greyHex(material.metallic),
+      // Nothing glows until it is painted.
+      emissive: '#000000',
+      occlusion: '#ffffff',
+      height: '#808080',
     };
-    const { color, neutral } = start[slot];
-    const bind = slot === 'height' ? {} : { materialId: material.id, slot };
-    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color, ...bind })) as { id: string; layerId: string };
+    const bind = slot === 'height' ? {} : { materialId: material.id, slot, neutralize: true };
+    // The document the material is in, even if the tab changes before the command starts.
+    const { activeDocId } = useApp.getState();
+    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color: start[slot], ...bind }, { documentId: activeDocId })) as { id: string; layerId: string };
     usePaint.setState((s) => ({
       activeLayer: { ...s.activeLayer, [id]: layerId },
       heightTexture: slot === 'height' ? { ...s.heightTexture, [material.id]: id } : s.heightTexture,
     }));
-    const changed = neutral && Object.entries(neutral).some(([key, value]) => (material as unknown as Record<string, unknown>)[key] !== value);
-    if (changed) await execute('material.update', { id: material.id, ...neutral });
   });
 
 export const normalFromHeight = (strength: number) =>

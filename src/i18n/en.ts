@@ -699,6 +699,7 @@ export const en: Dictionary = {
     heightPreview: 'The view shows the height in greys while this channel is selected.',
     textureSize: 'Texture size',
     createTexture: 'Create paint texture',
+    existingTexture: 'Use an existing texture',
     textureName: (material: string, slot: string) => `${material} ${slot.toLowerCase()}`,
     normalFromHeight: 'Generate normal map',
     normalStrength: 'Strength',

@@ -94,4 +94,43 @@ describe('PaintSession', () => {
     expect(doc().past).toHaveLength(past + 1);
     expect(paintSession.pixels).toEqual(paintStroke(white, SIZE, SIZE, brush, [[0.2, 0.2], [0.8, 0.8]]));
   });
+
+  describe('on an image without layers', () => {
+    async function imported(): Promise<void> {
+      const data = await services.imaging!.blank(SIZE, SIZE, '#ffffff');
+      const { id } = (await execute('texture.add', { name: 'imported', mimeType: 'image/png', data, width: SIZE, height: SIZE })) as { id: string };
+      await execute('material.update', { id: Object.keys(state().materials)[0], maps: { baseColor: id } });
+    }
+    const shownImage = () => state().textures[Object.values(state().materials)[0].maps.baseColor!];
+
+    it('changes nothing for a stroke that never gets a point', async () => {
+      await imported();
+      const before = state();
+      const past = doc().past.length;
+      expect(paintSession.begin(brush)).toBe(true);
+      paintSession.split();
+      paintSession.add([]);
+      paintSession.end();
+      await settled();
+      expect(state()).toBe(before);
+      expect(doc().past).toHaveLength(past);
+    });
+
+    it('creates the layer when the first point arrives late, and a stroke begun meanwhile follows', async () => {
+      await imported();
+      const past = doc().past.length;
+      paintSession.begin(brush);
+      await settled(); // the pointer is still off the object
+      expect(shownImage().layers).toBeUndefined();
+      paintSession.add([[0.1, 0.5], [0.9, 0.5]]);
+      paintSession.end();
+      paintSession.begin(brush);
+      paintSession.add([[0.5, 0.1], [0.5, 0.9]]);
+      paintSession.end();
+      await settled();
+      expect(shownImage().layers).toHaveLength(2);
+      expect(doc().past).toHaveLength(past + 3); // the layer and two strokes
+      expect(paintSession.previewMismatch).toBe(0);
+    });
+  });
 });

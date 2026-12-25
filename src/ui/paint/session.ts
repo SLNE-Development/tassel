@@ -13,6 +13,8 @@ interface Stroke {
   /** The layer it paints on, known once the preview has started. */
   layerId: string | null;
   brush: PaintBrush;
+  /** Set by the first point: only then does the stroke touch the document. */
+  started: boolean;
   /** Points (and breaks between them) that arrived before the preview was ready. */
   waiting: (StrokePoint | typeof BREAK)[];
   preview: StrokePreview | null;
@@ -118,17 +120,24 @@ class PaintSession {
     if (--this.busy === 0) this.sync();
   }
 
-  /** True while a stroke is being painted or committed. */
+  /** True while a stroke with at least one point is being painted or committed. */
   get painting(): boolean {
     return this.busy > 0;
   }
 
-  /** Starts a stroke on the paint target. Points may follow at once; they wait until the preview is ready. */
+  /**
+   * Starts a stroke on the paint target. Nothing happens until its first point: the pointer may be beside
+   * the object, and a stroke that never reaches it must not change the document.
+   */
   begin(brush: PaintBrush): boolean {
     const target = currentTarget();
     if (target.problem || !target.texture) return false;
-    const stroke: Stroke = { textureId: target.texture.id, layerId: null, brush, waiting: [], preview: null, failed: false };
+    const stroke: Stroke = { textureId: target.texture.id, layerId: null, brush, waiting: [], started: false, preview: null, failed: false };
     this.stroke = stroke;
+    return true;
+  }
+
+  private prepare(stroke: Stroke): void {
     this.enqueue(async () => {
       try {
         let texture = selectDocState(useApp.getState()).textures[stroke.textureId];
@@ -141,7 +150,7 @@ class PaintSession {
         }
         const layer = activeLayerOf(texture);
         if (!layer) throw new Error('The texture has no layer to paint on');
-        const preview = await beginStrokePreview(texture, layer.id, brush);
+        const preview = await beginStrokePreview(texture, layer.id, stroke.brush);
         stroke.preview = preview;
         stroke.layerId = layer.id;
         this.loading = null;
@@ -153,7 +162,6 @@ class PaintSession {
         throw error;
       }
     });
-    return true;
   }
 
   private flush(stroke: Stroke): void {
@@ -182,9 +190,11 @@ class PaintSession {
   /** Continues the stroke with more UV points. */
   add(points: readonly StrokePoint[]): void {
     const stroke = this.stroke;
-    if (!stroke || stroke.failed) return;
+    if (!stroke || stroke.failed || points.length === 0) return;
     stroke.waiting.push(...points);
-    this.flush(stroke);
+    if (stroke.started) return this.flush(stroke);
+    stroke.started = true;
+    this.prepare(stroke);
   }
 
   /**
@@ -203,6 +213,7 @@ class PaintSession {
     const stroke = this.stroke;
     if (!stroke) return;
     this.stroke = null;
+    if (!stroke.started) return;
     this.enqueue(async () => {
       const preview = stroke.preview;
       if (stroke.failed || !preview) return;

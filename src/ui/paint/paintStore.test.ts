@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { execute, selectDocState, useApp } from '../../app/store';
+import { execute, selectDocState, services, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
-import { brushColor, currentTarget, greyHex, isScalarSlot, setBrushSize, stepBrushSize, usePaint } from './paintStore';
+import type { DocState } from '../../core/types';
+import { createImagingService } from '../../imaging/service';
+import { brushColor, chooseHeightTexture, currentTarget, greyHex, heightTextureOptions, isScalarSlot, setBrushSize, stepBrushSize, usePaint } from './paintStore';
 
 const state = () => selectDocState(useApp.getState());
 
@@ -75,5 +77,55 @@ describe('brush', () => {
     expect(usePaint.getState().size).toBe(1024);
     setBrushSize(0);
     expect(usePaint.getState().size).toBe(1);
+  });
+});
+
+describe('height texture', () => {
+  beforeEach(() => {
+    services.imaging = createImagingService();
+    useApp.setState(createAppState(), true);
+    usePaint.setState({ slot: 'baseColor', activeLayer: {}, heightTexture: {} });
+  });
+
+  it('offers the existing textures for the height channel, whose assignment is not saved', async () => {
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('material.create', { assignTo: [state().activeId] });
+    await execute('uv.unwrap', { method: 'smart' });
+    usePaint.setState({ slot: 'height' });
+    expect(currentTarget().problem).toBe('noTexture');
+    const texture = { id: 'h', name: 'Height', mimeType: 'image/png', data: '', width: 64, height: 64 } as const;
+    const huge = { ...texture, id: 'huge', width: 10000 };
+    expect(heightTextureOptions({ ...state(), textures: { h: texture, huge } })).toEqual([texture]);
+    const app = useApp.getState();
+    const doc = app.docs[app.activeDocId];
+    useApp.setState({ docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { h: texture } } } } });
+    chooseHeightTexture(currentTarget().material!.id, 'h');
+    expect(currentTarget()).toMatchObject({ problem: null, texture });
+  });
+
+  it('offers no texture that a material or an element face already shows', async () => {
+    await execute('material.create', {});
+    const material = Object.values(state().materials)[0];
+    const texture = (id: string) => ({ id, name: id, mimeType: 'image/png', data: '', width: 64, height: 64 }) as const;
+    const textures = { colour: texture('colour'), face: texture('face'), free: texture('free') };
+    const objects = { cube: { cuboid: { faces: { north: { texture: 'face' }, south: { texture: null } } } } } as unknown as DocState['objects'];
+    const used = { ...state(), textures, objects, materials: { [material.id]: { ...material, maps: { baseColor: 'colour' } } } };
+    expect(heightTextureOptions(used).map((t) => t.id)).toEqual(['free']);
+    // The chosen one stays in the list, to show what is set.
+    expect(heightTextureOptions(used, 'colour').map((t) => t.id)).toEqual(['colour', 'free']);
+  });
+
+  it('takes the height texture back, so that another can be created', async () => {
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('material.create', { assignTo: [state().activeId] });
+    await execute('uv.unwrap', { method: 'smart' });
+    await execute('paint.create_texture', { width: 16, height: 16 });
+    usePaint.setState({ slot: 'height' });
+    const materialId = currentTarget().material!.id;
+    chooseHeightTexture(materialId, Object.keys(state().textures)[0]);
+    expect(currentTarget().problem).toBeNull();
+    chooseHeightTexture(materialId, '');
+    expect(currentTarget().problem).toBe('noTexture');
+    expect(usePaint.getState().heightTexture).not.toHaveProperty(materialId);
   });
 });
