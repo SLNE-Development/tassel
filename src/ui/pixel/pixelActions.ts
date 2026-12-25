@@ -8,6 +8,7 @@ import { getT, type Dictionary } from '../../i18n';
 import { saveImage } from '../../bridge/files';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
+import { paletteExtension, serializePalette, type PaletteFormat } from './palette';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, pixelTools, setPixelSize, swapColors, usePixel, type PixelTool } from './pixelStore';
 import { selectAll, selectNone, toolSelection } from './pixelTools';
@@ -162,6 +163,20 @@ export function exportTexture(textureId: string): Promise<void> {
     if (!(await saveImage({ mimeType: out.mimeType, base64: out.base64 }, stem))) return;
     if (out.mcmeta) downloadBlob(new Blob([out.mcmeta.text], { type: 'application/json' }), out.mcmeta.fileName);
     notifySuccess(t.exported, out.mcmeta ? t.exportedMcmeta(out.mcmeta.fileName) : undefined);
+  });
+}
+
+/** Saves the colours as a palette file; the browser build can only download it. */
+export function savePalette(colors: readonly string[], format: PaletteFormat): Promise<void> {
+  return runPixel(async () => {
+    const extension = paletteExtension[format];
+    const fileName = `palette.${extension}`;
+    const text = serializePalette(colors, format);
+    if (!isTauri()) return downloadBlob(new Blob([text], { type: 'text/plain' }), fileName);
+    let path = await save({ defaultPath: fileName, filters: [{ name: getT().pixel.panel.paletteFormats[format], extensions: [extension] }] });
+    if (!path) return;
+    if (!path.toLowerCase().endsWith(`.${extension}`)) path += `.${extension}`;
+    await invoke('write_text_file', { path, contents: text });
   });
 }
 

@@ -246,8 +246,9 @@ pub fn image_info(b: &[u8]) -> Option<(&'static str, u32, u32)> {
 
 /// The webview may only touch the file types the editor works with, whatever path it is handed
 /// (a document's file path can be set through MCP).
-/// Text files the save dialogs write: projects, glTF, Minecraft models and texture `.mcmeta` files.
-pub const TEXT_EXPORT_EXTENSIONS: [&str; 4] = ["tessel", "gltf", "json", "mcmeta"];
+/// Text files the save dialogs write: projects, glTF, Minecraft models, texture `.mcmeta` files and colour palettes
+/// (`.gpl` GIMP, `.txt` Paint.NET, `.hex` hex list).
+pub const TEXT_EXPORT_EXTENSIONS: [&str; 7] = ["tessel", "gltf", "json", "mcmeta", "gpl", "txt", "hex"];
 
 fn require_extension(path: &str, allowed: &[&str]) -> Result<(), String> {
   if allowed.contains(&extension(path).as_str()) {
@@ -492,6 +493,9 @@ mod tests {
     assert!(require_extension("C:\\a\\glb", &IMPORT_EXTENSIONS).is_err());
     assert!(require_extension("C:\\pack\\fire.png.mcmeta", &TEXT_EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\pack\\fire.png", &TEXT_EXPORT_EXTENSIONS).is_err());
+    for palette in ["C:\\a\\palette.gpl", "C:\\a\\palette.TXT", "/home/a/palette.hex"] {
+      assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_ok());
+    }
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\maps\\nrw.GeoJSON", &TEXT_READ_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
