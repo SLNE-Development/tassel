@@ -1,3 +1,4 @@
+import { carry, copiedSources, indices } from '../mesh/attributes';
 import type { PolyMesh, Transform, Vec3 } from '../types';
 import { transformMatrix } from './boolean';
 
@@ -70,9 +71,12 @@ export function array(mesh: PolyMesh, count: number, offset: Vec3, options: Arra
     }
     for (const face of mesh.faces) faces.push(face.map((v) => v + i * vertexCount));
   }
-  if (!mesh.uvs) return { positions, faces };
-  const uvs: (readonly number[])[] = [];
-  // One by one: spreading a large list into push() overflows the call stack.
-  for (let i = 0; i < count; i++) for (const uv of mesh.uvs) uvs.push(uv);
-  return { positions, faces, uvs };
+  let out: PolyMesh = { positions, faces };
+  if (mesh.uvs) {
+    const uvs: (readonly number[])[] = [];
+    // One by one: spreading a large list into push() overflows the call stack.
+    for (let i = 0; i < count; i++) for (const uv of mesh.uvs) uvs.push(uv);
+    out = { positions, faces, uvs };
+  }
+  return carry(mesh, out, () => copiedSources(indices(positions.length / 3).map((v) => v % vertexCount), indices(faces.length).map((f) => f % mesh.faces.length)));
 }

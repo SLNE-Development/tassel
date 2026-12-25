@@ -1,6 +1,8 @@
-import Module, { type Manifold, type ManifoldToplevel } from 'manifold-3d';
+import Module, { type Manifold, type ManifoldToplevel, type Mesh } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
+import { carry, concatMeshes, locate, type Blend, type VertexSource } from '../mesh/attributes';
 import { faceNormal } from '../mesh/polymesh';
+import { markNames } from '../mesh/topology';
 import type { BooleanOperation, PolyMesh, Transform } from '../types';
 
 let lib: ManifoldToplevel | null = null;
@@ -114,30 +116,42 @@ function triangulateFace(mesh: PolyMesh, face: readonly number[], out: number[])
   for (let i = 1; i < loop.length - 1; i++) out.push(loop[0], loop[i], loop[i + 1]);
 }
 
-function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, what: string): Manifold {
+/** What manifold hands back with every result triangle: which input it is, and which of its faces. */
+interface Origin {
+  readonly id: number;
+  /** The face of every input triangle. */
+  readonly faceID: number[];
+}
+
+const transformed = (p: ArrayLike<number>, matrix: Mat, i: number, r: number): number =>
+  matrix[r * 4] * p[i] + matrix[r * 4 + 1] * p[i + 1] + matrix[r * 4 + 2] * p[i + 2] + matrix[r * 4 + 3];
+
+function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, what: string, id?: number): Manifold {
   if (mesh.faces.length === 0) throw new Error(`${what} has no faces`);
   const triVerts: number[] = [];
-  for (const face of mesh.faces) triangulateFace(mesh, face, triVerts);
+  const origin: Origin | undefined = id === undefined ? undefined : { id, faceID: [] };
+  mesh.faces.forEach((face, f) => {
+    const first = triVerts.length;
+    triangulateFace(mesh, face, triVerts);
+    if (origin) for (let i = first; i < triVerts.length; i += 3) origin.faceID.push(f);
+  });
   const vertProperties = new Float32Array(mesh.positions.length);
   if (matrix) {
-    const p = mesh.positions;
-    for (let i = 0; i < p.length; i += 3) {
-      for (let r = 0; r < 3; r++) {
-        vertProperties[i + r] = matrix[r * 4] * p[i] + matrix[r * 4 + 1] * p[i + 1] + matrix[r * 4 + 2] * p[i + 2] + matrix[r * 4 + 3];
-      }
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      for (let r = 0; r < 3; r++) vertProperties[i + r] = transformed(mesh.positions, matrix, i, r);
     }
     // A mirroring matrix turns the mesh inside out; flip the triangles back.
     if (determinant(matrix) < 0) flipTriangles(triVerts);
   } else {
     vertProperties.set(mesh.positions);
   }
-  const solid = buildSolid(m, vertProperties, triVerts, what);
+  const solid = buildSolid(m, vertProperties, triVerts, what, origin);
   // A closed mesh with its faces turned inwards (flipped normals, imports) has a negative volume, and the
   // operations would treat it as a hole: flip it back.
   if (solid.volume() >= 0) return solid;
   solid.delete();
   flipTriangles(triVerts);
-  return buildSolid(m, vertProperties, triVerts, what);
+  return buildSolid(m, vertProperties, triVerts, what, origin);
 }
 
 /**
@@ -163,8 +177,17 @@ function flipTriangles(triVerts: number[]): void {
   for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
 }
 
-function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts: readonly number[], what: string): Manifold {
-  const input = new m.Mesh({ numProp: 3, vertProperties, triVerts: new Uint32Array(triVerts) });
+function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts: readonly number[], what: string, origin?: Origin): Manifold {
+  const input = new m.Mesh({
+    numProp: 3,
+    vertProperties,
+    triVerts: new Uint32Array(triVerts),
+    ...(origin && {
+      runIndex: new Uint32Array([0, triVerts.length]),
+      runOriginalID: new Uint32Array([origin.id]),
+      faceID: new Uint32Array(origin.faceID),
+    }),
+  });
   input.merge(); // welds coincident vertices along open seams, if that makes it manifold
   let solid: Manifold;
   try {
@@ -181,11 +204,11 @@ function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts:
 }
 
 /** The union of copies of `mesh`, one per matrix. */
-function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonly Mat[], what: string): Manifold {
-  if (matrices.length === 1) return toManifold(m, mesh, matrices[0], what);
+function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonly Mat[], what: string, id?: number): Manifold {
+  if (matrices.length === 1) return toManifold(m, mesh, matrices[0], what, id);
   // One solid, placed by the library: much cheaper than building it anew for every copy. It also turns
   // mirrored copies right side out.
-  const solid = toManifold(m, mesh, null, what);
+  const solid = toManifold(m, mesh, null, what, id);
   const copies: Manifold[] = [];
   try {
     for (const t of matrices) {
@@ -202,15 +225,19 @@ function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonl
 /**
  * `mesh` (operation) `target`, both closed manifolds. The target stands once per entry of `targetMatrices`
  * (instance sets; the copies are united), each taking its points into the space of `mesh`. The result is triangulated. Throws if the WASM is not loaded yet or an input
- * is not a valid manifold.
+ * is not a valid manifold. Marked edges of both and the UVs of `mesh` (with those of the target on its
+ * faces) are carried over.
  */
 export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readonly Mat[], operation: BooleanOperation): PolyMesh {
   if (!lib) throw new Error('The boolean engine is still loading');
-  const a = toManifold(lib, mesh, null, 'The mesh');
+  // Only with data to carry: telling manifold the faces also keeps it from simplifying across them.
+  const tracked = [mesh.uvs, mesh.seams, mesh.sharp, target.seams, target.sharp].some((data) => data !== undefined);
+  const id = tracked ? lib.Manifold.reserveIDs(2) : undefined;
+  const a = toManifold(lib, mesh, null, 'The mesh', id);
   let b: Manifold | null = null;
   let result: Manifold | null = null;
   try {
-    b = toManifoldCopies(lib, target, targetMatrices, 'The target mesh');
+    b = toManifoldCopies(lib, target, targetMatrices, 'The target mesh', id === undefined ? undefined : id + 1);
     result = operation === 'union' ? a.add(b) : operation === 'difference' ? a.subtract(b) : a.intersect(b);
     const out = result.getMesh();
     const positions: number[] = [];
@@ -219,10 +246,75 @@ export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readon
     }
     const faces: number[][] = [];
     for (let i = 0; i < out.triVerts.length; i += 3) faces.push([out.triVerts[i], out.triVerts[i + 1], out.triVerts[i + 2]]);
-    return { positions, faces };
+    return id === undefined ? { positions, faces } : carryBoolean({ positions, faces }, out, id, mesh, target, targetMatrices);
   } finally {
     a.delete();
     b?.delete();
     result?.delete();
   }
+}
+
+/**
+ * The data of `mesh` and of the target on a boolean result. manifold names the input face of every result
+ * triangle, so each vertex and edge is looked up in exactly that face. `meshId` is the id of `mesh`, the
+ * target's is the next one.
+ */
+function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMesh, target: PolyMesh, matrices: readonly Mat[]): PolyMesh {
+  // What the faces come from: the mesh, then the target once per placement, all in the space of the mesh.
+  const copies = matrices.map((matrix): PolyMesh => {
+    const positions = target.positions.map((_, i) => transformed(target.positions, matrix, i - (i % 3), i % 3));
+    // Without UVs on the object there is nothing to put the target's next to.
+    const { uvs, ...rest } = target;
+    return mesh.uvs && uvs ? { ...rest, uvs, positions } : { ...rest, positions };
+  });
+  const before = concatMeshes([mesh, ...copies]);
+
+  /** The placement whose matrix (column-major 3x4 in manifold) is closest to that of a run. */
+  const placement = (run: number): number => {
+    if (matrices.length === 1) return 0;
+    let best = 0;
+    let distance = Infinity;
+    matrices.forEach((m, k) => {
+      let d = 0;
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) d += (out.runTransform[run * 12 + c * 3 + r] - m[r * 4 + c]) ** 2;
+      if (d < distance) [best, distance] = [k, d];
+    });
+    return best;
+  };
+
+  const faces = new Array<number>(result.faces.length);
+  for (let run = 0; run < out.runOriginalID.length; run++) {
+    const offset = out.runOriginalID[run] === meshId ? 0 : mesh.faces.length + placement(run) * target.faces.length;
+    for (let t = out.runIndex[run] / 3; t < out.runIndex[run + 1] / 3; t++) faces[t] = offset + out.faceID[t];
+  }
+
+  // A vertex where the shapes meet lies on faces of both: the most specific place wins (a corner before an
+  // edge before the inside of a face), then the mesh before the target.
+  const vertices = new Array<VertexSource>(result.positions.length / 3);
+  const chosen = new Int32Array(vertices.length);
+  const marked = markNames.map((name) => new Set((before[name] ?? []).map(([a, b]) => `${a}:${b}`)));
+  const overrides = { seams: [] as [number, number][], sharp: [] as [number, number][] };
+  result.faces.forEach((face, t) => {
+    const source = before.faces[faces[t]];
+    const found: Blend[] = face.map((v) => locate(before, source, [result.positions[v * 3], result.positions[v * 3 + 1], result.positions[v * 3 + 2]]));
+    face.forEach((v, i) => {
+      const old = vertices[v]?.from.length ?? Infinity;
+      if (found[i].length < old || (found[i].length === old && faces[t] < chosen[v])) {
+        vertices[v] = { from: found[i], on: true };
+        chosen[v] = faces[t];
+      }
+    });
+    // Looked at face by face: a cut can follow a marked edge of one shape across the inside of the other.
+    face.forEach((v, i) => {
+      const j = (i + 1) % face.length;
+      const ends = [...new Set([...found[i], ...found[j]].map(([w]) => w))].sort((a, b) => a - b);
+      if (ends.length !== 2) return;
+      const apart = Math.abs(source.indexOf(ends[0]) - source.indexOf(ends[1]));
+      if (apart !== 1 && apart !== source.length - 1) return;
+      markNames.forEach((name, n) => {
+        if (marked[n].has(`${ends[0]}:${ends[1]}`)) overrides[name].push([v, face[j]]);
+      });
+    });
+  });
+  return carry(before, result, () => ({ vertices, faces }), overrides);
 }
