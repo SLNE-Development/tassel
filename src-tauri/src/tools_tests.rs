@@ -248,6 +248,29 @@ fn file_export_returns_absolute_paths() {
 }
 
 #[test]
+fn file_export_forwards_animations_and_returns_warnings() {
+  let dir = TempDir::new("file-export-animations");
+  let mock = Mock::with(|command, _| {
+    (command == "export.file").then(|| Ok(json!({ "format": "glb", "base64": "AQIDBA==", "warnings": ["The camera key(s) are not exported"] })))
+  });
+  let glb = dir.path("door.glb");
+  let output = call(&mock, "file_export", json!({ "path": glb, "animations": false }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(
+    params_of(&mock, "export.file"),
+    json!({ "format": "glb", "selectionOnly": false, "name": "door", "animations": false })
+  );
+  assert_eq!(output.value["warnings"], json!(["The camera key(s) are not exported"]));
+
+  let run = |args: Value| error_of(&call(&mock, "file_export", args));
+  assert!(run(json!({ "path": glb, "animations": "no" })).contains("\"animations\" must be true or false"));
+
+  // No warnings from the editor, none in the result.
+  let plain = call(&Mock::new(), "file_export", json!({ "path": dir.path("plain.glb") }));
+  assert!(plain.value.get("warnings").is_none(), "{}", plain.value);
+}
+
+#[test]
 fn render_image_checks_the_path_and_forwards_the_rest() {
   let dir = TempDir::new("render-image");
   let reply = |command: &str, params: &Value| {
