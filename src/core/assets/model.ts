@@ -20,6 +20,8 @@ export interface AssetSource {
   readonly transform: Transform;
   readonly materialId: string | null;
   readonly smooth: boolean;
+  /** The object of the document the geometry came from (set by `documentSources`). */
+  readonly sourceId?: string;
 }
 
 const identity: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
@@ -140,7 +142,7 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth });
+    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, sourceId: origin });
   }
   return sources;
 }

@@ -2,14 +2,15 @@
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
-import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, subMesh, syncInstance } from '../assets/model';
+import { duplicateTracks } from '../animation';
+import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
 import { boundingBox } from '../mesh/polymesh';
 import { defaultMaterial } from '../materials';
 import { parseProject } from '../project';
 import { REFS_HINT, resolveGroupId, resolveMaterialId, resolveObjectIds } from '../refs';
 import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../state';
-import type { AssetDef, DocState, Material, SceneObject, Vec3 } from '../types';
+import type { AssetDef, DocState, Group, Material, SceneObject, Vec3 } from '../types';
 import { META_HINT } from './meta';
 import { FREE_ONLY } from '../formats';
 import { defineCommand, docState, updateDocState, vec3, type AnyCommand, type CommandContext } from './registry';
@@ -87,17 +88,27 @@ export function resolveOverrides(state: DocState, asset: AssetDef, raw: Readonly
   return { overrides, materials };
 }
 
-/** An asset made from objects of the document: their geometry in world space, origin at the centre of their base. */
-function assetFromObjects(state: DocState, ids: readonly string[], base: { id: string; name: string; tags?: readonly string[] }): { asset: AssetDef; origin: Vec3 } {
+/**
+ * An asset made from objects of the document: their geometry in world space, origin at the centre of their base.
+ * `used` are the ids that contributed geometry (hidden and empty objects do not); the name defaults to the first one's.
+ */
+function assetFromObjects(
+  state: DocState,
+  ids: readonly string[],
+  base: { id: string; name?: string; tags?: readonly string[] },
+): { asset: AssetDef; origin: Vec3; used: string[] } {
   const sources = documentSources(state, ids);
   if (sources.length === 0) throw new Error('The objects have no visible geometry to make an asset of');
   const names = Object.fromEntries(Object.values(state.materials).map((m) => [m.id, m.name]));
-  const asset = buildAsset({ ...base, path: null }, sources, names);
+  const contributing = new Set(sources.map((s) => s.sourceId));
+  const used = ids.filter((id) => contributing.has(id));
+  const taken = Object.values(state.assets ?? {}).map((a) => a.name);
+  const asset = buildAsset({ ...base, name: uniqueName(taken, base.name ?? state.objects[used[0]].name), path: null }, sources, names);
   const box = boundingBox(asset.mesh)!;
   const origin: Vec3 = [(box.min[0] + box.max[0]) / 2, box.min[1], (box.min[2] + box.max[2]) / 2];
   // Move the whole asset so that its origin is at the base centre.
   const positions = asset.mesh.positions.map((v, i) => v - origin[i % 3]);
-  return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin };
+  return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin, used };
 }
 
 export const assetCommands = [
@@ -108,9 +119,10 @@ export const assetCommands = [
       'Define an asset (prefab): a model kept ONCE in the document and placed any number of times by reference (asset.place, instances.add, scatter). Instances store only the reference, a transform and optional material overrides, so a city of thousands of windows stays small, and changing the asset changes every instance. ' +
       'From a file: `path` = absolute path of a .tessel project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
       'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. ' +
+      'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
       'Returns the asset summary (id, name, parts, vertices, faces, bounds).',
     params: z.object({
-      name: z.string().min(1).optional().describe('Asset name; default: the file name or the first object name.'),
+      name: z.string().min(1).optional().describe('Asset name; default: the file name, or the name of the first object that becomes part of the asset.'),
       path: z.string().min(1).optional().describe('Absolute path of a .tessel file.'),
       fromIds: z.array(z.string()).optional().describe(`Objects to make the asset of: ${REFS_HINT}.`),
       replace: z.boolean().default(false).describe('With fromIds: replace the objects by one instance of the new asset.'),
@@ -133,21 +145,21 @@ export const assetCommands = [
       }
       const ids = resolveObjectIds(before, p.fromIds!);
       if (ids.length === 0) throw new Error('fromIds names no objects');
-      const name = uniqueName(taken, p.name ?? before.objects[ids[0]].name);
-      const { asset, origin } = assetFromObjects(before, ids, { id, name, tags: p.tags });
+      const { asset, origin, used } = assetFromObjects(before, ids, { id, name: p.name, tags: p.tags });
+      const skipped = ids.filter((o) => !used.includes(o));
       updateDocState(ctx, (s) => {
         let next = installAsset(s, { asset, materials: {}, textures: {} });
         if (!p.replace) return next;
-        const remove = new Set(ids);
-        const groupId = s.objects[ids[0]].groupId;
-        const instance = assetInstance(asset, { id: newId(), name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
+        const remove = new Set(used);
+        const groupId = s.objects[used[0]].groupId;
+        const instance = assetInstance(asset, { id: newId(), name: asset.name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
         const objects = { ...next.objects };
         for (const r of remove) delete objects[r];
         objects[instance.id] = instance;
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
-      return { ...assetSummary(docState(ctx), asset), ...(p.replace ? { instanceId: docState(ctx).activeId } : {}) };
+      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}) };
     },
   }),
 
@@ -338,20 +350,65 @@ export const assetCommands = [
     id: 'asset.unlink',
     title: 'Asset-Verknüpfung lösen',
     description:
-      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
+      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). ' +
+      'An asset with several parts becomes one object per part (named `<object>/<part>`, with the material that part was drawn with) in a new group named after the object, inside the group the object was in. ' +
+      'The first part keeps the object\'s id; every part keeps its transform, visibility, modifiers, metadata and animation. A boolean modifier that used the object as its target now uses the first part only (named in `warnings`). ' +
+      'Returns `unlinked` (the given objects) and `objects` (the ids of all resulting objects). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
     params: z.object({ ids: z.array(z.string()).optional() }),
     run(ctx, p) {
       const state = docState(ctx);
       const ids = (p.ids ? resolveObjectIds(state, p.ids) : [...state.selection]).filter((id) => state.objects[id].asset && !state.objects[id].instances);
       if (ids.length === 0) throw new Error('None of the objects is a single placed asset');
       const objects: Record<string, SceneObject> = {};
+      const groups: Record<string, Group> = {};
+      // Per object that is split: the ids of its parts, the first one being its own.
+      const split = new Map<string, string[]>();
+      const names = state.order.map((id) => state.objects[id].name);
+      const groupNames = Object.values(state.groups).map((g) => g.name);
       for (const id of ids) {
-        const { asset: _asset, ...rest } = state.objects[id];
-        // A copy of the mesh, so that editing it never touches the asset.
-        objects[id] = { ...rest, mesh: { ...rest.mesh } };
+        const { asset: ref, ...rest } = state.objects[id];
+        const asset = own(state.assets ?? {}, ref!.id);
+        if (!asset || asset.parts.length < 2) {
+          // A copy of the mesh, so that editing it never touches the asset.
+          objects[id] = { ...rest, mesh: { ...rest.mesh } };
+          continue;
+        }
+        const group: Group = { id: newId(), name: uniqueName(groupNames, rest.name), parentId: rest.groupId };
+        groupNames.push(group.name);
+        groups[group.id] = group;
+        const partIds = asset.parts.map((part, n) => {
+          const partId = n === 0 ? id : newId();
+          const name = uniqueName(names, `${rest.name}/${part.name}`);
+          names.push(name);
+          objects[partId] = {
+            ...rest,
+            id: partId,
+            name,
+            groupId: group.id,
+            materialId: partMaterial(part, ref!.overrides),
+            mesh: subMesh(asset.mesh, part.faceStart, part.faceCount),
+            modifiers: n === 0 ? rest.modifiers : rest.modifiers.map((m) => ({ ...m, id: newId() })),
+          };
+          return partId;
+        });
+        split.set(id, partIds);
       }
-      updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...objects } }));
-      return { unlinked: ids };
+      const all = (id: string) => split.get(id) ?? [id];
+      const users = state.order.filter((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && split.has(m.targetId)));
+      const animation = duplicateTracks(state.animation, [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const)));
+      updateDocState(ctx, (s) => ({
+        ...s,
+        objects: { ...s.objects, ...objects },
+        order: s.order.flatMap(all),
+        selection: s.selection.flatMap(all),
+        groups: { ...s.groups, ...groups },
+        groupOrder: [...s.groupOrder, ...Object.keys(groups)],
+        ...(animation ? { animation } : {}),
+      }));
+      const warnings = users.length
+        ? [`The boolean modifiers of ${users.map((id) => JSON.stringify(state.objects[id].name)).join(', ')} used an object that was split into parts: their target is now only its first part.`]
+        : [];
+      return { unlinked: ids, objects: ids.flatMap(all), ...(warnings.length ? { warnings } : {}) };
     },
   }),
 
