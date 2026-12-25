@@ -127,12 +127,43 @@ function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, wha
       }
     }
     // A mirroring matrix turns the mesh inside out; flip the triangles back.
-    if (determinant(matrix) < 0) {
-      for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
-    }
+    if (determinant(matrix) < 0) flipTriangles(triVerts);
   } else {
     vertProperties.set(mesh.positions);
   }
+  const solid = buildSolid(m, vertProperties, triVerts, what);
+  // A closed mesh with its faces turned inwards (flipped normals, imports) has a negative volume, and the
+  // operations would treat it as a hole: flip it back.
+  if (solid.volume() >= 0) return solid;
+  solid.delete();
+  flipTriangles(triVerts);
+  return buildSolid(m, vertProperties, triVerts, what);
+}
+
+/**
+ * True if `mesh` on its own is a closed solid with its faces outwards: what `boolean` takes as it is, without
+ * failing and without turning it around. Throws if the WASM is not loaded yet.
+ */
+export function isOutwardSolid(mesh: PolyMesh): boolean {
+  if (!lib) throw new Error('The boolean engine is still loading');
+  const triVerts: number[] = [];
+  for (const face of mesh.faces) triangulateFace(mesh, face, triVerts);
+  let solid: Manifold | null = null;
+  try {
+    solid = buildSolid(lib, new Float32Array(mesh.positions), triVerts, 'The mesh');
+    return solid.volume() > 0;
+  } catch {
+    return false;
+  } finally {
+    solid?.delete();
+  }
+}
+
+function flipTriangles(triVerts: number[]): void {
+  for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
+}
+
+function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts: readonly number[], what: string): Manifold {
   const input = new m.Mesh({ numProp: 3, vertProperties, triVerts: new Uint32Array(triVerts) });
   input.merge(); // welds coincident vertices along open seams, if that makes it manifold
   let solid: Manifold;
@@ -149,18 +180,37 @@ function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, wha
   return solid;
 }
 
+/** The union of copies of `mesh`, one per matrix. */
+function toManifoldCopies(m: ManifoldToplevel, mesh: PolyMesh, matrices: readonly Mat[], what: string): Manifold {
+  if (matrices.length === 1) return toManifold(m, mesh, matrices[0], what);
+  // One solid, placed by the library: much cheaper than building it anew for every copy. It also turns
+  // mirrored copies right side out.
+  const solid = toManifold(m, mesh, null, what);
+  const copies: Manifold[] = [];
+  try {
+    for (const t of matrices) {
+      // Column-major 4x4.
+      copies.push(solid.transform([t[0], t[4], t[8], 0, t[1], t[5], t[9], 0, t[2], t[6], t[10], 0, t[3], t[7], t[11], 1]));
+    }
+    return m.Manifold.union(copies);
+  } finally {
+    solid.delete();
+    for (const copy of copies) copy.delete();
+  }
+}
+
 /**
- * `mesh` (operation) `target`, both closed manifolds. `targetMatrix` takes the target's points into
- * the space of `mesh`. The result is triangulated. Throws if the WASM is not loaded yet or an input
+ * `mesh` (operation) `target`, both closed manifolds. The target stands once per entry of `targetMatrices`
+ * (instance sets; the copies are united), each taking its points into the space of `mesh`. The result is triangulated. Throws if the WASM is not loaded yet or an input
  * is not a valid manifold.
  */
-export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrix: Mat, operation: BooleanOperation): PolyMesh {
+export function boolean(mesh: PolyMesh, target: PolyMesh, targetMatrices: readonly Mat[], operation: BooleanOperation): PolyMesh {
   if (!lib) throw new Error('The boolean engine is still loading');
   const a = toManifold(lib, mesh, null, 'The mesh');
   let b: Manifold | null = null;
   let result: Manifold | null = null;
   try {
-    b = toManifold(lib, target, targetMatrix, 'The target mesh');
+    b = toManifoldCopies(lib, target, targetMatrices, 'The target mesh');
     result = operation === 'union' ? a.add(b) : operation === 'difference' ? a.subtract(b) : a.intersect(b);
     const out = result.getMesh();
     const positions: number[] = [];
