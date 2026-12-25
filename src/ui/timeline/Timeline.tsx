@@ -84,7 +84,7 @@ function Readout() {
       <div className="w-[6.25rem]">
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
-      <span className="tnum w-[4.25rem] shrink-0 text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
+      <span className="tnum min-w-[4.25rem] shrink-0 whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
         {formatSeconds(frame / fps, t.locale)} s
       </span>
     </div>
