@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { testApp } from '../minecraft/testing';
-import { joinPath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { factorySidecarByName, joinPath, looksLikeFactorySidecar, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { parseProject } from '../project';
 import { looksLikeJavaModel } from './modelImport';
 
@@ -109,6 +109,72 @@ describe('converting folders', () => {
     expect(JSON.parse(written['C:\\pack\\lamp.json']).textures).toEqual({ 0: 'mymod:block/lamp' });
     const sameFolder = await t.run('document.convert_models', { folder: 'C:\\pack\\models\\block', target: 'json' });
     expect(sameFolder.skipped[0].reason).toMatch(/replace a source file/);
+  });
+});
+
+describe('factory sidecars', () => {
+  // The <model>.factory.json Tessel 0.3.0 wrote next to a model, cut down.
+  const sidecar = JSON.stringify({ schema_version: 1, generator: 'Tessel', machine: { id: 'factory:gear', model: 'gear' }, footprint: { size: [1, 1, 1] }, rotation: {}, ports: [], facings: {} });
+  const model = JSON.stringify({ textures: { all: 'block/stone' }, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { up: { texture: '#all' } } }] });
+  const reason = 'the machine data of a factory model, which Tessel no longer supports';
+  const byName = (path: string) => `"${path}" is ${reason}. Open the model "gear.json" instead.`;
+  const byContent = `This file is ${reason}. Open the model .json it belongs to instead.`;
+
+  it('opens the model that has a sidecar next to it as a plain model', async () => {
+    const { service } = folderService({ '/m/gear.json': model, '/m/gear.factory.json': sidecar });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.open_model_file', { path: '/m/gear.json' });
+    expect(result).toMatchObject({ format: 'minecraft_java', elements: 1 });
+    expect(t.state()).not.toHaveProperty('factory');
+  });
+
+  it('refuses the sidecar by its name, whatever it holds, and by its content', async () => {
+    const { service } = folderService({ '/m/gear.factory.json': '{}', 'C:\\m\\gear.Factory.JSON': sidecar, '/m/other.json': sidecar });
+    const t = testApp({ modelFiles: service });
+    const before = Object.keys(t.app().docs);
+    for (const path of ['/m/gear.factory.json', 'C:\\m\\gear.Factory.JSON']) await expect(t.run('document.open_model_file', { path })).rejects.toThrow(byName(path));
+    await expect(t.run('document.open_model_file', { path: '/m/other.json' })).rejects.toThrow(`"/m/other.json" is ${reason}.`);
+    await expect(t.run('document.import_java', { json: sidecar, name: 'gear.factory' })).rejects.toThrow(byContent);
+    await expect(t.run('document.import_java', { json: `\uFEFF${sidecar}` })).rejects.toThrow(byContent);
+    expect(Object.keys(t.app().docs)).toEqual(before);
+  });
+
+  it('skips sidecars when converting a folder', async () => {
+    const { service, written } = folderService({ 'C:\\p\\gear.json': model, 'C:\\p\\gear.factory.json': '{}', 'C:\\p\\renamed.json': sidecar });
+    // The backend refuses to read a sidecar by its name.
+    const readJava = service.readJava;
+    service.readJava = async (path) => {
+      if (path.endsWith('.factory.json')) throw new Error('refused');
+      return readJava(path);
+    };
+    const t = testApp({ modelFiles: service });
+    for (const target of ['tessel', 'json']) {
+      const result = await t.run('document.convert_models', { folder: 'C:\\p', output: 'C:\\out', target });
+      expect(result.failed).toEqual([]);
+      expect(result.skipped).toEqual([
+        { source: 'C:\\p\\gear.factory.json', reason },
+        { source: 'C:\\p\\renamed.json', reason },
+      ]);
+      expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['C:\\p\\gear.json']);
+    }
+    expect(Object.keys(written).sort()).toEqual(['C:\\out\\gear.json', 'C:\\out\\gear.tessel']);
+  });
+
+  it('never takes a model or other pack JSON for a sidecar', () => {
+    expect(looksLikeFactorySidecar(sidecar)).toBe(true);
+    const others = [
+      model,
+      '{}',
+      'null',
+      '[]',
+      'not json',
+      '{"schema_version":1}',
+      '{"schema_version":"1","machine":{}}',
+      '{"schema_version":1,"machine":{},"elements":[]}',
+      '{"schema_version":1,"ports":[],"model":{"type":"minecraft:model"}}',
+    ];
+    for (const json of others) expect(looksLikeFactorySidecar(json), json).toBe(false);
+    for (const path of ['/x/gear.json', '/x/factory.json', '/x/gear.factory.json.bak', '/x.factory.json/gear.json']) expect(factorySidecarByName(path), path).toBeNull();
   });
 });
 

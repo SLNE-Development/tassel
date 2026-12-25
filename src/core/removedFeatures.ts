@@ -57,7 +57,7 @@ function hasGeometry(object: Record<string, unknown>): boolean {
 }
 
 /**
- * Takes the removed data out of a parsed project file of a kept document type before it is read further, so
+ * Takes the removed data out of a parsed project file before it is read further (a factory model becomes a plain Java model), so
  * saving the document removes it from the file. `warnings` (English) names what was dropped. Objects of removed
  * features without geometry are left out as a whole (the loader repairs references to them like any to a missing
  * object); those with geometry stay as ordinary objects. Returns
@@ -67,6 +67,11 @@ export function dropRemovedData(raw: unknown): { raw: unknown; warnings: string[
   const warnings: string[] = [];
   if (!isRecord(raw)) return { raw, warnings };
   let kept = raw;
+  // A factory model was a Minecraft Java model plus machine data; the project schema does not read `factory`.
+  if (raw.documentFormat === 'minecraft_factory') {
+    kept = { ...kept, documentFormat: 'minecraft_java' };
+    warnings.push('This file is a Minecraft factory model. It was opened as a plain Minecraft Java model; the machine data (ports, footprint, facings) was dropped: Tessel no longer supports factory models.');
+  }
   const shots = (raw.animation as { shots?: unknown } | null | undefined)?.shots;
   if (Array.isArray(shots) && shots.length > 0) {
     warnings.push(`The camera shot list (${shots.length === 1 ? '1 shot' : `${shots.length} shots`}) was dropped: Tessel no longer supports shot lists.`);

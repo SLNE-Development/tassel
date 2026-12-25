@@ -12,6 +12,33 @@ export function modelFileKind(path: string): ModelFileKind | null {
   return ext === 'json' || ext === 'bbmodel' ? ext : null;
 }
 
+/** Why a factory sidecar is not opened as a model, for callers that do not name the file. */
+export const FACTORY_SIDECAR_REASON = 'the machine data of a factory model, which Tessel no longer supports';
+
+/**
+ * The error for a `<model>.factory.json` (any case), the machine data that stood next to a factory model; null
+ * for every other file name. The backend refuses the same names with the same text.
+ */
+export function factorySidecarByName(path: string): string | null {
+  const model = /^(.*)\.factory\.json$/i.exec(path.split(/[\\/]/).pop()!);
+  return model ? `"${path}" is ${FACTORY_SIDECAR_REASON}. Open the model "${model[1]}.json" instead.` : null;
+}
+
+/** Keys of block/item models and item definitions: JSON with one of them is never taken for a factory sidecar. */
+const MODEL_KEYS = ['parent', 'elements', 'textures', 'display', 'texture_size', 'ambientocclusion', 'gui_light', 'model'];
+
+/** Whether JSON text is a factory sidecar, for content whose file name is not known. */
+export function looksLikeFactorySidecar(json: string): boolean {
+  try {
+    const raw = JSON.parse(json.replace(/^\uFEFF/, '')) as Record<string, unknown> | null;
+    if (typeof raw !== 'object' || raw === null || typeof raw.schema_version !== 'number') return false;
+    const machine = typeof raw.machine === 'object' && raw.machine !== null;
+    return (machine || Array.isArray(raw.ports)) && !MODEL_KEYS.some((key) => Object.hasOwn(raw, key));
+  } catch {
+    return false;
+  }
+}
+
 export interface ModelFileService extends JavaModelSourceService {
   /** Absolute paths of the .json and .bbmodel files in a folder (and its subfolders when `recursive`). */
   list(folder: string, recursive: boolean): Promise<string[]>;

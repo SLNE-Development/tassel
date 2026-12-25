@@ -4,6 +4,7 @@ import { importItemDefinition } from './item';
 import { textureLink } from '../textureLibrary';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { openJavaModelWithParents, parentModes } from '../minecraft/openModel';
+import { FACTORY_SIDECAR_REASON, looksLikeFactorySidecar } from '../modelFiles';
 import { inheritedSummary } from '../minecraft/parents';
 import { refreshParent } from './minecraftParents';
 import { exportJavaModel, textureLocation } from '../minecraft/javaExport';
@@ -185,6 +186,7 @@ export const minecraftCommands = [
       filePath: z.string().optional().describe('Where the file is on disk; item definitions are saved back to it.'),
     }),
     async run(ctx, p) {
+      if (looksLikeFactorySidecar(p.json)) throw new Error(`This file is ${FACTORY_SIDECAR_REASON}. Open the model .json it belongs to instead.`);
       if (isItemDefinitionText(p.json)) return importItemDefinition(ctx, { json: p.json, filePath: p.filePath, name: p.name === 'model' ? undefined : p.name, version: p.version, activate: p.activate });
       const source = ctx.services.modelFiles?.source(p.sourcePath ?? null) ?? null;
       const opened = await openJavaModelWithParents(p.json, { version: p.version, fileName: p.fileName ?? p.name, images: p.images, sourcePath: p.sourcePath, parent: p.parent }, source);
