@@ -3,7 +3,12 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
 let duringWrite: () => Promise<unknown> = async () => {};
-vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => void (await duringWrite()), isTauri: () => true }));
+/** The modification time the file on disk reports. */
+let diskTime = 1;
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (command: string) => (command === 'project_file_times' ? [diskTime] : void (await duringWrite())),
+  isTauri: () => true,
+}));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: async () => 'C:/a/b.tessel', open: vi.fn() }));
 const toasts = vi.hoisted(() => ({ notifyInfo: vi.fn(), notifySuccess: vi.fn(), notifyError: vi.fn() }));
 vi.mock('./toast', () => toasts);
@@ -54,6 +59,31 @@ describe('saveActiveDoc', () => {
     expect(toasts.notifySuccess).not.toHaveBeenCalled();
     // Saved all the same: a read-only library must not keep the document unsaved for ever.
     expect(store.useApp.getState().docs[store.useApp.getState().activeDocId].dirty).toBe(false);
+    store.services.textureLibrary = undefined;
+  });
+
+  it('still names them when a file changed on disk makes it save under another name', async () => {
+    const { execute, useApp } = store;
+    const { parseTextureLocation } = await import('../core/textureLibrary');
+    store.services.textureLibrary = {
+      baseline: () => 'old',
+      entries: async () => [],
+      isMarkedOutdated: () => false,
+      write: async () => {
+        throw new Error('read-only');
+      },
+    } as unknown as NonNullable<typeof store.services.textureLibrary>;
+    const texture = { id: 't', name: 'Rock', mimeType: 'image/png', data: 'newer', width: 16, height: 16, link: parseTextureLocation('ns:block/rock') };
+    await actions.saveActiveDoc();
+    useApp.setState((app) => {
+      const doc = app.docs[app.activeDocId];
+      return { docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { t: texture as never } } } } };
+    });
+    // Nobody is mounted to ask (as on the crash screen), so a changed file is saved as a copy.
+    diskTime = 2;
+    const notWritten = vi.fn();
+    await actions.saveActiveDoc(false, notWritten);
+    expect(notWritten).toHaveBeenCalledWith(['Rock']);
     store.services.textureLibrary = undefined;
   });
 });

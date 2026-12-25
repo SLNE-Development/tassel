@@ -983,6 +983,11 @@ export const de = {
     quit: 'Beenden',
     quitAnyway: 'Trotzdem beenden',
     saveAndQuit: 'Alle speichern und beenden',
+    changedOnDiskTitle: 'Datei auf dem Datenträger geändert',
+    changedOnDiskText: (name: string) =>
+      `Die Datei von „${name}“ wurde geändert, seit du sie geöffnet oder zuletzt gespeichert hast (zum Beispiel durch einen Pull, ein anderes Programm oder ein anderes Tessel-Fenster). Wenn du jetzt speicherst, ersetzt das die neuere Version.`,
+    overwrite: 'Überschreiben',
+    saveAsOther: 'Speichern unter…',
   },
 
   /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */

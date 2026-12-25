@@ -914,6 +914,11 @@ export const en: Dictionary = {
     quit: 'Quit',
     quitAnyway: 'Quit Anyway',
     saveAndQuit: 'Save All and Quit',
+    changedOnDiskTitle: 'File changed on disk',
+    changedOnDiskText: (name) =>
+      `The file of “${name}” was changed since you opened or last saved it (for example by a pull, another program or another Tessel window). Saving now replaces that newer version.`,
+    overwrite: 'Overwrite',
+    saveAsOther: 'Save As…',
   },
 
   /** Error boundaries: what is shown when part of the interface fails. */
