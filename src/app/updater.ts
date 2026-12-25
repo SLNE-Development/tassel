@@ -77,17 +77,21 @@ export function busyReason(): 'jobs' | 'locked' | null {
   return null;
 }
 
-/** Shows `dialog` as soon as nothing is running; until then it waits quietly. */
+/** Shows `dialog` as soon as nothing is running (and it still applies); until then it waits quietly. */
 function offerWhenIdle(dialog: 'offer' | 'ready'): void {
+  // Meanwhile the update may have been downloaded, or dropped for one of another channel.
+  const show = () => {
+    if (useUpdater.getState().phase === (dialog === 'ready' ? 'ready' : 'idle')) useUpdater.setState({ dialog });
+  };
   if (busyReason() === null) {
-    useUpdater.setState({ dialog });
+    show();
     return;
   }
   const stop = [useJobs.subscribe(check), useApp.subscribe(check)];
   function check() {
     if (busyReason() !== null) return;
     stop.forEach((unsubscribe) => unsubscribe());
-    useUpdater.setState({ dialog });
+    show();
   }
 }
 
@@ -96,19 +100,45 @@ export function status(): UpdateStatus {
   return { current, channel, available, lastCheck, phase, ...(progress !== undefined ? { progress } : {}), ...(error ? { error } : {}) };
 }
 
-/** Looks for a newer version. `interactive`: the user asked, so the dialog opens even for a skipped version. */
-export async function checkForUpdates(interactive = false): Promise<UpdateStatus> {
-  if (!isTauri()) return status();
-  useUpdater.setState({ phase: 'checking', error: undefined });
+/** The check that is running, whether someone asked for it, and the channel of the last one. */
+let check: Promise<UpdateStatus> | null = null;
+let asked = false;
+let checkedChannel: UpdateChannel | null = null;
+
+/**
+ * Looks for a newer version. `interactive`: the user asked, so the dialog opens even for a skipped version.
+ * A download that runs or is done stays as it is; only after a change of channel a downloaded update is
+ * dropped and the new channel is asked.
+ */
+export function checkForUpdates(interactive = false): Promise<UpdateStatus> {
+  if (!isTauri()) return Promise.resolve(status());
+  const { phase, settings } = useUpdater.getState();
+  if (phase === 'downloading') return Promise.resolve(status());
+  if (phase === 'ready' && settings.channel === checkedChannel) {
+    if (interactive) useUpdater.setState({ dialog: 'ready' });
+    return Promise.resolve(status());
+  }
+  asked ||= interactive;
+  check ??= runCheck().finally(() => {
+    check = null;
+    asked = false;
+  });
+  return check;
+}
+
+async function runCheck(): Promise<UpdateStatus> {
+  const { channel } = useUpdater.getState().settings;
+  useUpdater.setState({ phase: 'checking', error: undefined, ...(useUpdater.getState().dialog === 'ready' ? { dialog: null } : {}) });
   try {
-    const answer = await invoke<{ current: string; available: AvailableUpdate | null }>('update_check', { channel: useUpdater.getState().settings.channel });
+    const answer = await invoke<{ current: string; available: AvailableUpdate | null }>('update_check', { channel });
     const newer = answer.available && compareVersions(answer.available.version, answer.current) > 0 ? answer.available : null;
+    checkedChannel = channel;
     useUpdater.setState({ current: answer.current, available: newer, lastCheck: Date.now(), phase: 'idle' });
     const { skipped, deferred } = useUpdater.getState().settings;
-    if (newer && (interactive || newer.version !== skipped)) {
+    if (newer && (asked || newer.version !== skipped)) {
       // Chosen "at the next start" last time: go straight to downloading.
-      if (!interactive && deferred === newer.version) void downloadUpdate();
-      else if (interactive) useUpdater.setState({ dialog: 'offer' });
+      if (!asked && deferred === newer.version) void downloadUpdate();
+      else if (asked) useUpdater.setState({ dialog: 'offer' });
       else offerWhenIdle('offer');
     }
   } catch (error) {
@@ -119,6 +149,8 @@ export async function checkForUpdates(interactive = false): Promise<UpdateStatus
 
 /** Downloads the update in the background (shown in the activity list); offers the restart when done. */
 export async function downloadUpdate(): Promise<void> {
+  // A check replaces what the backend would download, so wait for its answer.
+  if (check) await check;
   const available = useUpdater.getState().available;
   if (!available || useUpdater.getState().phase === 'downloading') return;
   useUpdater.setState({ phase: 'downloading', progress: 0, dialog: null });
