@@ -2087,6 +2087,12 @@ export const commandTitles: Record<string, string> = {
   'mesh.transform': 'Transform Elements',
   'mesh.flip_normals': 'Flip Normals',
   'mesh.fill': 'Fill Face',
+  'mesh.dissolve': 'Dissolve',
+  'mesh.connect': 'Connect Vertices',
+  'mesh.knife': 'Knife',
+  'mesh.bridge': 'Bridge',
+  'mesh.rip': 'Rip',
+  'mesh.slide': 'Slide',
 
   'uv.unwrap': 'Unwrap UVs',
   'uv.clear': 'Clear UVs',

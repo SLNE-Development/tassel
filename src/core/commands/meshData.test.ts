@@ -1,7 +1,7 @@
 // Every command that writes the mesh of an existing object, on a mesh with vertex, edge and corner data.
 // A command that is added has to get a row here, or a place in the list of those that cannot lose data.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MeshSources } from '../mesh/attributes';
+import { concatMeshes, type MeshSources } from '../mesh/attributes';
 import { initModifiers } from '../modifiers/evaluate';
 import { modifierParams } from '../modifiers/schema';
 import { parseProject, serializeProject } from '../project';
@@ -139,6 +139,38 @@ const rows: Row[] = [
   { command: 'mesh.merge', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge'), seams: 1, sharp: 2, linear: true },
   { command: 'mesh.merge_by_distance', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge_by_distance', { distance: 2.5 }), seams: 1, sharp: 2, linear: true },
   { command: 'mesh.delete', carries: true, apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
+  { command: 'mesh.dissolve', carries: true, apply: edit('edge', [[6, 7]], 'mesh.dissolve'), seams: 0, sharp: 1, linear: true },
+  { command: 'mesh.dissolve', carries: true, note: 'without cleanup', apply: edit('edge', [[6, 7]], 'mesh.dissolve', { cleanup: false }), seams: 1, sharp: 2, linear: true },
+  // The loose face keeps its marked edges, and so does the face it came loose from.
+  { command: 'mesh.rip', carries: true, apply: edit('face', [4], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
+  { command: 'mesh.rip', carries: true, note: 'a vertex', apply: edit('vertex', [6], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
+  // The edges 4-5 (sharp) and 6-7 (seam) are cut in the middle: both halves keep their mark, the cut edge has none.
+  {
+    command: 'mesh.knife', carries: true, linear: true,
+    apply: edit('vertex', [], 'mesh.knife', { points: [{ edge: [4, 5], t: 0.5 }, { edge: [7, 6], t: 0.5 }] }),
+    seams: 3,
+    sharp: 3,
+  },
+  { command: 'mesh.connect', carries: true, linear: true, apply: edit('vertex', [4, 6], 'mesh.connect'), seams: 2, sharp: 2 },
+  {
+    command: 'mesh.bridge', carries: true, linear: true,
+    note: 'two cubes, the rims of the top and the bottom',
+    apply: async (id) => {
+      // A second marked cube above the first, opened at the facing sides; the mesh is set up directly, so the undo check does not apply here; the undo step of mesh.bridge is covered in mesh.test.ts.
+      const lower = markedCube();
+      const upper: PolyMesh = { ...lower, positions: lower.positions.map((x, i) => (i % 3 === 1 ? x + 10 : x)) };
+      setMesh(id, concatMeshes([lower, upper]));
+      await edit('face', [4, 11], 'mesh.delete')(id);
+      const rim = (base: number): Edge[] => [[6, 7], [2, 6], [2, 3], [3, 7]].map(([a, b]) => [a + base, b + base] as Edge);
+      const bottom: Edge[] = [[0, 1], [1, 5], [5, 4], [0, 4]].map(([a, b]) => [a + 8, b + 8] as Edge);
+      return edit('edge', [...rim(0), ...bottom], 'mesh.bridge')(id);
+    },
+    seams: 4,
+    sharp: 4,
+    steps: 0,
+  },
+  // The rails of the front edge run along the front face, so it moves; the UVs stay as they are.
+  { command: 'mesh.slide', carries: true, sameCorners: true, apply: edit('edge', [[6, 7]], 'mesh.slide', { factor: 0.5 }), seams: 2, sharp: 2 },
   { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
   { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {
