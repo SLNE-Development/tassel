@@ -49,9 +49,10 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
   let vBase = 1;
   let vtBase = 1;
   let vnBase = 1;
-  for (const item of items) {
+  for (const [n, item] of items.entries()) {
     const mesh = worldMesh(item);
-    out.push(`o ${oneLine(item.name) || 'object'}`);
+    // An object with several materials is several items in a row (see `collectItems`).
+    if (item.id !== items[n - 1]?.id) out.push(`o ${oneLine(item.name) || 'object'}`);
     const p = mesh.positions;
     for (let i = 0; i < p.length; i += 3) out.push(`v ${num(p[i])} ${num(p[i + 1])} ${num(p[i + 2])}`);
 
