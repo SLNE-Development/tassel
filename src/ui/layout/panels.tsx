@@ -95,7 +95,7 @@ export function registerBuiltInPanels(): void {
   const left = { side: 'left', column: 'scene', width: 248 } as const;
   registerPanel({ ...left, id: 'outliner', group: 'scene', order: 30, weight: 3, title: (t) => t.outliner.title, icon: ListTree, component: Outliner });
   registerPanel({ ...left, id: 'materials', group: 'resources', order: 31, weight: 1.5, beside: 'assets', title: (t) => t.workbench.panels.materials, icon: Palette, component: MaterialsPanel, when: free });
-  const right = { side: 'right', column: 'sidebar', group: 'inspector', width: 272, weight: 3 } as const;
+  const right = { side: 'right', column: 'sidebar', group: 'inspector', width: 288, weight: 3 } as const;
   // Where Properties has something to show; the paint, pixel and display panels take its place in their workspaces.
   const inspecting = (c: PanelContext) => c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c));
   registerPanel({

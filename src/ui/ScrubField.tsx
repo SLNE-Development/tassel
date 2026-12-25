@@ -16,7 +16,7 @@ const axisEdgeNeutral = 'inset-shadow-[2px_0_0_var(--line-strong)]';
 /** A letter label in an axis colour turns neutral with `colouredAxes` off. */
 const axisColour = /--axis-[xyz]/;
 
-function formatNumber(value: number, locale: string): string {
+export function formatNumber(value: number, locale: string): string {
   // Three decimals, or six for tiny values such as a merge distance of 0.0001.
   const scale = value !== 0 && Math.abs(value) < 0.001 ? 1e6 : 1e3;
   // Avoid "-0" and float noise like 0.30000000000000004.

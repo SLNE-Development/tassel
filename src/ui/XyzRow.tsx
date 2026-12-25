@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../app/store';
-import { ScrubField, type Axis } from './ScrubField';
-import { XYZ_LABEL_WIDTH, XYZ_SAMPLE, xyzStacked } from './xyzLayout';
+import { useT } from '../i18n';
+import { formatNumber, ScrubField, type Axis } from './ScrubField';
+import { XYZ_LABEL_WIDTH, xyzMode, xyzSample, type XyzMode } from './xyzLayout';
 
 const axes = [
   { axis: 'x', label: 'X', color: 'var(--axis-x)' },
@@ -43,7 +44,11 @@ export function XyzRow({
   const root = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
-  const [stacked, setStacked] = useState(false);
+  const [mode, setMode] = useState<XyzMode>('row');
+  const stacked = mode !== 'row';
+  const t = useT();
+  // The values as the fields show them: the row has to fit the longest of them (and at least a floor sample).
+  const sample = xyzSample(values.map((value) => formatNumber(value, t.locale)));
   // The look of the fields changes with it (letter or not): render again, and so measure again.
   useApp((s) => s.preferences.colouredAxes);
   const [, remeasure] = useReducer((n: number) => n + 1, 0);
@@ -58,8 +63,8 @@ export function XyzRow({
     const chrome = field.offsetWidth - input.clientWidth + (Number.parseFloat(style.paddingRight) || 0) + (Number.parseFloat(style.paddingLeft) || 0);
     const need = Math.ceil(probe.current.offsetWidth + chrome) + 1;
     const gap = Number.parseFloat(getComputedStyle(grid.current!).columnGap) || 0;
-    const next = xyzStacked(el.clientWidth, need, gap);
-    if (next !== stacked) setStacked(next);
+    const next = xyzMode(el.clientWidth, need, gap, mode);
+    if (next !== mode) setMode(next);
   });
 
   useEffect(() => {
@@ -82,13 +87,13 @@ export function XyzRow({
       <div
         ref={grid}
         // Fixed 4 px: a gap that grows with the padding would take the room the numbers need.
-        className={`grid items-center gap-[4px] ${stacked ? 'grid-cols-3' : ''}`}
+        className={`grid items-center gap-[4px] ${mode === 'stacked' ? 'grid-cols-3' : mode === 'column' ? 'grid-cols-1' : ''}`}
         style={stacked ? undefined : { gridTemplateColumns: `${XYZ_LABEL_WIDTH}px repeat(3, minmax(0, 1fr))` }}
       >
         {/* One line high: a unit that does not fit beside the name wraps out of sight (the tooltip has it), the name itself is cut with an ellipsis. */}
         <div
           title={unit ? `${title} (${unit})` : title}
-          className={`flex h-[1.35em] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden text-[calc(12px*var(--font-scale))] ${stacked ? 'col-span-3' : ''}`}
+          className={`flex h-[1.35em] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden text-[calc(12px*var(--font-scale))] ${mode === 'stacked' ? 'col-span-3' : ''}`}
         >
           <span className="max-w-full truncate text-dim">{title}</span>
           {unit && <span className="text-faint">{unit}</span>}
@@ -112,7 +117,7 @@ export function XyzRow({
       </div>
       {/* The widest value in the text of the fields, invisible, to measure what a field needs. */}
       <span ref={probe} aria-hidden className="tnum pointer-events-none invisible absolute top-0 left-0 text-[calc(12.5px*var(--font-scale))] whitespace-nowrap">
-        {XYZ_SAMPLE}
+        {sample}
       </span>
     </div>
   );
