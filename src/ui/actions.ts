@@ -290,7 +290,7 @@ export const actions: readonly Action[] = [
   ...modelImportActions(action),
   ...itemActions(action),
 
-  // Video production (episodes, series formats, storyboards), figures and the asset generator
+  // Figures and the asset generator
   ...studioActions(action),
 
   // Ansicht

@@ -1,6 +1,5 @@
 // The studio renderer: its per-document settings (render.set_studio) and the viewport's renderer switch
 // (view.set_renderer). Pictures and videos in studio quality are render.image / render.video { quality: "studio" }.
-// (Not to be confused with commands/studio.ts: the video production documents.)
 import { z } from 'zod';
 import { mergeRenderSettings, renderSettingsOf, renderSettingsSchema, toneMappings, type RenderSettingsPatch } from '../render';
 import { STUDIO_HINT, studioSettingsSchema, viewportRenderers } from '../studio';

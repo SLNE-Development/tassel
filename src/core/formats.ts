@@ -27,18 +27,10 @@ export const formatNames: Record<DocFormat, string> = {
   minecraft_item: 'Minecraft Item Definition',
   minecraft_factory: 'Minecraft Factory Model',
   set: 'Set',
-  episode: 'Episode',
-  series: 'Series Format',
-  storyboard: 'Storyboard',
 };
 
-/** Video production documents (core/studio): no scene of their own, an editor of their own. */
-export const isStudioFormat = (format: DocFormat): boolean => format === 'episode' || format === 'series' || format === 'storyboard';
-export const EPISODE_ONLY: readonly DocFormat[] = ['episode'];
-export const SERIES_ONLY: readonly DocFormat[] = ['series'];
-export const STORYBOARD_ONLY: readonly DocFormat[] = ['storyboard'];
-/** Formats with free-form polygon objects (free models and whatever scene formats are added): not Minecraft, not studio documents. */
-export const FREE_SCENE_FORMATS: readonly DocFormat[] = allFormats.filter((f) => !isMinecraftFormat(f) && f !== 'minecraft_item' && !isStudioFormat(f));
+/** Formats with free-form polygon objects (free models and whatever scene formats are added): not Minecraft. */
+export const FREE_SCENE_FORMATS: readonly DocFormat[] = allFormats.filter((f) => !isMinecraftFormat(f) && f !== 'minecraft_item');
 
 export const FREE_ONLY: readonly DocFormat[] = ['free'];
 /** Set documents only (set outputs, parameters, map building). */

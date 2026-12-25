@@ -16,8 +16,7 @@ import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { VideoService } from './video';
 import type { WorldState } from './world/types';
-import type { StudioService } from './studio/service';
-import type { Episode, FigureRig, SeriesFormat, Storyboard } from './studio/types';
+import type { FigureRig } from './studio/types';
 
 export type Vec3 = [number, number, number];
 
@@ -463,12 +462,6 @@ export interface DocState {
   readonly setShots?: readonly SetShot[];
   /** The zoom chain definition last generated in this document (zoom.chain). */
   readonly zoomChain?: ZoomChain;
-  /** The episode of an 'episode' document (core/studio). */
-  readonly episode?: Episode;
-  /** The series format of a 'series' document (core/studio). */
-  readonly series?: SeriesFormat;
-  /** The storyboard of a 'storyboard' document (core/studio). */
-  readonly storyboard?: Storyboard;
   /** Character rigs by id, whose parts are objects of this document (core/studio/figure.ts). */
   readonly figures?: Readonly<Record<string, FigureRig>>;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
@@ -477,7 +470,7 @@ export interface DocState {
   readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set', 'episode', 'series', 'storyboard'] as const;
+export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
  * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
@@ -1033,8 +1026,6 @@ export interface Services {
   updater?: UpdateService | null;
   /** Agent tools: contact sheets, files, scripts, app info (src/agentTools; core/agent/service.ts). */
   agent?: AgentToolsService | null;
-  /** Files, overlay painting and audio mixing for episodes and storyboards (src/studio). */
-  studio?: StudioService | null;
   /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
   /** Writes extra render outputs (depth / id image sequences) to disk; only in the desktop app. */

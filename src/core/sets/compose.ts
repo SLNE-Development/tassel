@@ -2,11 +2,10 @@
 // content (with the inclusion's parameters, transform and the set's own animation), particle objects by
 // their particles, and - inside a set shot - the whole picture by the shot's set with its own sky and light.
 //
-// RENDER SERVICE FOR OTHER DOCUMENT TYPES (episodes, storyboards): `sceneAt(state, frame)` is the one function
-// to call before handing a document's state to the viewport (`ViewportService.screenshot` / `sequence`) or to
-// the path tracer (`RenderService`): it returns a plain DocState of the picture at that frame, with the
-// `render` settings (environment, sun, ground) of whatever set is on screen. `setFrameState(path, frame,
-// params)` gives one set on its own (e.g. a shot of an episode that points at a set), and `renderSetFrame`
+// RENDER SERVICE: `sceneAt(state, frame)` is the one function to call before handing a document's state to the
+// viewport (`ViewportService.screenshot` / `sequence`) or to the path tracer (`RenderService`): it returns a plain
+// DocState of the picture at that frame, with the `render` settings (environment, sun, ground) of whatever set is
+// on screen. `setFrameState(path, frame, params)` gives one set on its own, and `renderSetFrame`
 // (core/sets/render.ts, MCP `set_render_frame`) renders it through a camera.
 import { animatedState, DEFAULT_FPS } from '../animation';
 import { particleMesh } from '../particles/particles';

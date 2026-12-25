@@ -49,7 +49,7 @@ export function SetAddItems({ particlesOnly = false }: { particlesOnly?: boolean
   );
 }
 
-/** "Folge 1 › Karte NRW" over the viewport when a set was opened from another document; the first part goes back. */
+/** "Stadt › Karte NRW" over the viewport when a set was opened from another document; the first part goes back. */
 export function SetBreadcrumb() {
   const t = useT();
   useSetLibrary();

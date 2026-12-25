@@ -2222,7 +2222,7 @@ export const de = {
     alive: (n: number) => (n === 1 ? '1 Partikel im Bild' : `${n} Partikel im Bild`),
     addParticles: (kind: string) => `${kind} hinzufügen`,
   },
-  /** Video production editors, figures and the asset generator (studio.de.ts). */
+  /** The figure editor and the asset generator (studio.de.ts). */
   studio: studioDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
@@ -2324,7 +2324,7 @@ export const de = {
     filterClear: 'Filter löschen',
     filterNone: 'Kein Objekt passt zum Filter.',
   },
-  /** The studio renderer: viewport renderer switch and its settings (not the video production documents, `studio`). */
+  /** The studio renderer: viewport renderer switch and its settings. */
   studioRender: {
     renderer: 'Renderer',
     renderers: { viewport: 'Ansicht', studio: 'Studio', path: 'Pfad-Tracer' },
