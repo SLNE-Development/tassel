@@ -1,5 +1,6 @@
 // The file format services: registered in main.tsx, called by the export.file / import.file commands.
-import { shownLaterIds } from '../core/animationShown';
+import { shownLaterInClips } from '../core/animationShown';
+import { pickClips } from '../core/clips';
 import { flattenAssets } from '../core/assets/model';
 import type { DocState, ExportResult, ExportService, ImportService, ImportedScene } from '../core/types';
 import { FileError, fromBase64, toBase64 } from './bytes';
@@ -24,11 +25,11 @@ function withShown(exported: DocState, source: DocState, ids: readonly string[])
 
 export function createExporter(ops: ImageOps = browserImageOps): ExportService {
   return {
-    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true }) {
+    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true, clips }) {
       const gltf = format === 'glb' || format === 'gltf';
       const warnings: string[] = [];
-      // Hidden objects that a key shows are written visible; the animation hides them (scale 0) until then.
-      const shown = gltf && animations ? shownLaterIds(source, sourceIds) : [];
+      // Hidden objects that a key shows (in any clip that is written) are written visible; the animation hides them (scale 0) until then.
+      const shown = gltf && animations ? shownLaterInClips(source, sourceIds, pickClips(source, clips)) : [];
       const state = shown.length > 0 ? withShown(exported, source, shown) : exported;
       const items = collectItems(state, ids);
       if (!gltf && format !== 'json') {
@@ -41,9 +42,9 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
       const write = async (): Promise<ExportResult> => {
         switch (format) {
           case 'glb':
-            return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds, animations, warnings })) };
+            return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds, animations, clips, warnings })) };
           case 'gltf':
-            return { text: await writeGltf(state, items, ops, { source, ids: sourceIds, animations, warnings }) };
+            return { text: await writeGltf(state, items, ops, { source, ids: sourceIds, animations, clips, warnings }) };
           case 'obj':
             return writeObj(state, items, name);
           case 'stl':

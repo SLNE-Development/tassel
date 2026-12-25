@@ -2,10 +2,11 @@
 // material references of a list of commands resolve - against the document as it is now plus everything the
 // commands before them create by name? DOM-free and pure: nothing is run.
 import { ASSET_PREFIX, META_PREFIX } from '../meta';
+import { DEFAULT_CLIP_NAME, orderedClips } from '../clips';
 import { globMatcher, isGlob } from '../refs';
 import type { DocState } from '../types';
 
-type Kind = 'object' | 'group' | 'material';
+type Kind = 'object' | 'group' | 'material' | 'clip';
 
 /** One reference problem: `certain` when the real run would fail there, else only possibly (see `uncertain`). */
 export interface RefProblem {
@@ -19,15 +20,21 @@ export const BATCH_PLACEHOLDER = 'reference';
 
 /** Names (and ids) known per kind while walking through the commands. */
 class Known {
-  readonly ids: Record<Kind, Set<string>> = { object: new Set(), group: new Set(), material: new Set() };
-  readonly names: Record<Kind, string[]> = { object: [], group: [], material: [] };
+  readonly ids: Record<Kind, Set<string>> = { object: new Set(), group: new Set(), material: new Set(), clip: new Set() };
+  readonly names: Record<Kind, string[]> = { object: [], group: [], material: [], clip: [] };
   /** After a command that creates things whose names cannot be predicted, a missing name is only "maybe". */
-  uncertain: Record<Kind, boolean> = { object: false, group: false, material: false };
+  uncertain: Record<Kind, boolean> = { object: false, group: false, material: false, clip: false };
 
   constructor(state: DocState | null) {
     if (!state) {
-      this.uncertain = { object: true, group: true, material: true };
+      this.uncertain = { object: true, group: true, material: true, clip: true };
       return;
+    }
+    // A document without clip data has the one clip "Animation" (core/clips.ts).
+    const clips = orderedClips(state);
+    for (const clip of clips.length > 0 ? clips : [{ clip: undefined }]) {
+      if (clip.clip) this.ids.clip.add(clip.clip.id);
+      this.names.clip.push(clip.clip?.name ?? DEFAULT_CLIP_NAME);
     }
     for (const id of state.order) {
       this.ids.object.add(id);
@@ -92,6 +99,10 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
       return { kind: 'group', names: [params.name] };
     case 'material.create':
       return { kind: 'material', names: [params.name] };
+    case 'clip.create':
+    case 'clip.duplicate':
+    case 'clip.rename':
+      return { kind: 'clip', names: [params.name] };
     default:
       return null;
   }
@@ -105,7 +116,7 @@ function createsUnpredictable(command: string, made: { kind: Kind; names: unknow
   // A creating command without a name gets a default name (made unique), which is not known here.
   if (made) return made.names.some((n) => typeof n !== 'string' || n === '') ? [made.kind] : [];
   if (/^(scene\.(duplicate|mirror|boolean|place)|asset\.(define|generate)|import\.|file\.|document\.load|script\.|cuboid\.add|material\.(import|duplicate)|minecraft\.)/.test(command)) {
-    return ['object', 'group', 'material'];
+    return ['object', 'group', 'material', 'clip'];
   }
   if (/\.(add|create|duplicate|import|load|new)/.test(command)) return ['object', 'group', 'material'];
   return [];
@@ -164,6 +175,9 @@ export function checkReferences(commands: readonly { command: string; params: un
     for (const key of GROUP_SINGLE) check('group', params[key], key);
     for (const key of GROUP_LISTS) checkList('group', params[key], key);
     for (const key of MATERIAL_SINGLE) check('material', params[key], key);
+    // Clips: `clip` of clip.* commands, `clips` of the glTF exports.
+    if (command.startsWith('clip.')) check('clip', params.clip, 'clip');
+    if (command === 'export.file' || command === 'export.gltf') checkList('clip', params.clips, 'clips');
     const kind = idKind(command);
     if (kind) check(kind, params.id, 'id');
     if (Array.isArray(params.items) && ['scene.set_transform', 'anim.set_pose'].includes(command)) {

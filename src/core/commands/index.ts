@@ -6,6 +6,7 @@ import { animPoseCommands } from './animPose';
 import { animToolCommands } from './animTools';
 import { bakeCommands } from './bake';
 import { clipboardCommands } from './clipboard';
+import { clipCommands } from './clip';
 import { parentingCommands } from './parenting';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
@@ -73,6 +74,7 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...animToolCommands,
+  ...clipCommands,
   ...studioRenderCommands,
   ...jobCommands,
   ...clipboardCommands,

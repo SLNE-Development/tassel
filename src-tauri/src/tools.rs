@@ -131,8 +131,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         every element whose export flag is on; texture images are not written; names ending in .factory.json are \
         refused). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
         written in world space. Set selectionOnly to export just the selected objects. .glb and .gltf contain the \
-        keyframe animation of the document as one glTF animation (position, rotation, scale and visibility of \
-        objects, its duration is frameCount / fps); animations false writes the static pose only. Missing parent \
+        keyframe animation of the document as one glTF animation per clip, named after the clip (position, rotation, \
+        scale and visibility of objects, the duration of a clip is frameCount / fps); clips limits them to the given \
+        clip names or ids; animations false writes the static pose only. Missing parent \
         folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
         selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
         visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
@@ -153,7 +154,12 @@ pub fn native_tools() -> Vec<NativeTool> {
           "animations": {
             "type": "boolean",
             "default": true,
-            "description": "Only for .glb and .gltf: write the keyframe animation as a glTF animation. false = the static pose only."
+            "description": "Only for .glb and .gltf: write the keyframe animation as glTF animations, one per clip. false = the static pose only."
+          },
+          "clips": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Only for .glb and .gltf: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]. Default: all clips, in their order."
           },
           "documentId": document_id_schema()
         },
@@ -571,6 +577,22 @@ fn opt_bool(map: &Map<String, Value>, key: &str) -> Result<Option<bool>, String>
   }
 }
 
+/// An optional list of non-empty strings: absent or null is None.
+fn opt_str_list(map: &Map<String, Value>, key: &str) -> Result<Option<Vec<String>>, String> {
+  match map.get(key) {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::Array(items)) => items
+      .iter()
+      .map(|item| match item {
+        Value::String(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
+        _ => Err(format!("\"{key}\" must be a list of non-empty strings")),
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(Some),
+    Some(_) => Err(format!("\"{key}\" must be a list of non-empty strings")),
+  }
+}
+
 fn is_vec3(value: &Value) -> bool {
   value.as_array().is_some_and(|items| items.len() == 3 && items.iter().all(Value::is_number))
 }
@@ -685,12 +707,13 @@ struct ExportArgs<'a> {
   format: String,
   selection_only: bool,
   animations: Option<bool>,
+  clips: Option<Vec<String>>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "documentId"])?;
+    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -710,6 +733,7 @@ impl<'a> ExportArgs<'a> {
       format,
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
       animations: opt_bool(map, "animations")?,
+      clips: opt_str_list(map, "clips")?,
       document_id: opt_str(map, "documentId")?,
     })
   }
@@ -963,11 +987,14 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, animations, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, clips, document_id } = ExportArgs::parse(args)?;
 
   let mut params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
   if let Some(animations) = animations {
     params["animations"] = json!(animations);
+  }
+  if let Some(clips) = clips {
+    params["clips"] = json!(clips);
   }
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
 

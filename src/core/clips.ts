@@ -22,6 +22,50 @@ export function allClips(state: ClipState): Animation[] {
   return clips;
 }
 
+/** Name of a clip that has none. */
+export const DEFAULT_CLIP_NAME = 'Animation';
+
+/** The name of a clip; a clip without clip data is called "Animation". */
+export const clipName = (clip: Animation): string => clip.clip?.name ?? DEFAULT_CLIP_NAME;
+
+/** All clips in the order of the document (`clips.order`; the active clip is one of them), not active first as `allClips`. */
+export function orderedClips(state: ClipState): Animation[] {
+  const active = state.animation;
+  const others = state.clips?.others;
+  if (!others) return active ? [active] : [];
+  const activeId = active?.clip?.id;
+  const result: Animation[] = [];
+  const seen = new Set<string>();
+  for (const id of state.clips!.order) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (id === activeId && active) result.push(active);
+    else if (Object.hasOwn(others, id)) result.push(others[id]);
+  }
+  if (active && !seen.has(activeId ?? '')) result.push(active);
+  for (const [id, clip] of Object.entries(others)) if (!seen.has(id)) result.push(clip);
+  return result;
+}
+
+/** The clip a reference names: its id, else its exact name, else its name in any case. Throws if there is none or several. */
+export function findClip(clips: readonly Animation[], ref: string): Animation {
+  const byId = clips.find((c) => c.clip?.id === ref);
+  if (byId) return byId;
+  const named = clips.filter((c) => clipName(c) === ref);
+  const found = named.length > 0 ? named : clips.filter((c) => clipName(c).toLowerCase() === ref.toLowerCase());
+  if (found.length === 1) return found[0];
+  const list = clips.map((c) => `"${clipName(c)}"`).join(', ');
+  throw new Error(found.length > 1 ? `Several clips are called "${ref}"; use the id (clip.list)` : `No clip has the id or name "${ref}". Clips: ${list}`);
+}
+
+/** The clips named by `refs` (ids or names; default all) in document order. Throws for an unknown reference. */
+export function pickClips(state: ClipState, refs?: readonly string[]): Animation[] {
+  const all = orderedClips(state);
+  if (!refs) return all;
+  const wanted = new Set(refs.map((ref) => findClip(all, ref)));
+  return all.filter((clip) => wanted.has(clip));
+}
+
 /**
  * The state with `change` applied to the active clip and to every other clip; `active` tells which one it is. The
  * same state when no clip changes (references of unchanged clips are kept, `clips` stays absent with one clip).
@@ -65,9 +109,6 @@ export function mapClipTracks<S extends ClipState>(state: S, convert: (id: strin
     return tracks ? { ...animation, tracks } : animation;
   });
 }
-
-/** Name of a clip that has none. */
-export const DEFAULT_CLIP_NAME = 'Animation';
 
 const clipId = (clip: Animation): string | undefined => clip.clip?.id;
 const withClip = (animation: Animation, id: string): Animation =>

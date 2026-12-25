@@ -1,5 +1,7 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
+import { clipName, orderedClips, pickClips } from '../core/clips';
+import { uniqueName } from '../core/state';
 import type { Animation, DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
 import { planMotion, writeAnimation } from './gltfAnimation';
@@ -78,7 +80,7 @@ class Buffer {
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
  */
-async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; animations: readonly Animation[]; warnings: string[] }) {
+async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; animations: readonly Animation[]; names: readonly string[]; several: boolean; warnings: string[] }) {
   const buffer = new Buffer();
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -213,7 +215,16 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   // --- Nodes: groups, objects and their parents (gltfNodes.ts) -----------------------------------
   for (const { node, parts, name } of plan.meshes) node.mesh = await addMesh(parts, name);
   // The animation of the document (gltfAnimation.ts), after the nodes it moves.
-  const animations = (animate?.animations ?? []).flatMap((animation) => writeAnimation(animate!.source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), animate!.warnings) ?? []);
+  // One glTF animation per clip, named after it; with several clips every warning says which clip it is about.
+  const animations = (animate?.animations ?? []).flatMap((animation, i) => {
+    const { source, names, several, warnings } = animate!;
+    const own: string[] = [];
+    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i]);
+    const label = several ? `Clip "${names[i]}": ` : '';
+    warnings.push(...own.map((w) => label + w));
+    if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
+    return written ?? [];
+  });
 
   const json: Json = {
     asset: { version: '2.0', generator: 'Tessel', ...(plan.hierarchy ? { extras: { tessel: { hierarchy: true } } } : {}) },
@@ -272,8 +283,10 @@ export function packGlb(json: unknown, bin: Uint8Array): Uint8Array<ArrayBuffer>
 export interface GltfOptions extends NodeOptions {
   /** Default: the state the items came from. */
   source?: DocState;
-  /** Write the animation of `source` (default true). */
+  /** Write the animation of `source` (default true): one glTF animation per clip. */
   animations?: boolean;
+  /** Which clips to write, by id or name (default all, in the order of the document). */
+  clips?: readonly string[];
   /** Receives what could not be written. */
   warnings?: string[];
 }
@@ -281,14 +294,17 @@ export interface GltfOptions extends NodeOptions {
 /** The nodes of a file, and what its animation needs, which also decides which objects get a node of their own. */
 function planned(state: DocState, items: readonly ExportItem[], options: GltfOptions) {
   const source = options.source ?? state;
-  // One plan per animation, merged: the nodes have to suit all of them.
-  const animations = options.animations === false || !source.animation ? [] : [source.animation];
+  // One plan per animation (clip), merged: the nodes have to suit all of them. Clip names are made unique.
+  const animations = options.animations === false ? [] : pickClips(source, options.clips);
+  const names: string[] = [];
+  for (const animation of animations) names.push(uniqueName(names, clipName(animation)));
+  const several = orderedClips(source).length > 1;
   const motions = animations.map((animation) => planMotion(source, animation, options.ids));
   const warnings = options.warnings ?? [];
-  for (const motion of motions) warnings.push(...motion.warnings);
+  motions.forEach((motion, i) => warnings.push(...motion.warnings.map((w) => (several ? `Clip "${names[i]}": ${w}` : w))));
   const union = (first: ReadonlySet<string> | undefined, more: readonly ReadonlySet<string>[]) => new Set([...(first ?? []), ...more.flatMap((set) => [...set])]);
   const nodeOptions = motions.length > 0 ? { ...options, own: union(options.own, motions.map((m) => m.nodes.own)), split: union(options.split, motions.map((m) => m.nodes.split)), hidden: union(undefined, motions.map((m) => m.nodes.hidden)) } : options;
-  return { plan: planNodes(source, state, items, nodeOptions), animate: motions.length > 0 ? { source, animations, warnings } : undefined };
+  return { plan: planNodes(source, state, items, nodeOptions), animate: motions.length > 0 ? { source, animations, names, several, warnings } : undefined };
 }
 
 /** GLB: one self-contained binary file, images stored as they are. */

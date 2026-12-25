@@ -298,6 +298,7 @@ const others = ids(`
   anim.move_key anim.show anim.hide anim.set_hold_before anim.preset anim.timeline anim.check anim.clear_warnings
   app.get_state app.set_workspace app.version app.validate_commands app.capabilities
   area.define area.list area.delete
+  clip.list clip.create clip.duplicate clip.rename clip.delete clip.reorder clip.activate clip.update
   asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
   asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
   assets.get_minecraft assets.set_minecraft assets.detect_minecraft
