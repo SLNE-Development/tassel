@@ -25,6 +25,9 @@ export interface PolyMesh {
    * (length = 2 * faces[f].length), v pointing up. Absent = the mesh has not been unwrapped.
    */
   readonly uvs?: readonly (readonly number[])[];
+  /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
+  readonly seams?: readonly Edge[];
+  readonly sharp?: readonly Edge[];
 }
 
 export const textureMimeTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;

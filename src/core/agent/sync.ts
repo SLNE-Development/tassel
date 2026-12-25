@@ -2,6 +2,7 @@
 // differences as one new state. Used by scene.upsert_mesh and group.sync. DOM-free.
 import { resolveGroupId } from '../refs';
 import { newId } from '../state';
+import { keepData } from '../mesh/attributes';
 import type { DocState, SceneObject } from '../types';
 import { objectHash } from './hash';
 import { objectOfSpec, refResolver, replacedBySpec, resolveSpec, specHash, type MeshSpec } from './meshes';
@@ -84,6 +85,7 @@ export function syncGroup(state: DocState, groupRef: string | null, specs: reado
     const name = spec.name!;
     const current = existing.get(name);
     if (current) {
+      resolved.mesh = keepData(current.mesh, resolved.mesh);
       if (objectHash(current) === specHash(resolved, name)) {
         report.unchanged++;
       } else {
@@ -130,6 +132,7 @@ export function upsertMesh(state: DocState, spec: MeshSpec & { name: string }): 
   if (matches.length > 1) throw new Error(`${matches.length} objects are called "${spec.name}"; scene.upsert_mesh needs a unique name (give groupId to look only in one group)`);
   const report = emptyReport();
   const current = matches.length === 1 ? state.objects[matches[0]] : undefined;
+  if (current) resolved.mesh = keepData(current.mesh, resolved.mesh);
   if (current && objectHash(current) === specHash(resolved, spec.name)) {
     report.unchanged = 1;
     return { state, groupId: resolved.groupId, id: current.id, status: 'unchanged', ...report };

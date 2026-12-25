@@ -117,6 +117,26 @@ export interface StudioDrawOptions {
   overlays?: readonly Object3D[];
 }
 
+/** three's node frame, which only its animation loop counts up and which it offers no public way to. */
+type NodeFrames = { _nodes?: { nodeFrame?: { frameId: number; update?(): void } } };
+
+/**
+ * three draws a post-processing pass (and AO, reflections, temporal anti-aliasing) once per node frame, so every
+ * further render within one animation frame would repeat the first one's picture: several pictures taken by one
+ * script, the views of a sheet, the passes that settle temporal anti-aliasing. Call the returned function before
+ * each render: it counts the frame up unless it is a new one already (as between the screen's own renders, whose
+ * temporal pattern so stays as it is). A three without these fields just behaves as before.
+ */
+export function frameCounter(renderer: WebGPURenderer): () => void {
+  let last: number | undefined;
+  return () => {
+    const frame = (renderer as unknown as NodeFrames)._nodes?.nodeFrame;
+    if (!frame) return;
+    if (frame.frameId === last) frame.update?.();
+    last = frame.frameId;
+  };
+}
+
 interface Pipeline {
   key: string;
   pipeline: RenderPipeline;
@@ -134,6 +154,7 @@ export class StudioRenderer {
   private readonly pmrem: PMREMGenerator;
   private sun: SunRig | null = null;
   private pipeline: Pipeline | null = null;
+  private readonly nextFrame: () => void;
   private readonly u: Record<string, N> = {
     envIntensity: uniform(1),
     sunDir: uniform(new Vector3(0, 1, 0)),
@@ -170,6 +191,7 @@ export class StudioRenderer {
 
   constructor(private readonly renderer: WebGPURenderer) {
     renderer.shadowMap.enabled = true;
+    this.nextFrame = frameCounter(renderer);
     this.pmrem = new PMREMGenerator(renderer);
     this.sky = new DataTexture(new Uint16Array(4 * 4 * 2 * 4), 4, 2, RGBAFormat, HalfFloatType);
     this.sky.mapping = EquirectangularReflectionMapping;
@@ -475,7 +497,10 @@ export class StudioRenderer {
     renderer.toneMappingExposure = 2 ** settings.output.exposure;
     try {
       const times = Math.max(1, Math.round(options.accumulate));
-      for (let i = 0; i < times; i++) pipeline.render();
+      for (let i = 0; i < times; i++) {
+        this.nextFrame();
+        pipeline.render();
+      }
     } finally {
       renderer.toneMapping = toneMapping;
       renderer.toneMappingExposure = exposure;

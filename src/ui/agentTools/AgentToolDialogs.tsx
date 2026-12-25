@@ -1,14 +1,14 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { Download, FolderOpen, LoaderCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { suggestedFileName } from '../../bridge/fileNames';
 import { execute } from '../../app/store';
 import { getT, useT } from '../../i18n';
 import { Switch } from '../controls';
 import { inputClass, labelClass, outlineButton, primaryButton, ProjectDialog, quietButton } from '../projects/dialogParts';
 import { notifyError, notifySuccess } from '../toast';
-import { useAgentToolsUi, type GalleryImage } from './agentToolsStore';
+import { useAgentToolsUi, validZoom, type GalleryImage } from './agentToolsStore';
 
 /** A number field that may be left empty ("auto"). */
 function OptionalNumber({ label, value, placeholder, onChange }: { label: string; value: string; placeholder: string; onChange(value: string): void }) {
@@ -126,9 +126,12 @@ async function saveImage(image: GalleryImage) {
 function GalleryDialog() {
   const t = useT().agentTools.gallery;
   const { galleryOpen, galleryTitle, images } = useAgentToolsUi();
-  const [zoomed, setZoomed] = useState<number | null>(null);
+  const [zoomState, setZoomed] = useState<number | null>(null);
+  const zoomed = validZoom(zoomState, images.length);
+  // A new gallery, or closing this one, starts unzoomed (otherwise only one image of the new set shows).
+  useEffect(() => setZoomed(null), [images, galleryOpen]);
   return (
-    <ProjectDialog open={galleryOpen} onClose={() => useAgentToolsUi.setState({ galleryOpen: false })} title={galleryTitle || t.title} width="72rem">
+    <ProjectDialog open={galleryOpen} onClose={() => (setZoomed(null), useAgentToolsUi.setState({ galleryOpen: false }))} title={galleryTitle || t.title} width="72rem">
       {images.length === 0 ? (
         <p className="text-[calc(13px*var(--font-scale))] text-faint">{t.empty}</p>
       ) : (

@@ -27,7 +27,7 @@ vi.mock('./session', () => ({
   },
 }));
 
-const { RENDER_CANCELLED, RENDER_SUPERSEDED, cancelRender, createRenderer, stopRender } = await import('./index');
+const { RENDER_CANCELLED, RENDER_SUPERSEDED, cancelRender, createRenderer, onInteractiveDrop, stopRender } = await import('./index');
 
 function job(label: string, interactive: boolean): RenderJob {
   return { settings: defaultRenderSettings, camera: {} as never, hideIds: [], focusDistance: 1, interactive, label } as RenderJob;
@@ -90,6 +90,20 @@ describe('render queue', () => {
     expect(a).toMatchObject({ status: 'rejected', reason: new Error(RENDER_CANCELLED) });
     expect(rendered).toEqual(['agent', 'dialog']);
     expect(w.status).toBe('fulfilled');
+  });
+
+  it("announces the dialog's cancel and stop to holders of waiting dialog renders, but not an agent's cancel", () => {
+    const listener = vi.fn();
+    const off = onInteractiveDrop(listener);
+    cancelRender('any');
+    stopRender('any');
+    expect(listener).not.toHaveBeenCalled();
+    cancelRender('interactive');
+    stopRender('interactive');
+    expect(listener).toHaveBeenCalledTimes(2);
+    off();
+    cancelRender('interactive');
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it("an agent's stop leaves the dialog's waiting render alone", async () => {

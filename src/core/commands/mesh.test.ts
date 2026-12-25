@@ -585,6 +585,10 @@ describe('undo', () => {
 });
 
 describe('bevel and loop tools (mocked kernel functions)', () => {
+  // A mesh without UVs or marked edges has nothing to carry, so the sources are never asked for.
+  const sources = (): never => {
+    throw new Error('sources asked for');
+  };
   /** What the mocked kernel returns: the cube with one more vertex, so that a change is visible. */
   const changed = (): PolyMesh => ({ positions: [...mesh().positions, 0, 5, 0], faces: [...mesh().faces, [7, 6, 8]] });
 
@@ -593,7 +597,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
     await run('mesh.select', { edges: [[6, 7], [3, 2]] });
     const before = mesh();
     const result = changed();
-    vi.mocked(bevelEdges).mockReturnValue({ mesh: result, faces: [6] });
+    vi.mocked(bevelEdges).mockReturnValue({ mesh: result, faces: [6], sources });
     expect(await run('mesh.bevel', { width: 0.25, segments: 3 })).toMatchObject({
       vertices: 9, edges: 14, faces: 7, triangles: 13, elementMode: 'edge', selected: 3,
     });
@@ -609,7 +613,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('bevel uses the defaults and converts a face selection to its edges', async () => {
     await editCube('face');
     await run('mesh.select', { indices: [4] });
-    vi.mocked(bevelEdges).mockReturnValue({ mesh: changed(), faces: [6] });
+    vi.mocked(bevelEdges).mockReturnValue({ mesh: changed(), faces: [6], sources });
     expect(await run('mesh.bevel')).toMatchObject({ elementMode: 'face', selected: 1 });
     const [, edges, width, segments] = vi.mocked(bevelEdges).mock.calls[0];
     expect(edges.map(([a, b]) => `${a}:${b}`).sort()).toEqual(['2:3', '2:6', '3:7', '6:7']);
@@ -633,7 +637,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('loop_cut takes an explicit edge (normalized) or the single selected edge', async () => {
     await editCube('edge');
     const before = mesh();
-    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]] }));
+    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]], sources }));
     expect(await run('mesh.loop_cut', { edge: [7, 6], cuts: 3 })).toMatchObject({ vertices: 9, elementMode: 'edge', selected: 2 });
     expect(loopCut).toHaveBeenLastCalledWith(before, [6, 7], 3);
     expect(edit().edges).toEqual([[6, 8], [7, 8]]);
@@ -654,7 +658,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('loop_cut in vertex mode: two selected vertices of an edge name that edge; the result is converted', async () => {
     await editCube('vertex');
     await run('mesh.select', { indices: [6, 7] });
-    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]] }));
+    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]], sources }));
     expect(await run('mesh.loop_cut')).toMatchObject({ elementMode: 'vertex', selected: 3 });
     expect(vi.mocked(loopCut).mock.calls[0].slice(1)).toEqual([[6, 7], 1]);
     expect(edit().vertices).toEqual([6, 8, 7]);

@@ -1,6 +1,7 @@
 import type { Edge, PolyMesh } from '../../types';
 import { edges as meshEdges } from '../polymesh';
 import { edgeFaces, edgeKey } from '../topology';
+import { sameSources } from '../attributes';
 import type { MeshOpResult } from './types';
 
 const unsuitable =
@@ -69,5 +70,5 @@ export function fillFace(mesh: PolyMesh, vertices: readonly number[], edges: rea
   });
   if (same > opposite) loop.reverse();
 
-  return { mesh: { positions: mesh.positions, faces: [...mesh.faces, loop] }, faces: [mesh.faces.length] };
+  return { mesh: { positions: mesh.positions, faces: [...mesh.faces, loop] }, sources: () => sameSources(mesh, 1), faces: [mesh.faces.length] };
 }

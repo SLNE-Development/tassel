@@ -154,6 +154,11 @@ class PixelSession {
     return !!texture && this.loaded?.docId === useApp.getState().activeDocId && this.loaded.texture.id === texture.id && this.loaded.layerId === (pixelLayer(texture)?.id ?? null);
   }
 
+  /** True while a commit is not yet part of the loaded pixels. */
+  get uncommitted(): boolean {
+    return this.pending.length > 0;
+  }
+
   /** True while a preview is shown. */
   get previewing(): boolean {
     return this.preview !== null;
