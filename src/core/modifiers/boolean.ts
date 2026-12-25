@@ -127,12 +127,24 @@ function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, wha
       }
     }
     // A mirroring matrix turns the mesh inside out; flip the triangles back.
-    if (determinant(matrix) < 0) {
-      for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
-    }
+    if (determinant(matrix) < 0) flipTriangles(triVerts);
   } else {
     vertProperties.set(mesh.positions);
   }
+  const solid = buildSolid(m, vertProperties, triVerts, what);
+  // A closed mesh with its faces turned inwards (flipped normals, imports) has a negative volume, and the
+  // operations would treat it as a hole: flip it back.
+  if (solid.volume() >= 0) return solid;
+  solid.delete();
+  flipTriangles(triVerts);
+  return buildSolid(m, vertProperties, triVerts, what);
+}
+
+function flipTriangles(triVerts: number[]): void {
+  for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
+}
+
+function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts: readonly number[], what: string): Manifold {
   const input = new m.Mesh({ numProp: 3, vertProperties, triVerts: new Uint32Array(triVerts) });
   input.merge(); // welds coincident vertices along open seams, if that makes it manifold
   let solid: Manifold;
