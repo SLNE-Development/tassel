@@ -258,7 +258,7 @@ describe('commands over clips that are not active', () => {
     await run('scene.set_transform', { items: [{ id: p, scale: [2, 2, 2] }] });
     runOnly(c, [[0, 1], [10, 2]]);
     await run('scene.apply_transform', { ids: [p] });
-    expect(xs(state().clips!.others.run, c)).not.toEqual([1, 2]);
+    expect(xs(state().clips!.others.run, c)).toEqual([2, 4]);
   });
 });
 
