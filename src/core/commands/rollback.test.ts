@@ -26,12 +26,25 @@ function library() {
   const files = new Map<string, string>();
   const baselines = new Map<string, string>();
   const broken = new Set<string>();
+  const held = new Map<string, { reached: () => void; released: Promise<void> }>();
+  /** Makes the next reads of `location` wait, then fail. */
+  const hold = (location: string) => {
+    let reached = () => {};
+    let fail = () => {};
+    const pending = new Promise<void>((resolve) => (reached = resolve));
+    held.set(location, { reached: () => reached(), released: new Promise<void>((resolve) => (fail = resolve)) });
+    broken.add(location);
+    return { pending, fail: () => fail() };
+  };
   const put = (location: string, data: string) => files.set(linkLocation(parseTextureLocation(location)), data);
   const service = {
     config: async () => ({ project: null, config: { textures: { defaultNamespace: 'minecraft', defaultFolder: 'block' } } }),
-    entries: async () => [],
+    entries: async () => [...new Set([...files.keys(), ...broken])].map((location) => ({ location })),
     read: async (link: TextureLink) => {
       const location = linkLocation(link);
+      const wait = held.get(location);
+      wait?.reached();
+      await wait?.released;
       if (broken.has(location)) throw new Error(`cannot read ${location}`);
       const data = files.get(location);
       if (data === undefined) return null;
@@ -40,7 +53,7 @@ function library() {
     },
     baseline: (location: string) => baselines.get(location),
   } as unknown as TextureLibraryService;
-  return { service, put, broken };
+  return { service, put, broken, hold };
 }
 
 /** A command that changes something, waits a turn and then fails. */
@@ -126,12 +139,33 @@ describe('a command that fails', () => {
     expect(t.app()).toEqual(before);
   });
 
-  it('takes back only what it wrote itself', async () => {
+  it('leaves a document that was changed by others since its last write, unsaved, and restores the rest', async () => {
     const t = testApp();
-    const promise = runCommand(failing(() => {}), t.ctx, {});
-    t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], name: 'Renamed meanwhile' } } }));
+    const shared = t.app().activeDocId;
+    await t.run('document.new', { name: 'Only the command' });
+    const alone = activeDocOf(t);
+    const promise = runCommand(
+      failing((ctx) => {
+        change(ctx);
+        ctx.set((app) => ({ ...app, activeDocId: shared }));
+        change(ctx);
+      }),
+      t.ctx,
+      {},
+    );
+    t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [shared]: { ...app.docs[shared], name: 'Renamed meanwhile' } } }));
     await expect(promise).rejects.toThrow('boom');
-    expect(activeDocOf(t).name).toBe('Renamed meanwhile');
+    expect(t.app().docs[shared]).toMatchObject({ name: 'Renamed meanwhile', dirty: true, state: { selection: ['changed'] } });
+    expect(t.app().docs[alone.id]).toBe(alone);
+  });
+
+  it('keeps a document it created, unsaved, if others changed it since', async () => {
+    const t = testApp();
+    const promise = runCommand(failing(addDocument), t.ctx, {});
+    const made = t.app().activeDocId;
+    await t.run('scene.add_primitive', { type: 'cube' });
+    await expect(promise).rejects.toThrow('boom');
+    expect(t.app().docs[made]).toMatchObject({ dirty: true });
   });
 
   it('keeps what a refresh already took from the files, so that saving cannot write old pixels back', async () => {
@@ -180,6 +214,125 @@ describe('a failing script', () => {
     const t = testApp({ agent, textureLibrary: (await withRock()).service });
     await t.run('script.run', { code: `try { await tessel.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}` });
     expect(t.state().textures).toEqual({});
+  });
+});
+
+describe('a failed command does not take back what was written after it', () => {
+  /** A Minecraft document with three textures library.link_all can link; reading "b" waits, then fails. */
+  async function linking(runJs?: AgentToolsService['runJs']) {
+    const lib = library();
+    for (const [index, name] of ['a', 'b', 'c'].entries()) lib.put(`minecraft:block/${name}`, png(index + 1));
+    const t = await minecraftApp({}, { textureLibrary: lib.service, agent: { runJs } as unknown as AgentToolsService });
+    for (const name of ['a', 'b']) await t.run('texture.add', { name, mimeType: 'image/png', data: png(9), width: 16, height: 16 });
+    for (const texture of Object.values(t.state().textures)) {
+      t.ctx.set((app) => {
+        const doc = app.docs[app.activeDocId];
+        const textures = { ...doc.state.textures, [texture.id]: { ...texture, namespace: 'minecraft', folder: 'block' } };
+        return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures } } } };
+      });
+    }
+    return { t, b: lib.hold('minecraft:block/b') };
+  }
+  const links = (t: TestApp) => Object.values(t.state().textures).filter((texture) => texture.link).length;
+  const cubes = (t: TestApp) => t.state().order.length;
+  const sandbox: NonNullable<AgentToolsService['runJs']> = (code, args, handler) => runSandboxed(code, args, handler, () => {});
+
+  it('when the user edits while it is pending', async () => {
+    const { t, b } = await linking();
+    const promise = t.run('library.link_all');
+    await b.pending;
+    expect(links(t)).toBe(1);
+    await t.run('cuboid.add', {});
+    const past = activeDocOf(t).past;
+    b.fail();
+    await expect(promise).rejects.toThrow(/cannot read/);
+    expect(cubes(t)).toBe(1);
+    expect(activeDocOf(t).dirty).toBe(true);
+    expect(activeDocOf(t).past).toBe(past);
+  });
+
+  it('when its script timed out', async () => {
+    let script!: Promise<unknown>;
+    let timeOut = () => {};
+    const { t, b } = await linking((code, args, handler) => {
+      script = sandbox(code, args, handler, 0);
+      script.catch(() => {});
+      return new Promise((_, reject) => (timeOut = () => reject(new Error('timed out'))));
+    });
+    const run = t.run('script.run', { code: `await tessel.execute('library.link_all');` });
+    await b.pending;
+    timeOut();
+    await expect(run).rejects.toThrow(/timed out/);
+    await t.run('cuboid.add', {});
+    b.fail();
+    await expect(script).rejects.toThrow(/cannot read/);
+    expect(cubes(t)).toBe(1);
+    expect(activeDocOf(t).dirty).toBe(true);
+  });
+
+  it('when its script did not await it', async () => {
+    const { t, b } = await linking(sandbox);
+    await t.run('script.run', { code: `tessel.execute('library.link_all').catch(() => {});` });
+    await b.pending;
+    expect(links(t)).toBe(1);
+    await t.run('cuboid.add', {});
+    b.fail();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cubes(t)).toBe(1);
+    expect(activeDocOf(t).dirty).toBe(true);
+  });
+
+  it('when the same script added cubes while it was pending', async () => {
+    const { t, b } = await linking(sandbox);
+    const run = t.run('script.run', {
+      code: `
+        const linking = tessel.execute('library.link_all').catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await tessel.execute('cuboid.add', {});
+        await tessel.execute('cuboid.add', {});
+        await linking;`,
+    });
+    await b.pending;
+    await expect.poll(() => cubes(t)).toBe(2);
+    b.fail();
+    await run;
+    expect(cubes(t)).toBe(2);
+    expect(activeDocOf(t).dirty).toBe(true);
+  });
+
+  it('when it wrote again on top of what others changed', async () => {
+    const t = testApp();
+    let resume = () => {};
+    const command = defineCommand({
+      id: 'test.twice',
+      title: 'Twice',
+      description: 'writes, waits, writes and fails',
+      params: z.object({}),
+      async run(ctx) {
+        change(ctx);
+        await new Promise<void>((resolve) => (resume = resolve));
+        change(ctx);
+        throw new Error('boom');
+      },
+    });
+    const promise = runCommand(command, t.ctx, {});
+    await t.run('scene.add_primitive', { type: 'cube' });
+    resume();
+    await expect(promise).rejects.toThrow('boom');
+    expect(cubes(t)).toBe(1);
+  });
+
+  it('but a script still closes a document it opened in which a command failed', async () => {
+    const t = testApp({ agent: { runJs: sandbox } as unknown as AgentToolsService, textureLibrary: (await withRock()).service });
+    await t.run('scene.add_primitive', { type: 'cube', name: 'Box' });
+    await t.run('asset.define', { name: 'Crate', fromIds: ['Box'] });
+    const before = t.app();
+    const code = `
+      await tessel.execute('asset.open', { asset: 'Crate' });
+      try { await tessel.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}
+      throw new Error('boom');`;
+    await expect(t.run('script.run', { code })).rejects.toThrow(/boom/);
+    expect(t.app().docOrder).toEqual(before.docOrder);
   });
 });
 
