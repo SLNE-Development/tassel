@@ -76,6 +76,8 @@ export interface GitHubAccount {
   clientId: string | null;
   clientIdFromSettings: boolean;
   user: GitHubUser | null;
+  /** Signed out because GitHub rejected the stored token. */
+  tokenRejected: boolean;
 }
 
 export interface DeviceCode {

@@ -261,7 +261,10 @@ function CreateRepo({ parent, onParent }: { parent: string; onParent(path: strin
         setOwners(list);
         setOwner((current) => current || list[0] || '');
       })
-      .catch(notifyError);
+      .catch((error) => {
+        notifyError(error);
+        void loadAccount();
+      });
   }, []);
 
   const valid = /^[A-Za-z0-9._-]+$/.test(name) && owner !== '' && parent !== '';
@@ -335,7 +338,8 @@ function ClientIdSetting() {
         <p className="leading-relaxed text-faint">{t.clientIdHint}</p>
         <div className="flex gap-2">
           <input className={inputClass} placeholder={account?.clientId ?? 'Ov23li…'} aria-label={t.clientId} value={value} onChange={(e) => setValue(e.currentTarget.value)} />
-          <button className={outlineButton} onClick={() => void save(value.trim() || null)}>
+          {/* Without a loaded account the stored id is unknown: an empty field must not clear it. */}
+          <button className={outlineButton} disabled={!account && !value.trim()} onClick={() => void save(value.trim() || null)}>
             {t.saveClientId}
           </button>
         </div>
@@ -344,11 +348,17 @@ function ClientIdSetting() {
   );
 }
 
+function LoginExpired() {
+  const t = useT().projects;
+  return <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-danger">{t.loginExpired}</p>;
+}
+
 /** GitHub: sign in with a device code, then clone a repository or create a new one as a project. */
 export function GitHubDialog() {
   const t = useT().projects;
   const open = useProjects((s) => s.githubOpen);
   const account = useProjects((s) => s.account);
+  const accountError = useProjects((s) => s.accountError);
   const [tab, setTab] = useState<'clone' | 'create'>('clone');
   const [parent, setParent] = useState(rememberedParent);
   const close = () => useProjects.setState({ githubOpen: false });
@@ -360,18 +370,34 @@ export function GitHubDialog() {
   const user = account?.user ?? null;
   return (
     <ProjectDialog open={open} onClose={close} title={t.githubTitle} width="36rem">
-      {account === null ? (
+      {accountError !== null ? (
+        <>
+          <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-danger">{accountError}</p>
+          <div className="flex gap-2">
+            <button className={primaryButton} onClick={() => void loadAccount()}>
+              {t.tryAgain}
+            </button>
+            <button className={quietButton} onClick={() => void logout()}>
+              {t.signOut}
+            </button>
+          </div>
+        </>
+      ) : account === null ? (
         <p className={`${labelClass} flex items-center gap-2`}>
           <LoaderCircle size={14} className="animate-spin" />
           {t.loading}
         </p>
       ) : !user && !account.configured ? (
         <>
+          {account.tokenRejected && <LoginExpired />}
           <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.notConfigured}</p>
           <TokenSignIn open />
         </>
       ) : !user ? (
-        <SignIn />
+        <>
+          {account.tokenRejected && <LoginExpired />}
+          <SignIn />
+        </>
       ) : (
         <>
           <div className="flex items-center gap-2.5">
@@ -397,7 +423,7 @@ export function GitHubDialog() {
           {tab === 'clone' ? <RepoList parent={parent} onParent={setParent} /> : <CreateRepo parent={parent} onParent={setParent} />}
         </>
       )}
-      {account !== null && <ClientIdSetting />}
+      {(account !== null || accountError !== null) && <ClientIdSetting />}
     </ProjectDialog>
   );
 }

@@ -1202,6 +1202,8 @@ export const en: Dictionary = {
       merged: 'Got the latest changes and merged them',
     },
     signIn: 'Sign in with GitHub',
+    loginExpired: 'Your GitHub login is no longer valid. Sign in again.',
+    tryAgain: 'Try again',
     signInText:
       'Sign in to clone your repositories – private and organisation ones included – and to push changes. The login is kept in the operating system’s credential store.',
     enterCode: 'Enter this code on the GitHub page that opened in your browser:',

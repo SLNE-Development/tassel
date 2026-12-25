@@ -31,6 +31,8 @@ export interface ProjectsState {
   /** The git or GitHub operation running right now, for spinners and disabled buttons. */
   busy: 'pull' | 'push' | 'commit' | 'branch' | 'clone' | 'refresh' | null;
   account: GitHubAccount | null;
+  /** Why the last attempt to load the account failed. */
+  accountError: string | null;
   githubOpen: boolean;
   commitOpen: boolean;
   branchOpen: boolean;
@@ -73,6 +75,7 @@ export const useProjects = create<ProjectsState>(() => ({
   status: null,
   busy: null,
   account: null,
+  accountError: null,
   githubOpen: false,
   commitOpen: false,
   branchOpen: false,
@@ -582,12 +585,13 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
 
 export async function loadAccount(): Promise<GitHubAccount | null> {
   if (!isTauri()) return null;
+  set({ accountError: null });
   try {
     const account = await githubApi.account();
     set({ account });
     return account;
   } catch (error) {
-    notifyError(error);
+    set({ accountError: String(error) });
     return null;
   }
 }

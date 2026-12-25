@@ -1243,6 +1243,8 @@ export const de = {
       merged: 'Änderungen geholt und zusammengeführt',
     },
     signIn: 'Mit GitHub anmelden',
+    loginExpired: 'Deine GitHub-Anmeldung ist nicht mehr gültig. Bitte melde dich erneut an.',
+    tryAgain: 'Erneut versuchen',
     signInText:
       'Melde dich an, um deine Repositorys – auch private und die deiner Organisationen – zu klonen und Änderungen hochzuladen. Die Anmeldung wird im Schlüsselspeicher des Betriebssystems abgelegt.',
     enterCode: 'Gib diesen Code auf der GitHub-Seite ein, die sich im Browser geöffnet hat:',

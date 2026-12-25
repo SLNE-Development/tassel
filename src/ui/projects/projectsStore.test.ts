@@ -14,6 +14,8 @@ let onGit: () => void;
 let onRead: () => unknown;
 /** The changed files git reports. */
 let changed: { path: string; status: string; staged: boolean }[];
+/** Why loading the GitHub account fails, or null. */
+let accountError: string | null;
 /** Runs before a folder listing is answered. */
 let onList: (dir: string) => unknown;
 let calls: { command: string; args: Record<string, unknown> }[];
@@ -72,6 +74,9 @@ vi.mock('@tauri-apps/api/core', () => ({
       }
       case 'git_status':
         return { isRepo: true, branch: 'main', detached: false, upstream: 'origin/main', ahead: 0, behind: 0, remote: project.remote, state: 'clean', files: changed };
+      case 'github_account':
+        if (accountError) throw accountError;
+        return { configured: true, clientId: 'id', clientIdFromSettings: false, tokenRejected: false, user: null };
       case 'git_commit':
         return { commit: 'abc', branch: 'main', files: 2 };
       default:
@@ -92,6 +97,7 @@ beforeEach(async () => {
   calls = [];
   writeError = null;
   changed = [];
+  accountError = null;
   onGit = () => undefined;
   onRead = () => undefined;
   onList = () => undefined;
@@ -294,6 +300,15 @@ describe('projects panel', () => {
     changed = [];
     await store.refreshTree();
     expect([mark('', 'models'), mark('models', 'models/chair.tessel')]).toEqual([undefined, undefined]);
+  });
+
+  it('keeps why the GitHub account could not be loaded, until it loads', async () => {
+    accountError = 'Could not reach GitHub';
+    await store.loadAccount();
+    expect(useProjects.getState()).toMatchObject({ account: null, accountError: 'Could not reach GitHub' });
+    accountError = null;
+    await store.loadAccount();
+    expect(useProjects.getState()).toMatchObject({ account: { user: null }, accountError: null });
   });
 
   it('keeps a notice after cloning a repository that uses Git LFS', async () => {

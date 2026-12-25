@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,8 @@ pub struct Account {
   /// Whether it comes from the app settings rather than the build.
   pub client_id_from_settings: bool,
   pub user: Option<User>,
+  /// Signed out because GitHub rejected the stored token.
+  pub token_rejected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -183,6 +185,8 @@ pub struct GitHub {
   pending: Mutex<Option<PendingLogin>>,
   /// Bumped by every start, cancel and logout, so a running poll loop notices it is stale.
   generation: AtomicU64,
+  /// Set when GitHub rejects the token, until the next sign-in or sign-out.
+  rejected: AtomicBool,
   http: reqwest::Client,
   /// `OAUTH` and `API`; tests point them at a local stand-in.
   oauth: String,
@@ -207,6 +211,7 @@ impl GitHub {
       user: Mutex::new(None),
       pending: Mutex::new(None),
       generation: AtomicU64::new(0),
+      rejected: AtomicBool::new(false),
       http,
       oauth: OAUTH.into(),
       api: API.into(),
@@ -248,6 +253,7 @@ impl GitHub {
   }
 
   fn remember(&self, user: &User) {
+    self.rejected.store(false, Ordering::SeqCst);
     *self.user.lock().unwrap() = Some(user.clone());
     self.store_author(Some(user.into()));
   }
@@ -293,16 +299,23 @@ impl GitHub {
       client_id_from_settings: self.settings_client_id().is_some(),
       client_id,
       user: None,
+      token_rejected: false,
     };
     if self.tokens.get()?.is_none() {
       self.forget();
+      account.token_rejected = self.rejected.load(Ordering::SeqCst);
       return Ok(account);
     }
     if let Some(user) = self.user.lock().unwrap().clone() {
       account.user = Some(user);
       return Ok(account);
     }
-    account.user = Some(self.fetch_user().await?);
+    match self.fetch_user().await {
+      Ok(user) => account.user = Some(user),
+      // The token is gone now: that is an answer, not a failure.
+      Err(_) if self.rejected.load(Ordering::SeqCst) => account.token_rejected = true,
+      Err(e) => return Err(e),
+    }
     Ok(account)
   }
 
@@ -391,6 +404,7 @@ impl GitHub {
   pub fn logout(&self) -> Result<(), String> {
     self.cancel_login();
     self.forget();
+    self.rejected.store(false, Ordering::SeqCst);
     self.tokens.delete()
   }
 
@@ -441,6 +455,7 @@ impl GitHub {
         // Not if the user has signed in anew in the meantime.
         if self.token().as_deref() == Some(token.as_str()) {
           self.forget();
+          self.rejected.store(true, Ordering::SeqCst);
           let _ = self.tokens.delete();
         }
         Err("The GitHub login is no longer valid. Sign in again.".into())
@@ -791,6 +806,36 @@ mod tests {
     assert_eq!(github.token(), None);
     assert_eq!(github.identity(), None);
     assert_eq!(GitHub::new(dir.0.join("github.json"), Box::new(MemoryStore::default())).identity(), None);
+  }
+
+  #[test]
+  fn a_rejected_token_shows_the_signed_out_account_until_the_next_sign_in() {
+    let dir = TempDir::new("github-expired");
+    let server = Server::new(|_| (401, json!({ "message": "Bad credentials" })));
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    github.tokens.set("gho_old").unwrap();
+    // Asked twice: the panel and the dialog both load the account.
+    for _ in 0..2 {
+      let account = run(github.account()).unwrap();
+      assert!(account.user.is_none() && account.token_rejected, "{account:?}");
+    }
+    assert_eq!(github.token(), None);
+    github.logout().unwrap();
+    assert!(!run(github.account()).unwrap().token_rejected);
+  }
+
+  #[test]
+  fn being_offline_does_not_sign_out() {
+    let dir = TempDir::new("github-offline");
+    let server = Server::new(|_| (200, user()));
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    // Nothing listens on port 1.
+    github.api = "http://127.0.0.1:1".into();
+    github.tokens.set("gho_secret").unwrap();
+    assert!(run(github.account()).unwrap_err().contains("Could not reach GitHub"));
+    assert_eq!(github.token().as_deref(), Some("gho_secret"));
   }
 
   #[test]
