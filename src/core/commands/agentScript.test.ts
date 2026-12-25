@@ -56,6 +56,20 @@ const extra: AnyCommand[] = [
       return { ok: true };
     },
   }),
+  // The user closes the tab the script runs in while it works.
+  defineCommand({
+    id: 'test.close_start',
+    title: 'x',
+    description: 'x',
+    params: z.object({}),
+    history: false,
+    run() {
+      const start = app.docOrder[0];
+      const { [start]: _closed, ...docs } = app.docs;
+      app = { ...app, docs, docOrder: app.docOrder.filter((id) => id !== start), activeDocId: app.docOrder.find((id) => id !== start)! };
+      return { ok: true };
+    },
+  }),
   // A slow asynchronous command that writes when it finishes, like an import.
   defineCommand({
     id: 'test.slow_add',
@@ -147,6 +161,42 @@ describe('script.run and other documents', () => {
     // Its own id is fine.
     await runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'Own', documentId: '${doc().id}' })` });
     expect(names(doc().id)).toEqual(['Own']);
+  });
+});
+
+describe('script rollback and the saved state (#123)', () => {
+  const save = `const s = await tessel.execute('document_serialize'); await tessel.execute('document_mark_saved', { filePath: 'a.tessel', revision: s.revision });`;
+  async function saveDoc(): Promise<void> {
+    const { revision } = (await runCommand(all.find((c) => c.id === 'document.serialize')!, ctx, {})) as { revision: string };
+    await runCommand(all.find((c) => c.id === 'document.mark_saved')!, ctx, { filePath: 'a.tessel', revision });
+  }
+
+  it('leaves the document unsaved when the script saved it before failing', async () => {
+    await runCommand(sceneCommands.find((c) => c.id === 'scene.add_primitive')!, ctx, { type: 'cube' });
+    await saveDoc();
+    expect(doc().dirty).toBe(false);
+    const before = doc().state;
+    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'B' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    expect(doc().state).toBe(before);
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('leaves the document unsaved when the script saved it for the first time', async () => {
+    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    expect(doc().filePath).toBe('a.tessel');
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('keeps a document open when the user closed the start tab and the script opened one', async () => {
+    const start = doc().id;
+    await expect(
+      runScript({
+        code: `await tessel.execute('test_open_doc'); await tessel.execute('test_close_start'); throw new Error('boom');`,
+      }),
+    ).rejects.toThrow(/closed/);
+    expect(app.docs[start]).toBeUndefined();
+    expect(app.docOrder).toHaveLength(1);
+    expect(app.docs[app.activeDocId]).toBeDefined();
   });
 });
 

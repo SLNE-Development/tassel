@@ -270,7 +270,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         64 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
         batch (labels work across them). Alternatively pass the commands inline. \
         transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
-        batch is undone, and on success the whole batch is ONE undo step. \
+        batch is undone, and on success the whole batch is ONE undo step. The result's \"transaction\" says rolledBack, \
+        committed or \"not rolled back: reason\"; transactionNotRestored lists documents the batch changed or closed that are closed now, closed by the batch itself or by somebody else (closedBy: batch or other); they are not brought back. \
         RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
         the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
         $label references are taken from the checkpoint. Commands the checkpoint says succeeded are never run \

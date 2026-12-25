@@ -1191,6 +1191,26 @@ fn a_transaction_that_could_not_be_undone_or_recorded_says_so() {
   }
 }
 
+#[test]
+fn a_rollback_names_the_documents_it_could_not_put_back() {
+  let closed = json!([{ "id": "d1", "name": "Chair", "closedBy": "batch" }]);
+  let reason = "the documents the batch changed are gone, nothing could be undone (closed by the batch itself: \"Chair\")";
+  for (answer, expected) in [
+    (json!({ "rolledBack": true, "restored": 1, "closed": 0, "notRestored": closed }), json!("rolledBack")),
+    (json!({ "rolledBack": false, "reason": reason, "notRestored": closed }), json!(format!("not rolled back: {reason}"))),
+  ] {
+    let mock = Mock::with(move |name, _| (name == "history.rollback_transaction").then(|| Ok(answer.clone())));
+    let output = call(&mock, "batch", json!({ "transaction": true, "commands": [{ "tool": "scene_fail" }] }));
+    assert_eq!(output.value["transaction"], expected);
+    assert_eq!(output.value["transactionNotRestored"], closed);
+  }
+  // A complete rollback names nothing.
+  let mock = Mock::new();
+  let output = call(&mock, "batch", json!({ "transaction": true, "commands": [{ "tool": "scene_fail" }] }));
+  assert_eq!(output.value["transaction"], "rolledBack");
+  assert!(output.value.get("transactionNotRestored").is_none());
+}
+
 // ---- resuming --------------------------------------------------------------------------------
 
 #[test]
