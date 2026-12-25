@@ -1,13 +1,16 @@
 // The animation commands of the timeline and the gizmo: posing objects at the playhead (keys where a
 // channel is animated, the static transform where it is not) and moving single keys in time.
 import { z } from 'zod';
-import { MAX_KEYS, MAX_KEY_FRAME, animatedState, animationChannels, countKeys, defaultAnimation, withKey, withTracks, type AnimationChannel } from '../animation';
+import { MAX_KEY_FRAME, animatedState, animationChannels, checkKeyLimit, countKeys, defaultAnimation, withKey, withTracks, type AnimationChannel } from '../animation';
+import { followParents } from '../followParents';
+import { composeTransform, inheritsScale, layersOf, localOf, parentOf, tidyTransform } from '../hierarchy';
 import { withTransform } from '../modifiers/worldOffsets';
+import { keyPose } from '../parentKeys';
 import { hasKeyAt, lowerBound, splitPose } from '../playhead';
 import { resolveObjectId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { keyInterpolations } from '../types';
-import type { Animation, CameraKey, Key, KeyInterpolation, ObjectTrack, Transform, Vec3 } from '../types';
+import type { Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, Transform, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState } from './registry';
 
 const num = z.number().finite();
@@ -40,7 +43,8 @@ export const animPoseCommands = [
     title: 'Pose am Bild setzen',
     description:
       `Give objects a pose at one frame, each object its own values - what the timeline's "set key" and a gizmo drag on an animated object do. ${TIME_HINT} ` +
-      '`items` lists per object any of `position` (WORLD space, meters, Y up - the object origin), `rotation` (Euler XYZ in degrees) and `scale` ([x, y, z] factors, none 0). ' +
+      '`items` lists per object any of `position` (WORLD space, meters, Y up - the object origin), `rotation` (Euler XYZ in degrees) and `scale` ([x, y, z] factors, none 0), all in WORLD space as the object is seen at that frame. ' +
+      'For an object with a parent (scene.set_parent) the keys are stored in the space of the parent, converted with the place the parent has at `frame`; if the parent is posed in the same call, with its new place. An object that is not listed follows its parent. ' +
       'With `autoKey: false` (default) every given channel gets a key on `frame` with that value (a key already there is replaced). ' +
       'With `autoKey: true` only channels that ALREADY have keys get a key; a given channel without keys changes the object\'s static transform instead (as scene.set_transform does), so an object that is not animated is simply moved. ' +
       'An item with none of the three channels keys position, rotation and scale as the object is DISPLAYED at that frame (its animated pose there) - "remember the pose it has right now"; with autoKey that touches only the channels that have keys. ' +
@@ -54,7 +58,7 @@ export const animPoseCommands = [
           z.object({
             id: z.string().describe(`The object: ${refHint} that matches exactly one object.`),
             position: vec3.optional().describe('World-space position [x, y, z] in meters.'),
-            rotation: vec3.optional().describe('Euler XYZ in degrees.'),
+            rotation: vec3.optional().describe('Euler XYZ in degrees (world space).'),
             scale: vec3.optional().describe('Scale factors [x, y, z], none of them 0.'),
           }),
         )
@@ -67,48 +71,58 @@ export const animPoseCommands = [
       const state = docState(ctx);
       const animation = state.animation ?? defaultAnimation();
       const shown = animatedState(state, p.frame);
-      const tracks = new Map<string, TrackDraft>();
-      const statics = new Map<string, Transform>();
       const keyed: { id: string; channels: string[] }[] = [];
       const moved: { id: string; channels: string[] }[] = [];
-      for (const item of p.items) {
-        const id = resolveObjectId(state, item.id);
-        const whole = item.position === undefined && item.rotation === undefined && item.scale === undefined;
-        const displayed = shown.objects[id].transform;
-        const pose = whole ? { position: displayed.position, rotation: displayed.rotation, scale: displayed.scale } : { position: item.position, rotation: item.rotation, scale: item.scale };
-        if (pose.scale?.some((s) => s === 0)) throw new Error(`The scale of "${state.objects[id].name}" must not be 0 on any axis`);
-        const track: TrackDraft = tracks.get(id) ?? { ...own(animation.tracks, id) };
-        const split = splitPose(track, pose, p.autoKey);
-        // "The pose as displayed" has nothing to say about channels that are not animated.
-        if (whole && p.autoKey) split.plain = [];
-        for (const channel of split.keyed) {
-          track[channel] = withKey(track[channel], { frame: p.frame, value: pose[channel]!, interpolation: p.interpolation ?? inheritedInterpolation(track[channel], p.frame) });
-        }
-        if (split.keyed.length > 0) {
-          tracks.set(id, track);
-          keyed.push({ id, channels: split.keyed });
-        }
-        if (split.plain.length > 0) {
-          let t = statics.get(id) ?? state.objects[id].transform;
-          for (const channel of split.plain) t = { ...t, [channel]: pose[channel]! };
-          statics.set(id, t);
-          moved.push({ id, channels: split.plain });
-        }
-      }
-      const next = tracks.size > 0 ? withTracks(animation, tracks) : animation;
-      const count = countKeys(next);
-      if (count > MAX_KEYS) throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed.`);
-      if (tracks.size > 0 || statics.size > 0) {
-        updateDocState(ctx, (s) => {
-          let objects = s.objects;
-          if (statics.size > 0) {
-            const copy = { ...s.objects };
-            for (const [id, transform] of statics) copy[id] = withTransform(copy[id], transform);
-            objects = copy;
+      const items = p.items.map((item) => ({ ...item, id: resolveObjectId(state, item.id) }));
+
+      /** One layer of items (no parent of one is among the others) applied to the document, in which their parents are posed already. */
+      const poseLayer = (draft: DocState, layer: ReadonlySet<string>): DocState => {
+        const tracks = new Map<string, TrackDraft>();
+        const statics = new Map<string, Transform>();
+        for (const item of items) {
+          const id = item.id;
+          if (!layer.has(id)) continue;
+          const whole = item.position === undefined && item.rotation === undefined && item.scale === undefined;
+          const displayed = shown.objects[id].transform;
+          const pose = whole ? { position: displayed.position, rotation: displayed.rotation, scale: displayed.scale } : { position: item.position, rotation: item.rotation, scale: item.scale };
+          const parent = parentOf(draft, id);
+          if (pose.scale?.some((s) => s === 0)) throw new Error(`The scale of "${state.objects[id].name}" must not be 0 on any axis`);
+          const track: TrackDraft = tracks.get(id) ?? { ...own((draft.animation ?? animation).tracks, id) };
+          const split = splitPose(track, pose, p.autoKey);
+          // "The pose as displayed" has nothing to say about channels that are not animated.
+          if (whole && p.autoKey) split.plain = [];
+          // In the space of the keys: relative to the parent as it is at that frame.
+          const local = parent ? keyPose(draft, id, p.frame, Object.fromEntries(Object.entries(pose).filter(([, v]) => v !== undefined))) : pose;
+          for (const channel of split.keyed) {
+            track[channel] = withKey(track[channel], { frame: p.frame, value: local[channel]!, interpolation: p.interpolation ?? inheritedInterpolation(track[channel], p.frame) });
           }
-          return { ...s, objects, ...(tracks.size > 0 ? { animation: next } : {}) };
-        });
-      }
+          if (split.keyed.length > 0) {
+            tracks.set(id, track);
+            keyed.push({ id, channels: split.keyed });
+          }
+          if (split.plain.length > 0) {
+            // `statics` holds local transforms; they become world transforms with the static place of the parent.
+            let t = statics.get(id) ?? localOf(draft, draft.objects[id]);
+            for (const channel of split.plain) t = { ...t, [channel]: local[channel]! };
+            statics.set(id, t);
+            moved.push({ id, channels: split.plain });
+          }
+        }
+        if (tracks.size === 0 && statics.size === 0) return draft;
+        const objects = { ...draft.objects };
+        for (const [id, local] of statics) {
+          const parent = parentOf(draft, id);
+          objects[id] = withTransform(objects[id], parent ? tidyTransform(composeTransform(parent.transform, local, inheritsScale(objects[id]))) : local);
+        }
+        const posed = { ...draft, ...(statics.size > 0 ? { objects } : {}), ...(tracks.size > 0 ? { animation: withTracks(draft.animation ?? animation, tracks) } : {}) };
+        return followParents(draft, posed).state;
+      };
+      let result = state;
+      for (const layer of layersOf(state, [...new Set(items.map((item) => item.id))])) result = poseLayer(result, new Set(layer));
+      const next = result.animation ?? animation;
+      const count = countKeys(next);
+      checkKeyLimit(next);
+      if (result !== state) updateDocState(ctx, () => result);
       return {
         frame: p.frame,
         time: Math.round((p.frame / next.fps) * 1e6) / 1e6,
