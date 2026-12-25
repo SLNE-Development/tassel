@@ -2,7 +2,7 @@ import { isMinecraft, MINECRAFT_ONLY } from '../formats';
 import { z } from 'zod';
 import { base64ImageSize } from '../imageInfo';
 import { defaultMaterial, textureDataProblem } from '../materials';
-import { withJavaRefs } from '../minecraft/cuboid';
+import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
 import { resolveMaterialId, resolveObjectIds } from '../refs';
@@ -211,7 +211,7 @@ function addLinkedTexture(state: DocState, link: TextureLink, image: { data: str
   };
   let textures: DocState['textures'] = { ...state.textures, [id]: texture };
   if (minecraft) {
-    textures = withJavaRefs(textures);
+    textures = withJavaRefs({ ...state, textures });
     textures = { ...textures, [id]: relinkedFields(textures[id], link) };
   }
   return { state: { ...state, textures }, id };
@@ -560,10 +560,10 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         const cuboid = s.objects[objectId]?.cuboid;
         if (!cuboid) continue;
         const nextFaces = { ...cuboid.faces };
-        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = { ...nextFaces[face], texture: textureId };
+        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = withFaceTexture(nextFaces[face], textureId);
         nextObjects[objectId] = { ...s.objects[objectId], cuboid: { ...cuboid, faces: nextFaces } };
       }
-      if (!s.java || s.java.particle !== null) return { ...s, objects: nextObjects };
+      if (!s.java || s.java.particle !== null || s.java.textureRefs?.particle !== undefined) return { ...s, objects: nextObjects };
       // The first texture of a model is also its particle, as Minecraft needs one.
       return { ...s, objects: nextObjects, java: { ...s.java, particle: textureId } };
     });

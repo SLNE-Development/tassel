@@ -2,13 +2,14 @@
 import { cuboidFaces } from '../types';
 import type { DocState } from '../types';
 import { modelBox } from './cuboid';
+import { textureNames, variablePath } from './textures';
 import { capabilities } from './versions';
 
 export interface JavaIssue {
   severity: 'error' | 'warning';
   /** English, for MCP clients; the UI translates by `code`. */
   message: string;
-  code: 'texture_name' | 'texture_namespace' | 'texture_folder' | 'zero_uv' | 'out_of_range' | 'rotation' | 'missing_texture' | 'generated_with_elements';
+  code: 'texture_name' | 'texture_namespace' | 'texture_folder' | 'zero_uv' | 'out_of_range' | 'rotation' | 'missing_texture' | 'undefined_variable' | 'generated_with_elements';
   /** The element or texture the issue is about. */
   objectId?: string;
   textureId?: string;
@@ -55,9 +56,22 @@ export function validateJavaModel(state: DocState): JavaIssue[] {
       if (face.uv[0] === face.uv[2] || face.uv[1] === face.uv[3]) {
         issues.push({ severity: 'warning', code: 'zero_uv', objectId: id, message: `Face ${name} of element "${obj.name}" has a UV area of zero width or height` });
       }
-      if (face.texture === null) {
+      // A face with a variable is exported with it; a child model provides the texture.
+      if (face.texture === null && face.variable === undefined) {
         issues.push({ severity: 'warning', code: 'missing_texture', objectId: id, message: `Face ${name} of element "${obj.name}" has no texture and shows as missing` });
       }
+    }
+  }
+  // A parent may define the variables a model leaves open. Without one, only a child model can.
+  if (!java.parent) {
+    const names = textureNames(state.textures, java.particle);
+    const refs = java.textureRefs ?? {};
+    const used = Object.values(state.objects).flatMap((o) =>
+      o.cuboid?.export ? cuboidFaces.flatMap((f) => (o.cuboid!.faces[f].enabled ? (o.cuboid!.faces[f].variable ?? []) : [])) : [],
+    );
+    const open = new Set([...used, ...Object.keys(refs)].map((variable) => variablePath(names, refs, variable).at(-1)!).filter((end) => !names.has(end)));
+    for (const variable of open) {
+      issues.push({ severity: 'warning', code: 'undefined_variable', message: `Texture variable "#${variable}" is not defined; it shows as missing unless a child model defines it` });
     }
   }
   if (elements > 0 && /(^|:)(item\/generated|builtin\/generated)$/.test(java.parent)) {

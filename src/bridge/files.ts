@@ -5,6 +5,7 @@ import { factoryModelName } from '../core/modelFiles';
 import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
+import { suggestedFileName } from './fileNames';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
 
@@ -27,12 +28,6 @@ function fileStem(path: string): string {
 /** Appends the extension if the user typed a name without it. */
 function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
-}
-
-/** Characters that are not allowed in Windows file names are replaced so the dialog accepts the suggestion. */
-export function suggestedFileName(name: string, extension: string): string {
-  const safe = name.replace(/[<>:"/\\|?*]/g, '_').trim() || getT().documents.untitled;
-  return `${safe}.${extension}`;
 }
 
 /** Shows an open dialog and loads the chosen .tessel project into a new tab. */

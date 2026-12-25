@@ -1,4 +1,4 @@
-// Saving through the editor: what counts as saved, which paths are written, and suggested file names.
+// Saving through the editor: what counts as saved and which paths are written.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { createAppState } from '../core/state';
@@ -65,27 +65,5 @@ describe('saveProject', () => {
     await expect(saveProject()).resolves.toBe(false);
     expect(suggested).toEqual(['chair.tessel']);
     expect(written).toEqual([]);
-  });
-});
-
-describe('suggested image names', () => {
-  it.each([
-    ['image/png', 'block_stone.png'],
-    ['image/jpeg', 'block_stone.jpg'],
-    ['image/webp', 'block_stone.webp'],
-  ] as const)('are the same for %s textures', async (mimeType, name) => {
-    const { id } = (await execute('texture.add', { name: 'block/stone', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', width: 1, height: 1 })) as { id: string };
-    useApp.setState((app) => {
-      const d = app.docs[app.activeDocId];
-      const textures = { ...d.state.textures, [id]: { ...d.state.textures[id], mimeType } };
-      return { ...app, docs: { ...app.docs, [d.id]: { ...d, state: { ...d.state, textures } } } };
-    });
-    await exportTexture(id);
-    expect(suggested).toEqual([name]);
-  });
-
-  it('replaces characters a file name cannot have', async () => {
-    await saveImage({ mimeType: 'image/png', base64: '' }, 'a/b');
-    expect(suggested).toEqual(['a_b.png']);
   });
 });
