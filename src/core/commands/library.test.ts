@@ -381,6 +381,25 @@ describe('keeping linked textures in step', () => {
     expect(t.app().docs[docId].dirty).toBe(false);
   });
 
+  it('records the save although the library cannot be read or written, and leaves nothing to roll back', async () => {
+    for (const broken of ['entries', 'write'] as const) {
+      lib = new FakeLibrary();
+      lib.put('surf_textures:block/rock', ROCK);
+      const t = await mcApp();
+      const docId = t.app().activeDocId;
+      const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+      paint(t, docId, id, PAINTED);
+      // As just opened: without history the library's entries are looked up before writing.
+      t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [docId]: { ...app.docs[docId], past: [], future: [] } } }));
+      lib[broken] = async () => {
+        throw new Error('access denied');
+      };
+      const saved = await t.run('document.mark_saved', { filePath: 'C:/x.tessel' });
+      expect(saved.library.failed).toEqual([{ textureId: id, location: 'surf_textures:block/rock', error: 'access denied' }]);
+      expect(t.app().docs[docId]).toMatchObject({ dirty: false, filePath: 'C:/x.tessel' });
+    }
+  });
+
   it('never replaces pixels painted onto a read-only vanilla texture on first sync', async () => {
     const t = await mcApp();
     const id = (await t.run('texture.add', { name: 'stone', mimeType: 'image/png', data: PAINTED, width: 16, height: 16 })).id;

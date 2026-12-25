@@ -302,9 +302,14 @@ export async function writeLinkedTextures(
   const skipped: { textureId: string; location: string; reason: string }[] = [];
   const expected = serialized ?? linkedBaselines(lib, doc.state);
   // Writing an outdated image could undo what the file has now: only asking for that texture does it.
-  const candidates = only
-    ? [doc.state.textures[only]].filter(Boolean)
-    : await withoutOldImages(lib, doc, pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t)));
+  const pending = only ? [doc.state.textures[only]].filter(Boolean) : pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t));
+  let candidates = only ? pending : [];
+  try {
+    if (!only) candidates = await withoutOldImages(lib, doc, pending);
+  } catch (error) {
+    // Reported, not thrown: the save of the project file that asked for this has happened.
+    for (const t of pending) failed.push({ textureId: t.id, location: linkLocation(t.link!), error: error instanceof Error ? error.message : String(error) });
+  }
   for (const texture of candidates) {
     if (!texture.link) continue;
     const location = linkLocation(texture.link);
