@@ -293,15 +293,15 @@ export const instanceCommands = [
     run(ctx, p) {
       const set = requireSet(docState(ctx), p.set);
       const random = seededRandom(`${p.seed}:${set.instances!.items.length}`);
-      const existing = set.instances!.items.map((i) => instanceWorldPosition(set, i));
       const r2 = p.minDistance * p.minDistance;
-      const placed: Vec3[] = [];
+      const taken = r2 > 0 ? proximityGrid(p.minDistance) : null;
+      if (taken) for (const item of set.instances!.items) taken.add(instanceWorldPosition(set, item));
       const fresh = freshItemIds(set.instances!.items.map((i) => i.id), p.points.length);
       const items: InstanceItem[] = [];
       for (const point of p.points) {
         const world: Vec3 = point.length === 2 ? [point[0], 0, point[1]] : [point[0], point[1], point[2]];
-        if (r2 > 0 && [...existing, ...placed].some((q) => (q[0] - world[0]) ** 2 + (q[2] - world[2]) ** 2 < r2)) continue;
-        placed.push(world);
+        if (taken?.crowds(world)) continue;
+        taken?.add(world);
         const s = p.scale[0] + random() * (p.scale[1] - p.scale[0]);
         const local = toSetSpace(set.transform, world);
         items.push({ id: fresh[items.length], position: local, rotation: [0, p.randomRotation ? Math.round(random() * 3600) / 10 : 0, 0], scale: [s, s, s] });
@@ -473,6 +473,38 @@ export const instanceCommands = [
     },
   }),
 ].map((c): AnyCommand => ({ ...c, formats: FREE_ONLY }));
+
+/**
+ * Positions on the XZ plane, to ask whether one is closer than `distance` > 0 to a point. They are kept in
+ * square cells of (a hair over, for rounding) that size, so only the 3 x 3 cells around the point are searched.
+ */
+function proximityGrid(distance: number) {
+  const size = distance * 1.000001;
+  const r2 = distance * distance;
+  const columns = new Map<number, Map<number, Vec3[]>>();
+  const cell = (v: number) => Math.floor(v / size);
+  const offsets = [-1, 0, 1];
+  return {
+    add(point: Vec3): void {
+      const x = cell(point[0]);
+      const z = cell(point[2]);
+      let column = columns.get(x);
+      if (!column) columns.set(x, (column = new Map()));
+      const list = column.get(z);
+      if (list) list.push(point);
+      else column.set(z, [point]);
+    },
+    crowds(point: Vec3): boolean {
+      const x = cell(point[0]);
+      const z = cell(point[2]);
+      const near = (q: Vec3) => (q[0] - point[0]) ** 2 + (q[2] - point[2]) ** 2 < r2;
+      return offsets.some((dx) => {
+        const column = columns.get(x + dx);
+        return column !== undefined && offsets.some((dz) => column.get(z + dz)?.some(near));
+      });
+    },
+  };
+}
 
 /** Keys with at most one key per frame (the last wins). */
 function dedupe<K extends { frame: number }>(keys: K[]): K[] {

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { instanceWorldPosition } from '../instances/model';
 import { parseProject, serializeProject } from '../project';
+import { seededRandom } from '../scatter/random';
 import { activeDoc, createAppState, withDoc } from '../state';
-import type { AppState } from '../types';
+import type { AppState, Vec3 } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
 
@@ -128,5 +130,63 @@ describe('instances.add_motion translate', () => {
 
   it('leaves out an axis the set has scaled to 0', async () => {
     expectOffset(await moved({ scale: [0, 1, 1] }, [5, 2, 0]), [0, 2, 0]);
+  });
+});
+
+describe('instances.paint with minDistance', () => {
+  /** The points paint must accept, found the slow way: each against every position taken before it. */
+  function accepted(taken: readonly Vec3[], points: readonly number[][], minDistance: number): number[][] {
+    const all = taken.map((p) => [p[0], p[2]]);
+    return points.filter(([x, z]) => {
+      if (all.some(([qx, qz]) => (qx - x) ** 2 + (qz - z) ** 2 < minDistance * minDistance)) return false;
+      all.push([x, z]);
+      return true;
+    });
+  }
+
+  /** Paints `points` on a set that already has `existing` and compares with the slow way, random sizes and turns included. */
+  async function expectSameAsSlow(existing: readonly number[][], points: readonly number[][], minDistance: number): Promise<number> {
+    const set = await instanceSet(existing.map(([x, z]) => ({ position: [x, 0, z] })));
+    const before = activeDoc(app).state.objects[set];
+    const taken = before.instances!.items.map((i) => instanceWorldPosition(before, i));
+    const expected = accepted(taken, points, minDistance);
+    const result = await run('instances.paint', { set, points, minDistance, scale: [0.5, 2], seed: 7 });
+    const random = seededRandom(`7:${existing.length}`);
+    const items = activeDoc(app).state.objects[set].instances!.items.slice(existing.length);
+    expect(result.added).toBe(expected.length);
+    expect(items.map(({ position, rotation, scale }) => ({ position, rotation, scale }))).toEqual(
+      expected.map(([x, z]) => {
+        const s = 0.5 + random() * 1.5;
+        return { position: [x, 0, z], rotation: [0, Math.round(random() * 3600) / 10, 0], scale: [s, s, s] };
+      }),
+    );
+    return result.added;
+  }
+
+  /** `count` seeded random points in a square around the origin, so with negative coordinates too. */
+  function cloud(seed: string, count: number, half: number): number[][] {
+    const random = seededRandom(seed);
+    return Array.from({ length: count }, () => [(random() * 2 - 1) * half, (random() * 2 - 1) * half]);
+  }
+
+  it.each([0.3, 1, 2.5, 4])('accepts the same points as comparing all of them, minDistance %s', async (minDistance) => {
+    const added = await expectSameAsSlow(cloud('old', 150, 20), cloud('new', 1500, 25), minDistance);
+    expect(added).toBeGreaterThan(0);
+  });
+
+  it('keeps points exactly minDistance apart and drops closer ones, on both sides of the origin', async () => {
+    const lattice: number[][] = [];
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) lattice.push([x * 1.5, z * 1.5]);
+    const closer = lattice.map(([x, z]) => [x + 1.4999, z]);
+    expect(await expectSameAsSlow([], [...lattice, ...lattice, ...closer], 1.5)).toBe(81);
+  });
+
+  it('copes with a tiny minDistance far from the origin', async () => {
+    const far = [
+      [1e12, -1e12],
+      [1e12, -1e12],
+      [-1e12, 1e12],
+    ];
+    expect(await expectSameAsSlow([[1e12, 1e12]], [...far, [1e12, 1e12]], 1e-9)).toBe(2);
   });
 });
