@@ -1,7 +1,7 @@
 import { selectDocState, useApp } from '../app/store';
 import { slideEdges } from '../core/mesh/ops/slide';
 import { selectedEdges, selectedVertices } from '../core/mesh/selection';
-import type { EditState, PolyMesh, Vec3 } from '../core/types';
+import type { DocState, EditState, PolyMesh, Vec3 } from '../core/types';
 import { getT } from '../i18n';
 import { cancelKnife } from './knifeTool';
 import { adoptOp, LiveEdit } from './live';
@@ -147,6 +147,10 @@ interface Session {
   dirty: boolean;
   loop: Promise<void> | null;
   failed: boolean;
+  /** Confirm or cancel is under way: further mouse movement changes nothing. */
+  closing: boolean;
+  /** The document state the slide expects while it has not changed anything (anything else touching it ends the tool). */
+  base: DocState;
 }
 
 let session: Session | null = null;
@@ -182,6 +186,8 @@ export function startSlide(): void {
     dirty: false,
     loop: null,
     failed: false,
+    closing: false,
+    base: state,
   };
   useUi.setState({ slide: { docId: app.activeDocId, factor: 0 } });
 }
@@ -195,7 +201,8 @@ function flush(s: Session): Promise<void> {
 }
 
 async function drain(s: Session): Promise<void> {
-  while (s.dirty) {
+  // A session that ended meanwhile (undo, another document) runs nothing that was still queued.
+  while (s.dirty && session === s) {
     s.dirty = false;
     const wanted = s.wanted;
     try {
@@ -207,6 +214,8 @@ async function drain(s: Session): Promise<void> {
       if (!s.failed) notifyError(error);
       s.failed = true;
     }
+    // Nothing applied: the document is what it was (an undo can leave an equal state under a new identity).
+    if (!s.edit.applied) s.base = selectDocState(useApp.getState());
     const shown = s.edit.params.factor;
     if (session === s) useUi.setState({ slide: { docId: s.docId, factor: s.edit.applied && typeof shown === 'number' ? shown : 0 } });
   }
@@ -215,25 +224,40 @@ async function drain(s: Session): Promise<void> {
 /** The mouse moved to (x, y), in pixels of the viewport. */
 export function slideMove(x: number, y: number): void {
   const s = session;
-  if (!s || !host) return;
-  if (!s.origin) {
-    s.origin = [x, y];
+  if (!s || !host || s.closing) return;
+  if (!s.plan) {
+    // First movement, or the camera was orbited: plan the rails as the screen shows them now.
+    const first = !s.origin;
     try {
-      const mesh = s.mesh;
-      s.plan = planSlide(mesh, s.selection, host.project, s.origin);
+      s.plan = planSlide(s.mesh, s.selection, host.project, [x, y]);
     } catch (error) {
-      s.origin = null;
       return notifyError(error);
     }
-    return;
+    if (first) {
+      s.origin = [x, y];
+      return;
+    }
+    // Put the origin where this mouse position gives the factor that is on screen already.
+    const done = s.wanted;
+    const unit = s.plan.kind === 'edges' ? s.plan.axis : s.plan.options.find((o) => o.toward === done?.toward)?.vector;
+    s.origin = done && unit ? [x - unit[0] * done.factor, y - unit[1] * done.factor] : [x, y];
   }
-  if (!s.plan) return;
+  if (!s.origin) return;
   s.wanted = solveSlide(s.plan, sub([x, y], s.origin));
   s.dirty = true;
   void flush(s);
 }
 
+/** The camera is being orbited: the rails on the screen change, so they are planned again at the next movement. */
+export function slideReplan(): void {
+  if (session?.origin) session.plan = null;
+}
+
 function end(): void {
+  if (session) {
+    session.dirty = false;
+    session.wanted = null;
+  }
   session = null;
   useUi.setState({ slide: null });
 }
@@ -241,7 +265,8 @@ function end(): void {
 /** Keeps the slide and offers its factor in the "Letzte Aktion" panel. */
 export async function confirmSlide(): Promise<void> {
   const s = session;
-  if (!s) return;
+  if (!s || s.closing) return;
+  s.closing = true;
   await flush(s);
   if (session !== s) return;
   end();
@@ -252,6 +277,7 @@ export async function confirmSlide(): Promise<void> {
 export async function cancelSlide(): Promise<void> {
   const s = session;
   if (!s) return;
+  s.closing = true;
   s.wanted = null;
   s.dirty = true;
   await flush(s);
@@ -265,6 +291,8 @@ useApp.subscribe(() => {
   if (!s) return;
   const state = selectDocState(useApp.getState());
   const gone = useApp.getState().activeDocId !== s.docId || !state.edit;
-  const touched = s.edit.applied && !s.edit.busy && !s.edit.intact();
+  const idle = !s.edit.busy;
+  // Before the first run the slide owns nothing yet: any change of the document by someone else ends it.
+  const touched = idle && (s.edit.applied ? !s.edit.intact() : state !== s.base);
   if (gone || touched) end();
 });

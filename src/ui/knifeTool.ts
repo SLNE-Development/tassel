@@ -52,7 +52,9 @@ export function addKnifePoint(point: KnifePoint, anchor: Vec3): boolean {
   const points = [...knife.points, point];
   const error = knifeCheck(knife.mesh, points);
   if (error) {
-    notifyError(new Error(error));
+    // The usual refusal in the user's language; the rest keeps the command's own text under a translated heading.
+    const t = getT().knife;
+    notifyInfo(t.refused, error.startsWith('Knife point 0 is inside a face') ? t.startOnOutline : error, 5000);
     return false;
   }
   useUi.setState({ knife: { ...knife, points, anchors: [...knife.anchors, anchor] } });

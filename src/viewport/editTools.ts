@@ -2,7 +2,7 @@ import { Vector2, type Camera, type Matrix4, type Object3D, type Raycaster } fro
 import { useApp } from '../app/store';
 import type { Vec3 } from '../core/types';
 import { addKnifePoint, cancelKnife } from '../ui/knifeTool';
-import { cancelSlide, confirmSlide, setSlideHost, slideMove } from '../ui/slideTool';
+import { cancelSlide, confirmSlide, setSlideHost, slideMove, slideReplan } from '../ui/slideTool';
 import { useUi } from '../ui/uiStore';
 import type { EditView } from './editMesh';
 import type { ElementPicker } from './editPick';
@@ -31,6 +31,10 @@ export interface EditToolHost {
   raycaster: Raycaster;
   /** Whether the mouse is on a handle of the transform gizmo. */
   onGizmo(): boolean;
+  /** Switches the transform gizmo on or off: it must not take clicks while a tool runs. */
+  gizmoEnabled(on: boolean): void;
+  /** Brings the scene up to date with the document (a click is resolved against what is on screen). */
+  sync(): void;
   /** Draws the viewport again. */
   invalidate(): void;
 }
@@ -69,6 +73,8 @@ export class EditTools {
   /** The mouse over the viewport, in pixels of it. */
   private pointer: [number, number] | null = null;
   private readonly unsubscribe: () => void;
+  /** Whether this module set the cursor of the canvas, so it only takes back its own. */
+  private setCursor = false;
 
   constructor(private readonly host: EditToolHost) {
     const canvas = host.canvas;
@@ -91,7 +97,15 @@ export class EditTools {
     this.unsubscribe = useUi.subscribe((state, before) => {
       if (state.knife === before.knife && state.slide === before.slide) return;
       this.press = null;
-      host.canvas.style.cursor = state.knife || state.slide ? 'crosshair' : '';
+      const running = state.knife !== null || state.slide !== null;
+      if (running) {
+        host.canvas.style.cursor = 'crosshair';
+        this.setCursor = true;
+      } else if (this.setCursor) {
+        host.canvas.style.cursor = '';
+        this.setCursor = false;
+      }
+      host.gizmoEnabled(!running);
       this.draw();
       host.invalidate();
     });
@@ -106,7 +120,8 @@ export class EditTools {
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     setSlideHost(null);
     this.unsubscribe();
-    canvas.style.cursor = '';
+    if (this.setCursor) canvas.style.cursor = '';
+    this.host.gizmoEnabled(true);
     this.layer?.remove();
   }
 
@@ -143,7 +158,11 @@ export class EditTools {
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     this.pointer = this.local(event);
-    if (useUi.getState().slide) slideMove(...this.pointer);
+    if (useUi.getState().slide) {
+      // A right or middle drag orbits the camera: the rails move on the screen, so the slide plans them anew.
+      if (event.buttons & 6) slideReplan();
+      else slideMove(...this.pointer);
+    }
     else if (useUi.getState().knife) this.draw();
   };
 
@@ -179,6 +198,7 @@ export class EditTools {
 
   private clickKnife(event: PointerEvent): void {
     const knife = useUi.getState().knife;
+    this.host.sync();
     const context = this.host.context();
     if (!knife || !context) return;
     const { picker, view, rect, group } = context;

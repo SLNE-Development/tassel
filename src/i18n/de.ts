@@ -251,6 +251,7 @@ export const de = {
     rip: 'Aufreißen',
     knife: 'Messer',
     slide: 'Gleiten',
+    toolBack: 'Letzten Messerpunkt entfernen',
     toolConfirm: 'Werkzeug bestätigen',
     toolCancel: 'Werkzeug abbrechen',
     fill: 'Füllen',
@@ -1041,6 +1042,8 @@ export const de = {
   knife: {
     hint: 'Messer: Eckpunkte, Kanten oder Flächen anklicken. Enter schneidet, Esc bricht ab.',
     needTwoPoints: 'Ein Schnitt braucht mindestens zwei Punkte.',
+    refused: 'Dieser Punkt geht nicht',
+    startOnOutline: 'Ein Schnitt beginnt auf einem Eckpunkt oder einer Kante, nicht in einer Fläche.',
   },
   slide: {
     hint: (percent: number) => `Gleiten ${percent} %: Maus bewegen. Klick oder Enter übernimmt, Esc bricht ab.`,

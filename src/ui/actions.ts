@@ -11,7 +11,7 @@ import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
 import { activeFormat } from './format';
 import { runOp } from './live';
-import { cancelKnife, confirmKnife, startKnife } from './knifeTool';
+import { cancelKnife, confirmKnife, removeLastKnifePoint, startKnife } from './knifeTool';
 import { cancelSlide, confirmSlide, slideActive, startSlide } from './slideTool';
 import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
@@ -270,8 +270,9 @@ export const actions: readonly Action[] = [
   // The interactive tools: they start here, the viewport (viewport/editTools.ts) feeds them with clicks.
   action({ id: 'mesh.knife', title: (t) => t.actions.knife, group: 'mesh', keys: ['K'], when: 'edit', command: 'mesh.knife', run: () => runTool(startKnife) }),
   action({ id: 'mesh.slide', title: (t) => t.actions.slide, group: 'mesh', when: 'edit', command: 'mesh.slide', run: () => runTool(startSlide) }),
-  action({ id: 'mesh.knife_confirm', title: (t) => t.actions.toolConfirm, group: 'mesh', keys: ['Enter'], when: 'edit', hidden: true, available: toolActive, run: confirmTool }),
-  action({ id: 'mesh.knife_cancel', title: (t) => t.actions.toolCancel, group: 'mesh', keys: ['Escape'], when: 'edit', hidden: true, available: toolActive, run: cancelTool }),
+  action({ id: 'mesh.tool_confirm', title: (t) => t.actions.toolConfirm, group: 'mesh', keys: ['Enter'], when: 'edit', hidden: true, available: toolActive, run: confirmTool }),
+  action({ id: 'mesh.tool_cancel', title: (t) => t.actions.toolCancel, group: 'mesh', keys: ['Escape'], when: 'edit', hidden: true, available: toolActive, run: cancelTool }),
+  action({ id: 'mesh.tool_back', title: (t) => t.actions.toolBack, group: 'mesh', keys: ['Backspace'], when: 'edit', hidden: true, available: () => useUi.getState().knife !== null, run: removeLastKnifePoint }),
   meshOp('mesh.fill', (t) => t.actions.fill, 'mesh.fill', ['F']),
   meshOp('mesh.flip_normals', (t) => t.actions.flipNormals, 'mesh.flip_normals'),
   meshOp('mesh.delete', (t) => t.actions.delete, 'mesh.delete', ['X', 'Delete']),

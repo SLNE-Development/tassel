@@ -40,30 +40,43 @@ describe('keys of the knife and slide tools', () => {
     expect(matchShortcut(press('Enter'))).toBeUndefined();
     expect(matchShortcut(press('Escape'))).toBeUndefined();
     useUi.setState({ knife: startedKnife() });
-    expect(matchShortcut(press('Enter'))?.id).toBe('mesh.knife_confirm');
-    expect(matchShortcut(press('Escape'))?.id).toBe('mesh.knife_cancel');
+    expect(matchShortcut(press('Enter'))?.id).toBe('mesh.tool_confirm');
+    expect(matchShortcut(press('Escape'))?.id).toBe('mesh.tool_cancel');
     useUi.setState({ knife: null, slide: { docId: store.useApp.getState().activeDocId, factor: 0 } });
-    expect(matchShortcut(press('Enter'))?.id).toBe('mesh.knife_confirm');
+    expect(matchShortcut(press('Enter'))?.id).toBe('mesh.tool_confirm');
+  });
+
+  it('Backspace takes back the last knife point, and only while the knife runs', async () => {
+    await store.execute('edit.enter');
+    expect(matchShortcut(press('Backspace'))).toBeUndefined();
+    const { startKnife, addKnifePoint } = await import('./knifeTool');
+    startKnife();
+    expect(matchShortcut(press('Backspace'))?.id).toBe('mesh.tool_back');
+    const mesh = store.selectDocState(store.useApp.getState()).objects[store.selectDocState(store.useApp.getState()).edit!.objectId].mesh;
+    addKnifePoint({ vertex: mesh.faces[0][0] }, [0, 0, 0]);
+    expect(useUi.getState().knife!.points).toHaveLength(1);
+    await actions.find((a) => a.id === 'mesh.tool_back')!.run();
+    expect(useUi.getState().knife!.points).toHaveLength(0);
   });
 
   it('are offered in edit mode of free documents, stand for their commands and are hidden or listed accordingly', async () => {
     const byId = (id: string) => actions.find((a) => a.id === id)!;
-    for (const id of ['mesh.knife', 'mesh.slide', 'mesh.knife_confirm', 'mesh.knife_cancel']) {
+    for (const id of ['mesh.knife', 'mesh.slide', 'mesh.tool_confirm', 'mesh.tool_cancel']) {
       expect(byId(id), id).toBeDefined();
       expect(actionAllowedIn(byId(id), 'free')).toBe(true);
     }
     expect(actionAllowedIn(byId('mesh.knife'), 'minecraft_java')).toBe(false);
     expect(byId('mesh.knife').command).toBe('mesh.knife');
     expect(byId('mesh.slide').command).toBe('mesh.slide');
-    expect(byId('mesh.knife_confirm').hidden).toBe(true);
-    expect(byId('mesh.knife_cancel').hidden).toBe(true);
+    expect(byId('mesh.tool_confirm').hidden).toBe(true);
+    expect(byId('mesh.tool_cancel').hidden).toBe(true);
     // Not in object mode, whatever runs.
     useUi.setState({ knife: startedKnife() });
-    expect(isAvailable(byId('mesh.knife_confirm'))).toBe(false);
+    expect(isAvailable(byId('mesh.tool_confirm'))).toBe(false);
     useUi.setState({ knife: null });
     await store.execute('edit.enter');
-    expect(isAvailable(byId('mesh.knife_confirm'))).toBe(false);
+    expect(isAvailable(byId('mesh.tool_confirm'))).toBe(false);
     useUi.setState({ knife: startedKnife() });
-    expect(isAvailable(byId('mesh.knife_confirm'))).toBe(true);
+    expect(isAvailable(byId('mesh.tool_confirm'))).toBe(true);
   });
 });

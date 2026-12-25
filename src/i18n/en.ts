@@ -199,6 +199,7 @@ export const en: Dictionary = {
     rip: 'Rip',
     knife: 'Knife',
     slide: 'Slide',
+    toolBack: 'Remove Last Knife Point',
     toolConfirm: 'Confirm Tool',
     toolCancel: 'Cancel Tool',
     fill: 'Fill',
@@ -968,6 +969,8 @@ export const en: Dictionary = {
   knife: {
     hint: 'Knife: click vertices, edges or faces. Enter cuts, Esc cancels.',
     needTwoPoints: 'A cut needs at least two points.',
+    refused: 'This point does not work',
+    startOnOutline: 'A cut starts on a vertex or an edge, not inside a face.',
   },
   slide: {
     hint: (percent: number) => `Slide ${percent}%: move the mouse. Click or Enter keeps it, Esc cancels.`,

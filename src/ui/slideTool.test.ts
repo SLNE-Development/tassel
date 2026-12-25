@@ -168,6 +168,80 @@ describe('slide tool', () => {
     expect(useLastOp.getState().op?.params).toEqual({ factor: 0.5, toward: right });
   });
 
+  it('ignores mouse movement once it is being cancelled', async () => {
+    await selectLoop();
+    const before = [...mesh().positions];
+    startSlide();
+    slideMove(200, 200);
+    slideMove(200, 230);
+    const done = cancelSlide();
+    slideMove(200, 240);
+    await done;
+    expect(mesh().positions).toEqual(before);
+    expect(slideActive()).toBe(false);
+  });
+
+  it('ignores mouse movement once it is being confirmed', async () => {
+    await selectLoop();
+    startSlide();
+    slideMove(200, 200);
+    slideMove(200, 225);
+    const done = confirmSlide();
+    slideMove(200, 150);
+    await done;
+    const kept = [...mesh().positions];
+    expect(Math.abs(useLastOp.getState().op!.params.factor as number)).toBeCloseTo(0.5, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mesh().positions).toEqual(kept);
+  });
+
+  it('runs nothing that was still queued once the slide has ended', async () => {
+    await selectLoop();
+    const before = [...mesh().positions];
+    startSlide();
+    slideMove(200, 200);
+    slideMove(200, 225);
+    // Ends the session (the document changes under it) while the run is still queued.
+    await execute('mesh.select_none');
+    expect(slideActive()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(mesh().positions).toEqual(before);
+  });
+
+  it('ends when something else changes the document before its first run', async () => {
+    await selectLoop();
+    startSlide();
+    expect(slideActive()).toBe(true);
+    await execute('mesh.select_none');
+    expect(slideActive()).toBe(false);
+  });
+
+  it('moves the vertices the way the mouse moves', async () => {
+    await selectLoop();
+    const before = [...mesh().positions];
+    const plan = planSlide(mesh(), state().edit!, project, [200, 200]) as Extract<SlidePlan, { kind: 'edges' }>;
+    const movedAlong = async (sign: number) => {
+      startSlide();
+      slideMove(200, 200);
+      slideMove(200 + sign * plan.axis[0] * 0.5, 200 + sign * plan.axis[1] * 0.5);
+      await confirmSlide();
+      const after = mesh().positions;
+      let best = { v: -1, d: 0 };
+      for (let v = 0; v < after.length / 3; v++) {
+        const d = Math.hypot(after[v * 3] - before[v * 3], after[v * 3 + 1] - before[v * 3 + 1]);
+        if (d > best.d) best = { v, d };
+      }
+      const a = project([before[best.v * 3], before[best.v * 3 + 1], before[best.v * 3 + 2]]);
+      const b = project([after[best.v * 3], after[best.v * 3 + 1], after[best.v * 3 + 2]]);
+      const result = (b[0] - a[0]) * sign * plan.axis[0] + (b[1] - a[1]) * sign * plan.axis[1];
+      await execute('history.undo');
+      return result;
+    };
+    expect(await movedAlong(1)).toBeGreaterThan(0);
+    expect(await movedAlong(-1)).toBeGreaterThan(0);
+    expect(mesh().positions).toEqual(before);
+  });
+
   it('does not start on a selection it cannot slide', async () => {
     await execute('edit.set_element_mode', { mode: 'face' });
     await execute('mesh.select', { indices: [0], action: 'replace' });

@@ -300,6 +300,10 @@ export class ViewportEngine {
       camera: () => this.viewCamera,
       raycaster: this.raycaster,
       onGizmo: () => this.gizmo.object !== undefined && this.gizmo.axis !== null,
+      gizmoEnabled: (on) => {
+        this.gizmo.enabled = on;
+      },
+      sync: () => this.syncIfNeeded(),
       invalidate: this.invalidate,
     });
     // Registered after the controls so that the gizmo has already updated its hover state.
