@@ -71,6 +71,11 @@ export const DEFAULT_COLUMN_WIDTH = 272;
 /** CSS px a group keeps when its neighbour is dragged over it (enough for the header and a few rows). */
 export const MIN_GROUP_HEIGHT = 72;
 
+/** The centre keeps at least this width (CSS px) next to the sidebars. */
+export const MIN_CENTRE_WIDTH = 320;
+/** Width of the tool rail left of the left sidebar (CSS px). */
+export const TOOL_RAIL_WIDTH = 44;
+
 export const clampWidth = (width: number): number =>
   Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Number.isFinite(width) ? width : DEFAULT_COLUMN_WIDTH)));
 
@@ -177,12 +182,27 @@ export function locateGroup(layout: DockLayout, groupId: string): { side: Side; 
 /** A deep copy to edit (layouts are small). */
 const clone = (layout: DockLayout): DockLayout => structuredClone(layout);
 
-/** Drops empty groups and columns and repairs active tabs. */
+/**
+ * The factor that brings the weights of the groups that share a column's height (those that are not
+ * collapsed) to a sum of at least 1. Below 1, CSS `flex-grow` fills only that fraction of the free
+ * space, so a lone group of weight 0.5 would take half the column. 1 when nothing needs repairing.
+ */
+export function weightScale(groups: readonly Pick<DockGroup, 'weight' | 'collapsed'>[], includeCollapsed = false): number {
+  let sum = 0;
+  for (const group of groups) if (includeCollapsed || !group.collapsed) sum += group.weight;
+  return sum > 0 && sum < 1 ? 1 / sum : 1;
+}
+
+/** Drops empty groups and columns, repairs active tabs and the weights of what is left. */
 function tidy(layout: DockLayout): DockLayout {
   for (const side of sides) {
     for (const column of layout[side]) {
       column.groups = column.groups.filter((g) => g.panels.length > 0);
       for (const group of column.groups) if (!group.panels.includes(group.active)) group.active = group.panels[0];
+      // All groups count, collapsed or not: they keep their share while collapsed, so a collapse/expand
+      // cycle must not change the split. (The sum of the groups on screen is scaled at render time.)
+      const scale = weightScale(column.groups, true);
+      if (scale !== 1) for (const group of column.groups) group.weight *= scale;
     }
     layout[side] = layout[side].filter((c) => c.groups.length > 0);
   }
@@ -216,7 +236,7 @@ export function closePanel(layout: DockLayout, panelId: string): DockLayout {
  * Opens a panel where it was last (or at its default place), or brings it to the front if it is open
  * already: its tab becomes active and its group expands.
  */
-export function openPanel(layout: DockLayout, panelId: string, defaults?: PanelDefaults): DockLayout {
+export function openPanel(layout: DockLayout, panelId: string, defaults?: PanelDefaults, budget?: WidthBudget): DockLayout {
   const at = locatePanel(layout, panelId);
   if (at) {
     if (at.group.active === panelId && !at.group.collapsed) return layout;
@@ -231,12 +251,64 @@ export function openPanel(layout: DockLayout, panelId: string, defaults?: PanelD
   if (!place) return layout;
   delete next.closed[panelId];
   if (!next.known.includes(panelId)) next.known.push(panelId);
+  const needsColumn = !next[place.side].some((c) => c.id === place.columnId);
+  if (budget && needsColumn && usedWidth(next, budget) + clampWidth(place.width) > budget.max) {
+    // No room for another column: join the last group of the column nearest the centre on that side.
+    const columns = next[place.side].filter((c) => !budget.shown || budget.shown.has(c.id));
+    const column = place.side === 'left' ? columns[columns.length - 1] : columns[0];
+    const group = column?.groups[column.groups.length - 1];
+    if (group) {
+      group.panels.push(panelId);
+      group.active = panelId;
+      group.collapsed = false;
+      return next;
+    }
+    // Nothing to join on that side: a column of its own, as wide as still fits (but usable).
+    insertAt(next, panelId, { ...place, width: Math.max(MIN_COLUMN_WIDTH, budget.max - usedWidth(next, budget)) }, defaults?.weight ?? 1);
+    return next;
+  }
   insertAt(next, panelId, place, defaults?.weight ?? 1);
   return next;
 }
 
-export const togglePanel = (layout: DockLayout, panelId: string, defaults?: PanelDefaults): DockLayout =>
-  isPanelOpen(layout, panelId) ? closePanel(layout, panelId) : openPanel(layout, panelId, defaults);
+/** How much horizontal space the sidebars may take together, and which columns count (default: all). */
+export interface WidthBudget {
+  /** Largest sum of column widths (CSS px). */
+  max: number;
+  /** Ids of the columns that are on screen; hidden ones (nothing to show for the current format) take no room. */
+  shown?: ReadonlySet<string>;
+}
+
+/** Sum of the widths of the columns that count against the budget. */
+export function usedWidth(layout: DockLayout, budget: Pick<WidthBudget, 'shown'>): number {
+  let sum = 0;
+  for (const side of sides) for (const column of layout[side]) if (!budget.shown || budget.shown.has(column.id)) sum += column.width;
+  return sum;
+}
+
+/** The most the sidebars may take of a shell that is `shellWidth` wide (CSS px). */
+export const budgetMax = (shellWidth: number): number => Math.max(MIN_COLUMN_WIDTH, shellWidth - TOOL_RAIL_WIDTH - MIN_CENTRE_WIDTH);
+
+/**
+ * The widths the columns are shown with: narrowed to fit the budget, never below `MIN_COLUMN_WIDTH`
+ * (each column gives up the same share of what it has above the minimum). The stored widths are the
+ * user's preferences and stay as they are, so the columns widen again with the window. A column that
+ * does not count (not in `budget.shown`) keeps its width.
+ */
+export function fittedWidths(layout: DockLayout, budget: WidthBudget): Map<string, number> {
+  const widths = new Map<string, number>();
+  const counted = sides.flatMap((side) => layout[side]).filter((c) => !budget.shown || budget.shown.has(c.id));
+  for (const side of sides) for (const column of layout[side]) widths.set(column.id, column.width);
+  const excess = usedWidth(layout, budget) - budget.max;
+  const spare = counted.reduce((sum, c) => sum + Math.max(0, c.width - MIN_COLUMN_WIDTH), 0);
+  if (excess <= 0 || spare <= 0) return widths;
+  const ratio = Math.min(1, excess / spare);
+  for (const column of counted) widths.set(column.id, Math.floor(column.width - Math.max(0, column.width - MIN_COLUMN_WIDTH) * ratio));
+  return widths;
+}
+
+export const togglePanel = (layout: DockLayout, panelId: string, defaults?: PanelDefaults, budget?: WidthBudget): DockLayout =>
+  isPanelOpen(layout, panelId) ? closePanel(layout, panelId) : openPanel(layout, panelId, defaults, budget);
 
 /** Where a dragged panel can be dropped. */
 export type DropTarget =
@@ -322,6 +394,22 @@ export function setColumnWidth(layout: DockLayout, columnId: string, width: numb
     return next;
   }
   return layout;
+}
+
+/** Stores several column widths in one step (e.g. the widths on screen, before a resize starts from them). */
+export function setColumnWidths(layout: DockLayout, widths: ReadonlyMap<string, number>): DockLayout {
+  let next: DockLayout | null = null;
+  for (const side of sides) {
+    layout[side].forEach((column, index) => {
+      const width = widths.get(column.id);
+      if (width === undefined) return;
+      const value = clampWidth(width);
+      if (value === column.width) return;
+      next ??= clone(layout);
+      next[side][index].width = value;
+    });
+  }
+  return next ?? layout;
 }
 
 /**

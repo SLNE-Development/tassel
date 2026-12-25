@@ -923,6 +923,23 @@ export const de = {
     quitWithoutSaving: 'Beenden ohne Speichern',
   },
 
+  /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */
+  crash: {
+    panelTitle: (panel: string) => `Das Panel „${panel}“ ist ausgefallen`,
+    closePanel: 'Panel schließen',
+    dialogTitle: 'Ein Dialog ist ausgefallen',
+    retry: 'Erneut versuchen',
+    dismiss: 'Schließen',
+    quitWithoutSaving: 'Beenden ohne Speichern',
+    saveCancelled: 'Das Speichern wurde abgebrochen.',
+    saveError: (message: string) => `Speichern fehlgeschlagen: ${message}`,
+    appTitle: 'Etwas ist schiefgelaufen',
+    appText: 'Die Oberfläche funktioniert nicht mehr. Deine Dokumente sind noch im Speicher: Speichere sie, bevor du neu lädst.',
+    saveAll: 'Alle speichern',
+    saved: 'Alle Dokumente sind gespeichert.',
+    reload: 'Neu laden',
+  },
+
   /** File formats: import and export actions, file dialogs and their toasts. */
   files: {
     project: 'Tessel-Projekt',

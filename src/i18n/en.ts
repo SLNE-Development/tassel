@@ -893,6 +893,23 @@ export const en: Dictionary = {
     quitWithoutSaving: 'Quit Without Saving',
   },
 
+  /** Error boundaries: what is shown when part of the interface fails. */
+  crash: {
+    panelTitle: (panel: string) => `The “${panel}” panel failed`,
+    closePanel: 'Close Panel',
+    dialogTitle: 'A dialog failed',
+    retry: 'Try Again',
+    dismiss: 'Dismiss',
+    quitWithoutSaving: 'Quit Without Saving',
+    saveCancelled: 'Saving was cancelled.',
+    saveError: (message: string) => `Saving failed: ${message}`,
+    appTitle: 'Something went wrong',
+    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload.',
+    saveAll: 'Save All',
+    saved: 'All documents are saved.',
+    reload: 'Reload',
+  },
+
   files: {
     project: 'Tessel Project',
     models: '3D Models',
