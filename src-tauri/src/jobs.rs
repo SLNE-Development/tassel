@@ -12,6 +12,7 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::bridge::{Bridge, Frontend};
+use crate::shares;
 use crate::tools;
 
 /// Event the frontend listens to for native jobs: `{ jobId, phase: "start" | "progress" | "end", ... }`.
@@ -56,12 +57,22 @@ pub fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
   app.opener().reveal_item_in_dir(&path).map_err(|e| format!("Could not show the file: {e}"))
 }
 
-/// Opens a file with the program the system uses for it.
+/// `open_path` leaves a network location alone unless the user chose a file from its share.
+fn openable(path: &str, shares: &shares::Shares) -> Result<(), String> {
+  if !shares.refuses(path) {
+    return Ok(());
+  }
+  Err(format!("\"{path}\" is on a network location Tessel does not open files from. Open it from your file manager."))
+}
+
+/// Opens a file with the program the system uses for it. Not on a refused network path: that program may be
+/// Tessel itself, which takes what it is started with as the user's choice (`shares`).
 #[tauri::command]
 pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
   if !Path::new(&path).is_absolute() {
     return Err(format!("\"{}\" is not an absolute path", tools::short(&path)));
   }
+  openable(&path, &shares::chosen())?;
   app.opener().open_path(&path, None::<&str>).map_err(|e| format!("Could not open the file: {e}"))
 }
 
@@ -105,4 +116,19 @@ pub fn spawn(bridge: Arc<Bridge>, tool: String, mut args: Value) -> Value {
     "async": true,
     "message": "Started in the background. Poll job_status { jobId } (or jobs_list) for progress and the result; job_cancel { jobId } stops it."
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_refused_output_file_says_how_to_open_it() {
+    let mut shares = shares::Shares::default();
+    shares.record(Path::new(r"\\nas\renders\a.png"));
+    assert_eq!(openable(r"\\nas\renders\b.png", &shares), Ok(()));
+    let message = openable(r"\\other\renders\b.png", &shares).unwrap_err();
+    assert!(message.contains(r"\\other\renders\b.png") && message.contains("file manager"), "{message}");
+    assert!(!message.contains("relink"), "{message}");
+  }
 }
