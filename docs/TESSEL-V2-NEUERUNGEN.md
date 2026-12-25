@@ -23,13 +23,10 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   `instances_add_motion { stagger: { from, secondsPerMeter } }`; `anim_evaluate` meldet Sichtbarkeit pro Instanz.
 - Metadaten: `scene_set_meta`, `scene_list_objects { where }`, Selektor `"@meta:kind=baum"` überall in `ids`.
 
-## 4 Welt
-- `road_network_set` (Profile anlieger…gleis, Kreisel, Wendehammer, Zebrastreifen, Brücke mit Durchfahrtshöhe,
-  Autobahnanschluss), `road_nearest`, `road_is_connected`, `road_check`; `anim_follow_road`.
-- `terrain_create/paint/height_at`, `water_add { river|lake, bank }`, `building_block`, `world_check`,
-  `world_snap_to_terrain`. Panel „Welt“ (`Strg+Shift+W`), Klicks im Viewport setzen Knoten/Punkte.
+## 4 Streuen
 - Streuen: `area_define`, `scatter { exclude: ["water","roads","buildings",…], seed }` → Instanz-Set.
-- Generierte Objekte tragen `meta.kind` (road, water, terrain, building, …).
+- Die Ausschlusswörter (Wasser, Straßen, Gebäude, …) greifen über das Metadatum `meta.kind`
+  (road, water, terrain, building, …), gesetzt mit `scene_set_meta`.
 
 ## 5 Dokumente, Batch, Agenten-Werkzeuge
 - Gesperrte Dokumente: `document_new { locked: true }`, `file_open { locked: true }`, `document_lock`. Schließen im UI
@@ -64,5 +61,4 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   Voraussetzung: GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` mit dem privaten Update-Schlüssel.
 
 ## Bekannte Grenzen
-- Straßenknoten werden im Panel bearbeitet, nicht im Viewport gezogen; Fenster der Blöcke sind ein Objekt pro Block.
 - Rollback greift nur, wenn die neue Version noch bis zum Fenster startet.

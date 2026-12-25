@@ -288,3 +288,68 @@ describe('a free document with set inclusions, set shots or a zoom chain', () =>
     expect(parseProject(file('free', { zoomChain: {}, setShots: [null] })).warnings).toEqual([shotWarning('1 shot'), zoomWarning]);
   });
 });
+
+describe('a free document with data of the world tools', () => {
+  const transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const triangle = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] };
+  // What Tessel 0.3.0 wrote: the source data, and the meshes generated from it in their own groups.
+  const meta = { edge: 'a-b', part: 'carriageway', kind: 'road', generated: true, source: 'world' };
+  const road = { id: 'r', name: 'Straße a-b', visible: true, transform, mesh: triangle, modifiers: [], smooth: false, groupId: 'world-roads', materialId: null, meta };
+  const groups = [{ id: 'world', name: 'Welt (generiert)', parentId: null }, { id: 'world-roads', name: 'Straßen', parentId: 'world' }];
+  const roads = { nodes: [{ id: 'a', x: 0, z: 0, kind: 'open' }, { id: 'b', x: 20, z: 0, kind: 'open' }], edges: [{ id: 'a-b', from: 'a', to: 'b', profile: 'sammel' }] };
+  const world = {
+    roads,
+    terrain: { size: 20, resolution: 1, center: [0, 0], heights: [0, 0, 0, 0], layers: [0] },
+    water: [{ id: 'see', kind: 'lake', polygon: [[50, 0], [60, 0], [60, 10]], depth: 1, bank: 'kai' }],
+    buildingBlocks: [{ id: 'block', polygon: [[0, 20], [20, 20], [20, 34]], floors: 2, floorHeight: 3, roof: 'flat', facadeStyle: 'modern', depth: 12, courtyard: false }],
+  };
+  const full = () => file('free', { objects: [road], groups, world });
+  const warning = 'The source data of the world tools (roads, terrain, water, building blocks) was dropped: Tessel no longer supports them. The objects they generated are kept as ordinary objects.';
+
+  it('keeps the generated objects with their metadata and groups', () => {
+    const parsed = parseProject(full());
+    expect(parsed.warnings).toEqual([warning]);
+    expect(parsed.state).not.toHaveProperty('world');
+    expect(parsed.state.objects.r).toMatchObject({ name: 'Straße a-b', groupId: 'world-roads', meta });
+    expect(parsed.state.objects.r.mesh).toEqual(triangle);
+    expect(parsed.state.groups['world-roads']).toMatchObject({ name: 'Straßen', parentId: 'world' });
+  });
+
+  it('saves the document without the source data', async () => {
+    const t = testApp();
+    const loaded = await t.run('document.load', { json: full() });
+    expect(loaded.warnings).toEqual([warning]);
+    for (const compact of [false, true]) {
+      const saved = serializeProject(t.app().docs[loaded.id], { compact });
+      expect(JSON.parse(saved)).not.toHaveProperty('world');
+      const again = parseProject(saved);
+      expect(again.warnings).toEqual([]);
+      expect(again.state.objects.r.meta).toEqual(meta);
+    }
+  });
+
+  it('warns when it is imported into another document', async () => {
+    const t = testApp();
+    const result = await t.run('import.file', { format: 'tessel', name: 'x.tessel', text: full() });
+    expect(result.warnings).toEqual([warning]);
+    const imported = Object.values(t.state().objects).find((o) => o.name === road.name);
+    expect(imported?.mesh).toEqual(triangle);
+  });
+
+  it('warns for each part on its own', () => {
+    for (const [key, value] of Object.entries(world)) expect(parseProject(file('free', { world: { [key]: value } })).warnings).toEqual([warning]);
+  });
+
+  it('opens silently when the field holds nothing, whatever stands there', () => {
+    const empty = { roads: { nodes: [], edges: [] }, water: [], buildingBlocks: [] };
+    for (const value of [null, {}, 'x', 5, [], empty, { roads: 'x', terrain: {}, water: {}, buildingBlocks: 5 }, { roads: null, terrain: null }]) {
+      const parsed = parseProject(file('free', { world: value }));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state).not.toHaveProperty('world');
+    }
+  });
+
+  it('opens a file with broken source data', () => {
+    expect(parseProject(file('free', { world: { roads: { nodes: [null] }, terrain: { size: 'x' }, water: [5] } })).warnings).toEqual([warning]);
+  });
+});
