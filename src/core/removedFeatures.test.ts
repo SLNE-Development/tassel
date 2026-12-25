@@ -13,6 +13,7 @@ const removed: [string, string, Record<string, unknown>][] = [
   ['episode', 'an Episode', { episode: { width: 1080, height: 1920, fps: 30, timing: { sentences: [], words: [] }, shots: [], status: 'draft' } }],
   ['series', 'a Series Format', { series: { name: 'Serie', styles: {}, intro: null, effects: [] } }],
   ['storyboard', 'a Storyboard', { storyboard: { episode: { shots: [] }, frames: [], status: 'draft' } }],
+  ['set', 'a Set', { set: { unitMeters: 1, params: [], cameras: [], anchors: [], clips: [], rules: [] } }],
 ];
 
 const file = (documentFormat: unknown, rest: Record<string, unknown> = {}) =>
@@ -35,6 +36,19 @@ describe.each(removed)('a file of the removed document type "%s"', (format, name
     const before = { docs: Object.keys(t.app().docs), active: t.app().activeDocId };
     await expect(t.run('document.load', { json: file(format, content) })).rejects.toThrow(message(name));
     expect({ docs: Object.keys(t.app().docs), active: t.app().activeDocId }).toEqual(before);
+  });
+
+  it('is refused by import.file without changing the document', async () => {
+    const t = testApp();
+    const before = t.state();
+    await expect(t.run('import.file', { format: 'tessel', name: 'x.tessel', text: file(format, content) })).rejects.toThrow(message(name));
+    expect(t.state()).toBe(before);
+  });
+
+  it('is refused as an asset file', async () => {
+    const t = testApp({ assetFiles: { read: async () => file(format, content) } });
+    await expect(t.run('asset.define', { path: 'C:/x.tessel' })).rejects.toThrow(message(name));
+    expect(t.state().assets).toBeUndefined();
   });
 });
 
@@ -208,5 +222,69 @@ describe('a free document with figures or particle objects', () => {
     expect(parsed.state.order).toEqual([]);
     expect(() => parseProject(file('free', { objects: [null] }))).toThrow(/^Not a valid Tessel file: /);
     expect(() => parseProject(file('free', { objects: 'x' }))).toThrow(/^Not a valid Tessel file: /);
+  });
+});
+
+describe('a free document with set inclusions, set shots or a zoom chain', () => {
+  const transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const triangle = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] };
+  const object = (id: string, name: string, rest: Record<string, unknown> = {}) => ({ id, name, visible: true, transform, mesh: triangle, modifiers: [], smooth: false, groupId: null, materialId: null, ...rest });
+  const setRef = { path: 'C:/sets/Stadt.tessel', params: {} };
+  const inclusion = (id: string, name: string, rest: Record<string, unknown> = {}) => object(id, name, { mesh: { positions: [], faces: [] }, setRef, ...rest });
+  const shot = { id: 's', from: 0, to: 24, path: 'C:/sets/Stadt.tessel', params: {}, transition: 'cut' };
+  const zoomChain = { steps: [{ set: 'Stadt' }], from: 0, duration: 2, startAltitude: 5, tilt: 0, shotIds: ['s'] };
+  const camera = [{ frame: 0, position: [0, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'smooth' }];
+  const inclusionWarning = (start: string, names: string) => `${start} removed (${names}): Tessel no longer supports sets.`;
+  const shotWarning = (count: string) => `The set shots (${count}) were dropped: Tessel no longer supports sets.`;
+  const zoomWarning = 'The zoom chain was dropped: Tessel no longer supports zoom chains.';
+  const full = () => file('free', { objects: [object('a', 'Kiste'), inclusion('p', 'Stadt')], setShots: [shot, { ...shot, id: 't' }], zoomChain, animation: { camera } });
+
+  it('removes inclusions, names what was dropped and keeps the camera keys', () => {
+    const parsed = parseProject(full());
+    expect(parsed.warnings).toEqual([shotWarning('2 shots'), zoomWarning, inclusionWarning('1 set inclusion was', '"Stadt"')]);
+    expect(parsed.state.order).toEqual(['a']);
+    expect(parsed.state.animation!.camera).toEqual(camera);
+    expect(parsed.state).not.toHaveProperty('setShots');
+    expect(parsed.state).not.toHaveProperty('zoomChain');
+    expect(parseProject(file('free', { setShots: [shot] })).warnings).toEqual([shotWarning('1 shot')]);
+  });
+
+  it('keeps an inclusion that has geometry of its own as an ordinary object', () => {
+    const parsed = parseProject(file('free', { objects: [inclusion('a', 'Kiste', { mesh: triangle })] }));
+    expect(parsed.warnings).toEqual(['1 set inclusion was kept as an ordinary object because it has geometry of its own ("Kiste"): Tessel no longer supports sets.']);
+    expect(parsed.state.objects.a.mesh).toEqual(triangle);
+    expect(parsed.state.objects.a).not.toHaveProperty('setRef');
+  });
+
+  it('saves the document without the removed data', async () => {
+    const t = testApp();
+    const loaded = await t.run('document.load', { json: full() });
+    expect(loaded.warnings).toHaveLength(3);
+    for (const compact of [false, true]) {
+      const saved = serializeProject(t.app().docs[loaded.id], { compact });
+      for (const key of ['setShots', 'zoomChain', 'setRef']) expect(saved).not.toContain(`"${key}"`);
+      expect(parseProject(saved).warnings).toEqual([]);
+    }
+  });
+
+  it('warns when it is imported into another document', async () => {
+    const t = testApp();
+    const result = await t.run('import.file', { format: 'tessel', name: 'x.tessel', text: full() });
+    expect(result.warnings).toEqual(expect.arrayContaining([shotWarning('2 shots'), zoomWarning, inclusionWarning('1 set inclusion was', '"Stadt"')]));
+  });
+
+  it('opens whatever stands where the removed data was', () => {
+    for (const value of [null, {}, 'x', 5, []]) {
+      const parsed = parseProject(file('free', { setShots: value, objects: [object('a', 'Kiste', { setRef: null })] }));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state.order).toEqual(['a']);
+    }
+    for (const value of [null, 'x', 5, []]) {
+      expect(parseProject(file('free', { zoomChain: value })).warnings).toEqual([]);
+      const parsed = parseProject(file('free', { objects: [object('a', 'Kiste', { setRef: value })] }));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state.objects.a).not.toHaveProperty('setRef');
+    }
+    expect(parseProject(file('free', { zoomChain: {}, setShots: [null] })).warnings).toEqual([shotWarning('1 shot'), zoomWarning]);
   });
 });

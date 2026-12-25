@@ -4,7 +4,7 @@ import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
-import { commandAllowedIn, formatListIncludes, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
+import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
@@ -25,7 +25,6 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { toggleWorldPanel } from './world/worldUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
-import { setActions } from './sets/setUi';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
 import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
@@ -90,7 +89,7 @@ const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'bake.'];
 /** Whether the action works in a document of this format: its own `formats`, and what its registry command allows. */
 export function actionAllowedIn(action: Pick<Action, 'id' | 'formats' | 'command'>, format: DocFormat): boolean {
   const declared = action.formats ?? (freeOnlyPrefixes.some((prefix) => action.id.startsWith(prefix)) ? FREE_ONLY : undefined);
-  if (declared && !formatListIncludes(declared, format)) return false;
+  if (declared && !declared.includes(format)) return false;
   const def = action.command ? commandsById.get(action.command) : undefined;
   return !def || commandAllowedIn(def.id, def.formats, format);
 }
@@ -379,8 +378,6 @@ export const actions: readonly Action[] = [
 
   // Agent tools: script console, scene check, survey and gallery.
   ...agentToolActions(action),
-  // Sets and maps
-  ...setActions(action),
   // Assets, instance sets, areas and scatter (ui/scene).
   ...sceneActions(action),
 ];

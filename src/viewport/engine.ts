@@ -30,7 +30,6 @@ import { renderSettingsOf } from '../core/render';
 import { ShotPassRenderer } from '../studio/passes';
 import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
-import { hasReferences, ownerId, sceneAt } from '../core/sets/compose';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import type { Preferences } from '../core/preferences';
@@ -533,8 +532,6 @@ export class ViewportEngine {
     // Item definitions have no scene: they show the models picked for the editor's test inputs.
     if (doc.state.format === 'minecraft_item') return itemPreviewScene(doc.id) ?? doc.state;
     const state = doc.state;
-    // Set inclusions are resolved (core/sets/compose.ts); set shots only show through the camera view.
-    if (hasReferences(state)) return sceneAt(state, frameOf(doc.id), { animate: !state.edit, shots: !state.edit && usePlayback.getState().cameraView });
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }
 
@@ -1059,9 +1056,11 @@ export class ViewportEngine {
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
-    // An object inside an included set picks its inclusion; a set shown by a set shot picks nothing.
+    if (!hit) return null;
+    // Only objects of the document can be picked: item definitions show preview models that are not part of it.
+    const id = hit.object.userData.id as string;
     const doc = useApp.getState().docs[this.docId ?? ''];
-    return hit ? (doc ? ownerId(doc.state, hit.object.userData.id as string) : (hit.object.userData.id as string)) : null;
+    return !doc || Object.hasOwn(doc.state.objects, id) ? id : null;
   }
 
   // ---------------------------------------------------------------- gizmo
