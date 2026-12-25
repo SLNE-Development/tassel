@@ -161,15 +161,17 @@ async function refreshStatus(): Promise<void> {
 export async function toggleDir(path: string): Promise<void> {
   const project = activeProject();
   if (!project) return;
-  const expanded = new Set(get().expanded);
-  if (expanded.has(path)) {
+  if (get().expanded.has(path)) {
+    const expanded = new Set(get().expanded);
     expanded.delete(path);
     set({ expanded });
     return;
   }
   try {
     const list = await projectsApi.listDir(project.id, path);
-    expanded.add(path);
+    if (activeProject()?.id !== project.id) return;
+    // Built only now: other folders may have been opened or closed while this one was loading.
+    const expanded = new Set(get().expanded).add(path);
     set({ expanded, entries: { ...get().entries, [path]: list } });
   } catch (error) {
     notifyError(error);

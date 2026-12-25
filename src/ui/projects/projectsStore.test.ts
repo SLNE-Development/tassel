@@ -12,6 +12,8 @@ let writeError: string | null;
 let onGit: () => void;
 /** Runs before a file is read. */
 let onRead: () => unknown;
+/** Runs before a folder listing is answered. */
+let onList: (dir: string) => unknown;
 let calls: { command: string; args: Record<string, unknown> }[];
 
 const project = { id: 'p1', name: 'Survival', path: ROOT, remote: 'https://github.com/team/survival.git', exists: true, isRepo: true, branch: 'main' };
@@ -35,6 +37,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       case 'project_list':
         return [project];
       case 'project_list_dir':
+        await onList(args.dir as string);
         return listDir(args.dir as string);
       case 'project_read_text': {
         await onRead();
@@ -88,6 +91,7 @@ beforeEach(async () => {
   writeError = null;
   onGit = () => undefined;
   onRead = () => undefined;
+  onList = () => undefined;
   useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null, unsaved: null });
   // A real document file, so that opening it works.
   files['models/chair.tessel'] = ((await execute('document.serialize', {})) as { json: string }).json;
@@ -228,6 +232,24 @@ describe('projects panel', () => {
     expect(doc().name).toBe('Lamp');
     expect(doc().dirty).toBe(false);
     expect(useProjects.getState().expanded.has('models/props')).toBe(true);
+  });
+
+  it('keeps both folders open when the second is expanded while the first still loads', async () => {
+    files['d1/a.json'] = '{}';
+    files['d2/b.json'] = '{}';
+    await Promise.all([store.toggleDir('d1'), store.toggleDir('d2')]);
+    expect([...useProjects.getState().expanded].sort()).toEqual(['d1', 'd2']);
+  });
+
+  it('drops a folder listing that arrives after the project was switched', async () => {
+    let answer = () => {};
+    onList = (dir) => (dir === 'models' ? new Promise<void>((resolve) => (answer = resolve)) : undefined);
+    const toggled = store.toggleDir('models');
+    await store.selectProject(null);
+    answer();
+    await toggled;
+    expect(useProjects.getState().entries).toEqual({});
+    expect([...useProjects.getState().expanded]).toEqual([]);
   });
 
   it('asks before replacing an existing file and writes the document it asked about', async () => {
