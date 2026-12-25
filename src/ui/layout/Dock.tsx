@@ -9,9 +9,10 @@ import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
 import { PanelErrorBoundary } from '../ErrorFallbacks';
-import { closePanel, movePanel, openPanel, setCollapsed, freezeForResize, setBottomHeight, setColumnWidth, updateLayout, useLayout } from './layoutStore';
+import { closePanel, measureShell, movePanel, openPanel, setCollapsed, freezeForResize, setBottomHeight, setColumnWidth, updateLayout, useLayout, type ShellSize } from './layoutStore';
 import * as model from './model';
 import type { ColumnSide, DockColumn, DockGroup } from './model';
+import { PanelHeaderSlot } from './PanelHeader';
 import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './registry';
 
 // The two sidebars and the zone under the centre: their columns and groups, the tabs of a group, the
@@ -22,9 +23,6 @@ const { MIN_CENTRE_WIDTH } = model;
 const DRAG_THRESHOLD = 5;
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
-
-/** Elements in a panel header that keep their own pointer behaviour (no drag from there). */
-const INTERACTIVE = 'button, input, select, textarea, a, [role="button"], [role="menuitem"], [role="switch"], [role="slider"], [role="tab"], [contenteditable="true"], [data-no-dock-drag]';
 
 interface DragState {
   panelId: string;
@@ -86,7 +84,7 @@ function measure(): DockGeometry {
   };
 }
 
-/** Starts watching a press on a panel header or tab; past a few pixels it becomes a drag that docks the panel where it is dropped. */
+/** Starts watching a press on a tab strip or tab; past a few pixels it becomes a drag that docks the panel where it is dropped. */
 function pressPanel(event: ReactPointerEvent, panelId: string, title: string, handle: HTMLElement): void {
   if (event.button !== 0) return;
   const startX = event.clientX;
@@ -128,17 +126,6 @@ function pressPanel(event: ReactPointerEvent, panelId: string, title: string, ha
   window.addEventListener('keydown', key, true);
 }
 
-/** The panel's own header (or heading) that `target` is in, if it is not one of the header's controls. */
-function headerAt(target: EventTarget, host: HTMLElement, allowControls = false): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
-  const root = host.firstElementChild;
-  if (!root) return null;
-  if (!allowControls && target.closest(INTERACTIVE)) return null;
-  for (const handle of [target.closest('header'), target.closest('h2')])
-    if (handle instanceof HTMLElement && handle.parentElement === root) return handle;
-  return null;
-}
-
 /** The drop highlight and the label that follows the pointer while a panel is dragged. */
 export function DockOverlay() {
   const drag = useDockUi((s) => s.drag);
@@ -166,7 +153,7 @@ export function DockOverlay() {
 
 // ---- panel menu ----------------------------------------------------------------------------------
 
-/** The context menu of a panel header or tab: collapse, move to a sidebar or to the bottom, close. */
+/** The context menu of a tab strip or tab: collapse, move to a sidebar or to the bottom, close. */
 export function DockMenu() {
   const menu = useDockUi((s) => s.menu);
   const layout = useLayout((s) => s.layout);
@@ -330,7 +317,9 @@ function ColumnHandle({
       aria-valuemax={model.MAX_COLUMN_WIDTH}
       tabIndex={0}
       title={t.layout.resizeHint}
-      className={`group absolute inset-y-0 z-30 flex w-2 cursor-col-resize touch-none justify-center outline-none ${side === 'left' ? '-right-1' : '-left-1'}`}
+      // In the middle of the gap between this column and what is next to it.
+      style={{ [side === 'left' ? 'right' : 'left']: 'calc(var(--panel-gap) / -2 - 4px)' }}
+      className="group absolute inset-y-0 z-30 flex w-2 cursor-col-resize touch-none justify-center outline-none"
       onPointerDown={onPointerDown}
       onDoubleClick={() => resize(model.defaultColumnWidth(column, defs))}
       onKeyDown={onKeyDown}
@@ -382,18 +371,19 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
       aria-label={across ? t.layout.resizeWidths : t.layout.resizeGroups}
       tabIndex={fixed ? -1 : 0}
       title={fixed ? undefined : t.layout.resizeHint}
-      className={`group relative z-20 shrink-0 bg-line outline-none ${across ? 'w-px' : 'h-px'} ${fixed ? '' : across ? 'cursor-col-resize' : 'cursor-row-resize'}`}
+      // The divider is the gap between the two surfaces (the hit area is never thinner than 8 px).
+      style={across ? { width: 'var(--panel-gap)' } : { height: 'var(--panel-gap)' }}
+      className={`group relative z-20 shrink-0 outline-none ${fixed ? '' : across ? 'cursor-col-resize' : 'cursor-row-resize'}`}
       onPointerDown={onPointerDown}
       onDoubleClick={() => !fixed && updateLayout((l) => model.resetGroupWeights(l, column.id, defs))}
       onKeyDown={onKeyDown}
     >
-      {/* A wider hit area than the visible line. */}
-      <div className={`absolute touch-none ${across ? 'inset-y-0 -left-1 w-2' : 'inset-x-0 -top-1 h-2'}`} />
+      <div className={`absolute touch-none ${across ? 'inset-y-0 left-1/2 w-[max(100%,8px)] -translate-x-1/2' : 'inset-x-0 top-1/2 h-[max(100%,8px)] -translate-y-1/2'}`} />
       <div
-        className={`absolute top-0 left-0 group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent ${
+        className={`absolute rounded-full group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent ${
           across
-            ? 'bottom-0 w-px group-hover:w-0.5 group-focus-visible:w-0.5 group-active:w-0.5'
-            : 'right-0 h-px group-hover:h-0.5 group-focus-visible:h-0.5 group-active:h-0.5'
+            ? 'inset-y-0 left-1/2 w-0 -translate-x-1/2 group-hover:w-0.5 group-focus-visible:w-0.5 group-active:w-0.5'
+            : 'inset-x-0 top-1/2 h-0 -translate-y-1/2 group-hover:h-0.5 group-focus-visible:h-0.5 group-active:h-0.5'
         }`}
       />
     </div>
@@ -402,7 +392,12 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
 
 // ---- groups --------------------------------------------------------------------------------------
 
-function TabStrip({ group, panels, active }: { group: DockGroup; panels: readonly PanelDef[]; active: string }) {
+/**
+ * The strip on top of every group, also with a single panel: the tabs on the left, then what the panel in
+ * front puts there through `PanelHeader` (the `slot`) on the right. Its tabs and its empty part are what
+ * drags a panel to dock it elsewhere; a double click collapses the group, a right click opens the panel menu.
+ */
+function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels: readonly PanelDef[]; active: PanelDef; onSlot: (element: HTMLElement | null) => void }) {
   const t = useT();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number) => {
     const next = event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1 : null;
@@ -414,44 +409,58 @@ function TabStrip({ group, panels, active }: { group: DockGroup; panels: readonl
     else return;
     event.preventDefault();
   };
+  const activeTitle = active.title(t);
   return (
-    <div role="tablist" aria-label={t.layout.tabs} className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-line px-1.5">
-      {panels.map((panel, index) => {
-        const selected = panel.id === active;
-        const Icon = panel.icon;
-        const title = panel.title(t);
-        return (
-          <div
-            key={panel.id}
-            role="tab"
-            aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
-            title={title}
-            className={`group/tab flex h-7 min-w-0 shrink cursor-default items-center gap-1.5 rounded-t-md pr-1 pl-2 text-[calc(12px*var(--font-scale))] outline-none select-none focus-visible:ring-1 focus-visible:ring-accent ${
-              selected ? 'bg-raised font-semibold text-text' : 'text-dim hover:bg-raised/60 hover:text-text'
-            }`}
-            onPointerDown={(e) => {
-              if ((e.target as Element).closest('button')) return;
-              openPanel(panel.id);
-              pressPanel(e, panel.id, title, e.currentTarget);
-            }}
-            onContextMenu={(e) => openMenu(e, panel.id, group.id)}
-            onKeyDown={(e) => onKeyDown(e, index)}
-          >
-            <Icon size={13} strokeWidth={1.75} className="shrink-0" />
-            <span className="truncate">{title}</span>
-            <button
-              type="button"
-              aria-label={t.layout.closeNamed(title)}
-              tabIndex={-1}
-              className="flex size-4.5 shrink-0 items-center justify-center rounded text-faint opacity-0 group-hover/tab:opacity-100 group-focus-visible/tab:opacity-100 hover:bg-line-strong hover:text-text"
-              onClick={() => closePanel(panel.id)}
+    <div
+      data-dock-strip
+      className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch gap-1 bg-raised"
+      onPointerDown={(e) => {
+        // The empty part of the strip drags the panel in front.
+        if (!(e.target as Element).closest('[role="tab"], [data-dock-slot]')) pressPanel(e, active.id, activeTitle, e.currentTarget);
+      }}
+      onDoubleClick={(e) => !(e.target as Element).closest('[data-dock-slot]') && setCollapsed(group.id, !group.collapsed)}
+      onContextMenu={(e) => !(e.target as Element).closest('[data-dock-slot]') && openMenu(e, active.id, group.id)}
+    >
+      <div role="tablist" aria-label={t.layout.tabs} className="no-scrollbar flex min-w-0 shrink items-stretch overflow-x-auto pl-1">
+        {panels.map((panel, index) => {
+          const selected = panel.id === active.id;
+          const Icon = panel.icon;
+          const title = panel.title(t);
+          return (
+            <div
+              key={panel.id}
+              role="tab"
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              title={title}
+              className={`group/tab flex min-w-0 shrink-0 cursor-default items-center gap-1.5 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] outline-none select-none focus-visible:bg-line focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset ${
+                selected ? 'font-semibold text-text shadow-[inset_0_-2px_0_var(--accent)]' : 'text-dim hover:text-text'
+              }`}
+              onPointerDown={(e) => {
+                if ((e.target as Element).closest('button')) return;
+                openPanel(panel.id);
+                pressPanel(e, panel.id, title, e.currentTarget);
+              }}
+              onContextMenu={(e) => openMenu(e, panel.id, group.id)}
+              onKeyDown={(e) => onKeyDown(e, index)}
             >
-              <X size={12} strokeWidth={2} />
-            </button>
-          </div>
-        );
-      })}
+              <Icon size={13} strokeWidth={1.75} className="shrink-0" />
+              <span className="truncate">{title}</span>
+              <button
+                type="button"
+                aria-label={t.layout.closeNamed(title)}
+                tabIndex={-1}
+                className="flex size-4.5 shrink-0 items-center justify-center rounded text-faint opacity-0 group-hover/tab:opacity-100 group-focus-visible/tab:opacity-100 hover:bg-line-strong hover:text-text focus-visible:opacity-100"
+                onClick={() => closePanel(panel.id)}
+              >
+                <X size={12} strokeWidth={2} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="min-w-0 flex-1" />
+      <div ref={onSlot} data-dock-slot className={`shrink-0 items-center gap-0.5 pr-1.5 ${group.collapsed ? 'hidden' : 'flex'}`} />
     </div>
   );
 }
@@ -466,29 +475,28 @@ function GroupView({ group, column, visible, scale }: { group: DockGroup; column
   const active = visible.find((p) => p.id === group.active) ?? visible[0];
   const title = active.title(t);
   const bottom = column.id === model.BOTTOM_ID;
+  // Where the panel in front puts its extra header controls (see PanelHeader).
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
     <div
       data-dock-group={group.id}
       data-dock-column-id={column.id}
-      className={`flex min-h-0 flex-col overflow-hidden ${bottom ? 'min-w-40' : 'min-w-0'} ${group.collapsed ? 'dock-collapsed' : ''}`}
+      // A surface of its own: panel colour, rounded, its content clipped.
+      className={`flex min-h-0 flex-col overflow-hidden rounded-md bg-panel ${bottom ? 'min-w-40' : 'min-w-0'}`}
       // Side by side at the bottom, a collapsed group keeps its share of the width.
       style={{ flex: group.collapsed && !bottom ? '0 0 auto' : `${group.weight * scale} 1 0px` }}
     >
-      {visible.length > 1 && <TabStrip group={group} panels={visible} active={active.id} />}
+      <TabStrip group={group} panels={visible} active={active} onSlot={setSlot} />
       <div
         data-dock-panel={active.id}
-        // At the bottom a panel made for a tall column scrolls as a whole rather than lose its lower parts.
-        className={`dock-panel flex min-h-0 min-w-0 flex-1 flex-col ${bottom ? 'overflow-auto' : ''}`}
-        onPointerDown={(e) => {
-          const handle = headerAt(e.target, e.currentTarget);
-          if (handle) pressPanel(e, active.id, title, handle);
-        }}
-        onDoubleClick={(e) => headerAt(e.target, e.currentTarget) && setCollapsed(group.id, !group.collapsed)}
-        onContextMenu={(e) => headerAt(e.target, e.currentTarget, true) && openMenu(e, active.id, group.id)}
+        // At the bottom a panel made for a tall column scrolls as a whole rather than lose its lower parts. A collapsed group shows its strip only.
+        className={`dock-panel flex min-h-0 min-w-0 flex-1 flex-col ${bottom ? 'overflow-auto' : ''} ${group.collapsed ? 'hidden' : ''}`}
       >
-        <PanelErrorBoundary key={active.id} title={title} onClose={() => closePanel(active.id)}>
-          <PanelContent component={active.component} />
-        </PanelErrorBoundary>
+        <PanelHeaderSlot.Provider value={slot}>
+          <PanelErrorBoundary key={active.id} title={title} onClose={() => closePanel(active.id)}>
+            <PanelContent component={active.component} />
+          </PanelErrorBoundary>
+        </PanelHeaderSlot.Provider>
       </div>
     </div>
   );
@@ -508,8 +516,8 @@ function shownColumns(columns: readonly DockColumn[], byId: ReadonlyMap<string, 
     .filter((c) => c.groups.length > 0);
 }
 
-/** Width of the shell (tool rail, sidebars, centre) in CSS px; 0 until measured. Set by `DockFit`. */
-const useShellWidth = create<{ width: number }>(() => ({ width: 0 }));
+/** The shell (tool rail, sidebars, centre) in CSS px: its width (0 until measured), the rail beside the columns and the gap. Set by `DockFit`. */
+const useShellSize = create<ShellSize>(() => ({ width: 0, rail: 0, gap: 0 }));
 
 /**
  * The widths the columns are shown with: the stored (preferred) widths, narrowed to what the shell leaves
@@ -520,12 +528,12 @@ function useDisplayWidths(): ReadonlyMap<string, number> {
   const layout = useLayout((s) => s.layout);
   const defs = usePanelRegistry((s) => s.panels);
   const context = usePanelContext();
-  const shellWidth = useShellWidth((s) => s.width);
+  const shell = useShellSize();
   return useMemo(() => {
     const byId = new Map(defs.map((d) => [d.id, d]));
     const shown = new Set([...shownColumns(layout.left, byId, context), ...shownColumns(layout.right, byId, context)].map((c) => c.column.id));
-    return model.fittedWidths(layout, { max: shellWidth > 0 ? model.budgetMax(shellWidth) : Infinity, shown });
-  }, [layout, defs, context, shellWidth]);
+    return model.fittedWidths(layout, { max: shell.width > 0 ? model.budgetMax(shell.width, shell, shown.size) : Infinity, shown });
+  }, [layout, defs, context, shell]);
 }
 
 /** One sidebar: its columns, left to right, with what they show in the current workspace and format. */
@@ -537,8 +545,10 @@ export function DockSide({ side }: { side: ColumnSide }) {
   const t = useT();
   const byId = useMemo(() => new Map(defs.map((d) => [d.id, d])), [defs]);
   const shown = shownColumns(columns, byId, context);
+  // Nothing to show: no element, so that no gap is left where the sidebar would be.
+  if (shown.length === 0) return null;
   return (
-    <div aria-label={side === 'left' ? t.layout.leftSidebar : t.layout.rightSidebar} role="complementary" className="flex min-h-0 min-w-0">
+    <div aria-label={side === 'left' ? t.layout.leftSidebar : t.layout.rightSidebar} role="complementary" className="flex min-h-0 min-w-0 gap-(--panel-gap)">
       {shown.map(({ column, index, groups }) => {
         // Weights of the groups on screen add up to at least 1, whatever was stored or is hidden right now.
         const scale = model.weightScale(groups.map((g) => g.group));
@@ -549,7 +559,8 @@ export function DockSide({ side }: { side: ColumnSide }) {
           data-dock-column={column.id}
           data-dock-side={side}
           data-dock-index={index}
-          className={`relative flex min-h-0 shrink-0 flex-col bg-panel ${side === 'left' ? 'border-r' : 'border-l'} border-line`}
+          // The surfaces are the groups; the column itself is only their stack.
+          className="relative flex min-h-0 shrink-0 flex-col"
           style={{ width }}
         >
           {groups.map(({ group, visible }, i) => (
@@ -653,7 +664,9 @@ function BottomHandle({ height }: { height: number }) {
       aria-valuemax={range.limit}
       tabIndex={0}
       title={t.layout.resizeHint}
-      className="group absolute inset-x-0 -top-1 z-30 flex h-2 cursor-row-resize touch-none flex-col justify-center outline-none"
+      // In the middle of the gap between the views and the zone.
+      style={{ top: 'calc(var(--panel-gap) / -2 - 4px)' }}
+      className="group absolute inset-x-0 z-30 flex h-2 cursor-row-resize touch-none flex-col justify-center outline-none"
       onPointerDown={onPointerDown}
       onDoubleClick={() => setBottomHeight(model.DEFAULT_BOTTOM_HEIGHT)}
       onKeyDown={onKeyDown}
@@ -681,11 +694,12 @@ export function DockBottom() {
       data-dock-bottom
       role="region"
       aria-label={t.layout.bottomArea}
-      className="relative flex shrink-0 flex-col border-t border-line-strong bg-panel"
+      // The groups are the surfaces; the gap to the centre above is the centre's own.
+      className="relative flex shrink-0 flex-col"
       style={collapsed ? undefined : { height: bottom.height, maxHeight: BOTTOM_MAX_HEIGHT }}
     >
       {!collapsed && <BottomHandle height={bottom.height} />}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-y-hidden">
         {groups.map(({ group, visible }, i) => (
           <GroupSlot key={group.id} column={column} group={group} visible={visible} scale={scale} previous={i > 0 ? groups[i - 1].group : null} defs={defs} />
         ))}
@@ -700,19 +714,27 @@ export function DockBottom() {
  * observer never feeds back. Renders nothing.
  */
 export function DockFit() {
+  // The rail is another element when it moves between the side and the top.
+  const rail = useApp((s) => s.preferences.toolRail);
   // Layout effect: the first paint already uses the fitted widths.
   useLayoutEffect(() => {
-    const shell = document.querySelector<HTMLElement>('[data-dock-shell]');
-    if (!shell) return;
-    const update = () => useShellWidth.setState({ width: shell.offsetWidth });
+    const update = () => {
+      const size = measureShell();
+      if (!size) return;
+      const now = useShellSize.getState();
+      if (now.width !== size.width || now.rail !== size.rail || now.gap !== size.gap) useShellSize.setState(size);
+    };
     update();
+    // The shell (its padding is the gap) and the rail (its width follows labels, row height, font).
+    const watched = document.querySelectorAll<HTMLElement>('[data-dock-shell], [data-dock-rail]');
+    if (watched.length === 0) return;
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', update);
       return () => window.removeEventListener('resize', update);
     }
     const observer = new ResizeObserver(update);
-    observer.observe(shell);
+    watched.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, []);
+  }, [rail]);
   return null;
 }

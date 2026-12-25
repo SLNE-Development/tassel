@@ -10,6 +10,9 @@ import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice
 export const languages = ['de', 'en'] as const;
 export type Language = (typeof languages)[number];
 
+export const toolRailPositions = ['left', 'top', 'right'] as const;
+export type ToolRailPosition = (typeof toolRailPositions)[number];
+
 /** A theme by name; `extra` are the words accepted besides the built-ins and own themes. */
 function themeChoice(extra: readonly string[]) {
   const words = [...extra, ...builtInThemeIds].join('|');
@@ -34,6 +37,10 @@ export const preferencesSchema = z.object({
     .describe("Own accent colour as #rrggbb (selection highlights, active controls), or \"\" for the theme's accent."),
   // Density, font and motion (src/core/appearance.ts).
   ...appearancePreferenceFields,
+  // Shell (src/ui/App.tsx).
+  toolRail: z.enum(toolRailPositions).default('left').describe('Where the tool rail sits: left or right of the panels, or as a strip above them.'),
+  toolLabels: z.boolean().default(false).describe('Show the name of each tool next to its icon in the tool rail.'),
+  statusBar: z.boolean().default(true).describe('Show the status bar at the bottom of the window.'),
   showGrid: z.boolean().default(true).describe('Show the ground grid in the viewport.'),
   showAxes: z.boolean().default(true).describe('Show the X / Z axis lines in the viewport.'),
   fieldOfView: z.number().min(20).max(100).default(40).describe('Vertical field of view of the viewport camera in degrees.'),

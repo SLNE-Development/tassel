@@ -175,16 +175,35 @@ export function updateLayout(change: (layout: DockLayout) => DockLayout): void {
   if (after !== before) useLayout.setState({ layout: after });
 }
 
+/** The shell the panels live in, as it is rendered now: its width and what it spends on the rail and the gaps (CSS px). */
+export interface ShellSize extends model.ShellMetrics {
+  width: number;
+}
+
 /**
- * What the sidebars may take of the window: all of it but the tool rail and the centre's minimum.
- * Measured from the rendered shell; undefined before it exists (tests, start-up), then nothing is limited.
+ * Measures the element marked `data-dock-shell`: its width, the gap between its surfaces (the `panelGap`
+ * on its padding) and the tool rail, when that sits beside the columns (a rail above them takes no width).
+ * Undefined before the shell exists (tests, start-up).
  */
-export function measureWidthBudget(): model.WidthBudget | undefined {
+export function measureShell(): ShellSize | undefined {
   if (typeof document === 'undefined') return undefined;
   const shell = document.querySelector<HTMLElement>('[data-dock-shell]');
   if (!shell || shell.offsetWidth <= 0) return undefined;
+  const gap = Number.parseFloat(getComputedStyle(shell).paddingLeft) || 0;
+  const rail = document.querySelector<HTMLElement>('[data-dock-rail="side"]');
+  return { width: shell.offsetWidth, gap, rail: rail?.offsetWidth ?? 0 };
+}
+
+/**
+ * What the sidebars may take of the window: all of it but the tool rail beside them, the gaps between the
+ * surfaces and the centre's minimum. Measured from the rendered shell; undefined before it exists (tests,
+ * start-up), then nothing is limited. `gap` is what one more column would cost.
+ */
+export function measureWidthBudget(): model.WidthBudget | undefined {
+  const size = measureShell();
+  if (!size) return undefined;
   const shown = new Set([...document.querySelectorAll<HTMLElement>('[data-dock-column]')].map((el) => el.dataset.dockColumn!));
-  return { max: model.budgetMax(shell.offsetWidth), shown };
+  return { max: model.budgetMax(size.width, size, shown.size), shown, gap: size.gap };
 }
 
 export const openPanel = (id: string) => updateLayout((l) => model.openPanel(l, id, getPanel(id), measureWidthBudget()));

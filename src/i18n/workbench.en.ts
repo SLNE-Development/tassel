@@ -28,6 +28,16 @@ export const workbenchEn: typeof workbenchDe = {
   installedFont: 'Installed font',
   motion: 'Animations',
   motions: { system: 'System', on: 'On', off: 'Off' },
+  shell: {
+    layout: 'Window layout',
+    toolRail: 'Tool rail',
+    toolRailPositions: { left: 'Left', top: 'Top', right: 'Right' },
+    toolLabels: 'Show tool names',
+    statusBar: 'Show status bar',
+    add: 'Add',
+    menu: 'Menu',
+    searchCommands: 'Search commands',
+  },
 };
 
 export const workbenchCommandTitles = {

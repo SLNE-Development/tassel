@@ -29,4 +29,15 @@ export const workbenchDe = {
   installedFont: 'Installierte Schrift',
   motion: 'Animationen',
   motions: { system: 'System', on: 'An', off: 'Aus' },
+  /** The frame of the window: top bar, tool rail, status bar. */
+  shell: {
+    layout: 'Fensteraufbau',
+    toolRail: 'Werkzeugleiste',
+    toolRailPositions: { left: 'Links', top: 'Oben', right: 'Rechts' },
+    toolLabels: 'Werkzeugnamen anzeigen',
+    statusBar: 'Statusleiste anzeigen',
+    add: 'Neu',
+    menu: 'Menü',
+    searchCommands: 'Befehl suchen',
+  },
 };

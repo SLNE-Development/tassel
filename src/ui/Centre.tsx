@@ -4,6 +4,7 @@ import { selectDocState, useApp } from '../app/store';
 import { useT } from '../i18n';
 import { Viewport } from '../viewport/Viewport';
 import { shortcutLabel } from './actions';
+import { DocTabs } from './DocTabs';
 import { useDocFormat } from './format';
 import { DockBottom } from './layout/Dock';
 import { LastOpPanel } from './LastOpPanel';
@@ -60,8 +61,11 @@ export function Centre() {
   const pixelPaint = minecraft && workspace === 'paint';
   const uv = workspace === 'uv' || pixelPaint;
   return (
-    <main data-dock-centre className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-ink">
-      <div data-dock-views className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+    <main data-dock-centre className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--panel-gap)">
+      {/* The centre surface: the document tabs on top of the views, which keep the viewport's colour. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md bg-panel">
+      <DocTabs />
+      <div data-dock-views className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-viewport">
       {uv && (
         <div className="absolute inset-y-0 left-0" style={{ width: `${split * 100}%` }}>
           {pixelPaint ? <PixelEditor /> : minecraft ? <CuboidUvEditor /> : <UvEditor />}
@@ -96,7 +100,8 @@ export function Centre() {
       {uv && <SplitDivider />}
       <UvOverlays />
       </div>
-      {/* The bottom zone takes its height from the views. */}
+      </div>
+      {/* The bottom zone takes its height from the centre; its groups are surfaces of their own. */}
       <DockBottom />
     </main>
   );

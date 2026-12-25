@@ -37,10 +37,7 @@ export function CheckPanel() {
   const { rules, checking, findings, total } = useAgentToolsUi();
   return (
     <aside aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
-      <header className="flex h-8 shrink-0 items-center pr-1.5 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.title}</h2>
-      </header>
-      <div className="flex shrink-0 flex-wrap gap-1 px-2 pb-2">
+      <div className="flex shrink-0 flex-wrap gap-1 p-2">
         {checkRules.map((rule) => {
           const on = rules.includes(rule);
           return (

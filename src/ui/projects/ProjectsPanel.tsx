@@ -20,7 +20,6 @@ import {
   GitCommitHorizontal,
   Image,
   LoaderCircle,
-  PanelLeftClose,
   PencilLine,
   Plus,
   RefreshCw,
@@ -32,6 +31,7 @@ import { useEffect, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import { selectActiveDoc, useApp } from '../../app/store';
 import { projectsApi, type GitFileStatus } from '../../bridge/projects';
 import { useT } from '../../i18n';
+import { PanelHeader } from '../layout/PanelHeader';
 import { itemClass, popupClass } from '../menu';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
@@ -47,7 +47,6 @@ import {
   refreshTree,
   removeProject,
   selectProject,
-  setPanelOpen,
   targetDir,
   toggleDir,
   useProjects,
@@ -260,7 +259,7 @@ function Tree() {
               aria-expanded={entry.kind === 'dir' ? open : undefined}
               title={entry.path}
               className={`group flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md pr-1.5 text-[calc(12.5px*var(--font-scale))] ${
-                isSelected ? 'bg-accent/12 text-text' : 'text-dim hover:bg-raised hover:text-text'
+                isSelected ? 'bg-selection text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
               }`}
               style={{ paddingLeft: 4 + depth * INDENT }}
               onPointerDown={() => useProjects.setState({ selected: entry.path })}
@@ -315,13 +314,9 @@ export function ProjectsPanel() {
 
   return (
     <aside aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-r border-line bg-panel">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.title}</h2>
-        <div className="flex items-center">
-          <IconButton label={t.github} icon={CloudDownload} onClick={() => useProjects.setState({ githubOpen: true })} />
-          <IconButton label={t.close} icon={PanelLeftClose} onClick={() => setPanelOpen(false)} />
-        </div>
-      </header>
+      <PanelHeader>
+        <IconButton label={t.github} icon={CloudDownload} onClick={() => useProjects.setState({ githubOpen: true })} />
+      </PanelHeader>
       {projects.length === 0 ? (
         <Empty>
           <p>{t.none}</p>

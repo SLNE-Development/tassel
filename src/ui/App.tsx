@@ -1,5 +1,6 @@
 import { Toast } from '@base-ui/react/toast';
 import { Tooltip } from '@base-ui/react/tooltip';
+import { useApp } from '../app/store';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
@@ -34,19 +35,26 @@ import { SceneDialogs } from './scene/SceneDialogs';
 export function App() {
   useShortcuts();
   useFormatGuards();
+  const rail = useApp((s) => s.preferences.toolRail);
+  const statusBar = useApp((s) => s.preferences.statusBar);
   return (
     <Toast.Provider toastManager={toastManager} limit={4}>
       <Tooltip.Provider delay={450} closeDelay={0}>
-        <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+        <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden bg-ink">
           <TopBar />
-          <div data-dock-shell className="grid min-h-0 grid-cols-[max(44px,calc(var(--row-h)+12px))_auto_minmax(0,1fr)_auto]">
-            <ToolRail />
-            <DockSide side="left" />
-            <Centre />
-            <DockSide side="right" />
+          {/* The surfaces (rail, panel groups, centre) lie on the ink with the panel gap between them and at the edges. */}
+          <div data-dock-shell className="flex min-h-0 flex-col gap-(--panel-gap) p-(--panel-gap) pt-0">
+            {rail === 'top' && <ToolRail position="top" />}
+            <div className="flex min-h-0 flex-1 gap-(--panel-gap)">
+              {rail === 'left' && <ToolRail position="left" />}
+              <DockSide side="left" />
+              <Centre />
+              <DockSide side="right" />
+              {rail === 'right' && <ToolRail position="right" />}
+            </div>
           </div>
           <DockFit />
-          <StatusBar />
+          {statusBar && <StatusBar />}
         </div>
         {/* A dialog that fails renders a small bar instead of taking the app down; dialogs with an open flag in the ui store can be dismissed through it. */}
         <DialogErrorBoundary onDismiss={() => useUi.setState({ paletteOpen: false })}>

@@ -6,7 +6,7 @@ import { useState, type ReactNode } from 'react';
 import { getAppearance } from '../app/preferences';
 import { services, useApp } from '../app/store';
 import { densities, densityLimits, densityValues, type DensityValues } from '../core/appearance';
-import { defaultPreferences, keptOnReset, type Preferences as PreferenceValues } from '../core/preferences';
+import { defaultPreferences, keptOnReset, toolRailPositions, type Preferences as PreferenceValues } from '../core/preferences';
 import { builtInThemeIds, builtInThemes, CUSTOM_PREFIX, inkOn, isBuiltInThemeId, type Theme } from '../core/themes';
 import { useT } from '../i18n';
 import { dispatch } from './actions';
@@ -341,6 +341,7 @@ function PreferenceSlider({
 
 function PreferencesBody() {
   const t = useT().preferences;
+  const w = useT().workbench;
   const preferences = useApp((s) => s.preferences);
   const decimal = (value: number) => value.toLocaleString(preferences.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // What reset keeps does not count.
@@ -384,6 +385,23 @@ function PreferencesBody() {
                 onChange={(language) => set({ language })}
               />
             </div>
+          </Row>
+        </Section>
+
+        <Section title={w.shell.layout}>
+          <Row label={w.shell.toolRail}>
+            <Segmented
+              label={w.shell.toolRail}
+              value={preferences.toolRail}
+              options={toolRailPositions.map((value) => ({ value, title: w.shell.toolRailPositions[value] }))}
+              onChange={(toolRail) => set({ toolRail })}
+            />
+          </Row>
+          <Row label={w.shell.toolLabels}>
+            <Switch checked={preferences.toolLabels} label={w.shell.toolLabels} onChange={(toolLabels) => set({ toolLabels })} />
+          </Row>
+          <Row label={w.shell.statusBar}>
+            <Switch checked={preferences.statusBar} label={w.shell.statusBar} onChange={(statusBar) => set({ statusBar })} />
           </Row>
         </Section>
 

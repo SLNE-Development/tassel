@@ -73,6 +73,7 @@
   --ok: #6fc28b;
   --selection: #564a24;
   --selection-ink: #ffffff;
+  --viewport: #1a1f22;
   --highlight: #ffb84d;
 
   --scrim: rgb(0 0 0 / 0.42);
@@ -108,6 +109,7 @@
   --color-ok: var(--ok);
   --color-selection: var(--selection);
   --color-selection-ink: var(--selection-ink);
+  --color-viewport: var(--viewport);
 
   --font-sans: var(--font-ui);
   --font-display: var(--font-heading);
@@ -260,6 +262,14 @@ label[for],
   height: calc(var(--row-h) + 4px);
 }
 
+/* With labels the button grows to its text, but never below the square one. */
+.rail-button.rail-labelled {
+  width: auto;
+  height: auto;
+  min-width: calc(var(--row-h) + 4px);
+  min-height: calc(var(--row-h) + 4px);
+}
+
 .rail-group {
   gap: 0.25rem;
 }
@@ -268,6 +278,13 @@ label[for],
   .rail-button {
     width: var(--row-h);
     height: var(--row-h);
+  }
+
+  .rail-button.rail-labelled {
+    width: auto;
+    height: auto;
+    min-width: var(--row-h);
+    min-height: var(--row-h);
   }
 
   .rail-group {
@@ -335,7 +352,7 @@ html[data-motion='off'] *::after {
 /* Outside the layers on purpose: these override the utility classes of the panels inside the dock. */
 /* ---- Dock (src/ui/layout) ---------------------------------------------------------------- */
 
-/* A docked panel fills its group; the dock draws the borders between panels, so a panel's own outer borders go. */
+/* A docked panel fills its group, which is a surface with no borders: a panel's own outer borders go. */
 .dock-panel > * {
   flex: 1 1 0;
   min-height: 0;
@@ -343,18 +360,9 @@ html[data-motion='off'] *::after {
   border-width: 0;
 }
 
-/* The header of a docked panel is its drag handle. */
-.dock-panel > * > header,
-.dock-panel > * > h2 {
+/* The tab strip of a group (and its tabs) is the drag handle of its panels. */
+[data-dock-strip] {
   cursor: grab;
-}
-
-/* A collapsed group keeps only its panel's header. */
-.dock-collapsed .dock-panel > * > :not(header, h2) {
-  display: none;
-}
-.dock-collapsed .dock-panel > * {
-  flex: 0 0 auto;
 }
 
 /* While a divider or a panel is dragged, its cursor holds everywhere and nothing gets selected. */
