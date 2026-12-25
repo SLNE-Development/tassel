@@ -50,17 +50,22 @@ export function edgeLoop(mesh: PolyMesh, edge: Edge): Edge[] {
   return [...backward.reverse(), makeEdge(edge[0], edge[1]), ...forward];
 }
 
-/** The edge ring through `edge`: the opposite edges across consecutive quads. Includes `edge`. */
-export function edgeRing(mesh: PolyMesh, edge: Edge): Edge[] {
+/**
+ * The edge ring through `edge`: the opposite edges across consecutive quads. Includes `edge`.
+ * `faces` are the quads the ring passes through.
+ */
+export function edgeRing(mesh: PolyMesh, edge: Edge): { edges: Edge[]; faces: number[] } {
   const faces = edgeFaces(mesh);
   requireEdge(faces, edge);
   const visited = new Set([edgeKey(edge[0], edge[1])]);
+  const quads = new Set<number>();
   /** Crosses face `fi` from the edge a-b and keeps going; returns the edges found, in walking order. */
   const walk = (a: number, b: number, fi: number): Edge[] => {
     const out: Edge[] = [];
     for (;;) {
       const face = mesh.faces[fi];
       if (face.length !== 4) return out;
+      quads.add(fi);
       const i = face.findIndex((v, k) => edgeKey(v, face[(k + 1) % 4]) === edgeKey(a, b));
       a = face[(i + 2) % 4];
       b = face[(i + 3) % 4];
@@ -76,7 +81,7 @@ export function edgeRing(mesh: PolyMesh, edge: Edge): Edge[] {
   const [first, second] = faces.get(edgeKey(edge[0], edge[1]))!;
   const forward = walk(edge[0], edge[1], first);
   const backward = second === undefined ? [] : walk(edge[0], edge[1], second);
-  return [...backward.reverse(), makeEdge(edge[0], edge[1]), ...forward];
+  return { edges: [...backward.reverse(), makeEdge(edge[0], edge[1]), ...forward], faces: [...quads] };
 }
 
 /** Cuts the ring of quads through `edge` with `cuts` evenly spaced new edge loops. Selects the new edges. */
@@ -91,7 +96,7 @@ export function loopCut(mesh: PolyMesh, edge: Edge, cuts: number): MeshOpResult 
   // `cuts` new vertices on every ring edge, stored from the lower to the higher vertex index.
   const positions = [...mesh.positions];
   const split = new Map<string, number[]>();
-  for (const [a, b] of edgeRing(mesh, edge)) {
+  for (const [a, b] of edgeRing(mesh, edge).edges) {
     const added: number[] = [];
     for (let j = 1; j <= cuts; j++) {
       const t = j / (cuts + 1);

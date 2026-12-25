@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Edge, PolyMesh } from '../../types';
 import { edges } from '../polymesh';
 import { createPrimitive } from '../primitives';
+import { selectionFromElements } from '../selection';
 import { edgeKey } from '../topology';
 import { expectOutward, expectSolid, position, signedVolume, vertexCount } from './bevel-testkit';
 import { edgeLoop, edgeRing, loopCut } from './loops';
@@ -92,34 +93,71 @@ describe('edgeLoop', () => {
 
 describe('edgeRing', () => {
   it('cube: the four parallel edges', () => {
-    const ring = edgeRing(cube, [4, 5]);
+    const ring = edgeRing(cube, [4, 5]).edges;
     expectEdgeList(cube, ring);
     expect(keys(ring)).toEqual(keys([[4, 5], [6, 7], [2, 3], [0, 1]]));
   });
 
   it('closes around the torus in both directions', () => {
-    const acrossMinor = edgeRing(torus, [torusAt(0, 0), torusAt(1, 0)]);
+    const acrossMinor = edgeRing(torus, [torusAt(0, 0), torusAt(1, 0)]).edges;
     expectEdgeList(torus, acrossMinor);
     expect(keys(acrossMinor)).toEqual(keys(Array.from({ length: MINOR }, (_, k) => [torusAt(0, k), torusAt(1, k)] as Edge)));
-    const acrossMajor = edgeRing(torus, [torusAt(0, 0), torusAt(0, 1)]);
+    const acrossMajor = edgeRing(torus, [torusAt(0, 0), torusAt(0, 1)]).edges;
     expect(keys(acrossMajor)).toEqual(keys(Array.from({ length: SEG }, (_, i) => [torusAt(i, 0), torusAt(i, 1)] as Edge)));
   });
 
   it('cylinder: side edges ring around, a rim edge stops at the caps', () => {
-    expect(keys(edgeRing(cylinder, [0, SEG]))).toEqual(keys(Array.from({ length: SEG }, (_, i) => [i, SEG + i] as Edge)));
-    expect(keys(edgeRing(cylinder, [SEG, SEG + 1]))).toEqual(keys([[0, 1], [SEG, SEG + 1]]));
+    expect(keys(edgeRing(cylinder, [0, SEG]).edges)).toEqual(keys(Array.from({ length: SEG }, (_, i) => [i, SEG + i] as Edge)));
+    expect(keys(edgeRing(cylinder, [SEG, SEG + 1]).edges)).toEqual(keys([[0, 1], [SEG, SEG + 1]]));
   });
 
   it('uv_sphere: stops at the pole triangles', () => {
-    const ring = edgeRing(sphere, [sphereAt(3, 0), sphereAt(3, 1)]);
+    const ring = edgeRing(sphere, [sphereAt(3, 0), sphereAt(3, 1)]).edges;
     expect(keys(ring)).toEqual(keys(Array.from({ length: RINGS - 1 }, (_, r) => [sphereAt(r + 1, 0), sphereAt(r + 1, 1)] as Edge)));
-    expect(edgeRing(sphere, [sphereAt(3, 0), sphereAt(4, 0)])).toHaveLength(SEG);
+    expect(edgeRing(sphere, [sphereAt(3, 0), sphereAt(4, 0)]).edges).toHaveLength(SEG);
     // An edge between two triangles is a ring of its own.
-    expect(edgeRing(sphere, [0, sphereAt(1, 0)])).toEqual([[0, sphereAt(1, 0)]]);
+    expect(edgeRing(sphere, [0, sphereAt(1, 0)]).edges).toEqual([[0, sphereAt(1, 0)]]);
   });
 
   it('rejects an edge that does not exist', () => {
     expect(() => edgeRing(cube, [0, 6])).toThrow(/not an edge/);
+  });
+});
+
+describe('edgeRing quads', () => {
+  const sorted = (list: readonly number[]) => [...list].sort((a, b) => a - b);
+  const faceMode = (mesh: PolyMesh, edge: Edge) => sorted(selectionFromElements(mesh, 'face', { faces: edgeRing(mesh, edge).faces }).faces);
+  const quadsOf = (mesh: PolyMesh) => mesh.faces.flatMap((f, i) => (f.length === 4 ? [i] : []));
+
+  it('cylinder: the side quads, not the caps', () => {
+    const tube = createPrimitive('cylinder', { segments: 12 });
+    expect(quadsOf(tube)).toHaveLength(12);
+    expect(faceMode(tube, [0, 12])).toEqual(quadsOf(tube));
+  });
+
+  it('cube: the four faces around it', () => {
+    expect(faceMode(cube, [6, 7])).toEqual([0, 1, 4, 5]);
+  });
+
+  // A strip of two quads along x: bottom vertices 0 1 2, top vertices 3 4 5.
+  const positions = [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0];
+  const quads = [[0, 1, 4, 3], [1, 2, 5, 4]];
+
+  it('open strip: both quads, from an inner or a boundary edge', () => {
+    const strip: PolyMesh = { positions, faces: quads };
+    for (const edge of [[1, 4], [0, 3], [2, 5]] as Edge[]) expect(faceMode(strip, edge)).toEqual([0, 1]);
+  });
+
+  it('a triangle or n-gon at the end of the ring is not part of it', () => {
+    const triangle: PolyMesh = { positions: [...positions, 3, 0.5, 0], faces: [...quads, [2, 6, 5]] };
+    expect(faceMode(triangle, [0, 3])).toEqual([0, 1]);
+    const ngon: PolyMesh = { positions: [...positions, 3, 0, 0, 4, 0.5, 0, 3, 1, 0], faces: [...quads, [2, 6, 7, 8, 5]] };
+    expect(faceMode(ngon, [0, 3])).toEqual([0, 1]);
+  });
+
+  it('an edge without any quad gives the edge alone and no face', () => {
+    const triangle: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] };
+    expect(edgeRing(triangle, [0, 1])).toEqual({ edges: [[0, 1]], faces: [] });
   });
 });
 

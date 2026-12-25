@@ -337,8 +337,10 @@ export const meshCommands = [
     history: false,
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
-      const edges = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
-      return select(ctx, selectionFromElements(mesh, edit.elementMode, { edges }), p.action);
+      const { edges, faces } = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
+      // In face mode the quads of the ring, not every face whose corners happen to lie on its edges (a cylinder's caps).
+      const elements = edit.elementMode === 'face' ? { faces } : { edges };
+      return select(ctx, selectionFromElements(mesh, edit.elementMode, elements), p.action);
     },
   }),
 
