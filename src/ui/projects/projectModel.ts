@@ -65,6 +65,15 @@ export function relativeTo(root: string, path: string): string | null {
   return inside ? full.slice(prefix.length) : null;
 }
 
+/** Whether two absolute paths name the same file. Windows paths (drive or UNC) ignore letter case. */
+export function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const slashed = p.replace(/\\/g, '/');
+    return /^([a-zA-Z]:|\/\/)/.test(slashed) ? slashed.toLowerCase() : slashed;
+  };
+  return norm(a) === norm(b);
+}
+
 /** Adds `.extension` unless the name already ends with it. */
 export function withExtension(name: string, extension: string): string {
   return name.toLowerCase().endsWith(`.${extension}`) ? name : `${name}.${extension}`;
