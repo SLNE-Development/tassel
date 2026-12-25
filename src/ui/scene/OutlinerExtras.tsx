@@ -8,6 +8,7 @@ import { matchesWhere, parseMetaSelector } from '../../core/meta';
 import type { DocState } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
+import { openAsset } from '../loadDocument';
 import { itemClass, MenuSeparator } from '../menu';
 import { notifyError } from '../toast';
 import { useSceneUi } from './sceneUi';
@@ -160,7 +161,7 @@ export function AssetContextItems({ id }: { id: string }) {
   return (
     <>
       <MenuSeparator />
-      <Item icon={FolderOpen} title={t.prefabs.open} onClick={() => dispatch('asset.open', { asset: assetId })} />
+      <Item icon={FolderOpen} title={t.prefabs.open} onClick={() => openAsset(assetId)} />
       <Item icon={MousePointerClick} title={t.prefabs.selectInstances} onClick={() => dispatch('asset.select_instances', { asset: assetId })} />
       <Item icon={Replace} title={t.prefabs.replaceWith} onClick={() => useSceneUi.setState({ replaceFrom: assetId })} />
     </>
