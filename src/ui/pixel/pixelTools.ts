@@ -6,7 +6,7 @@ import type { PixelOp, PixelPaint, PixelRect, Px, SelectionShape, SelectMode } f
 import type { CuboidFaceName } from '../../core/types';
 import { maskToShape, rgbToHex, selectionMask } from '../../imaging/pixelArt';
 import { pixelSession } from './pixelSession';
-import { shownFrame, usePixel, type PixelSelection, type PixelUiState } from './pixelStore';
+import { shownFrame, usePixel, type PixelSelection, type PixelTool, type PixelUiState } from './pixelStore';
 
 // The pixel tools, shared by the 2D texture editor and the 3D view: both translate the pointer into texture
 // pixels and hand it to the one controller, which previews in the pixel session and commits one command
@@ -46,6 +46,15 @@ const pixelOf = (p: PixelPointer): Px => [Math.floor(p.x), Math.floor(p.y)];
 
 function paintOf(ui: PixelUiState, erase: boolean, color = ui.primary): PixelPaint {
   return { color, opacity: ui.opacity, blend: ui.blend, lockAlpha: ui.lockAlpha, erase };
+}
+
+/** Which of the shared paint switches change what a tool does: the ones its options have to show. */
+export function toolOptions(tool: PixelTool): { lockAlpha: boolean; eraseMode: boolean } {
+  return {
+    lockAlpha: tool === 'brush' || tool === 'eraser' || tool === 'fill' || tool === 'shape' || tool === 'gradient' || tool === 'copy',
+    // The eraser always erases, so it has nothing to switch.
+    eraseMode: tool === 'brush' || tool === 'fill' || tool === 'shape',
+  };
 }
 
 /** The selection as the commands take it (undefined: nothing selected = everywhere). */
