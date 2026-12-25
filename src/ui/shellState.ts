@@ -11,7 +11,7 @@ import { objectClipboard, setObjectClipboard } from '../core/objectClipboard';
 import { serializeProject } from '../core/project';
 import { withDoc } from '../core/state';
 import { sameFileContent } from '../core/savedState';
-import type { Doc } from '../core/types';
+import type { Doc, DocState, Texture } from '../core/types';
 import { getT } from '../i18n';
 import { notifyInfo } from './toast';
 
@@ -52,6 +52,28 @@ export function canReopenClosed(): boolean {
   return closed.length > 0;
 }
 
+/** What a library refresh changes of a linked texture without making the document unsaved (library.ts replaceImage). */
+const LIBRARY_IMAGE_FIELDS: ReadonlySet<string> = new Set(['data', 'width', 'height', 'animation']);
+
+/** Texture `a` is `b`, or a linked texture that differs only in the image the library file gave it. */
+function sameUpToImage(a: Texture, b: Texture): boolean {
+  if (a === b) return true;
+  if (!a.link || !b.link) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Texture>;
+  return [...keys].every((key) => LIBRARY_IMAGE_FIELDS.has(key) || a[key] === b[key]);
+}
+
+/**
+ * Whether `now` is still what was loaded: `sameFileContent`, except that a linked texture may have got a newer
+ * image from its library file meanwhile (a refresh queued when the tab opened), which is no edit of the user's.
+ */
+function sameUpToLibraryImages(now: DocState, loaded: DocState): boolean {
+  if (sameFileContent(now, loaded)) return true;
+  if (!sameFileContent({ ...now, textures: loaded.textures }, loaded)) return false;
+  const ids = Object.keys(now.textures);
+  return ids.length === Object.keys(loaded.textures).length && ids.every((id) => loaded.textures[id] && sameUpToImage(now.textures[id], loaded.textures[id]));
+}
+
 /** Ctrl+Shift+T: opens the most recently closed tab again (from its last state, without its undo history). */
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
@@ -74,7 +96,7 @@ export async function reopenClosed(): Promise<void> {
     const now = app.docs[opened.id];
     // Only the tab as it was loaded: what happened to it since may not be in the file.
     const untouched =
-      now && !now.savedState && now.name === loaded.name && now.filePath === loaded.filePath && now.past.length === 0 && now.future.length === 0 && sameFileContent(now.state, loaded.state);
+      now && !now.savedState && now.name === loaded.name && now.filePath === loaded.filePath && now.past.length === 0 && now.future.length === 0 && sameUpToLibraryImages(now.state, loaded.state);
     return untouched ? withDoc(app, { ...now, dirty: false, savedState: now.state }) : app;
   }, true);
 }

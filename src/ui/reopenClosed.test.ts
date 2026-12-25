@@ -1,6 +1,7 @@
 // Ctrl+Shift+T: the reopened tab only counts as saved if it was saved and its file still has its content.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, useApp } from '../app/store';
+import * as project from '../core/project';
 import { serializeProject } from '../core/project';
 import { activeDoc, createAppState } from '../core/state';
 
@@ -38,6 +39,16 @@ const { rememberFileTime } = await import('../bridge/fileTimes');
 installShellWatch();
 
 const PATH = 'C:/a.tessel';
+
+/** A PNG header (signature + IHDR) of the given size; `tag` makes images of the same size differ. */
+function png(tag: number): string {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(bytes.buffer).setUint32(16, 16);
+  new DataView(bytes.buffer).setUint32(20, 16);
+  bytes.set([8, 6, 0, 0, 0, tag, 0, 0, 0], 24);
+  return Buffer.from(bytes).toString('base64');
+}
 const current = () => activeDoc(useApp.getState());
 const addCube = () => execute('scene.add_primitive', { type: 'cube' });
 
@@ -179,6 +190,87 @@ describe('a reopened tab', () => {
     await reopened;
     expect(current().dirty).toBe(true);
     expect(current().savedState).toBeUndefined();
+  });
+
+  it('is saved if its file holds the content written differently', async () => {
+    await addCube();
+    await save();
+    disk.set(PATH, JSON.stringify(JSON.parse(disk.get(PATH)!), null, 2));
+    expect(disk.get(PATH)).not.toBe(serializeProject(current(), { compact: true }));
+    const parse = vi.spyOn(project, 'parseProject');
+    await closeAndReopen();
+    expect(current().dirty).toBe(false);
+    expect(parse).toHaveBeenCalled();
+    parse.mockRestore();
+  });
+
+  it('is saved although a linked texture got the newer image of its library file while the file was read', async () => {
+    await addCube();
+    const texture = (await execute('texture.add', { name: 'rock', mimeType: 'image/png', data: png(1), width: 16, height: 16 })) as { id: string };
+    const id = texture.id;
+    const link = { namespace: 'minecraft', path: 'block/rock' };
+    useApp.setState((app) => {
+      const doc = app.docs[app.activeDocId];
+      return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { ...doc.state.textures, [id]: { ...doc.state.textures[id], link } } } } } };
+    }, true);
+    await save();
+    await execute('document.close', { id: current().id });
+    const file = holdReads();
+    const reopened = reopenClosed();
+    await file.reading;
+    // What library.refresh does to a tab that was just opened: a new image, no undo step, not unsaved.
+    useApp.setState((app) => {
+      const doc = app.docs[app.activeDocId];
+      return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { ...doc.state.textures, [id]: { ...doc.state.textures[id], data: png(2) } } } } } };
+    }, true);
+    file.release();
+    await reopened;
+    expect(current().state.textures[id].data).toBe(png(2));
+    expect(current()).toMatchObject({ dirty: false });
+  });
+
+  it('stays unsaved if an unlinked texture changed while the file was read', async () => {
+    await addCube();
+    const id = ((await execute('texture.add', { name: 'rock', mimeType: 'image/png', data: png(1), width: 16, height: 16 })) as { id: string }).id;
+    await save();
+    await execute('document.close', { id: current().id });
+    const file = holdReads();
+    const reopened = reopenClosed();
+    await file.reading;
+    useApp.setState((app) => {
+      const doc = app.docs[app.activeDocId];
+      return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { ...doc.state.textures, [id]: { ...doc.state.textures[id], data: png(2) } } } } } };
+    }, true);
+    file.release();
+    await reopened;
+    expect(current().dirty).toBe(true);
+  });
+
+  it('leaves the tab alone if it was closed while the file was read', async () => {
+    await addCube();
+    await save();
+    await execute('document.close', { id: current().id });
+    const file = holdReads();
+    const reopened = reopenClosed();
+    await file.reading;
+    const id = current().id;
+    await execute('document.close', { id });
+    file.release();
+    await reopened;
+    expect(useApp.getState().docs[id]).toBeUndefined();
+  });
+
+  it('leaves the tab detached if it lost its file while the file was read', async () => {
+    await addCube();
+    await save();
+    await execute('document.close', { id: current().id });
+    const file = holdReads();
+    const reopened = reopenClosed();
+    await file.reading;
+    useApp.setState((app) => ({ ...app, docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], filePath: null } } }), true);
+    file.release();
+    await reopened;
+    expect(current()).toMatchObject({ dirty: true, filePath: null });
   });
 
   it('keeps the order of two quick presses', async () => {
