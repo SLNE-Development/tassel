@@ -14,8 +14,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 const { handleCall } = await import('./mcp');
 
-const call = async (command: string, params?: unknown) => {
-  await handleCall({ requestId: 'r', command, params });
+// The backend labels every command of a transaction batch.
+const call = async (command: string, params: Record<string, unknown> = {}) => {
+  await handleCall({ requestId: 'r', command, params: { ...params, transactionLabel: 'tx' } });
   return responses.at(-1)!;
 };
 

@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { noteAgentActivity } from '../app/agentActivity';
 import { execute, useApp } from '../app/store';
 import { commands, commandsById } from '../core/commands';
-import { noteAgentCallEnd, noteAgentCallStart } from '../core/commands/transaction';
 import { documentIdDescription, documentTargeting } from '../core/commands/targeting';
 import { formatNote } from '../core/formats';
 import { own } from '../core/state';
@@ -81,6 +80,20 @@ export function splitDocumentId(command: string, params: unknown): { params: unk
   return { params: rest, documentId };
 }
 
+/** Reserved per-call field: the backend adds it to every command of a transaction batch (src-tauri batch.rs). */
+export const TRANSACTION_FIELD = 'transactionLabel';
+
+/**
+ * Takes the transaction label the backend adds to the commands of a `batch { transaction: true }` out of the
+ * params: it is not a parameter of the command but names the transaction the command belongs to
+ * (`execute`'s `transaction` option). Calls without it (the user, a second MCP client) are not the batch's.
+ */
+export function splitTransactionLabel(params: unknown): { params: unknown; transaction?: string } {
+  if (typeof params !== 'object' || params === null || Array.isArray(params) || !Object.hasOwn(params, TRANSACTION_FIELD)) return { params };
+  const { [TRANSACTION_FIELD]: label, ...rest } = params as Record<string, unknown>;
+  return typeof label === 'string' && label !== '' ? { params: rest, transaction: label } : { params: rest };
+}
+
 /**
  * The open document a tool call works in, for the activity indicator on its tab; null for calls that are
  * not about one document (listing documents, preferences, ...). `params` and `documentId` as `splitDocumentId` returns them.
@@ -122,22 +135,18 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
   const controller = new AbortController();
   inflight.set(requestId, controller);
   try {
-    const call = splitDocumentId(command, params ?? {});
+    const tagged = splitTransactionLabel(params ?? {});
+    const call = splitDocumentId(command, tagged.params);
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
-    // An open transaction tells this command from edits made in the editor (see noteAgentCallStart).
-    noteAgentCallStart(useApp.getState());
-    let result: unknown;
-    try {
-      result = await execute(
-        command,
-        call.params,
-        call.documentId === undefined ? { origin: 'agent', signal: controller.signal } : { documentId: call.documentId, origin: 'agent', signal: controller.signal },
-      );
-    } finally {
-      noteAgentCallEnd(useApp.getState());
-    }
+    // The label tells an open transaction which commands are the batch's own (see ExecuteOptions.transaction).
+    const result = await execute(command, call.params, {
+      origin: 'agent',
+      signal: controller.signal,
+      ...(call.documentId === undefined ? {} : { documentId: call.documentId }),
+      ...(tagged.transaction === undefined ? {} : { transaction: tagged.transaction }),
+    });
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;
     if (typeof opened === 'string') noteAgentActivity(opened);
     else if (worked && own(useApp.getState().docs, worked)) noteAgentActivity(worked);

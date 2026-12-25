@@ -5,7 +5,7 @@ import { documentCommands } from './document';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
 import { runCommandOn } from './targeting';
-import { noteAgentCallEnd, noteAgentCallStart, transactionCommands } from './transaction';
+import { startEntry, transactionCommands } from './transaction';
 
 const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...transactionCommands].map((c) => [c.id, c]));
 
@@ -86,14 +86,14 @@ describe('commit', () => {
   });
 });
 
-// A command the way the MCP bridge runs it: with the tracker hooks around it.
+// A command the way the command queue runs one of the batch: an entry labelled with the transaction.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function agent(id: string, params?: unknown): Promise<any> {
-  noteAgentCallStart(app);
+async function agent(id: string, params?: unknown, documentId?: string): Promise<any> {
+  const settled = startEntry(app, 'tx', id);
   try {
-    return await run(id, params);
+    return documentId ? await runCommandOn(byId.get(id)!, ctx, params, documentId) : await run(id, params);
   } finally {
-    noteAgentCallEnd(app);
+    settled(app);
   }
 }
 
@@ -135,9 +135,7 @@ describe('transaction with the bridge telling agent calls from other edits', () 
     const first = doc().id;
     await agent('history.begin_transaction', { label: 'tx' });
     await agent('scene.add_primitive', { type: 'cube' });
-    noteAgentCallStart(app);
-    await runCommandOn(byId.get('scene.add_primitive')!, ctx, { type: 'cube' }, other); // by the agent too
-    noteAgentCallEnd(app);
+    await agent('scene.add_primitive', { type: 'cube' }, other); // by the agent too
     await run('scene.add_primitive', { type: 'cube' }); // the user, in the first document
     await agent('history.rollback_transaction', { label: 'tx' });
     expect(app.docs[first].future).toHaveLength(1);
@@ -150,30 +148,22 @@ describe('transaction with the bridge telling agent calls from other edits', () 
     await agent('scene.add_primitive', { type: 'cube' });
     await agent('scene.add_primitive', { type: 'cube' });
     await run('scene.add_primitive', { type: 'cube' }); // the user
-    noteAgentCallStart(app);
-    await runCommandOn(byId.get('scene.add_primitive')!, ctx, { type: 'cube' }, other); // by the agent
-    noteAgentCallEnd(app);
+    await agent('scene.add_primitive', { type: 'cube' }, other); // by the agent
     await agent('history.commit_transaction', { label: 'tx' });
     expect(doc().past).toHaveLength(3); // left as it was: its own steps, not one folded step
     expect(app.docs[other].past).toHaveLength(1);
   });
 
-  it('does not take the writes of a running agent call for foreign edits when another call overlaps (depth)', async () => {
+  it('counts every change as the batch\'s own when the begin call carried no label (no queue, no backend)', async () => {
     const first = doc().id;
-    await agent('history.begin_transaction', { label: 'tx' });
-    // Call A starts and has written something already when call B starts.
-    noteAgentCallStart(app);
-    await run('scene.add_primitive', { type: 'cube' }); // A's partial write
-    noteAgentCallStart(app);
-    const created = (await run('document.new', { name: 'B', activate: false })).id; // B's document
-    noteAgentCallEnd(app); // B ends first
-    await run('scene.add_primitive', { type: 'cube' }); // A writes more
-    noteAgentCallEnd(app); // A ends
-    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    const before = doc().state;
+    await run('history.begin_transaction', { label: 'tx' });
+    await run('scene.add_primitive', { type: 'cube' });
+    const created = (await run('document.new', { name: 'B', activate: false })).id;
+    const result = await run('history.rollback_transaction', { label: 'tx' });
     expect(result).toMatchObject({ rolledBack: true, closed: 1 });
     expect(app.docs[created]).toBeUndefined();
-    expect(app.docs[first].state.order).toHaveLength(0);
-    expect(app.docs[first].future).toHaveLength(0); // A's writes were not taken for the user's
+    expect(app.docs[first].state).toBe(before);
   });
 
   it('does not take a rename or a save for an edit of somebody else', async () => {

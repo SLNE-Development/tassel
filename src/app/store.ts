@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { commandsById } from '../core/commands';
 import type { CommandContext } from '../core/commands/registry';
 import { runCommandOn } from '../core/commands/targeting';
+import { startEntry } from '../core/commands/transaction';
 import { activeDoc, createAppState } from '../core/state';
 import type { AppState, Doc, DocState, Services } from '../core/types';
 
@@ -35,6 +36,12 @@ export interface ExecuteOptions {
   origin?: 'agent' | 'user';
   /** Aborting before the command has started (it still waits in the queue) drops it; once it runs, it runs to its end. */
   signal?: AbortSignal;
+  /**
+   * Label of the transaction batch (history.begin_transaction) the command belongs to: the backend adds it to
+   * every command of a `batch { transaction: true }`. The command queue uses it to count the changes made
+   * while this entry runs as the batch's own, and every other change as somebody else's (see transaction.ts).
+   */
+  transaction?: string;
 }
 
 /**
@@ -67,7 +74,7 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
   const run = () => runCommandOn(def, ctx, params, options?.documentId);
   const start = () => jobWrapper?.(id, params, options, run) ?? run();
-  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true);
+  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true, options?.transaction, id);
 }
 
 /**
@@ -77,8 +84,22 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
  * it rejects with "... was withdrawn before it started" and the queue goes on. Once started, an entry
  * runs to its end. A concurrent entry (a render) starts after the queue too but nothing waits for it.
  */
-function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false): Promise<T> {
-  const guarded = () => (signal?.aborted ? Promise.reject(new Error(`${what} was withdrawn before it started`)) : start());
+function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false, transaction?: string, command?: string): Promise<T> {
+  const guarded = () => {
+    if (signal?.aborted) return Promise.reject(new Error(`${what} was withdrawn before it started`));
+    // An open transaction learns who did what from the moment the entry really starts to the moment it settles.
+    // A concurrent entry (a render) never writes, so it opens no such window.
+    const settled = concurrent ? null : startEntry(useApp.getState(), transaction, command);
+    if (!settled) return start();
+    let running: Promise<T>;
+    try {
+      running = start();
+    } catch (error) {
+      settled(useApp.getState());
+      throw error;
+    }
+    return running.finally(() => settled(useApp.getState()));
+  };
   const result = tail ? tail.then(guarded) : guarded();
   if (concurrent) return result;
   const settled: Promise<void> = result.then(
