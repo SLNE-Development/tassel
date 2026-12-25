@@ -198,7 +198,16 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
     const lineNumber = linesRead;
     // A trailing backslash continues the statement. Comments and names may just end in one.
     if (!/^(#|(o|g|usemtl)\s)/.test(line)) {
-      while (line.endsWith('\\')) line = `${line.slice(0, -1)} ${lineStart < text.length ? readLine() : ''}`.trim();
+      if (line.endsWith('\\')) {
+        // Joined once at the end: appending line by line takes quadratic time.
+        const pieces: string[] = [];
+        while (line.endsWith('\\')) {
+          pieces.push(line.slice(0, -1));
+          line = lineStart < text.length ? readLine() : '';
+        }
+        pieces.push(line);
+        line = pieces.join(' ').trim();
+      }
     }
     if (line.startsWith('# tessel:material ')) {
       // Written by Tessel's exporter: the material's real name for the space-free one in `usemtl`.

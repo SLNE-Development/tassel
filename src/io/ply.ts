@@ -262,7 +262,15 @@ export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
   if (!position) throw new FileError('The PLY file contains no geometry');
 
   // A face that names the same position twice in a row (a quad used as a triangle) loses the double corner.
-  const same = (a: number, b: number) => [0, 1, 2].every((k) => tidyFloat(position[a * 3 + k]) === tidyFloat(position[b * 3 + k]));
+  // Nearly all pairs are far apart: only numbers that differ by float noise are rounded to compare them.
+  const same = (a: number, b: number) => {
+    for (let k = 0; k < 3; k++) {
+      const x = position[a * 3 + k];
+      const y = position[b * 3 + k];
+      if (x !== y && (Math.abs(x - y) > 1e-6 * Math.abs(x) || tidyFloat(x) !== tidyFloat(y))) return false;
+    }
+    return true;
+  };
   const hasFaceUvs = faces.some((f) => f.uvs !== null && f.uvs.length > 0 && f.uvs.length === f.corners.length * 2);
   // Coordinates per face make every corner a vertex of its own; welding by position joins them again.
   const cornerPositions: number[] = [];

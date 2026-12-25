@@ -106,6 +106,15 @@ describe('PLY polygons', () => {
   });
 });
 
+describe('PLY corners at the same position', () => {
+  it('are one corner if they differ only by rounding noise', async () => {
+    const doubles = XYZ.map((p) => p.replace('float', 'double'));
+    const quad = (x: string) => shapes(['4 0 1 2 3'], ['0 0 0', '0.1 0 0', `${x} 0 0`, '0 1 0'], [FACE], doubles);
+    expect((await only(quad('0.1000000000001'))).mesh.faces[0]).toHaveLength(3);
+    expect((await only(quad('0.1000001'))).mesh.faces[0]).toHaveLength(4);
+  });
+});
+
 describe('PLY per-face texture coordinates', () => {
   const properties = [FACE, 'property list uchar float texcoord'];
 
