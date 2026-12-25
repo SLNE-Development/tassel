@@ -7,6 +7,7 @@ import { Segmented, Switch } from '../controls';
 import { notifyError, notifySuccess } from '../toast';
 import { inputClass, labelClass, outlineButton, primaryButton, ProjectDialog, quietButton } from './dialogParts';
 import { folderForRepo } from './projectModel';
+import { signInFlow } from './signInFlow';
 import { adoptProject, loadAccount, logout, useProjects } from './projectsStore';
 
 const PARENT_KEY = 'tessel.projects.cloneFolder';
@@ -99,34 +100,24 @@ function SignIn() {
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [waiting, setWaiting] = useState(false);
 
-  useEffect(() => () => void githubApi.loginCancel().catch(() => undefined), []);
-
-  const start = async () => {
-    try {
-      setWaiting(true);
-      const device = await githubApi.loginStart();
-      setCode(device);
-      const user = await githubApi.loginWait();
-      notifySuccess(t.signedIn, user.login);
-      await loadAccount();
-    } catch (error) {
-      notifyError(error);
-      setCode(null);
-    } finally {
-      setWaiting(false);
-    }
-  };
-  const cancel = () => {
-    void githubApi.loginCancel();
-    setCode(null);
-    setWaiting(false);
-  };
+  const [flow] = useState(() =>
+    signInFlow(githubApi, {
+      code: setCode,
+      waiting: setWaiting,
+      signedIn: (user) => {
+        notifySuccess(t.signedIn, user.login);
+        void loadAccount();
+      },
+      failed: notifyError,
+    }),
+  );
+  useEffect(() => flow.cancel, [flow]);
 
   if (!code) {
     return (
       <div className="flex flex-col items-start gap-3">
         <p className="text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.signInText}</p>
-        <button className={primaryButton} disabled={waiting} onClick={() => void start()}>
+        <button className={primaryButton} disabled={waiting} onClick={() => void flow.start()}>
           {waiting ? <LoaderCircle size={14} className="animate-spin" /> : t.signIn}
         </button>
         <TokenSignIn />
@@ -154,7 +145,7 @@ function SignIn() {
         <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
         {t.waitingForGitHub}
       </p>
-      <button className={quietButton} onClick={cancel}>
+      <button className={quietButton} onClick={flow.cancel}>
         {dict.dialogs.cancel}
       </button>
     </div>

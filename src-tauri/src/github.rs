@@ -329,7 +329,7 @@ impl GitHub {
   /// Asks GitHub for a device code; the user enters it on the verification page.
   pub async fn start_login(&self) -> Result<DeviceCode, String> {
     let client_id = self.client_id().ok_or(NOT_CONFIGURED)?;
-    self.generation.fetch_add(1, Ordering::SeqCst);
+    let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let response = self
       .http
       .post(format!("{}/device/code", self.oauth))
@@ -340,7 +340,12 @@ impl GitHub {
       .map_err(offline)?;
     let value: Value = response.json().await.map_err(offline)?;
     let code = parse_device_code(&value)?;
-    *self.pending.lock().unwrap() = Some(PendingLogin { code: code.clone(), expires_at: Instant::now() + Duration::from_secs(code.expires_in) });
+    let mut pending = self.pending.lock().unwrap();
+    // An answer that arrives late must not replace a newer code or undo a cancel (checked under the lock).
+    if self.generation.load(Ordering::SeqCst) != generation {
+      return Err(CANCELLED.into());
+    }
+    *pending = Some(PendingLogin { code: code.clone(), expires_at: Instant::now() + Duration::from_secs(code.expires_in) });
     Ok(code)
   }
 
@@ -375,6 +380,10 @@ impl GitHub {
         .await
         .map_err(offline)?;
       let value: Value = response.json().await.map_err(offline)?;
+      // Cancelled or restarted while GitHub answered: the pending code is no longer ours.
+      if self.generation.load(Ordering::SeqCst) != generation {
+        return Err(CANCELLED.into());
+      }
       match parse_poll(&value) {
         Poll::Pending => {}
         Poll::SlowDown => interval += 5,
@@ -383,9 +392,6 @@ impl GitHub {
           return Err(message);
         }
         Poll::Token(token) => {
-          if self.generation.load(Ordering::SeqCst) != generation {
-            return Err(CANCELLED.into());
-          }
           *self.pending.lock().unwrap() = None;
           self.tokens.set(&token)?;
           self.forget();
@@ -836,6 +842,81 @@ mod tests {
     github.tokens.set("gho_secret").unwrap();
     assert!(run(github.account()).unwrap_err().contains("Could not reach GitHub"));
     assert_eq!(github.token().as_deref(), Some("gho_secret"));
+  }
+
+  /// A stand-in that numbers the device codes and holds back the answer to the request to `slow` until told.
+  fn device_server(slow: &'static str) -> (Server, std::sync::mpsc::Sender<()>) {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(Some(held));
+    let codes = AtomicU64::new(0);
+    let server = Server::new(move |path| {
+      let is_code = path == "/login/device/code";
+      let number = if is_code { codes.fetch_add(1, Ordering::SeqCst) + 1 } else { 0 };
+      if path == slow {
+        let held = held.lock().unwrap().take();
+        if let Some(held) = held {
+          let _ = held.recv_timeout(Duration::from_secs(20));
+        }
+      }
+      if is_code {
+        let code = json!({ "device_code": format!("dev{number}"), "user_code": format!("CODE-{number}"), "verification_uri": "https://github.com/login/device", "interval": 1 });
+        (200, code)
+      } else {
+        (200, json!({ "error": "access_denied" }))
+      }
+    });
+    (server, release)
+  }
+
+  fn wait_for(server: &Server, requests: usize) {
+    let started = Instant::now();
+    while server.requests().len() < requests {
+      assert!(started.elapsed() < Duration::from_secs(10), "no request arrived");
+      std::thread::sleep(Duration::from_millis(10));
+    }
+  }
+
+  fn pending_code(github: &GitHub) -> Option<String> {
+    github.pending.lock().unwrap().as_ref().map(|p| p.code.user_code.clone())
+  }
+
+  #[test]
+  fn a_late_start_does_not_replace_a_newer_sign_in_or_survive_a_cancel() {
+    for cancel in [false, true] {
+      let dir = TempDir::new(&format!("github-late-start-{cancel}"));
+      let (server, release) = device_server("/login/device/code");
+      let mut github = github(&dir);
+      server.serve(&mut github);
+      std::thread::scope(|scope| {
+        let late = scope.spawn(|| run(github.start_login()));
+        wait_for(&server, 1);
+        if cancel {
+          github.cancel_login();
+        } else {
+          run(github.start_login()).unwrap();
+        }
+        release.send(()).unwrap();
+        assert_eq!(late.join().unwrap().unwrap_err(), CANCELLED);
+      });
+      assert_eq!(pending_code(&github), (!cancel).then(|| "CODE-2".to_string()));
+    }
+  }
+
+  #[test]
+  fn an_old_wait_does_not_remove_the_code_of_a_newer_sign_in() {
+    let dir = TempDir::new("github-old-wait");
+    let (server, release) = device_server("/login/oauth/access_token");
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    run(github.start_login()).unwrap();
+    std::thread::scope(|scope| {
+      let old = scope.spawn(|| run(github.wait_login()));
+      wait_for(&server, 2);
+      run(github.start_login()).unwrap();
+      release.send(()).unwrap();
+      assert_eq!(old.join().unwrap().unwrap_err(), CANCELLED);
+    });
+    assert_eq!(pending_code(&github), Some("CODE-2".to_string()));
   }
 
   #[test]
