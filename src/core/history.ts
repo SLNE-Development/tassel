@@ -9,7 +9,7 @@ import type { Doc, DocState, HistoryStep } from './types';
 // history limit drops it; from then on the oldest one left is labelled with the command that made it.
 
 /** Commands that create a document from nothing: their origin entry reads "New document", every other one "Opened". */
-const NEW_DOCUMENT_COMMANDS = new Set(['document.new', 'document.close', 'document.new_item']);
+const NEW_DOCUMENT_COMMANDS = new Set(['document.new', 'document.close']);
 
 export function originStep(command = 'document.new', time = Date.now()): HistoryStep {
   return { command, time, origin: true };

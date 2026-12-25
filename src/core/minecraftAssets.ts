@@ -4,7 +4,7 @@
 // .jar or an unpacked resource pack folder, see the `minecraftAssets` preference). The runtime loader
 // lives in src/mcassets; this file only knows how a `namespace:path` id maps to a file in the pack.
 
-export const DEFAULT_NAMESPACE = 'minecraft';
+const DEFAULT_NAMESPACE = 'minecraft';
 
 /** A parsed `namespace:path` id, e.g. `minecraft:block/stone`. */
 export interface ResourceLocation {
@@ -17,8 +17,6 @@ export const assetKinds = {
   texture: { folder: 'textures', extension: '.png' },
   textureMeta: { folder: 'textures', extension: '.png.mcmeta' },
   model: { folder: 'models', extension: '.json' },
-  /** Item model definitions (`assets/<ns>/items/`, Minecraft 1.21.4 and later). */
-  itemDefinition: { folder: 'items', extension: '.json' },
   blockstate: { folder: 'blockstates', extension: '.json' },
 } as const;
 export type AssetKind = keyof typeof assetKinds;

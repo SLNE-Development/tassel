@@ -12,7 +12,6 @@ import { documentCommands } from './document';
 import { fileCommands } from './files';
 import { fontCommands } from './font';
 import { groupCommands } from './group';
-import { itemCommands } from './item';
 import { jobCommands } from './jobs';
 import { libraryCommands } from './library';
 import { materialCommands } from './material';
@@ -56,7 +55,6 @@ export const commands: readonly AnyCommand[] = [
   ...minecraftParentCommands,
   ...modelImportCommands,
   ...displayCommands,
-  ...itemCommands,
   ...fontCommands,
   ...groupCommands,
   ...materialCommands,

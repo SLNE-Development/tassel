@@ -15,6 +15,7 @@ const removed: [string, string, Record<string, unknown>][] = [
   ['series', 'a Series Format', { series: { name: 'Serie', styles: {}, intro: null, effects: [] } }],
   ['storyboard', 'a Storyboard', { storyboard: { episode: { shots: [] }, frames: [], status: 'draft' } }],
   ['set', 'a Set', { set: { unitMeters: 1, params: [], cameras: [], anchors: [], clips: [], rules: [] } }],
+  ['minecraft_item', 'a Minecraft Item Definition', { item: { namespace: 'minecraft', id: 'apple', version: '26.3', definition: { model: { type: 'minecraft:model', model: 'minecraft:item/apple' } } } }],
 ];
 
 const file = (documentFormat: unknown, rest: Record<string, unknown> = {}) =>

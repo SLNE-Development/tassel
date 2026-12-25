@@ -16,6 +16,16 @@ describe('dropped files', () => {
     );
   });
 
+  it('says why an item definition cannot be opened instead of opening an empty model', async () => {
+    const add = vi.spyOn(toastManager, 'add');
+    const before = Object.keys(useApp.getState().docs);
+    await openDroppedFiles([new File(['{"model":{"type":"minecraft:model","model":"item/gear"}}'], 'gear.json')]);
+    expect(Object.keys(useApp.getState().docs)).toEqual(before);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'error', description: 'This file is a Minecraft item definition, which Tessel does not support. Open the model it names (in assets/<namespace>/models) instead.' }),
+    );
+  });
+
   it('opens the model itself as a plain Java model', async () => {
     const before = Object.keys(useApp.getState().docs).length;
     await openDroppedFiles([new File(['{"elements":[]}'], 'gear.json')]);

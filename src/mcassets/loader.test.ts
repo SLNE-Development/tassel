@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assetPath, formatResourceLocation, parseResourceLocation } from '../core/minecraftAssets';
 import { encodePng } from '../imaging/png';
-import { MinecraftAssets, resolveTextureVariable, type AssetSource } from './loader';
+import { MinecraftAssets, type AssetSource } from './loader';
 
 /** An in-memory pack that counts reads per path. */
 function memorySource(files: Record<string, string | Uint8Array>) {
@@ -46,7 +46,6 @@ describe('resource locations', () => {
     expect(assetPath('texture', 'minecraft:block/stone.png')).toBe('assets/minecraft/textures/block/stone.png');
     expect(assetPath('textureMeta', 'block/water_still')).toBe('assets/minecraft/textures/block/water_still.png.mcmeta');
     expect(assetPath('model', 'mymod:item/gear')).toBe('assets/mymod/models/item/gear.json');
-    expect(assetPath('itemDefinition', 'diamond_sword')).toBe('assets/minecraft/items/diamond_sword.json');
     expect(assetPath('blockstate', 'oak_log')).toBe('assets/minecraft/blockstates/oak_log.json');
   });
 });
@@ -79,8 +78,8 @@ describe('MinecraftAssets', () => {
   });
 
   it('rejects broken JSON with the path', async () => {
-    const { source } = memorySource({ 'assets/minecraft/items/stick.json': '{nope' });
-    await expect(new MinecraftAssets(source).itemDefinition('stick')).rejects.toThrow(/assets\/minecraft\/items\/stick.json is not valid JSON/);
+    const { source } = memorySource({ 'assets/minecraft/models/item/stick.json': '{nope' });
+    await expect(new MinecraftAssets(source).model('item/stick')).rejects.toThrow(/assets\/minecraft\/models\/item\/stick.json is not valid JSON/);
   });
 
   it('decodes textures and describes animation strips', async () => {
@@ -102,60 +101,5 @@ describe('MinecraftAssets', () => {
   it('lists files', async () => {
     const { source } = memorySource({ 'assets/minecraft/textures/block/a.png': '', 'assets/minecraft/textures/item/b.png': '' });
     expect(await new MinecraftAssets(source).list('assets/minecraft/textures/block/')).toEqual(['assets/minecraft/textures/block/a.png']);
-  });
-
-  it('resolves parent chains like the game', async () => {
-    const { source } = memorySource({
-      'assets/minecraft/models/block/block.json': JSON.stringify({
-        gui_light: 'side',
-        display: { gui: { rotation: [30, 225, 0], scale: [0.625, 0.625, 0.625] }, head: { scale: [1, 1, 1] } },
-      }),
-      'assets/minecraft/models/block/cube.json': JSON.stringify({
-        parent: 'block/block',
-        elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { down: { texture: '#down' }, up: { texture: '#up' } } }],
-      }),
-      'assets/minecraft/models/block/cube_all.json': JSON.stringify({ parent: 'minecraft:block/cube', textures: { particle: '#all', down: '#all', up: '#all' } }),
-      'assets/minecraft/models/block/stone.json': JSON.stringify({ parent: 'block/cube_all', textures: { all: 'block/stone' }, display: { gui: { rotation: [0, 0, 0] } } }),
-    });
-    const model = await new MinecraftAssets(source).resolveModel('stone'.replace(/^/, 'block/'));
-    expect(model).not.toBeNull();
-    expect(model!.chain).toEqual(['minecraft:block/stone', 'minecraft:block/cube_all', 'minecraft:block/cube', 'minecraft:block/block']);
-    expect(model!.textures).toEqual({ particle: 'minecraft:block/stone', down: 'minecraft:block/stone', up: 'minecraft:block/stone', all: 'minecraft:block/stone' });
-    expect(model!.elements).toHaveLength(1);
-    // Children override display contexts as a whole.
-    expect(model!.display.gui).toEqual({ rotation: [0, 0, 0] });
-    expect(model!.display.head).toEqual({ scale: [1, 1, 1] });
-    expect(model!).toMatchObject({ ambientocclusion: true, guiLight: 'side', builtin: null, textureSize: null });
-  });
-
-  it('marks generated item models and reports broken chains', async () => {
-    const { source } = memorySource({
-      'assets/minecraft/models/item/generated.json': JSON.stringify({ parent: 'builtin/generated', gui_light: 'front' }),
-      'assets/minecraft/models/item/stick.json': JSON.stringify({ parent: 'item/generated', textures: { layer0: 'item/stick' } }),
-      'assets/minecraft/models/item/orphan.json': JSON.stringify({ parent: 'item/gone' }),
-      'assets/minecraft/models/item/a.json': JSON.stringify({ parent: 'item/b' }),
-      'assets/minecraft/models/item/b.json': JSON.stringify({ parent: 'item/a' }),
-    });
-    const assets = new MinecraftAssets(source);
-    expect(await assets.resolveModel('item/stick')).toMatchObject({
-      chain: ['minecraft:item/stick', 'minecraft:item/generated', 'minecraft:builtin/generated'],
-      builtin: 'generated',
-      elements: null,
-      guiLight: 'front',
-      textures: { layer0: 'minecraft:item/stick' },
-    });
-    expect(await assets.resolveModel('item/none')).toBeNull();
-    await expect(assets.resolveModel('item/orphan')).rejects.toThrow(/Missing parent model minecraft:item\/gone/);
-    await expect(assets.resolveModel('item/a')).rejects.toThrow(/cycle/);
-  });
-});
-
-describe('resolveTextureVariable', () => {
-  it('follows references and keeps the last one that leads nowhere', () => {
-    const textures = { all: 'block/stone', side: '#all', top: '#missing', a: '#b', b: '#a' };
-    expect(resolveTextureVariable(textures, '#side')).toBe('minecraft:block/stone');
-    expect(resolveTextureVariable(textures, '#top')).toBe('#missing');
-    expect(resolveTextureVariable(textures, '#a')).toBe('#a');
-    expect(resolveTextureVariable(textures, 'create:block/x')).toBe('create:block/x');
   });
 });

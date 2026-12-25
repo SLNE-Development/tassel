@@ -3,21 +3,11 @@ import { z } from 'zod';
 import { importBbmodel } from '../bbmodel';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { openJavaModelWithParents, parentModes, type ParentMode } from '../minecraft/openModel';
-import { FACTORY_SIDECAR_REASON, factorySidecarByName, joinPath, looksLikeFactorySidecar, modelFileKind, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { FACTORY_SIDECAR_REASON, factorySidecarByName, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, modelFileKind, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { serializeProject } from '../project';
 import { addDoc, createDoc, uniqueName } from '../state';
 import type { DocState, JavaImage } from '../types';
-import { importItemDefinition } from './item';
-import { looksLikeItemDefinition } from '../minecraft/items/codec';
 import { defineCommand, type CommandContext } from './registry';
-
-function isItemDefinitionJson(text: string): boolean {
-  try {
-    return looksLikeItemDefinition(JSON.parse(text.replace(/^﻿/, '')));
-  } catch {
-    return false;
-  }
-}
 
 const imageSchema = z.object({ data: z.string().min(1), width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) });
 
@@ -69,7 +59,7 @@ async function readModel(service: ModelFileService, path: string, parent: Parent
   }
   const read = await service.readJava(path);
   if (looksLikeFactorySidecar(read.json)) return { skipped: FACTORY_SIDECAR_REASON };
-  if (isItemDefinitionJson(read.json)) return { skipped: 'an item model definition (items/*.json), not a model' };
+  if (looksLikeItemDefinition(read.json)) return { skipped: ITEM_DEFINITION_REASON };
   if (!looksLikeJavaModel(read.json)) return { skipped: 'not a block or item model' };
   const opened = await openJavaModelWithParents(read.json, { fileName: stem, images: read.images, sourcePath: path, parent }, service.source(path));
   return { state: opened.state, warnings: opened.warnings };
@@ -128,8 +118,7 @@ export const modelImportCommands = [
       if (refused) throw new Error(refused);
       const read = await service.readJava(p.path);
       if (looksLikeFactorySidecar(read.json)) throw new Error(`"${p.path}" is ${FACTORY_SIDECAR_REASON}. Open the model .json it belongs to instead.`);
-      // Item model definitions (assets/<ns>/items/<id>.json) open as item definition documents, saved back to the file.
-      if (isItemDefinitionJson(read.json)) return importItemDefinition(ctx, { json: read.json, filePath: p.path, activate: p.activate });
+      if (looksLikeItemDefinition(read.json)) throw new Error(`"${p.path}" is ${ITEM_DEFINITION_REASON}. ${ITEM_DEFINITION_HINT}`);
       const opened = await openJavaModelWithParents(read.json, { fileName: stem, images: read.images, sourcePath: p.path, parent: p.parent }, service.source(p.path));
       const doc = openDoc(ctx, stem, opened.state, p.activate);
       return { id: doc.id, name: doc.name, active: p.activate, format: 'minecraft_java', elements: opened.state.order.length, warnings: opened.warnings, parent: opened.parent };

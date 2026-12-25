@@ -44,7 +44,6 @@ import type {
   ViewportService,
   ViewPreset,
 } from '../core/types';
-import { itemPreviewScene, onItemPreviewChange } from './itemPreview';
 import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
 import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
@@ -124,7 +123,6 @@ export class ViewportEngine {
   private readonly unsubscribePlayback: () => void;
   /** Named areas and the outline the area tool draws (areaOverlay.ts). */
   private readonly areaOverlay = new AreaOverlay();
-  private readonly unsubscribeItemPreview: () => void;
   /**
    * "Kamera-Ansicht": while `previewing`, the viewport is drawn through this camera, posed from the
    * animated camera at the playhead. The user's own camera (`camera` with `orbit`) is not touched and
@@ -325,10 +323,6 @@ export class ViewportEngine {
       this.needsSync = true;
       this.invalidate();
     });
-    this.unsubscribeItemPreview = onItemPreviewChange(() => {
-      this.needsSync = true;
-      this.invalidate();
-    });
 
     this.service = {
       screenshot: (opts, doc) => this.screenshot(opts, doc),
@@ -364,7 +358,6 @@ export class ViewportEngine {
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
     this.areaOverlay.dispose();
-    this.unsubscribeItemPreview();
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onModifierKey);
     window.removeEventListener('keyup', this.onModifierKey);
@@ -509,8 +502,6 @@ export class ViewportEngine {
    * static pose (the mesh is edited where the object rests). Objects that do not move keep their identity.
    */
   private displayed(doc: { id: string; state: DocState }): DocState {
-    // Item definitions have no scene: they show the models picked for the editor's test inputs.
-    if (doc.state.format === 'minecraft_item') return itemPreviewScene(doc.id) ?? doc.state;
     const state = doc.state;
     return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
   }
@@ -999,10 +990,7 @@ export class ViewportEngine {
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
     if (!hit) return null;
-    // Only objects of the document can be picked: item definitions show preview models that are not part of it.
-    const id = hit.object.userData.id as string;
-    const doc = useApp.getState().docs[this.docId ?? ''];
-    return !doc || Object.hasOwn(doc.state.objects, id) ? id : null;
+    return hit.object.userData.id as string;
   }
 
   // ---------------------------------------------------------------- gizmo
