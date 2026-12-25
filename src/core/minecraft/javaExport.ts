@@ -42,6 +42,12 @@ export function textureLocation(texture: Texture): string {
   return ref.namespace && ref.namespace !== 'minecraft' ? `${ref.namespace}:${path}` : path;
 }
 
+/** A "textures" entry: the location, or the object form the imported file had. */
+function textureJson(texture: Texture): string | Json {
+  const sprite = textureLocation(texture);
+  return texture.java?.extra ? { sprite, ...texture.java.extra } : sprite;
+}
+
 const r = (n: number) => tidy(n);
 
 function faceJson(face: CuboidFace, state: DocState, java: JavaModelSettings): Json {
@@ -119,9 +125,9 @@ const rootRules: readonly Rule<RootInput>[] = [
       const refs = Object.entries(java.textureRefs ?? {});
       if (textures.length === 0 && java.particle === null && refs.length === 0) return undefined;
       const out: Json = {};
-      for (const texture of textures) out[texture.java!.key] = textureLocation(texture);
+      for (const texture of textures) out[texture.java!.key] = textureJson(texture);
       const particle = java.particle !== null && Object.hasOwn(state.textures, java.particle) ? state.textures[java.particle] : undefined;
-      if (particle) out.particle = textureLocation(particle);
+      if (particle) out.particle = textureJson(particle);
       // References to variables the parent model defines ("particle": "#all").
       for (const [key, value] of refs) if (!Object.hasOwn(out, key)) out[key] = value;
       return Object.keys(out).length > 0 ? out : undefined;

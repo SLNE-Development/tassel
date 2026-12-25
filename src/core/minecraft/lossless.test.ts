@@ -4,6 +4,7 @@ import { parseProject, serializeProject } from '../project';
 import { activeDoc } from '../state';
 import { exportJavaModel } from './javaExport';
 import { importJavaModel } from './javaImport';
+import { openJavaModelWithParents } from './openModel';
 import { minecraftApp } from './testing';
 
 type Json = Record<string, unknown>;
@@ -166,5 +167,62 @@ describe('chained texture aliases (#41)', () => {
     const { state, warnings } = importJavaModel(JSON.stringify({ textures }));
     expect(JSON.parse(exportJavaModel(state)).textures).toEqual(textures);
     expect(warnings.some((w) => w.includes('cycle'))).toBe(true);
+  });
+});
+
+describe('textures written as objects (#156)', () => {
+  const glass = { sprite: 'block/glass', force_translucent: true };
+  const faces = element({ faces: { north: { uv: [0, 0, 16, 16], texture: '#a' }, south: { uv: [0, 0, 16, 16], texture: '#b' } } });
+
+  it('writes the object form back with every field', () => {
+    for (const textures of [
+      { a: glass, b: { sprite: 'block/stone', later_field: [1, 2] } },
+      { a: glass, b: 'block/stone', particle: glass },
+      { a: { sprite: 'block/glass' }, b: 'block/stone' },
+    ]) {
+      const { state, warnings } = importJavaModel(JSON.stringify({ textures, elements: [faces] }));
+      expect(JSON.parse(exportJavaModel(state)).textures).toEqual(textures);
+      expect(warnings.every((w) => w.includes('was not found'))).toBe(true);
+    }
+  });
+
+  it('keeps variables apart that share the sprite but not the other fields', () => {
+    const textures = { a: glass, b: 'block/glass' };
+    expect(roundtrip({ textures, elements: [faces] }).textures).toEqual(textures);
+  });
+
+  it('accepts objects that refer to another variable', () => {
+    // Without extra fields of its own an alias is resolved like a string one.
+    expect(roundtrip({ textures: { a: { sprite: '#b' }, b: glass }, elements: [faces] }).textures).toEqual({ b: glass });
+    // With extra fields it becomes a texture of its own, so they are not lost.
+    const out = roundtrip({ textures: { a: { sprite: '#b', force_translucent: true }, b: 'block/glass' }, elements: [faces] });
+    expect(out.textures).toEqual({ a: glass, b: 'block/glass' });
+    const { warnings } = importJavaModel(JSON.stringify({ textures: { a: { sprite: '#gone', force_translucent: true } } }));
+    expect(warnings.some((w) => w.includes('force_translucent'))).toBe(true);
+  });
+
+  it('warns about malformed entries', () => {
+    const { warnings } = importJavaModel(JSON.stringify({ textures: { a: 5, b: { force_translucent: true }, c: null } }));
+    for (const key of ['a', 'b', 'c']) expect(warnings.some((w) => w.includes(`"${key}"`))).toBe(true);
+  });
+
+  it('finds the images and reads them through a parent chain, warning about what a merge loses', async () => {
+    const source = {
+      model: async () => ({ textures: { a: glass, b: 7 }, elements: [faces] }),
+      texture: async (id: string) => (id === 'minecraft:block/glass' ? { data: 'AAAA', width: 8, height: 8 } : null),
+    };
+    const { state, warnings } = await openJavaModelWithParents(JSON.stringify({ parent: 'block/pane' }), { parent: 'merge' }, source);
+    expect(Object.values(state.textures).map((t) => [t.name, t.width])).toEqual([['glass', 8]]);
+    expect(warnings.some((w) => w.includes('force_translucent'))).toBe(true);
+    expect(warnings.some((w) => w.includes('"b"'))).toBe(true);
+    const own = await openJavaModelWithParents(JSON.stringify({ textures: { a: glass } }), {}, source);
+    expect(Object.values(own.state.textures)[0].width).toBe(8);
+  });
+
+  it('survives saving and reopening the document', async () => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: JSON.stringify({ textures: { a: glass, b: 'block/stone' }, elements: [faces] }) });
+    const reopened = parseProject(serializeProject(activeDoc(t.app()))).state;
+    expect(JSON.parse(exportJavaModel(reopened)).textures).toEqual({ a: glass, b: 'block/stone' });
   });
 });

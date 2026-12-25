@@ -16,7 +16,7 @@ import { blankFace, syncCuboidObject } from './cuboid';
 import { textureLocation } from './javaExport';
 import { MISSING_TEXTURE_PNG, importJavaModel, parseLocation } from './javaImport';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable } from './textures';
+import { followVariable, textureEntry } from './textures';
 
 /** Where parent models and their textures come from. Missing files resolve to null. */
 export interface JavaModelSource {
@@ -123,12 +123,31 @@ export async function resolveParentChain(
   const display: Record<string, unknown> = {};
   let elements: unknown[] | null = null;
   let textureSize: [number, number] | null = null;
-  for (const model of [...models].reverse()) {
-    if (isObject(model.textures)) for (const [k, v] of Object.entries(model.textures)) if (typeof v === 'string') textures[k] = v;
+  // Only the sprite of an object entry can be inherited; these variables have more than that.
+  const extras = new Map<string, string[]>();
+  for (const [index, model] of [...models.entries()].reverse()) {
+    if (isObject(model.textures)) {
+      for (const [k, v] of Object.entries(model.textures)) {
+        const entry = textureEntry(v);
+        if (!entry) {
+          warnings.push(`Texture variable "${k}" of parent model "${chain[index]}" is neither a location nor an object with a "sprite" and was left out`);
+          continue;
+        }
+        textures[k] = entry.sprite;
+        extras.delete(k);
+        if (entry.extra && Object.keys(entry.extra).length > 0) extras.set(k, Object.keys(entry.extra));
+      }
+    }
     if (isObject(model.display)) for (const [k, v] of Object.entries(model.display)) display[k] = v;
     if (Array.isArray(model.elements)) elements = model.elements;
     const size = model.texture_size;
     if (Array.isArray(size) && size.length === 2 && size.every((n) => Number.isInteger(n) && n >= 1 && n <= 4096)) textureSize = [size[0], size[1]];
+  }
+
+  const lost = [...extras].filter(([key]) => !Object.hasOwn(own, key));
+  if (lost.length > 0) {
+    const fields = [...new Set(lost.flatMap(([, names]) => names))].join('", "');
+    warnings.push(`Parent textures "${lost.map(([key]) => key).join('", "')}" have "${fields}", which merging the parent does not keep`);
   }
 
   // Images of every texture the merged chain (with the model's own variables on top) ends up using.
