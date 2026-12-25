@@ -91,7 +91,7 @@ function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjus
   // `adjust` is a new object on every render; its content decides when the preview is made again.
   const content = JSON.stringify(adjust);
   useEffect(() => {
-    const opened = openAdjustPreview(scope.shapes, closeImageDialog);
+    const opened = openAdjustPreview(scope.shapes, closeImageDialog, scope.framed);
     preview.current = opened;
     return opened.close;
   }, [scope]);
