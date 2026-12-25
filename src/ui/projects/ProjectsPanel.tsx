@@ -196,6 +196,9 @@ function EntryMenuItems({ path, isDir }: { path: string; isDir: boolean }) {
   );
 }
 
+/** DOM id of a tree row (by position: paths are not valid in ids), for aria-activedescendant. */
+const rowId = (index: number) => `project-tree-row-${index}`;
+
 function Tree() {
   const t = useT().projects;
   const entries = useProjects((s) => s.entries);
@@ -212,7 +215,10 @@ function Tree() {
     const row = rows[index];
     const move = (to: number) => {
       const next = rows[Math.max(0, Math.min(rows.length - 1, to))];
-      if (next) useProjects.setState({ selected: next.entry.path });
+      if (!next) return;
+      useProjects.setState({ selected: next.entry.path });
+      // The focus stays on the tree, so the selected row has to be scrolled into view by hand.
+      document.getElementById(rowId(rows.indexOf(next)))?.scrollIntoView({ block: 'nearest' });
     };
     if (e.key === 'ArrowDown') move(index + 1);
     else if (e.key === 'ArrowUp') move(index < 0 ? 0 : index - 1);
@@ -236,17 +242,20 @@ function Tree() {
         role="tree"
         aria-label={t.files}
         tabIndex={0}
+        aria-activedescendant={menuRow ? rowId(rows.indexOf(menuRow)) : undefined}
         className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-1.5 pb-2 outline-none"
         onKeyDown={onKeyDown}
       >
-        {rows.map(({ entry, depth, expanded: open }) => {
+        {rows.map(({ entry, depth, expanded: open }, index) => {
           const Icon = entry.kind === 'dir' ? (open ? FolderOpen : Folder) : kindIcons[fileKind(entry.name)];
           const isSelected = entry.path === selected;
           const mark = entry.git ? gitMarks[entry.git] : null;
           return (
             <div
               key={entry.path}
+              id={rowId(index)}
               role="treeitem"
+              aria-level={depth + 1}
               aria-selected={isSelected}
               aria-expanded={entry.kind === 'dir' ? open : undefined}
               title={entry.path}
