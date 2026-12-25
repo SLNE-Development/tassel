@@ -79,6 +79,13 @@ async function otherCube(): Promise<string> {
   return id;
 }
 
+/** A marked cube that cuts into the first one and shares its top, bottom, front and back planes, for booleans. */
+async function crossingCube(): Promise<string> {
+  const id = await add('Keil');
+  await run('scene.set_transform', { items: [{ id, position: [1, 0, 0] }] });
+  return id;
+}
+
 /** An edit mode operation on the given selection. */
 const edit = (mode: 'vertex' | 'edge' | 'face', elements: number[] | Edge[], command: string, params?: unknown) => async (id: string) => {
   await run('edit.enter', { id });
@@ -160,9 +167,9 @@ const rows: Row[] = [
   {
     command: 'modifier.apply', carries: true,
     note: 'boolean', allNew: true,
-    apply: async (id) => modifier({ type: 'boolean', operation: 'union', targetId: await otherCube() })(id),
-    seams: 4,
-    sharp: 4,
+    apply: async (id) => modifier({ type: 'boolean', operation: 'union', targetId: await crossingCube() })(id),
+    seams: 3,
+    sharp: 5,
     linear: true,
     // The second cube is two steps of its own.
     steps: 4,
@@ -170,11 +177,11 @@ const rows: Row[] = [
   {
     command: 'scene.boolean', carries: true, allNew: true,
     apply: async (id) => {
-      const targetId = await otherCube();
+      const targetId = await crossingCube();
       return on('scene.boolean', () => ({ objectId: id, targetId, operation: 'union' }))(id);
     },
-    seams: 4,
-    sharp: 4,
+    seams: 3,
+    sharp: 5,
     linear: true,
     steps: 3,
   },
@@ -262,27 +269,79 @@ const rows: Row[] = [
   },
 ];
 
+const ids = (list: string) => list.split(/\s+/).filter(Boolean);
+
 /**
- * Commands that cannot lose data of a mesh: they read, select, set other properties, create new meshes from
- * parameters, place or swap whole meshes, or work on cuboid elements (whose mesh comes from the cuboid).
+ * Commands on cuboid elements and on the textures their faces show. The mesh of a cuboid object is rebuilt
+ * from its cuboid (`syncCuboidObject`), which drops seams and sharp edges. That is decided: cuboid objects
+ * will refuse them. (Any other command that changes a cuboid or the textures rebuilds these meshes too.
+ * `library.import` and `library.refresh` can also replace an asset as a whole with the mesh in its file.)
  */
-const others = `
-  app.* view.* assets.* document.* history.* export.* import.* material.* texture.* paint.* library.* minecraft.*
-  display.* font.* preferences.* bake.* render.* anim.* jobs.* job.* area.* instances.* cuboid.* scatter script.run
+const cuboidWriters = ids(`
+  cuboid.add cuboid.list cuboid.update cuboid.move cuboid.resize cuboid.set_pivot cuboid.flip cuboid.rotate90
+  cuboid.center cuboid.set_face cuboid.uv cuboid.auto_cullface cuboid.remove_blank_faces
+  minecraft.get_settings minecraft.set_settings minecraft.set_texture minecraft.set_group_pivot minecraft.validate
+  minecraft.export_json minecraft.get_parent minecraft.show_parent minecraft.hide_parent minecraft.merge_parent
+  library.sources library.list library.get_config library.set_config library.add_folder library.remove_folder
+  library.import library.move library.reveal library.refresh library.save_texture library.save_textures
+  library.link_all
+`);
+
+/**
+ * Commands that cannot lose data of a mesh: they read, select, set other properties, create new meshes (from
+ * parameters, files or copies) or place or swap whole meshes. Every command is named, so that a new one has
+ * to be looked at.
+ */
+const others = ids(`
+  anim.set_range anim.set_key anim.delete_key anim.clear anim.shift_keys anim.add_motion anim.follow_path
+  anim.set_camera_key anim.delete_camera_key anim.camera_orbit anim.get anim.evaluate anim.set_pose
+  anim.move_key anim.show anim.hide anim.set_hold_before anim.preset anim.timeline anim.check anim.clear_warnings
+  app.get_state app.set_workspace app.version app.validate_commands app.capabilities
+  area.define area.list area.delete
+  asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
+  asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
+  assets.get_minecraft assets.set_minecraft assets.detect_minecraft
+  bake.normal bake.ao
+  display.get display.set_slot display.reset_slot display.copy_slot display.paste display.set_gui_light
+  display.list_presets display.apply_preset display.save_preset display.delete_preset display.get_view
+  display.set_view
+  document.new document.list document.switch document.close document.rename document.serialize document.load
+  document.lock document.mark_saved document.import_java document.import_bbmodel document.open_model_file
+  document.convert_models
   edit.enter edit.exit edit.toggle edit.set_element_mode
-  mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
-  mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements uv.get
-  modifier.add modifier.update modifier.remove modifier.move
+  export.file export.gltf
+  font.list
   group.create group.ungroup group.delete group.rename group.move group.select group.set_visible group.list
+  history.undo history.redo history.list history.goto history.begin_transaction history.commit_transaction
+  history.rollback_transaction
+  import.file
+  instances.add instances.list instances.select instances.set instances.remove instances.paint
+  instances.evaluate instances.add_motion instances.clear_animation
+  job.status job.cancel
+  jobs.list jobs.clear_finished
+  material.import material.create material.update material.delete material.duplicate material.assign
+  material.replace material.list
+  mesh.select mesh.select_all mesh.select_none mesh.select_invert mesh.select_linked mesh.select_more
+  mesh.select_less mesh.select_loop mesh.select_ring mesh.select_by mesh.get_elements
+  modifier.add modifier.update modifier.remove modifier.move
+  paint.create_texture paint.add_layer paint.remove_layer paint.move_layer paint.update_layer paint.merge_down
+  paint.flatten paint.stroke paint.fill paint.list_layers paint.pixel_stroke paint.pixel_fill paint.shape
+  paint.gradient paint.move_pixels paint.copy_brush paint.adjust paint.clear paint.clear_unused
+  paint.set_pixels paint.transform paint.frames
+  preferences.get preferences.set preferences.reset
+  render.get_settings render.set_settings render.image render.set_studio
+  scatter script.run
   scene.list_objects scene.get_object scene.query scene.check scene.raycast scene.get_bounds
   scene.check_overlaps scene.add_primitive scene.add_mesh scene.add_meshes scene.add_tube scene.add_text
   scene.delete_objects scene.set_transform scene.transform_objects scene.rename_object scene.set_visible
   scene.set_smooth scene.select scene.select_by scene.select_all scene.set_meta scene.list_meta
-  asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
-  asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
-`
-  .split(/\s+/)
-  .filter(Boolean);
+  texture.add texture.remove texture.rename texture.normal_from_height texture.list texture.get texture.link
+  texture.unlink texture.add_from_library texture.set_animation texture.export
+  uv.get
+  view.set_tool view.set_shading view.screenshot view.get_camera view.set_camera view.set_view view.frame
+  view.get_preview view.set_preview view.set_projection view.set_angle view.save_angle view.delete_angle
+  view.set_renderer view.survey view.visible_objects
+`);
 
 const round = (v: number) => Math.round(v * 1e5) / 1e5;
 const corner = (mesh: PolyMesh, v: number) => [0, 1, 2].map((k) => round(mesh.positions[v * 3 + k])).join();
@@ -404,12 +463,11 @@ describe('syncing', () => {
 
 describe('the table', () => {
   it('has a row for every command that can write a mesh', () => {
-    const covered = new Set([...rows.map((row) => row.command), ...others.filter((name) => !name.endsWith('.*'))]);
-    const families = others.filter((name) => name.endsWith('.*')).map((name) => name.slice(0, -1));
-    const missing = [...commandsById.keys()].filter((id) => !covered.has(id) && !families.some((family) => id.startsWith(family)));
-    expect(missing).toEqual([]);
-    // In these families every command is named one by one.
-    expect(families.filter((family) => ['mesh.', 'modifier.', 'uv.', 'scene.', 'group.', 'asset.', 'edit.'].includes(family))).toEqual([]);
+    const listed = [...new Set(rows.map((row) => row.command)), ...cuboidWriters, ...others];
+    expect([...commandsById.keys()].filter((id) => !listed.includes(id))).toEqual([]);
+    // Each in one place, and no name that no command has (any more).
+    expect(listed.filter((id, i) => listed.indexOf(id) !== i)).toEqual([]);
+    expect(listed.filter((id) => !commandsById.has(id))).toEqual([]);
   });
 
   it('has a row for every modifier type', () => {
