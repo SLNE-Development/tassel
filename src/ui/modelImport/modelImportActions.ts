@@ -1,6 +1,7 @@
 import { execute } from '../../app/store';
 import { looksLikeJavaModel } from '../../core/commands/modelImport';
 import { MINECRAFT_ONLY } from '../../core/formats';
+import { looksLikeItemDefinition } from '../../core/modelFiles';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
 import { registerProjectFileOpener } from '../projects/projectsStore';
@@ -30,8 +31,11 @@ export function registerModelFileOpeners(): void {
   registered = true;
   for (const extension of ['json', 'bbmodel']) {
     registerProjectFileOpener(extension, async (file) => {
-      // Blockstates, item definitions, lang files ... are not models: someone else may open them.
-      if (extension === 'json' && !looksLikeJavaModel(await file.readText())) return false;
+      // Blockstates, lang files ... are not models: someone else may open them. Item definitions are claimed, so that opening one says why it cannot be opened.
+      if (extension === 'json') {
+        const text = await file.readText();
+        if (!looksLikeJavaModel(text) && !looksLikeItemDefinition(text)) return false;
+      }
       await openModelPaths([file.absolutePath]);
       return true;
     });

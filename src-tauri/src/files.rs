@@ -80,8 +80,6 @@ pub const IMPORT_EXTENSIONS: [&str; 6] = ["glb", "gltf", "obj", "stl", "ply", "f
 pub const EXPORT_EXTENSIONS: [&str; 7] = ["glb", "gltf", "obj", "stl", "ply", "usdz", "json"];
 /// Images that can become textures.
 pub const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// Containers `render.video` writes.
-pub const VIDEO_EXTENSIONS: [&str; 2] = ["mp4", "webm"];
 /// Largest file that is read for import: 192 MB, which is 256 MB as base64 (the limit of `import.file`).
 pub const MAX_IMPORT_BYTES: u64 = 192 * 1024 * 1024;
 
@@ -290,9 +288,23 @@ pub fn java_texture_candidates(model_path: &Path, location: &str) -> Vec<std::pa
   candidates
 }
 
+/// For a `<model>.factory.json` path (any case): the file name of the model it belongs to, `<model>.json`.
+/// Such files hold machine data that Tessel does not support; they are neither opened nor written.
+pub fn factory_model_name(path: &str) -> Option<String> {
+  const SUFFIX: &str = ".factory.json";
+  if !path.to_ascii_lowercase().ends_with(SUFFIX) {
+    return None;
+  }
+  let name = Path::new(path).file_name()?.to_string_lossy();
+  Some(format!("{}.json", &name[..name.len() - SUFFIX.len()]))
+}
+
 /// Reads a Minecraft Java model and the PNG images of its textures that can be found (see
 /// `java_texture_candidates`). Returns `{ json, images: { location: { data, width, height } }, missing }`.
 pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
+  if let Some(model) = factory_model_name(path) {
+    return Err(format!("\"{path}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"{model}\" instead."));
+  }
   let bytes = read_bytes_capped(path, MAX_JAVA_MODEL_BYTES, "open").await?;
   let json = decode_text(&bytes).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
   let model: serde_json::Value =
@@ -325,61 +337,15 @@ pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
   Ok(serde_json::json!({ "json": json, "images": images, "missing": missing }))
 }
 
-/// File name ending of a factory model's sidecar for the server plugin: `<model>.factory.json` next to
-/// `<model>.json` (docs/factory-model.md).
-pub const FACTORY_SUFFIX: &str = ".factory.json";
-
-/// Whether the path is a factory sidecar (`.factory.json`, any case).
-pub fn is_factory_sidecar(path: &str) -> bool {
-  path.to_ascii_lowercase().ends_with(FACTORY_SUFFIX)
-}
-
-/// The model and sidecar paths of a factory model, given either one: `gear.json` <-> `gear.factory.json`.
-/// `path` must end in `.json`.
-pub fn factory_pair(path: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-  if is_factory_sidecar(path) {
-    let stem = &path[..path.len() - FACTORY_SUFFIX.len()];
-    (format!("{stem}.json").into(), path.into())
-  } else {
-    let stem = &path[..path.len() - ".json".len()];
-    (path.into(), format!("{stem}{FACTORY_SUFFIX}").into())
-  }
-}
-
-/// Reads a Minecraft Java model like `read_java_model`, plus its factory sidecar when there is one next to it.
-/// `path` may be the model or the sidecar (whose model must then exist). Adds `sidecar` (the sidecar text or
-/// null), `modelPath` and `name` (the model's file name without .json).
-pub async fn read_model_bundle(path: &str) -> Result<serde_json::Value, String> {
-  let (model, sidecar) = factory_pair(path);
-  let model_path = model.to_string_lossy().into_owned();
-  if is_factory_sidecar(path) && !model.is_file() {
-    return Err(format!("\"{path}\" is a factory sidecar; its model \"{model_path}\" must be next to it, but it does not exist"));
-  }
-  let mut read = read_java_model(&model_path).await?;
-  let sidecar_text = if sidecar.is_file() {
-    let sidecar_path = sidecar.to_string_lossy().into_owned();
-    let bytes = read_bytes_capped(&sidecar_path, MAX_JAVA_MODEL_BYTES, "open").await?;
-    Some(decode_text(&bytes).map_err(|e| format!("\"{sidecar_path}\" cannot be read: {e}"))?)
-  } else {
-    None
-  };
-  let name = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-  read["sidecar"] = serde_json::json!(sidecar_text);
-  read["modelPath"] = serde_json::json!(model_path);
-  read["name"] = serde_json::json!(name);
-  Ok(read)
-}
-
-/// Reads a Minecraft Java model (.json) with the texture images found in its resource pack, and its factory
-/// sidecar if there is one (the path may also be the `.factory.json` itself).
+/// Reads a Minecraft Java model (.json) with the texture images found in its resource pack.
 #[tauri::command]
 pub async fn read_java_model_file(path: String) -> Result<serde_json::Value, String> {
   require_extension(&path, &["json"])?;
-  read_model_bundle(&path).await
+  read_java_model(&path).await
 }
 
-/// Text files the frontend reads itself: projects (also the sets other documents include) and GeoJSON for maps.
-pub const TEXT_READ_EXTENSIONS: [&str; 3] = ["tessel", "geojson", "json"];
+/// Text files the frontend reads itself: projects and .json models.
+pub const TEXT_READ_EXTENSIONS: [&str; 2] = ["tessel", "json"];
 
 #[tauri::command]
 pub async fn read_text_file(path: String) -> Result<String, String> {
@@ -434,8 +400,8 @@ pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, 
 
 #[tauri::command]
 pub async fn write_binary_file(path: String, base64: String) -> Result<(), String> {
-  // 3D exports, rendered images and exported videos (the save dialogs of `src/bridge/files.ts`).
-  require_extension(&path, &["glb", "stl", "ply", "usdz", "png", "jpg", "jpeg", "webp", "mp4", "webm"])?;
+  // 3D exports and rendered images (the save dialogs of `src/bridge/files.ts`).
+  require_extension(&path, &["glb", "stl", "ply", "usdz", "png", "jpg", "jpeg", "webp"])?;
   write_bytes(&path, &decode_base64(&base64)?).await
 }
 
@@ -503,7 +469,7 @@ mod tests {
     assert!(require_extension("C:\\pack\\fire.png.mcmeta", &TEXT_EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\pack\\fire.png", &TEXT_EXPORT_EXTENSIONS).is_err());
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
-    assert!(require_extension("C:\\maps\\nrw.GeoJSON", &TEXT_READ_EXTENSIONS).is_ok());
+    assert!(require_extension("C:\\a\\b.TESSEL", &TEXT_READ_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
   }
 
@@ -574,6 +540,31 @@ mod tests {
       assert!(read["json"].as_str().unwrap().contains("block/nope"));
       std::fs::remove_dir_all(&dir).unwrap();
     });
+  }
+
+  #[test]
+  fn factory_sidecars_are_refused_as_models() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-sidecar-{}", std::process::id()));
+      std::fs::create_dir_all(&dir).unwrap();
+      std::fs::write(dir.join("gear.json"), "{}").unwrap();
+      std::fs::write(dir.join("gear.factory.json"), r#"{"schema_version":1}"#).unwrap();
+
+      let sidecar = dir.join("gear.factory.json").to_string_lossy().into_owned();
+      let message = read_java_model_file(sidecar.clone()).await.unwrap_err();
+      assert_eq!(
+        message,
+        format!("\"{sidecar}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"gear.json\" instead.")
+      );
+
+      // The model next to it is read as a plain model.
+      let read = read_java_model_file(dir.join("gear.json").to_string_lossy().into_owned()).await.unwrap();
+      assert_eq!(read, serde_json::json!({ "json": "{}", "images": {}, "missing": [] }));
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
+    assert_eq!(factory_model_name("/x/Gear.Factory.JSON").as_deref(), Some("Gear.json"));
+    assert_eq!(factory_model_name("/x/factory.json"), None);
   }
 
   #[test]

@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Eye, EyeOff, Folder, FolderOpen, Layers, Sparkles } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, Folder, FolderOpen } from 'lucide-react';
 import { filteredObjects, InstanceChildren, ObjectKindIcon, OutlinerFilter } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
 import { Fragment, memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -6,7 +6,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../app/store';
 import { getT, useT } from '../i18n';
 import { dispatch, shortcutLabel } from './actions';
-import { PortOutliner } from './factory/PortOutliner';
 import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
@@ -114,13 +113,10 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
-  // Set inclusions open their set on double-click (renaming stays in the context menu and F2); particles get their own icon.
-  const kind = useApp((s) => (selectDocState(s).objects[id]?.setRef ? 'set' : selectDocState(s).objects[id]?.particles ? 'particles' : 'object'));
   const t = useT();
 
   const select = (e: MouseEvent | KeyboardEvent) =>
     void dispatch('scene.select', { ids: [id], mode: e.ctrlKey || e.metaKey || e.shiftKey ? 'toggle' : 'replace' });
-  const RowIcon = kind === 'set' ? Layers : kind === 'particles' ? Sparkles : Box;
 
   return (
     <div
@@ -138,16 +134,12 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
         active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'
       } ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
-      onDoubleClick={() => (kind === 'set' ? void dispatch('set.open', { id }) : useUi.setState({ renamingId: id }))}
+      onDoubleClick={() => useUi.setState({ renamingId: id })}
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
     >
       {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-      {/* Set inclusions and particles have their own icon; otherwise a box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
-      {kind === 'set' || kind === 'particles' ? (
-        <RowIcon size={14} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'} ${visible ? '' : 'opacity-40'}`} />
-      ) : (
-        <ObjectKindIcon id={id} selected={selected} visible={visible} />
-      )}
+      {/* A box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
+      <ObjectKindIcon id={id} selected={selected} visible={visible} />
       {renaming ? (
         <RenameInput kind="object" id={id} name={name} />
       ) : (
@@ -480,8 +472,6 @@ export function Outliner() {
           )}
         </div>
       </OutlinerContextMenu>
-      {/* Factory models: their ports, below the object tree (renders nothing for other documents). */}
-      <PortOutliner />
       <DeleteGroupDialog />
     </section>
   );

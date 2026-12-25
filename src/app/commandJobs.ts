@@ -1,10 +1,7 @@
 // Turns long commands into entries of the activity list (src/app/jobs.ts) without the commands knowing:
-// video exports queue up and run one after another, report frames, fps, ETA and a preview picture, and
-// can be paused and cancelled from the list; single renders show up while they run.
-import { VIDEO_CANCELLED } from '../core/video';
+// renders show up while they run, with their progress, and can be cancelled from the list.
 import { cancelRender, useRenderStatus } from '../render';
-import { cancelVideo, pauseVideo, useVideoStatus } from '../video';
-import { startJob, waitForRenderTurn } from './jobs';
+import { startJob } from './jobs';
 import { setLastRender } from './lastRender';
 import { setJobWrapper, useApp, type ExecuteOptions } from './store';
 
@@ -15,7 +12,6 @@ interface JobFields {
   width?: unknown;
   height?: unknown;
   quality?: unknown;
-  preset?: unknown;
 }
 
 const str = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
@@ -27,71 +23,11 @@ function documentOf(options: ExecuteOptions | undefined): { id: string; name?: s
   return { id, name: app.docs[id]?.name };
 }
 
-/** A short result for the list: without the encoded video or image. */
+/** A short result for the list: without the encoded image. */
 function brief(result: unknown): unknown {
   if (typeof result !== 'object' || result === null) return result;
-  const { video: _video, image: _image, ...rest } = result as Record<string, unknown>;
+  const { image: _image, ...rest } = result as Record<string, unknown>;
   return rest;
-}
-
-async function videoJob(params: unknown, options: ExecuteOptions | undefined, run: () => Promise<unknown>): Promise<unknown> {
-  const raw = (params ?? {}) as JobFields;
-  const doc = documentOf(options);
-  const quality = str(raw.quality) ?? 'viewport';
-  const preset = str(raw.preset);
-  let cancelledWhileQueued = false;
-  const job = startJob({
-    id: str(raw.jobId),
-    kind: 'render',
-    title: 'render_video',
-    detail: str(raw.outputPath),
-    outputPath: str(raw.outputPath),
-    documentId: doc.id,
-    origin: options?.origin ?? 'user',
-    renderer: preset ? `${quality} · ${preset}` : quality,
-    width: num(raw.width) ?? 1280,
-    height: num(raw.height) ?? 720,
-    queued: true,
-    cancel: () => {
-      cancelledWhileQueued = true;
-      cancelVideo();
-    },
-    pause: (paused) => void pauseVideo(paused),
-  });
-  try {
-    await waitForRenderTurn(job.id, VIDEO_CANCELLED);
-  } catch (error) {
-    job.cancelled();
-    throw error;
-  }
-  if (cancelledWhileQueued) {
-    job.cancelled();
-    throw new Error(VIDEO_CANCELLED);
-  }
-  job.update({ status: 'running', startedAt: Date.now() });
-  const unsubscribe = useVideoStatus.subscribe(({ progress }) => {
-    if (!progress) return;
-    job.update({
-      done: progress.frame,
-      total: progress.frames,
-      rate: progress.elapsed > 0 ? progress.frame / progress.elapsed : null,
-      eta: progress.remaining,
-      current: progress.phase === 'finishing' ? 'finishing' : progress.codecName,
-      ...(progress.preview ? { preview: progress.preview } : {}),
-      status: progress.paused ? 'paused' : 'running',
-    });
-  });
-  try {
-    const result = await run();
-    job.finish(brief(result));
-    return result;
-  } catch (error) {
-    if (error instanceof Error && error.message === VIDEO_CANCELLED) job.cancelled();
-    else job.fail(error);
-    throw error;
-  } finally {
-    unsubscribe();
-  }
 }
 
 async function imageJob(params: unknown, options: ExecuteOptions | undefined, run: () => Promise<unknown>): Promise<unknown> {
@@ -130,9 +66,8 @@ async function imageJob(params: unknown, options: ExecuteOptions | undefined, ru
 /** Installs the wrapper into `execute`. */
 export function installCommandJobs(): void {
   setJobWrapper((id, params, options, run) => {
-    if (id === 'render.video' || id === 'render.image') setLastRender({ command: id, params, documentId: options?.documentId });
-    if (id === 'render.video') return videoJob(params, options, run);
-    if (id === 'render.image') return imageJob(params, options, run);
-    return null;
+    if (id !== 'render.image') return null;
+    setLastRender({ params, documentId: options?.documentId });
+    return imageJob(params, options, run);
   });
 }

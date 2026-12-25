@@ -1,17 +1,13 @@
 import { z } from 'zod';
+import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures } from './library';
 import { docFormat } from '../formats';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
-import { applyFactoryTemplate, factoryTemplates } from '../minecraft/factory/templates';
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
-import { itemDocState, newItemSettings } from '../minecraft/items/document';
-import { singleModelDefinition } from '../minecraft/items/templates';
-import { studioDocState } from '../studio/docs';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
-import { defaultSetSettings } from '../sets/schema';
 import type { AppState, Doc, DocState } from '../types';
 import { defineCommand, type CommandContext } from './registry';
 import { DOCUMENT_ID_HINT } from './targeting';
@@ -80,7 +76,7 @@ export const documentCommands = [
     id: 'document.new',
     title: 'Neues Modell',
     description:
-      'Create a new empty document (model) in a new tab, as a free 3D model or (format) a Minecraft Java block/item model or a factory model (a Minecraft Java model plus ports and machine data for a server plugin; template starts it from a common machine). Returns { id, name, active, format }: id is the document id, to be used as "documentId" of other tools. By default the visible tab switches to it; with activate: false it is created in the background, so that you do not pull the user away from what they are looking at - you can still build in it and take screenshots of it by passing its id as documentId on every call.',
+      'Create a new empty document (model) in a new tab, as a free 3D model or (format) a Minecraft Java block/item model. Returns { id, name, active, format }: id is the document id, to be used as "documentId" of other tools. By default the visible tab switches to it; with activate: false it is created in the background, so that you do not pull the user away from what they are looking at - you can still build in it and take screenshots of it by passing its id as documentId on every call.',
     params: z.object({
       name: z.string().min(1).default(DEFAULT_DOC_NAME),
       activate: activateParam,
@@ -89,7 +85,7 @@ export const documentCommands = [
         .enum(docFormats)
         .default('free')
         .describe(
-          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). "minecraft_item": a Minecraft item model definition (items/<id>.json; item_* tools; document_new_item sets its id and model directly). "minecraft_factory": a Minecraft Java model plus a machine definition with ports for a server plugin (also factory_* tools; exported as model .json plus <fileName>.factory.json). "set": a scene with its own sky, light, ground and timeline that other documents include by reference (set_* tools; set_new has map and earth presets). The format cannot be changed later.',
+          'Kind of document. "free": a general 3D model (meshes, modifiers, materials, animation) - the default. "minecraft_java": a Minecraft Java block/item model made of cuboid elements (cuboid_* and minecraft_* tools; exported as model .json). The format cannot be changed later.',
         ),
       fileName: z.string().min(1).optional().describe('minecraft_java only: model file name without .json. Default: the document name in lower case.'),
       parent: z.string().default('').describe('minecraft_java only: parent model, e.g. "block/block" or "item/generated". Default: none.'),
@@ -99,24 +95,10 @@ export const documentCommands = [
         .string()
         .default(javaVersions[javaVersions.length - 1].id)
         .describe(`minecraft_java only: target Minecraft Java version, one of ${javaVersions.map((v) => v.id).join(', ')}.`),
-      template: z
-        .enum(factoryTemplates)
-        .default('empty')
-        .describe('minecraft_factory only: "empty", "machine" (one block, item input west and output east), "conveyor" (belt segment carrying items north) or "pipe_junction" (six-way fluid junction).'),
-      machineId: z.string().min(1).optional().describe('minecraft_factory only: namespaced machine id. Default: "factory:<fileName>".'),
     }),
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
       if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate, p.locked), format: p.format };
-      // A set: an empty scene with set settings (set_new has the map and earth presets).
-      if (p.format === 'set') return { ...open(ctx, createDoc(name, { ...emptyDocState, format: 'set', set: defaultSetSettings }), p.activate, p.locked), format: p.format };
-      // Video production documents (episode_new, format_new and storyboard_new take their settings).
-      if (p.format === 'episode' || p.format === 'series' || p.format === 'storyboard') return { ...open(ctx, createDoc(name, studioDocState(p.format, name)), p.activate, p.locked), format: p.format };
-      if (p.format === 'minecraft_item') {
-        // An item definition that shows no model yet; document.new_item takes the item's id and model directly.
-        const item = newItemSettings(singleModelDefinition(''), { id: modelFileName(name), version: p.version });
-        return { ...open(ctx, createDoc(name, itemDocState(item)), p.activate, p.locked), format: p.format };
-      }
       if (!isJavaVersion(p.version)) throw new Error(`Unknown Minecraft Java version "${p.version}". Known: ${javaVersions.map((v) => v.id).join(', ')}`);
       const java = defaultJavaSettings({
         version: p.version,
@@ -125,11 +107,7 @@ export const documentCommands = [
         ambientOcclusion: p.ambientOcclusion,
         textureSize: p.textureSize,
       });
-      let state: DocState = { ...emptyDocState, format: p.format, java };
-      if (p.format === 'minecraft_factory') {
-        state = applyFactoryTemplate(state, p.template, { fileName: java.fileName, displayName: name });
-        if (p.machineId) state = { ...state, factory: { ...state.factory!, id: p.machineId } };
-      }
+      const state: DocState = { ...emptyDocState, format: p.format, java };
       return { ...open(ctx, createDoc(name, state), p.activate, p.locked), format: p.format };
     },
   }),
@@ -137,7 +115,7 @@ export const documentCommands = [
   defineCommand({
     id: 'document.list',
     title: 'Dokumente auflisten',
-    description: `List all open documents (tabs) in tab order: id, name, filePath (null if never saved), dirty (has unsaved changes), active (the visible tab), format ("free", "minecraft_java", "minecraft_item" or "minecraft_factory": which tools work in it, see the tool descriptions) and objectCount (the number of scene objects in the document; groups, materials and textures are not counted). Use an id from here as "documentId" of other tools. ${DOCUMENT_ID_HINT}`,
+    description: `List all open documents (tabs) in tab order: id, name, filePath (null if never saved), dirty (has unsaved changes), active (the visible tab), format ("free" or "minecraft_java": which tools work in it, see the tool descriptions) and objectCount (the number of scene objects in the document; groups, materials and textures are not counted). Use an id from here as "documentId" of other tools. ${DOCUMENT_ID_HINT}`,
     params: z.object({}),
     run(ctx) {
       const app = ctx.get();
@@ -211,11 +189,12 @@ export const documentCommands = [
     id: 'document.load',
     title: 'Dokument laden',
     description:
-      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
+      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId"). A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
     params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      const opened = open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      return { ...opened, ...reportDropped(ctx.services, project.dropped, { name: opened.name, rewritesFile: true }) };
     },
   }),
 

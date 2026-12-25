@@ -1,8 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
-import { Box, Clapperboard, Factory, FileJson, LayoutGrid, Palette, Shapes, X } from 'lucide-react';
+import { Box, Shapes, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { execute } from '../../app/store';
-import { factoryTemplates, type FactoryTemplate } from '../../core/minecraft/factory/templates';
 import { DEFAULT_VERSION, javaVersions } from '../../core/minecraft/versions';
 import type { DocFormat } from '../../core/types';
 import { useT } from '../../i18n';
@@ -11,7 +10,6 @@ import { ScrubField } from '../ScrubField';
 import { notifyError } from '../toast';
 import { useUi } from '../uiStore';
 import { FieldRow } from './fields';
-import { openItemWizard } from '../items/itemActions';
 
 const parentSuggestions = ['block/block', 'block/cube', 'block/cube_all', 'block/cube_column', 'item/generated', 'item/handheld', 'builtin/entity'];
 
@@ -43,12 +41,7 @@ function FormatCard({ icon, title, description, selected, onSelect }: { icon: Re
 
 function NewDocBody({ close }: { close(): void }) {
   const t = useT().mc.newDoc;
-  const tf = useT().factory.newDoc;
-  const items = useT().items;
-  const studio = useT().studio;
   const [format, setFormat] = useState<DocFormat>('free');
-  const [machineId, setMachineId] = useState('');
-  const [template, setTemplate] = useState<FactoryTemplate>('machine');
   const [java, setJava] = useState(initialJava);
   const patch = (changes: Partial<typeof initialJava>) => setJava((j) => ({ ...j, ...changes }));
 
@@ -64,7 +57,6 @@ function NewDocBody({ close }: { close(): void }) {
             ambientOcclusion: java.ambientOcclusion,
             textureSize: java.textureSize,
             version: java.version,
-            ...(format === 'minecraft_factory' ? { template, ...(machineId.trim() ? { machineId: machineId.trim() } : {}) } : {}),
           };
     execute('document.new', params).catch(notifyError);
   };
@@ -85,67 +77,12 @@ function NewDocBody({ close }: { close(): void }) {
           selected={format === 'minecraft_java'}
           onSelect={() => setFormat('minecraft_java')}
         />
-        <FormatCard
-          icon={<Factory size={15} strokeWidth={1.75} />}
-          title={tf.factory}
-          description={tf.factoryText}
-          selected={format === 'minecraft_factory'}
-          onSelect={() => setFormat('minecraft_factory')}
-        />
-        {/* Item definitions have their own short wizard (id, base model, variants). */}
-        <FormatCard
-          icon={<FileJson size={15} strokeWidth={1.75} />}
-          title={items.newDocTitle}
-          description={items.newDocText}
-          selected={false}
-          onSelect={() => {
-            close();
-            openItemWizard();
-          }}
-        />
-        {/* Video production documents are created directly; their settings are edited in their own editors. */}
-        {(
-          [
-            ['episode.new', <Clapperboard key="e" size={15} strokeWidth={1.75} />, studio.newEpisode, studio.newEpisodeText],
-            ['format.new', <Palette key="f" size={15} strokeWidth={1.75} />, studio.newSeries, studio.newSeriesText],
-            ['storyboard.new', <LayoutGrid key="s" size={15} strokeWidth={1.75} />, studio.newStoryboard, studio.newStoryboardText],
-          ] as const
-        ).map(([command, icon, title, text]) => (
-          <FormatCard
-            key={command}
-            icon={icon}
-            title={title}
-            description={text}
-            selected={false}
-            onSelect={() => {
-              close();
-              execute(command, {}).catch(notifyError);
-            }}
-          />
-        ))}
       </div>
       {format !== 'free' && (
         <div className="mt-4 flex flex-col gap-2.5 border-t border-line px-5 pt-4">
           <FieldRow title={t.fileName}>
             <input aria-label={t.fileName} className={inputClass} value={java.fileName} placeholder={t.fileNameHint} spellCheck={false} autoFocus onChange={(e) => patch({ fileName: e.currentTarget.value })} />
           </FieldRow>
-          {format === 'minecraft_factory' && (
-            <>
-              <FieldRow title={tf.machineId}>
-                <input aria-label={tf.machineId} className={inputClass} value={machineId} placeholder={tf.machineIdHint} spellCheck={false} onChange={(e) => setMachineId(e.currentTarget.value)} />
-              </FieldRow>
-              <FieldRow title={tf.template}>
-                <PickMenu<FactoryTemplate>
-                  label={tf.template}
-                  value={template}
-                  placeholder={tf.templates[template]}
-                  options={factoryTemplates.map((id) => ({ value: id, title: tf.templates[id] }))}
-                  onChange={setTemplate}
-                />
-              </FieldRow>
-              <p className="text-[calc(12px*var(--font-scale))] leading-snug text-faint">{tf.templateText[template]}</p>
-            </>
-          )}
           <FieldRow title={t.parent}>
             <input
               aria-label={t.parent}

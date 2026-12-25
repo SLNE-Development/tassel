@@ -5,7 +5,7 @@
 export const jobKinds = ['render', 'batch', 'generator', 'check', 'import', 'save', 'update', 'other'] as const;
 export type JobKind = (typeof jobKinds)[number];
 
-export const jobStatuses = ['queued', 'running', 'paused', 'done', 'failed', 'cancelled'] as const;
+export const jobStatuses = ['running', 'done', 'failed', 'cancelled'] as const;
 export type JobStatus = (typeof jobStatuses)[number];
 
 /** Who started a job: an AI client over MCP, or the person at the keyboard. */
@@ -21,7 +21,7 @@ export interface JobError {
 export interface Job {
   readonly id: string;
   readonly kind: JobKind;
-  /** What it is, e.g. the tool name or "Video rendern". */
+  /** What it is, e.g. the tool name. */
   readonly title: string;
   /** More about it, e.g. the output file or batch file. */
   readonly detail?: string;
@@ -38,24 +38,21 @@ export interface Job {
   readonly createdAt: number;
   readonly startedAt?: number;
   readonly endedAt?: number;
-  /** Units per second while running (frames per second for renders). */
+  /** Units per second while running (samples per second for renders). */
   readonly rate?: number | null;
   /** Estimated seconds left. */
   readonly eta?: number | null;
-  /** A small JPEG data URL of the last finished frame (renders). */
-  readonly preview?: string;
   /** Renders: renderer / quality, size. */
   readonly renderer?: string;
   readonly width?: number;
   readonly height?: number;
-  /** A file the job wrote (video, image, saved document). */
+  /** A file the job wrote (image, saved document). */
   readonly outputPath?: string;
   /** What the job returned when it finished (kept small). */
   readonly result?: unknown;
   readonly error?: string;
   readonly errors?: readonly JobError[];
-  /** Whether pause / cancel are possible right now. */
-  readonly canPause?: boolean;
+  /** Whether cancel is possible right now. */
   readonly canCancel?: boolean;
 }
 
@@ -72,10 +69,7 @@ export interface JobInit {
   width?: number;
   height?: number;
   outputPath?: string;
-  /** Start as queued (waits for its turn) instead of running. */
-  queued?: boolean;
   cancel?(): void;
-  pause?(paused: boolean): void;
 }
 
 export type JobPatch = Partial<Omit<Job, 'id' | 'kind' | 'createdAt' | 'origin'>>;
@@ -98,9 +92,6 @@ export interface JobService {
   start(init: JobInit): JobHandle;
   /** False when there is no such job or it cannot be cancelled. */
   cancel(id: string, reason?: string): boolean;
-  pause(id: string, paused: boolean): boolean;
-  /** Moves a queued job up (-1) or down (+1) in the queue. */
-  move(id: string, delta: number): boolean;
   /** Removes finished, failed and cancelled jobs from the list. */
   clearFinished(): number;
 }
@@ -115,26 +106,8 @@ export function estimate(done: number, total: number | null, elapsedSeconds: num
   return { rate, eta };
 }
 
-/** Moves the entry with `id` by `delta` places among the entries that `movable` accepts; others keep their slots. */
-export function reorder<T>(items: readonly T[], id: string, delta: number, idOf: (item: T) => string, movable: (item: T) => boolean): T[] | null {
-  const slots = items.map((item, index) => ({ item, index })).filter(({ item }) => movable(item));
-  const at = slots.findIndex(({ item }) => idOf(item) === id);
-  if (at < 0) return null;
-  const to = Math.max(0, Math.min(slots.length - 1, at + delta));
-  if (to === at) return null;
-  const moved = slots.map(({ item }) => item);
-  const [taken] = moved.splice(at, 1);
-  moved.splice(to, 0, taken);
-  const result = [...items];
-  slots.forEach(({ index }, i) => {
-    result[index] = moved[i];
-  });
-  return result;
-}
-
 /** A compact view of a job for MCP clients. */
 export function jobSummary(job: Job): Record<string, unknown> {
-  const { preview: _preview, ...rest } = job;
   const percent = job.total ? Math.round((job.done / job.total) * 1000) / 10 : null;
-  return { ...rest, percent };
+  return { ...job, percent };
 }

@@ -122,7 +122,7 @@ render_set_settings { environment?, sun?, background?, ground?, camera?, depthOf
 Der allererste Render auf einem Rechner kompiliert 1–2 Minuten lang einen Shader. Für schnelle Kontrollen weiter
 `view_screenshot` nehmen.
 
-## Animation und Video
+## Animation
 
 Frames sind ganze Zahlen ab 0, Zeit = Frame / fps.
 
@@ -133,12 +133,11 @@ Frames sind ganze Zahlen ab 0, Zeit = Frame / fps.
 | `anim_add_motion { ids?, groupId?, fromFrame, toFrame, translate?, rotate?, scale?, pivot?, interpolation? }` – bewegt als Einheit, wie `scene_transform_objects` | `{ "groupId": "Roboterarm", "fromFrame": 72, "toFrame": 120, "rotate": [0,90,0], "pivot": [2,0,-3] }` |
 | `anim_set_key { ids?, groupId?, frame, position?, rotation?, scale?, visible?, interpolation? }` | `{ "ids": ["Kiste"], "frame": 48, "visible": false }` |
 | `anim_camera_orbit { target, radius, height, fromFrame, toFrame, startAngle?, turns?, fov? }`, `anim_set_camera_key { frame, position, target, fov? }` | `{ "target": [0,1,0], "radius": 9, "height": 4, "fromFrame": 0, "toFrame": 215 }` |
-| `anim_evaluate { frame \| [frames], ids?, groupId? }` – Posen und Kamera zu Frames, zum Prüfen ohne Video | `{ "frame": [0, 36, 72], "ids": ["Kiste"] }` |
+| `anim_evaluate { frame \| [frames], ids?, groupId? }` – Posen und Kamera zu Frames, zum Prüfen der Animation | `{ "frame": [0, 36, 72], "ids": ["Kiste"] }` |
 | `anim_get`, `anim_delete_key`, `anim_clear`, `anim_shift_keys`, `anim_delete_camera_key` | |
-| `render_video { path (.mp4/.webm), fromFrame?, toFrame?, width = 1280, height = 720, quality: "viewport"\|"render", shading?, view? \| camera?, samples?, maxSecondsPerFrame?, documentId? }` | `{ "path": "C:\\out\\fabrik.mp4", "shading": "material" }` |
 
 Hinweise: `scene_set_transform` und `scene_transform_objects` passen vorhandene Keys NICHT an (Warnung im Ergebnis).
-Weiche Interpolation hält an jedem Key kurz an. `quality: "render"` kostet pro Frame so viel wie ein Einzelbild.
+Weiche Interpolation hält an jedem Key kurz an.
 
 ## Nicht umgesetzt
 
