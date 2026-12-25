@@ -4,6 +4,7 @@ import { useApp } from '../app/store';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
+import { CommandDialogs } from './shortcuts/CommandDialogs';
 import { CommandPalette } from './CommandPalette';
 import { Dialogs } from './Dialogs';
 import { DialogErrorBoundary } from './ErrorFallbacks';
@@ -87,6 +88,7 @@ export function App() {
         </DialogErrorBoundary>
         <DialogErrorBoundary onDismiss={() => useUi.setState({ keymapOpen: false })}>
           <KeymapDialog />
+          <CommandDialogs />
         </DialogErrorBoundary>
         <DialogErrorBoundary>
           <UpdateDialog />

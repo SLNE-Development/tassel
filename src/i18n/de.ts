@@ -3,6 +3,7 @@
 
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
+import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
 import { workbenchDe } from './workbench.de';
 import { viewportNoticesDe } from './viewportNotices.de';
@@ -141,7 +142,6 @@ export const de = {
     search: 'Befehl oder Taste suchen …',
     none: 'Keine passenden Befehle.',
     resetAll: 'Alle zurücksetzen',
-    hint: '+ drücken, dann die Tasten; Esc bricht ab.',
     conflict: 'doppelt belegt',
     conflictWith: (list: string) => `Gleiche Taste wie: ${list}`,
     remove: (combo: string) => `${combo} entfernen`,
@@ -914,6 +914,7 @@ export const de = {
       resizeMode: 'Art',
       resizeModes: { canvas: 'Arbeitsfläche', scale: 'Skalieren' },
       onSelection: 'Wirkt nur auf die Auswahl.',
+      allFrames: 'Alle Bilder',
       nothingSelected: 'Nichts ausgewählt',
       nothingSelectedHint: 'Wähle zuerst einen Bereich der Textur aus.',
       noTexture: 'Keine Textur',
@@ -1823,6 +1824,8 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Triggers, own commands and command dialogs (shortcuts.de.ts). */
+  shortcuts: shortcutsDe,
   /** Themes and appearance (workbench.de.ts). */
   workbench: workbenchDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */

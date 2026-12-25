@@ -1,10 +1,12 @@
 // User-defined keyboard shortcuts. The defaults live with the actions (actions.ts); this module only
 // keeps what the user changed, per action id, and is persisted in localStorage.
 import { create } from 'zustand';
+import { presetIds, presets, type PresetId } from './shortcuts/presets';
 
 const STORAGE_KEY = 'tessel.keymap';
 /** Where a stored value that cannot be read goes before it is overwritten. */
 const BROKEN_KEY = 'tessel.keymap.broken';
+const PRESET_KEY = 'tessel.keymap.preset';
 const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
 /** Action id -> the shortcuts that replace the action's default `keys` (an empty list removes them). */
@@ -39,21 +41,26 @@ export function sanitize(value: unknown): KeymapOverrides {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
   const result: Record<string, string[]> = {};
   for (const [id, keys] of Object.entries(value)) {
-    if (!Array.isArray(keys)) continue;
+    // "__proto__" as a key would set the prototype of the result instead of an entry.
+    if (!Array.isArray(keys) || id === '__proto__') continue;
     const combos = keys.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length < 40).map(normalizeCombo);
     result[id] = [...new Set(combos)];
   }
   return result;
 }
 
+/** Sets an unreadable stored value aside before it is overwritten. An earlier backup stays: each gets a key of its own. */
+export function keepAside(base: string, value: string): void {
+  let key = base;
+  for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${base}.${n}`;
+  localStorage.setItem(key, value);
+}
+
 function save(overrides: KeymapOverrides): void {
   try {
     if (typeof localStorage === 'undefined') return;
     if (unreadable !== null) {
-      // An earlier backup stays: each unreadable value gets a key of its own.
-      let key = BROKEN_KEY;
-      for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${BROKEN_KEY}.${n}`;
-      localStorage.setItem(key, unreadable);
+      keepAside(BROKEN_KEY, unreadable);
       unreadable = null;
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
@@ -62,7 +69,42 @@ function save(overrides: KeymapOverrides): void {
   }
 }
 
-export const useKeymap = create<{ overrides: KeymapOverrides }>(() => ({ overrides: load() }));
+/** A stored preset this version does not know, until the first save has set it aside. */
+let unknownPreset: string | null = null;
+
+function loadPreset(): PresetId {
+  try {
+    const raw = globalThis.localStorage?.getItem(PRESET_KEY) ?? null;
+    const known = presetIds.find((id) => id === raw);
+    if (raw !== null && !known) unknownPreset = raw;
+    return known ?? 'lowpo';
+  } catch {
+    return 'lowpo';
+  }
+}
+
+export const useKeymap = create<{ overrides: KeymapOverrides; preset: PresetId }>(() => ({ overrides: load(), preset: loadPreset() }));
+
+/** Switches the default shortcuts. The user's own stay. */
+export function setPreset(preset: PresetId): void {
+  try {
+    if (unknownPreset !== null) {
+      keepAside(`${PRESET_KEY}.broken`, unknownPreset);
+      unknownPreset = null;
+    }
+    globalThis.localStorage?.setItem(PRESET_KEY, preset);
+  } catch {
+    // Storage full or blocked: the preset still applies for this session.
+  }
+  // A new object, so that everything that shows shortcut labels renders again.
+  useKeymap.setState((s) => ({ preset, overrides: { ...s.overrides } }));
+}
+
+/** Replaces the whole keymap (import). */
+export function setOverrides(overrides: KeymapOverrides): void {
+  save(overrides);
+  useKeymap.setState({ overrides });
+}
 
 /** Replaces the shortcuts of one action; `null` goes back to its defaults. */
 export function setActionKeys(id: string, keys: readonly string[] | null): void {
@@ -79,9 +121,15 @@ export function resetKeymap(): void {
   useKeymap.setState({ overrides: {} });
 }
 
+/** The shortcuts an action has without the user's changes: the preset's, or the action's own. */
+export function defaultKeys(id: string, own: readonly string[] | undefined): readonly string[] | undefined {
+  const preset = presets[useKeymap.getState().preset];
+  return Object.hasOwn(preset, id) ? preset[id] : own;
+}
+
 /** The shortcuts an action has now: the user's, or its defaults. */
 export function effectiveKeys(action: { id: string; keys?: readonly string[] }, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
-  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.keys;
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : defaultKeys(action.id, action.keys);
 }
 
 /** Splits a combo into its parts. A trailing "+" is the plus key ("Ctrl++", "+"), not a separator. */
@@ -123,33 +171,4 @@ export function comboFromEvent(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrl
   if (event.altKey) parts.push('Alt');
   parts.push(key.length === 1 && key !== ' ' ? key.toUpperCase() : key);
   return parts.join('+');
-}
-
-/** Pairs of actions that share a shortcut (in the same mode), for the shortcut editor's warnings. */
-export function findConflicts<A extends { id: string; keys?: readonly string[]; when?: string }>(
-  actions: readonly A[],
-  overrides: KeymapOverrides,
-  /** Whether two actions can be offered at the same time (same document formats, no context condition). */
-  together: (a: A, b: A) => boolean = () => true,
-): Map<string, string[]> {
-  const byId = new Map(actions.map((a) => [a.id, a]));
-  const byCombo = new Map<string, { id: string; when?: string }[]>();
-  for (const action of actions) {
-    for (const combo of effectiveKeys(action, overrides) ?? []) {
-      const key = normalizeCombo(combo).toLowerCase();
-      byCombo.set(key, [...(byCombo.get(key) ?? []), { id: action.id, when: action.when }]);
-    }
-  }
-  const conflicts = new Map<string, string[]>();
-  for (const entries of byCombo.values()) {
-    for (const a of entries) {
-      // Actions of different modes (object / edit) may share a key, and a mode's own key wins over one
-      // for every mode (actions.ts `matchShortcut`): only the same mode clashes.
-      const clashing = entries
-        .filter((b) => b.id !== a.id && (a.when ?? '') === (b.when ?? '') && together(byId.get(a.id)!, byId.get(b.id)!))
-        .map((b) => b.id);
-      if (clashing.length > 0) conflicts.set(a.id, [...new Set([...(conflicts.get(a.id) ?? []), ...clashing])]);
-    }
-  }
-  return conflicts;
 }
