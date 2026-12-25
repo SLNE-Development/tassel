@@ -111,7 +111,7 @@ export const clipCommands: AnyCommand[] = [
       '`name` (unique, any case): the name the clip has in the editor and in a glTF export (one glTF animation per clip). `fps` = frames per second (1..120) and `frameCount` = length in frames (1..100000, duration in seconds = frameCount / fps); ' +
       'both default to those of the active clip. Without `fromFrames` the new clip is empty. ' +
       '`fromFrames: [from, to]` (frames, both included, e.g. [24, 47] = the second second at 24 fps) COPIES the keys of the objects and the camera on those frames out of the ACTIVE clip into the new one and shifts them so that `from` becomes frame 0; ' +
-      'the active clip is not changed (copying cannot lose keys; delete them with anim.delete_key / anim.clear if you meant to move them). frameCount then defaults to `to - from + 1` (a longer range than 100000 frames is refused unless you give a frameCount).' +
+      'the active clip is not changed (copying cannot lose keys; delete them with anim.delete_key / anim.clear if you meant to move them). frameCount then defaults to `to - from + 1` (a longer range than 100000 frames is refused unless you give a frameCount). ' +
       'A value that holds from an earlier key (no key on `from`) is not carried over: key the start pose on frame `from` first (anim.set_key). ' +
       'Returns `id`, `name`, `fps`, `frameCount`, `keyCount`, `clips` (names in order) and `active`. One undo step.',
     params: z.object({
