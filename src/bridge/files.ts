@@ -5,6 +5,7 @@ import { factoryModelName } from '../core/modelFiles';
 import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
+import { samePath } from '../ui/projects/projectModel';
 import { assertNotRewriting } from '../ui/projects/projectsStore';
 import { suggestedFileName } from './fileNames';
 import { rememberDiskTime } from './fileTimes';
@@ -42,8 +43,23 @@ export async function openProject(): Promise<void> {
   await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });
 }
 
-/** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
-export async function saveProject(opts?: { saveAs?: boolean; onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void }): Promise<boolean> {
+/** The suggestion for a copy of the project file `path`, next to it: "<stem> (copy).tessel". */
+function copyPath(path: string): string {
+  const folder = path.slice(0, path.length - fileName(path).length);
+  return folder + suggestedFileName(`${fileStem(path)} (copy)`, 'tessel');
+}
+
+/**
+ * Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled.
+ * `changedOnDisk` (set when the file changed and the user chose another file) offers a copy next to it and refuses the
+ * changed file itself; `onSavedAsCopy` gets the path of such a copy.
+ */
+export async function saveProject(opts?: {
+  saveAs?: boolean;
+  changedOnDisk?: boolean;
+  onSavedAsCopy?: (path: string) => void;
+  onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void;
+}): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
   // A path set over MCP may name another file (a model .json, a .gltf): never write over that with project text.
@@ -53,14 +69,18 @@ export async function saveProject(opts?: { saveAs?: boolean; onLibraryFailed?: (
     // The file of the document: changed on disk since it was read or written?
     const choice = await confirmSaveOver(current.id, path);
     if (choice === 'cancel') return false;
-    if (choice === 'saveAs') return saveProject({ ...opts, saveAs: true });
+    if (choice === 'saveAs') return saveProject({ ...opts, saveAs: true, changedOnDisk: true });
   } else {
+    const changed = opts?.changedOnDisk === true && own !== null;
     const chosen = await save({
-      defaultPath: own ?? suggestedFileName(documentName(current), 'tessel'),
+      defaultPath: changed ? copyPath(own) : (own ?? suggestedFileName(documentName(current), 'tessel')),
       filters: [projectFilter()],
+      ...(changed ? { title: getT().dialogs.changedOnDiskTitle } : {}),
     });
     if (!chosen) return false;
     path = withExtension(chosen, 'tessel');
+    // The file that changed is only replaced when the user said Overwrite, not by picking it here.
+    if (changed && samePath(path, own)) return false;
   }
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
   // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.
@@ -71,6 +91,7 @@ export async function saveProject(opts?: { saveAs?: boolean; onLibraryFailed?: (
   // With the revision, what changed while the file was written stays unsaved.
   const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: { failed: { textureId: string; location: string }[] } };
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
+  if (opts?.changedOnDisk) opts.onSavedAsCopy?.(path);
   return true;
 }
 

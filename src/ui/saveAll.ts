@@ -5,7 +5,11 @@ import { saveActiveDoc } from './actions';
 import { describeError } from './ErrorBoundary';
 
 export type SaveAllResult =
-  | { status: 'saved' }
+  | {
+      status: 'saved';
+      /** Documents whose file changed on disk: saved as a copy under another name, the original file is not theirs. */
+      copies?: string[];
+    }
   | {
       /** 'cancelled': the user declined a save dialog, the documents after it were not tried. */
       status: 'cancelled' | 'incomplete';
@@ -15,6 +19,7 @@ export type SaveAllResult =
       unsaved: string[];
       /** Linked textures whose library file was not written; their documents count as saved all the same. */
       textures: string[];
+      copies?: string[];
     };
 
 const isDirty = (id: string): boolean => useApp.getState().docs[id]?.dirty === true;
@@ -39,6 +44,8 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   const previous = app.activeDocId;
   const failed = new Map<string, { name: string; message: string }>();
   const notWritten = new Map<string, string[]>();
+  /** Document name and file name of each copy a changed file was saved as. */
+  const copies = new Map<string, string>();
   let cancelled = false;
   try {
     for (const id of app.docOrder) {
@@ -52,7 +59,11 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
           if (cancelled) break;
           await execute('document.switch', { id });
           notWritten.delete(id);
-          cancelled = !(await saveActiveDoc(false, (textures) => notWritten.set(id, textures)));
+          cancelled = !(await saveActiveDoc(
+            false,
+            (textures) => notWritten.set(id, textures),
+            (path) => copies.set(name, path.split(/[\\/]/).pop() ?? path),
+          ));
         }
       } catch (error) {
         failed.set(id, { name, message: describeError(error) });
@@ -69,18 +80,22 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
     .docOrder.filter((id) => isDirty(id) && !failed.has(id))
     .map(nameOf);
   const textures = [...notWritten.values()].flat();
-  if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved' };
-  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures };
+  const copied = [...copies].map(([name, file]) => `${name} (${file})`);
+  const withCopies = copied.length > 0 ? { copies: copied } : {};
+  if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved', ...withCopies };
+  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures, ...withCopies };
 }
 
 /** What happened, for the places that show it themselves (crash screen, Quit and update dialog). */
 export function describeSaveResult(result: SaveAllResult, t: typeof en.crash): string {
-  if (result.status === 'saved') return t.saved;
+  const copies = result.copies?.length ? t.savedAsCopies(result.copies) : '';
+  if (result.status === 'saved') return [t.saved, copies].filter(Boolean).join(' ');
   return [
     result.status === 'cancelled' ? t.saveCancelled : '',
     result.failed.length > 0 ? t.saveError(result.failed.map(({ name, message }) => `${name} (${message})`).join(', ')) : '',
     result.unsaved.length > 0 ? t.stillUnsaved(result.unsaved) : '',
     result.textures.length > 0 ? t.texturesNotWritten(result.textures) : '',
+    copies,
   ]
     .filter(Boolean)
     .join(' ');

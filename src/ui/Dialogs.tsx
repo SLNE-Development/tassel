@@ -243,9 +243,6 @@ function ChangedOnDiskDialog() {
 export function Dialogs() {
   return (
     <>
-      <DialogErrorBoundary onDismiss={() => answerDiskChange('cancel')}>
-        <ChangedOnDiskDialog />
-      </DialogErrorBoundary>
       <DialogErrorBoundary onDismiss={() => useUi.setState({ lockedCloseId: null })}>
         <LockedCloseDialog />
       </DialogErrorBoundary>
@@ -254,6 +251,10 @@ export function Dialogs() {
       </DialogErrorBoundary>
       <DialogErrorBoundary onDismiss={() => useUi.setState({ quitOpen: false })} onQuit={quitNow}>
         <QuitDialog />
+      </DialogErrorBoundary>
+      {/* Last: the question comes from saving, also from "Save All and Quit", so it must stay on top of the other dialogs. */}
+      <DialogErrorBoundary onDismiss={() => answerDiskChange('cancel')}>
+        <ChangedOnDiskDialog />
       </DialogErrorBoundary>
     </>
   );

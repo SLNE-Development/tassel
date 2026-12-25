@@ -3,30 +3,39 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { createAppState } from '../core/state';
 
+// The save-all code reaches the UI actions, which read the window size when they load.
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+
 const written: { command: string; path: string }[] = [];
 const suggested: string[] = [];
+const titles: (string | undefined)[] = [];
 let chosen: string | null = null;
+/** The modification time the file on disk reports. */
+let diskTime: number | null = null;
 let duringWrite: () => Promise<unknown> = async () => {};
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (command: string, args: { path: string }) => {
     // The time of the file (saving asks for it); not a write.
-    if (command === 'project_file_times') return [];
+    if (command === 'project_file_times') return [diskTime];
     written.push({ command, path: args.path });
     await duringWrite();
   },
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: async () => null,
-  save: async (options: { defaultPath: string }) => {
+  save: async (options: { defaultPath: string; title?: string }) => {
     suggested.push(options.defaultPath);
+    titles.push(options.title);
     return chosen;
   },
 }));
 
 const { saveProject, saveImage } = await import('./files');
 const { exportTexture } = await import('../ui/pixel/pixelActions');
+const { saveAllDocuments, describeSaveResult } = await import('../ui/saveAll');
+const { getT } = await import('../i18n');
 
 const doc = () => selectActiveDoc(useApp.getState());
 const cube = () => execute('scene.add_primitive', { type: 'cube' });
@@ -35,6 +44,8 @@ beforeEach(async () => {
   useApp.setState(createAppState(), true);
   written.length = 0;
   suggested.length = 0;
+  titles.length = 0;
+  diskTime = null;
   chosen = null;
   duringWrite = async () => {};
 });
@@ -67,5 +78,46 @@ describe('saveProject', () => {
     await expect(saveProject()).resolves.toBe(false);
     expect(suggested).toEqual(['chair.tessel']);
     expect(written).toEqual([]);
+  });
+});
+
+describe('saving a file that changed on disk when nobody can be asked (crash screen)', () => {
+  /** A saved, unsaved-again document whose file was then changed by somebody else. */
+  async function changedDocument() {
+    await cube();
+    chosen = 'C:/a/b.tessel';
+    diskTime = 1;
+    await saveProject();
+    await cube();
+    diskTime = 2;
+    written.length = 0;
+    suggested.length = 0;
+    titles.length = 0;
+  }
+
+  it('offers a copy next to the file, with the question as title, and writes nothing if declined', async () => {
+    await changedDocument();
+    chosen = null;
+    await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'cancelled' });
+    expect(suggested).toEqual(['C:/a/b (copy).tessel']);
+    expect(titles).toEqual([getT().dialogs.changedOnDiskTitle]);
+    expect(written).toEqual([]);
+  });
+
+  it('never writes the changed file itself, even if the user picks it', async () => {
+    await changedDocument();
+    chosen = 'C:/a/b.tessel';
+    await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'cancelled' });
+    expect(written).toEqual([]);
+  });
+
+  it('reports the copy instead of claiming the original file holds the work', async () => {
+    await changedDocument();
+    chosen = 'C:/a/b (copy).tessel';
+    const result = await saveAllDocuments();
+    expect(written).toEqual([{ command: 'write_text_file', path: 'C:/a/b (copy).tessel' }]);
+    expect(result).toEqual({ status: 'saved', copies: ['b (b (copy).tessel)'] });
+    expect(describeSaveResult(result, getT().crash)).toContain('b (copy).tessel');
+    expect(doc().filePath).toBe('C:/a/b (copy).tessel');
   });
 });
