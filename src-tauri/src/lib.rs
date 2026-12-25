@@ -50,6 +50,15 @@ pub fn run() {
     .manage(mcassets::McAssetsState::default())
     .manage(updater::UpdaterState::default())
     .manage(startup_files)
+    // A (re)loading editor page has lost what it was asked: fail those calls and send nothing until it registers again.
+    .on_page_load(|webview, payload| {
+      if webview.label() == bridge::MAIN_WINDOW
+        && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+        && let Some(bridge) = webview.app_handle().try_state::<Arc<Bridge>>()
+      {
+        bridge.page_loading();
+      }
+    })
     .setup(|app| {
       let picked = app.try_fs_scope().ok_or("The file system plugin is not set up")?;
       picked.listen(|event| {

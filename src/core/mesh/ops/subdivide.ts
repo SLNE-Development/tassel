@@ -1,6 +1,7 @@
 import type { PolyMesh, Vec3 } from '../../types';
 import { faceNormal, triangulateFaceCorners } from '../polymesh';
 import { edgeKey } from '../topology';
+import { blend, indices, type Blend, type MeshSources, type VertexSource } from '../attributes';
 import type { MeshOpResult } from './types';
 import { cross, dot, faceCentroid, length, position, sub } from './util';
 
@@ -51,18 +52,23 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
   for (const f of selected) if (!mesh.faces[f]) throw new Error(`Face ${f} does not exist`);
   const n = cuts + 1; // segments per edge
   const positions = [...mesh.positions];
+  const count = positions.length / 3;
+  /** How each new vertex was mixed from others, for the sources: affine of three, or the centre of a face. */
+  const recipes: ({ a: number; b: number; s: number; c: number; t: number } | { face: number })[] = [];
 
   const addPoint = (x: number, y: number, z: number): number => {
     positions.push(x, y, z);
     return positions.length / 3 - 1;
   };
   /** a + (b - a) * s + (c - a) * t for vertex indices a, b, c. */
-  const affine = (a: number, b: number, s: number, c: number, t: number): number =>
-    addPoint(
+  const affine = (a: number, b: number, s: number, c: number, t: number): number => {
+    recipes.push({ a, b, s, c, t });
+    return addPoint(
       positions[a * 3] + (positions[b * 3] - positions[a * 3]) * s + (positions[c * 3] - positions[a * 3]) * t,
       positions[a * 3 + 1] + (positions[b * 3 + 1] - positions[a * 3 + 1]) * s + (positions[c * 3 + 1] - positions[a * 3 + 1]) * t,
       positions[a * 3 + 2] + (positions[b * 3 + 2] - positions[a * 3 + 2]) * s + (positions[c * 3 + 2] - positions[a * 3 + 2]) * t,
     );
+  };
 
   // New vertices per subdivided edge, ordered from the lower to the higher vertex index.
   const split = new Map<string, number[]>();
@@ -86,10 +92,16 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
   };
 
   const out: number[][] = [];
+  const origins: number[] = [];
   const created: number[] = [];
+  let current = 0;
+  const keep = (face: number[]) => {
+    origins.push(current);
+    out.push(face);
+  };
   const emit = (face: number[]) => {
     created.push(out.length);
-    out.push(face);
+    keep(face);
   };
 
   /** A grid of n^2 triangles; `onSide` gives point k of n on a side of the triangle. */
@@ -133,6 +145,7 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
   };
 
   mesh.faces.forEach((face, f) => {
+    current = f;
     if (!selected.has(f)) {
       // Take over the new vertices of edges shared with subdivided faces.
       const loop: number[] = [];
@@ -141,7 +154,7 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
         loop.push(a);
         if (split.has(edgeKey(a, b))) for (let k = 1; k < n; k++) loop.push(onEdge(a, b, k));
       });
-      out.push(loop);
+      keep(loop);
       return;
     }
 
@@ -170,6 +183,7 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
         for (let i = 0; i < n; i++) emit([grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
       }
     } else {
+      recipes.push({ face: f });
       const centre = addPoint(...faceCentroid(mesh, face));
       face.forEach((a, i) => {
         const b = face[(i + 1) % face.length];
@@ -178,5 +192,22 @@ export function subdivideFaces(mesh: PolyMesh, faces: readonly number[], cuts: n
     }
   });
 
-  return { mesh: { positions, faces: out }, faces: created };
+  const sources = (): MeshSources => {
+    const vertices: VertexSource[] = indices(count).map((v) => ({ from: [[v, 1]], on: true }));
+    // In the order the vertices were added, so what a recipe mixes is already there.
+    for (const recipe of recipes) {
+      let from: Blend;
+      if ('face' in recipe) {
+        const face = mesh.faces[recipe.face];
+        from = blend(face.map((v) => [vertices[v].from, 1 / face.length] as const));
+      } else {
+        const { a, b, s, c, t } = recipe;
+        from = blend([[vertices[a].from, 1 - s - t], [vertices[b].from, s], [vertices[c].from, t]]).filter(([, f]) => f !== 0);
+      }
+      vertices.push({ from, on: true });
+    }
+    return { vertices, faces: origins };
+  };
+
+  return { mesh: { positions, faces: out }, sources, faces: created };
 }

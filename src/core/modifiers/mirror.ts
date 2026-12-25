@@ -1,3 +1,4 @@
+import { carry, copiedSources, indices } from '../mesh/attributes';
 import { compact } from '../mesh/topology';
 import type { PolyMesh } from '../types';
 
@@ -35,7 +36,20 @@ function mirrorAxis(mesh: PolyMesh, axis: number, mergeDistance: number): PolyMe
     });
     result = { positions, faces, uvs: [...uvs, ...reversed] };
   }
-  return kept.length === mesh.faces.length ? result : compact(result).mesh;
+  const compacted = kept.length === mesh.faces.length ? null : compact(result);
+  return carry(mesh, compacted?.mesh ?? result, () => {
+    const origins = indices(positions.length / 3);
+    for (let v = 0; v < count; v++) origins[mirrored[v]] = v;
+    const oldFaces = indices(mesh.faces.length).filter((f) => keep[f]);
+    let order = origins;
+    if (compacted) {
+      order = [];
+      compacted.remap.forEach((now, was) => {
+        if (now >= 0) order[now] = origins[was];
+      });
+    }
+    return copiedSources(order, [...oldFaces, ...oldFaces]);
+  });
 }
 
 export function mirror(

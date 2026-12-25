@@ -1,8 +1,14 @@
 // Whether the viewport's renderer can draw: it can fail to initialise or lose its GPU device / WebGL
 // context later (driver reset or update). three.js then ignores every render call for good, so the engine
 // is rebuilt (Viewport.tsx), and until the new one is ready pictures must fail with a clear error.
+// The Display workspace's view (display/DisplayViewport.tsx) is rebuilt the same way; it takes no pictures.
 
 import type { Dictionary } from '../i18n';
+
+/** How often a view rebuilds its renderer after a lost graphics device before it stays down. */
+export const MAX_REBUILDS = 3;
+/** A renderer that ran this long without losing its device resets the rebuild count. */
+export const HEALTHY_AFTER_MS = 30_000;
 
 /** `message` is the English error for callers such as agents; `detail` feeds the translated notice. */
 export type Unavailable = { reason: 'lost' | 'init-failed'; detail: string; message: string };

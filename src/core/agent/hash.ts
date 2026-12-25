@@ -1,4 +1,5 @@
 // Content hashes of scene objects, for "replace only what changed" (scene.upsert_mesh, group.sync). DOM-free.
+import { markNames } from '../mesh/topology';
 import type { SceneObject } from '../types';
 
 /**
@@ -51,6 +52,8 @@ export interface ObjectContent {
   positions: readonly number[];
   faces: readonly (readonly number[])[];
   uvs?: readonly (readonly number[])[];
+  seams?: readonly (readonly [number, number])[];
+  sharp?: readonly (readonly [number, number])[];
   position: readonly number[];
   rotation: readonly number[];
   scale: readonly number[];
@@ -62,7 +65,7 @@ export interface ObjectContent {
 }
 
 /**
- * The content hash of an object description: geometry (positions, faces, uvs), transform, group, material,
+ * The content hash of an object description: geometry (positions, faces, uvs, marked edges), transform, group, material,
  * smooth shading, visibility, name and metadata. Not included: the id, modifiers and animation keys.
  */
 export function contentHash(c: ObjectContent): string {
@@ -82,6 +85,13 @@ export function contentHash(c: ObjectContent): string {
       h.int(uv.length);
       for (let i = 0; i < uv.length; i++) h.num(uv[i]);
     }
+  }
+  // Only with marks, so that the hash of a mesh without them stays what it was.
+  for (const name of markNames) {
+    const edges = c[name];
+    if (!edges) continue;
+    h.sep(9).str(name).int(edges.length);
+    for (const [a, b] of edges) h.int(a).int(b);
   }
   h.sep(4);
   for (const v of c.position) h.num(v);
@@ -108,6 +118,8 @@ export function objectHash(obj: SceneObject): string {
       positions: obj.mesh.positions,
       faces: obj.mesh.faces,
       uvs: obj.mesh.uvs,
+      seams: obj.mesh.seams,
+      sharp: obj.mesh.sharp,
       position: obj.transform.position,
       rotation: obj.transform.rotation,
       scale: obj.transform.scale,
