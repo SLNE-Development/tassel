@@ -52,6 +52,9 @@ function library() {
       return { data, entry: { width: 16, height: 16, readOnly: false } };
     },
     baseline: (location: string) => baselines.get(location),
+    markOutdated: () => {},
+    isMarkedOutdated: () => false,
+    clearOutdated: () => {},
   } as unknown as TextureLibraryService;
   return { service, put, broken, hold };
 }
