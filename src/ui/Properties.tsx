@@ -209,7 +209,10 @@ export function Properties() {
       {/* The fields edit the active object only; say so when more is selected. */}
       {activeId && selected > 1 && (
         <PanelHeader>
-          <span className="px-1 text-[calc(12px*var(--font-scale))] text-faint">{t.properties.activeOf(selected)}</span>
+          {/* Only a count in the strip (the full sentence would push the tabs out of it); the sentence is its tooltip and name. */}
+          <span title={t.properties.activeOf(selected)} aria-label={t.properties.activeOf(selected)} className="tnum shrink-0 rounded-full bg-line px-1.5 text-[calc(11px*var(--font-scale))] text-dim">
+            ×{selected}
+          </span>
         </PanelHeader>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -218,7 +221,7 @@ export function Properties() {
         ) : activeId ? (
           <ObjectProperties key={activeId} id={activeId} />
         ) : (
-          <p className="px-3 pt-1 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
+          <p className="px-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
             {hasObjects
               ? t.properties.selectHint
               : t.properties.emptyHint(shortcutLabel('add.menu') ?? '')}

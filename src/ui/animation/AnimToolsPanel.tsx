@@ -27,7 +27,7 @@ export function AnimToolsPanel() {
   const tabs: AnimToolsTab[] = ['presets', 'dope', 'checks'];
   return (
     <aside aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
-      <div role="tablist" aria-label={t.title} className="flex shrink-0 gap-0.5 border-b border-line p-1.5">
+      <div role="tablist" aria-label={t.title} className="flex shrink-0 gap-0.5 border-b border-line px-1.5 pb-1.5">
         {tabs.map((id) => (
           <button
             key={id}

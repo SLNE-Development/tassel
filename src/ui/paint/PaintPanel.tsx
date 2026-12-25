@@ -401,7 +401,7 @@ export function PaintPanel() {
           <span className="max-w-32 truncate px-1 text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>
         </PanelHeader>
       )}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 pb-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <Target target={target} />
         {problem && <Problem target={target} />}
         {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}

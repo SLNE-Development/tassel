@@ -4,6 +4,7 @@
 import { selectDocState, useApp } from '../../app/store';
 import { isMinecraft } from '../../core/formats';
 import { useSceneUi } from '../scene/sceneUi';
+import { useUi } from '../uiStore';
 
 interface Context {
   /** The higher rank wins; `bindingScore` says what comes between two ranks. */
@@ -21,6 +22,8 @@ const editing = () => selectDocState(useApp.getState()).edit !== null;
 export const contexts = {
   pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },
+  // The knife or slide tool of edit mode while it runs: its keys (confirm, cancel, back) beat the keys of edit mode.
+  mesh_tool: { rank: 5, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
   edit: { rank: 4, group: 'mode', active: editing },
   object: { rank: 3, group: 'mode', active: () => !editing() },
   paint: { rank: 2, group: 'workspace', active: () => workspace() === 'paint' },
@@ -36,6 +39,10 @@ const explicit: Readonly<Record<string, readonly ContextId[]>> = {
   // Its `run` acts in the UV workspace and in edit mode only. Not listed as 'edit': it must not beat
   // what a key does in edit mode.
   'uv.unwrap_menu': ['uv', 'everywhere'],
+  // Enter, Escape and Backspace of the knife and slide tools: they exist while a tool runs, and then win over the same keys of edit mode.
+  'mesh.tool_confirm': ['mesh_tool'],
+  'mesh.tool_cancel': ['mesh_tool'],
+  'mesh.tool_back': ['mesh_tool'],
 };
 
 /** Families whose members are tied to a workspace when they have an `available` condition. */

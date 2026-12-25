@@ -1,6 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
-import { AlertTriangle, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Popover } from '@base-ui/react/popover';
+import { AlertTriangle, Check, Clock, Ellipsis, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
@@ -18,6 +19,7 @@ import { dispatch, runAction, shortcutLabel } from '../actions';
 import { Segmented } from '../controls';
 import { PanelHeader } from '../layout/PanelHeader';
 import { timelineRowIds } from './rows';
+import { toolbarLevel, toolbarShape, type ToolbarLevel, type ToolbarShape, type ToolbarWidths } from './toolbarLayout';
 import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
@@ -42,8 +44,8 @@ function ActionButton({ id, label, icon: Icon, active, disabled, text }: { id: s
     <Tip label={label} shortcut={shortcutLabel(id)} side="top">
       <button aria-label={label} aria-pressed={active} disabled={disabled} className={iconButton(active)} onClick={() => void runAction(id)}>
         <Icon size={15} strokeWidth={1.75} />
-        {/* The words only where the dock is wide enough for them. */}
-        {text && <span className="hidden pr-0.5 @[70rem]:inline">{label}</span>}
+        {/* The words only where the toolbar has the room for them (toolbarLayout.ts). */}
+        {text && <span className="pr-0.5 whitespace-nowrap">{label}</span>}
       </button>
     </Tip>
   );
@@ -72,13 +74,22 @@ function Transport() {
   );
 }
 
-/** Current frame (editable, scrubbable) and its time. */
-function Readout() {
+/** The time of the current frame, as the readout shows it. */
+function useTimeText(): string {
+  const t = useT();
+  const docId = useApp((s) => s.activeDocId);
+  const fps = useApp((s) => selectDocState(s).animation?.fps ?? DEFAULT_FPS);
+  const frame = usePlayback((s) => frameOf(docId, s));
+  return `${formatSeconds(frame / fps, t.locale)} s`;
+}
+
+/** Current frame (editable, scrubbable) and, where there is room, its time. */
+function Readout({ seconds }: { seconds: boolean }) {
   const t = useT();
   const docId = useApp((s) => s.activeDocId);
   const animation = useApp((s) => selectDocState(s).animation);
   const frame = usePlayback((s) => frameOf(docId, s));
-  const fps = animation?.fps ?? DEFAULT_FPS;
+  const time = useTimeText();
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
   const go = (value: number) => {
     pause();
@@ -87,22 +98,25 @@ function Readout() {
   return (
     // Scrubbing a number must not drag the panel.
     <div data-no-dock-drag className="flex items-center gap-2">
-      <div className="w-[6.25rem]">
+      {/* Narrower where the time beside it has gone (the narrowest toolbar). */}
+      <div className={seconds ? 'w-[6.25rem]' : 'w-[4.75rem]'}>
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
-      <span className="tnum min-w-[4.25rem] shrink-0 whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
-        {formatSeconds(frame / fps, t.locale)} s
-      </span>
+      {seconds && (
+        <span className="tnum min-w-[4.25rem] shrink-0 whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
+          {time}
+        </span>
+      )}
     </div>
   );
 }
 
-function RangeFields() {
+function RangeFields({ column }: { column?: boolean }) {
   const t = useT().timeline;
   const animation = useApp((s) => selectDocState(s).animation);
   const set = (params: { fps?: number; frameCount?: number }) => void execute('anim.set_range', params).catch(notifyError);
   return (
-    <div data-no-dock-drag className="flex items-center gap-1.5">
+    <div data-no-dock-drag className={`flex gap-1.5 ${column ? 'flex-col items-start' : 'items-center'}`}>
       <div className="w-[4.75rem]">
         <ScrubField wide label={t.fps} ariaLabel={t.fps} color="var(--dim)" value={animation?.fps ?? DEFAULT_FPS} step={0.1} min={1} max={MAX_FPS} onCommit={(fps) => set({ fps })} />
       </div>
@@ -114,12 +128,19 @@ function RangeFields() {
 }
 
 /** How the value travels on from the picked key. */
-function InterpolationMenu() {
-  const t = useT().timeline;
+/** The interpolation of the picked key (null: no key picked). */
+function useInterpolation() {
   const state = useApp(selectDocState);
   const picked = useTimeline((s) => s.selectedKey);
   const key = picked ? selectedKey(state) : null;
-  const current = key ? keyInterpolation(state, key) : null;
+  return key ? keyInterpolation(state, key) : null;
+}
+
+const chooseInterpolation = (mode: (typeof keyInterpolations)[number]) => void Promise.resolve(setKeyInterpolation(mode)).catch(notifyError);
+
+function InterpolationMenu() {
+  const t = useT().timeline;
+  const current = useInterpolation();
   return (
     <Menu.Root>
       <Tip label={t.interpolation} side="top">
@@ -132,7 +153,7 @@ function InterpolationMenu() {
           <Menu.Popup className={popupClass}>
             <Menu.RadioGroup value={current ?? ''}>
               {keyInterpolations.map((mode) => (
-                <Menu.RadioItem key={mode} value={mode} closeOnClick className={itemClass} onClick={() => void Promise.resolve(setKeyInterpolation(mode)).catch(notifyError)}>
+                <Menu.RadioItem key={mode} value={mode} closeOnClick className={itemClass} onClick={() => chooseInterpolation(mode)}>
                   <span className="flex w-4 shrink-0 justify-center">
                     <Menu.RadioItemIndicator>
                       <Check size={14} strokeWidth={2.25} />
@@ -149,31 +170,275 @@ function InterpolationMenu() {
   );
 }
 
-function Header() {
+// ---- the toolbar -----------------------------------------------------------------------------------------
+// One line: the groups below, in the forms toolbarLayout.ts decides on from their measured widths. What leaves the
+// line is in the overflow menu or the range popover; the close button and the rows switch live in the tab strip.
+
+const group = 'flex items-center';
+
+function KeysGroup({ names }: { names: boolean }) {
   const t = useT().timeline;
-  const tools = useT().animTools;
-  const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
-  const cameraView = usePlayback((s) => s.cameraView);
   return (
-    <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-line px-1.5 py-1">
-      <Transport />
-      <Divider />
-      <Readout />
-      <Divider />
-      <ActionButton id="timeline.set_key" label={t.setKey} icon={DiamondPlus} text />
+    <div className={group}>
+      <ActionButton id="timeline.set_key" label={t.setKey} icon={DiamondPlus} text={names} />
       <ActionButton id="timeline.delete_key" label={t.deleteKey} icon={DiamondMinus} />
       <InterpolationMenu />
-      <Divider />
+    </div>
+  );
+}
+
+function VisibilityGroup() {
+  const tools = useT().animTools;
+  return (
+    <div className={group}>
       <ActionButton id="timeline.show_from_here" label={tools.showFromHere} icon={Eye} />
       <ActionButton id="timeline.hide_from_here" label={tools.hideFromHere} icon={EyeOff} />
-      <Divider />
-      <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text />
+    </div>
+  );
+}
+
+function CameraGroup({ names }: { names: boolean }) {
+  const t = useT().timeline;
+  const cameraView = usePlayback((s) => s.cameraView);
+  return (
+    <div className={group}>
+      <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text={names} />
       <ActionButton id="timeline.camera_view" label={t.cameraView} icon={Video} active={cameraView} />
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-        <RangeFields />
-        <Divider />
-        <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={toolsOpen} />
-        <ActionButton id="timeline.toggle" label={t.close} icon={X} />
+    </div>
+  );
+}
+
+function ToolsToggle() {
+  const tools = useT().animTools;
+  const open = usePanelOpen(ANIM_TOOLS_PANEL);
+  return <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={open} />;
+}
+
+const menuFace = (open?: boolean) => `${iconButton()} data-[popup-open]:bg-raised data-[popup-open]:text-text ${open ? 'bg-raised text-text' : ''}`;
+
+/** Frame rate and length in one popover button, where the fields do not fit the line. */
+function RangeMenu({ ghost }: { ghost?: boolean }) {
+  const t = useT().timeline;
+  const face = <Clock size={15} strokeWidth={1.75} />;
+  if (ghost) return <span className={menuFace()}>{face}</span>;
+  return (
+    <Popover.Root>
+      <Tip label={`${t.fps}, ${t.length}`} side="top">
+        <Popover.Trigger aria-label={`${t.fps}, ${t.length}`} className={menuFace()}>
+          {face}
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
+          <Popover.Popup aria-label={`${t.fps}, ${t.length}`} className={`${popupClass} p-2.5`}>
+            <RangeFields column />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** A menu entry bound to a UI action: the name, a check where it is on, the shortcut. */
+function ActionItem({ id, label, icon: Icon, checked }: { id: string; label: string; icon: LucideIcon; checked?: boolean }) {
+  const shortcut = shortcutLabel(id);
+  return (
+    <Menu.Item className={itemClass} onClick={() => void runAction(id)}>
+      <Icon size={14} strokeWidth={1.75} className="shrink-0" />
+      <span className="flex-1 whitespace-nowrap">{label}</span>
+      {checked && <Check size={14} strokeWidth={2.25} className="shrink-0 text-accent" />}
+      {shortcut && <span className="ml-4 text-faint">{shortcut}</span>}
+    </Menu.Item>
+  );
+}
+
+const separator = <div role="separator" className="my-1 h-px bg-line" />;
+
+/** What the line has no room for: the groups that left it, each control with its tooltip text and shortcut. */
+function OverflowMenu({ shape, ghost }: { shape: ToolbarShape; ghost?: boolean }) {
+  const t = useT().timeline;
+  const tools = useT().animTools;
+  const more = useT().workbench.timelineRows.more;
+  const cameraView = usePlayback((s) => s.cameraView);
+  const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
+  const current = useInterpolation();
+  const time = useTimeText();
+  const face = <Ellipsis size={15} strokeWidth={1.75} />;
+  if (ghost) return <span className={menuFace()}>{face}</span>;
+  return (
+    <Menu.Root>
+      <Tip label={more} side="top">
+        <Menu.Trigger aria-label={more} className={menuFace()}>
+          {face}
+        </Menu.Trigger>
+      </Tip>
+      <Menu.Portal>
+        <Menu.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
+          <Menu.Popup className={popupClass}>
+            {!shape.seconds && (
+              <>
+                <div className="tnum px-2.5 py-1 text-faint">
+                  {time}
+                </div>
+                {separator}
+              </>
+            )}
+            {!shape.keys && (
+              <>
+                <ActionItem id="timeline.set_key" label={t.setKey} icon={DiamondPlus} />
+                <ActionItem id="timeline.delete_key" label={t.deleteKey} icon={DiamondMinus} />
+                <Menu.Group>
+                  <Menu.GroupLabel className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 text-faint">
+                    <Spline size={14} strokeWidth={1.75} className="shrink-0" />
+                    {t.interpolation}
+                  </Menu.GroupLabel>
+                  <Menu.RadioGroup value={current ?? ''}>
+                    {keyInterpolations.map((mode) => (
+                      <Menu.RadioItem key={mode} value={mode} disabled={current === null} closeOnClick className={itemClass} onClick={() => chooseInterpolation(mode)}>
+                        <span className="flex w-4 shrink-0 justify-center">
+                          <Menu.RadioItemIndicator>
+                            <Check size={14} strokeWidth={2.25} />
+                          </Menu.RadioItemIndicator>
+                        </span>
+                        <span>{t.interpolations[mode]}</span>
+                      </Menu.RadioItem>
+                    ))}
+                  </Menu.RadioGroup>
+                </Menu.Group>
+                {separator}
+              </>
+            )}
+            <ActionItem id="timeline.show_from_here" label={tools.showFromHere} icon={Eye} />
+            <ActionItem id="timeline.hide_from_here" label={tools.hideFromHere} icon={EyeOff} />
+            {separator}
+            <ActionItem id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} />
+            <ActionItem id="timeline.camera_view" label={t.cameraView} icon={Video} checked={cameraView} />
+            {separator}
+            <ActionItem id="animtools.toggle" label={tools.toggle} icon={Film} checked={toolsOpen} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** The toolbar's parts in every form, measured by the ghosts. */
+function measureToolbar(ghosts: HTMLElement): ToolbarWidths {
+  const width = (name: string) => ghosts.querySelector<HTMLElement>(`[data-ghost="${name}"]`)?.offsetWidth ?? 0;
+  return {
+    transport: width('transport'),
+    readout: { full: width('readout-full'), frame: width('readout-frame') },
+    keys: { labels: width('keys-labels'), icons: width('keys-icons') },
+    visibility: width('visibility'),
+    camera: { labels: width('camera-labels'), icons: width('camera-icons') },
+    range: { fields: width('range-fields'), menu: width('range-menu') },
+    tools: width('tools'),
+    more: width('more'),
+    divider: width('divider'),
+  };
+}
+
+function Header() {
+  const [level, setLevel] = useState<ToolbarLevel>(0);
+  const [, remeasure] = useReducer((n: number) => n + 1, 0);
+  const box = useRef<HTMLElement>(null);
+  const ghosts = useRef<HTMLDivElement>(null);
+
+  // Measured before painting, every time the toolbar renders (a language, font or density change renders it too).
+  useLayoutEffect(() => {
+    const container = box.current;
+    const hidden = ghosts.current;
+    if (!container || !hidden) return;
+    const style = getComputedStyle(container);
+    const available = container.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
+    const next = toolbarLevel(measureToolbar(hidden), available);
+    if (next !== level) setLevel(next);
+  });
+
+  useEffect(() => {
+    const container = box.current;
+    if (!container) return;
+    // The font arrives after the first paint and changes every width.
+    void document.fonts?.ready.then(remeasure);
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', remeasure);
+      return () => window.removeEventListener('resize', remeasure);
+    }
+    const observer = new ResizeObserver(remeasure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  const shape = toolbarShape(level);
+  const left: { key: string; node: ReactNode }[] = [
+    { key: 'transport', node: <Transport /> },
+    { key: 'readout', node: <Readout seconds={shape.seconds} /> },
+    ...(shape.keys ? [{ key: 'keys', node: <KeysGroup names={shape.names} /> }] : []),
+    ...(shape.visibility ? [{ key: 'visibility', node: <VisibilityGroup /> }] : []),
+    ...(shape.camera ? [{ key: 'camera', node: <CameraGroup names={shape.names} /> }] : []),
+  ];
+  const right: { key: string; node: ReactNode }[] = [
+    { key: 'range', node: shape.rangeFields ? <RangeFields /> : <RangeMenu /> },
+    ...(shape.tools ? [{ key: 'tools', node: <ToolsToggle /> }] : []),
+    ...(shape.more ? [{ key: 'more', node: <OverflowMenu shape={shape} /> }] : []),
+  ];
+  return (
+    <header ref={box} data-toolbar-level={level} className="relative flex min-h-9 shrink-0 flex-wrap items-center gap-y-0.5 overflow-hidden border-b border-line px-1.5 py-1">
+      {left.map((part, i) => (
+        <Fragment key={part.key}>
+          {i > 0 && <Divider />}
+          {part.node}
+        </Fragment>
+      ))}
+      <div className="ml-auto flex items-center">
+        {right.map((part, i) => (
+          <Fragment key={part.key}>
+            {(i > 0 || left.length > 0) && <Divider />}
+            {part.node}
+          </Fragment>
+        ))}
+      </div>
+      {/* The parts in every form, invisible, to measure what each takes. */}
+      <div ref={ghosts} aria-hidden inert className="invisible absolute top-0 left-0 -z-10 flex flex-col items-start">
+        <div data-ghost="transport" className="w-max">
+          <Transport />
+        </div>
+        <div data-ghost="readout-full" className="w-max">
+          <Readout seconds />
+        </div>
+        <div data-ghost="readout-frame" className="w-max">
+          <Readout seconds={false} />
+        </div>
+        <div data-ghost="keys-labels" className="w-max">
+          <KeysGroup names />
+        </div>
+        <div data-ghost="keys-icons" className="w-max">
+          <KeysGroup names={false} />
+        </div>
+        <div data-ghost="visibility" className="w-max">
+          <VisibilityGroup />
+        </div>
+        <div data-ghost="camera-labels" className="w-max">
+          <CameraGroup names />
+        </div>
+        <div data-ghost="camera-icons" className="w-max">
+          <CameraGroup names={false} />
+        </div>
+        <div data-ghost="range-fields" className="w-max">
+          <RangeFields />
+        </div>
+        <div data-ghost="range-menu" className="w-max">
+          <RangeMenu ghost />
+        </div>
+        <div data-ghost="tools" className="w-max">
+          <ToolsToggle />
+        </div>
+        <div data-ghost="more" className="w-max">
+          <OverflowMenu shape={toolbarShape(5)} ghost />
+        </div>
+        <div data-ghost="divider" className="w-max">
+          <Divider />
+        </div>
       </div>
     </header>
   );
@@ -479,9 +744,10 @@ function RowsSwitch() {
 export function TimelinePanel() {
   const t = useT().timeline;
   return (
-    <section aria-label={t.title} className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
+    <section aria-label={t.title} data-panel-flush className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
       <PanelHeader>
         <RowsSwitch />
+        <ActionButton id="timeline.toggle" label={t.close} icon={X} />
       </PanelHeader>
       <Header />
       <Tracks />
