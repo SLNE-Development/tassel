@@ -1052,7 +1052,7 @@ fn resuming_before_the_first_failure_says_which_commands_were_not_repeated() {
   let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 1 }));
   assert!(!resumed.is_error, "{}", resumed.value);
   assert_eq!(mock.calls_of("scene.add_primitive").len(), 3 + 2);
-  assert_eq!(resumed.value["notRepeated"], "1..2");
+  assert_eq!(resumed.value["notRepeated"], "1-2");
   let note = resumed.value["notRepeatedNote"].as_str().unwrap_or_else(|| panic!("no note in {}", resumed.value));
   assert!(note.contains("succeeded in an earlier run") && note.contains("checkpoint"), "{note}");
   // Nothing skipped, nothing said.

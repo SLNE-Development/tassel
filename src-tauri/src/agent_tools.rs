@@ -25,7 +25,9 @@ const PYTHON_CANDIDATES: [&str; 3] = ["python", "python3", "py"];
 
 /// Time limits of the frontend tools that can take longer than the usual 30 s: (tool names, limit).
 /// Add a tool here when it works on whole scenes, many pictures or many files. Anything not listed gets `CALL_TIMEOUT`.
-const TOOL_LIMITS: [(&[&str], Duration); 2] = [
+const TOOL_LIMITS: [(&[&str], Duration); 3] = [
+  // The calls of a transaction are never withdrawn (a batch sends them the same way): see `bridge::UNLIMITED`.
+  (&["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"], crate::bridge::UNLIMITED),
   (
     &[
       "script_run",
@@ -214,7 +216,9 @@ pub fn run_python(
     });
   }
   // Bounded: a script that prints faster than the lines are handled makes the reader wait, and the pipe (so the
-  // script) with it, instead of growing memory without limit. A reader that waits ends when this function returns.
+  // script) with it, instead of growing memory without limit. A reader waiting to send ends when this function
+  // returns (the receiver is dropped); one blocked in `read` (a grandchild holding the pipe open) only ends when
+  // the pipe closes, as before.
   let (line_tx, line_rx) = mpsc::sync_channel::<String>(STDOUT_LINES_BUFFERED);
   std::thread::spawn(move || {
     let mut reader = BufReader::new(stdout);
@@ -398,6 +402,10 @@ mod tests {
     assert!(frontend_timeout("bake_ao") > tools::FILE_TIMEOUT);
     assert!(frontend_timeout("document_convert_models") > tools::FILE_TIMEOUT);
     assert_eq!(frontend_timeout("uv_unwrap"), tools::FILE_TIMEOUT);
+    // Called directly they are never withdrawn either, as in a transaction batch.
+    for tool in ["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"] {
+      assert_eq!(frontend_timeout(tool), crate::bridge::UNLIMITED, "{tool}");
+    }
   }
 
   #[test]

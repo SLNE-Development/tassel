@@ -906,7 +906,7 @@ impl<F: Frontend> Frontend for Tagged<'_, F> {
   }
 }
 
-/// Sorted indexes as ranges: `[1, 2, 3, 7]` -> `"1..3, 7"`.
+/// Sorted indexes as ranges: `[1, 2, 3, 7]` -> `"1-3, 7"` (both ends included).
 fn index_ranges(indexes: &[usize]) -> String {
   let mut parts: Vec<String> = Vec::new();
   let mut start = 0;
@@ -915,7 +915,7 @@ fn index_ranges(indexes: &[usize]) -> String {
     while end + 1 < indexes.len() && indexes[end + 1] == indexes[end] + 1 {
       end += 1;
     }
-    parts.push(if end == start { indexes[start].to_string() } else { format!("{}..{}", indexes[start], indexes[end]) });
+    parts.push(if end == start { indexes[start].to_string() } else { format!("{}-{}", indexes[start], indexes[end]) });
     start = end + 1;
   }
   parts.join(", ")
@@ -1145,7 +1145,7 @@ async fn execute<F: Frontend>(
   if !not_repeated.is_empty() {
     let ranges = index_ranges(&not_repeated);
     value.insert("notRepeated".into(), json!(ranges));
-    let how = checkpoint.map_or(String::new(), |path| format!(" To run them again, delete the checkpoint file {path} before resuming."));
+    let how = checkpoint.map_or(String::new(), |path| format!(" To run them again, delete the checkpoint file {path} and run the batch from the start (without resumeFrom): resuming without the checkpoint loses the earlier results that $label references use."));
     value.insert(
       "notRepeatedNote".into(),
       json!(format!("Commands {ranges} succeeded in an earlier run (they are in the checkpoint) and were not run again.{how}")),
@@ -1171,14 +1171,9 @@ async fn execute<F: Frontend>(
       if let Some(path) = checkpoint {
         value.insert("checkpoint".into(), json!(path));
       }
-      let skipping = if checkpoint.is_some() && options.continue_on_error {
-        " Commands that already succeeded are skipped according to the checkpoint."
-      } else {
-        ""
-      };
       value.insert(
         "resumeHint".into(),
-        json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint. Commands the checkpoint lists as succeeded are not run again; delete the checkpoint file to repeat them.{skipping}")),
+        json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint. Commands the checkpoint lists as succeeded are not run again; to repeat them, delete the checkpoint file and run the batch from the start, without resumeFrom.")),
       );
     }
   }
