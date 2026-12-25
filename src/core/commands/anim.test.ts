@@ -299,6 +299,7 @@ describe('anim.set_key', () => {
     const position = Array.from({ length: MAX_KEYS }, (_, frame) => ({ frame, value: [0, 0, 0] as Vec3, interpolation: 'linear' as const }));
     app = { ...app, docs: { [doc().id]: { ...doc(), state: { ...state(), animation: { fps: 24, frameCount: 120, tracks: { [id]: { position } }, camera: [] } } } } };
     await expectError('anim.set_key', { ids: [id], frame: 3, rotation: [0, 0, 0] }, `more than the ${MAX_KEYS}`);
+    await expectError('anim.set_key', { ids: [id], frame: 3, rotation: [0, 0, 0] }, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
     await expectError('anim.set_camera_key', { frame: 0, position: [0, 0, 5], target: [0, 0, 0] }, `more than the ${MAX_KEYS}`);
     // Replacing a key is still fine.
     await run('anim.set_key', { ids: [id], frame: 3, position: [1, 1, 1] });
@@ -319,6 +320,8 @@ describe('anim.set_key', () => {
     const id = await halfFull(1);
     const before = state();
     await expectError('scene.duplicate_objects', { ids: [id] }, `give the animation ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS}`);
+    // A copy has no frame range to shorten.
+    await expectError('scene.duplicate_objects', { ids: [id] }, 'Use fewer objects or remove keys with anim.clear.');
     expect(state()).toBe(before);
   });
 

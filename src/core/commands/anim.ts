@@ -89,7 +89,7 @@ export const animationOf = (state: DocState): Animation => state.animation ?? de
 
 /** Stores the animation (one undo step) after checking the document-wide key limit. */
 export function commit(ctx: CommandContext, animation: Animation): void {
-  checkKeyLimit(animation);
+  checkKeyLimit(animation, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
   updateDocState(ctx, (s) => ({ ...s, animation }));
 }
 

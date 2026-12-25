@@ -332,10 +332,10 @@ export function countKeys(animation: Animation): number {
 }
 
 /** Throws when the animation holds more keys than a document may have (a file with more does not open again). */
-export function checkKeyLimit(animation: Animation): void {
+export function checkKeyLimit(animation: Animation, hint = 'Use fewer objects or remove keys with anim.clear.'): void {
   const count = countKeys(animation);
   if (count > MAX_KEYS) {
-    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects or remove keys with anim.clear.`);
+    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
   }
 }
 
