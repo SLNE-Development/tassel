@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportJavaModel } from './javaExport';
 import { importJavaModel } from './javaImport';
+import { minecraftApp } from './testing';
 
 type Json = Record<string, unknown>;
 
@@ -25,5 +26,28 @@ describe('element shade (#153)', () => {
   it('writes neither key for a shaded element', () => {
     const out = firstElement(roundtrip({ elements: [element()] }));
     expect(out).not.toHaveProperty('shade_direction_override');
+  });
+});
+
+describe('left-hand display at its defaults (#42)', () => {
+  const right = { rotation: [0, 90, 0] };
+
+  it('keeps an empty left-hand slot next to a right-hand slot that is written', () => {
+    for (const context of ['thirdperson', 'firstperson']) {
+      const display = { [`${context}_righthand`]: right, [`${context}_lefthand`]: {} };
+      expect(roundtrip({ display }).display).toEqual(display);
+      expect(roundtrip({ display: { ...display, [`${context}_lefthand`]: { rotation: [0, 0, 0] } } }).display).toEqual(display);
+    }
+  });
+
+  it('leaves it out when the right hand writes nothing either', () => {
+    expect(roundtrip({ display: { thirdperson_righthand: {}, thirdperson_lefthand: {} } })).not.toHaveProperty('display');
+  });
+
+  it('writes a left hand set to no rotation through the display commands', async () => {
+    const t = await minecraftApp();
+    await t.run('display.set_slot', { slot: 'thirdperson_righthand', rotation: [0, 90, 0] });
+    await t.run('display.set_slot', { slot: 'thirdperson_lefthand', rotation: [0, 0, 0] });
+    expect(JSON.parse(exportJavaModel(t.state())).display.thirdperson_lefthand).toEqual({});
   });
 });
