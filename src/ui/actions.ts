@@ -29,6 +29,7 @@ import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
 import { sceneActions } from './scene/register';
+import { parentActions } from './scene/parentActions';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -376,6 +377,8 @@ export const actions: readonly Action[] = [
   ...agentToolActions(action),
   // Assets, instance sets, areas and scatter (ui/scene).
   ...sceneActions(action),
+  // Parents and children: Ctrl+P, Alt+P, Shift+G, Add Empty (ui/scene/parentActions.ts).
+  ...parentActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));

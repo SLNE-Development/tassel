@@ -1,6 +1,7 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { parentingEn } from './parenting.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { viewportNoticesEn } from './viewportNotices.en';
 
@@ -1743,6 +1744,7 @@ export const en: Dictionary = {
   },
   agentTools: agentToolsEn,
   studio: studioEn,
+  parenting: parentingEn,
   prefabs: {
     menu: 'Assets & Instances',
     browser: 'Assets',

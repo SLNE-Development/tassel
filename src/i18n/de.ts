@@ -3,6 +3,7 @@
 
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
+import { parentingDe } from './parenting.de';
 import { studioDe } from './studio.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 
@@ -1825,6 +1826,8 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Object hierarchy: parents and children (parenting.de.ts). */
+  parenting: parentingDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',
