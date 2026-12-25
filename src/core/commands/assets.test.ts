@@ -117,3 +117,30 @@ describe('asset.unlink', () => {
     expect(obj(cutter).modifiers[0]).toMatchObject({ targetId: first });
   });
 });
+
+describe('asset.define with replace', () => {
+  async function cubeAndHidden() {
+    const hidden = (await run('scene.add_primitive', { type: 'cube', name: 'H', position: [3, 0, 0] })).id;
+    const cube = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id;
+    const group = (await run('group.create', { ids: [cube], name: 'G' })).id;
+    await run('scene.set_visible', { ids: [hidden], visible: false });
+    return { hidden, cube, group };
+  }
+
+  it('deletes only the objects that became part of the asset and names the others', async () => {
+    const { hidden, cube, group } = await cubeAndHidden();
+    const result = await run('asset.define', { fromIds: [hidden, cube], replace: true });
+    expect(obj(hidden)).toBeDefined();
+    expect(obj(cube)).toBeUndefined();
+    expect(result).toMatchObject({ name: 'A', faces: 6, skipped: [hidden] });
+    expect(obj(result.instanceId).groupId).toBe(group);
+    expect(state().order).toEqual([hidden, result.instanceId]);
+  });
+
+  it('names skipped objects without replace and fails when nothing has geometry', async () => {
+    const { hidden, cube } = await cubeAndHidden();
+    expect(await run('asset.define', { fromIds: [cube, hidden] })).toMatchObject({ skipped: [hidden] });
+    await expect(run('asset.define', { fromIds: [hidden], replace: true })).rejects.toThrow(/no visible geometry/);
+    expect(obj(hidden)).toBeDefined();
+  });
+});
