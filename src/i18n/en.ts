@@ -968,6 +968,9 @@ export const en: Dictionary = {
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
     droppedTitle: (name: string) => `Content dropped from “${name}”`,
+    repairedTitle: (name: string) => `“${name}” was repaired while opening`,
+    repairedHint: 'Saving writes the repaired values into the file for good.',
+    repairedHintUnchanged: 'The file itself stays unchanged until it is opened and saved.',
     dropped: (entry: DroppedData) => describeDropped(entry),
     droppedHint: 'The document contained content that Tessel no longer supports. Saving removes it from the file for good.',
     droppedHintUnchanged: 'The file contains content that Tessel no longer supports. The file itself stays unchanged until it is opened and saved.',
@@ -1350,10 +1353,12 @@ export const en: Dictionary = {
     outdated: (location: string) => `The library file has a different image: ${location}. Saving the document does not write this one.`,
     takeLibraryVersion: 'Take the library version (drops the paint layers, can be undone)',
     outdatedTitle: 'Texture differs from the library',
-    outdatedKept: (locations: string) => `${locations} has a different image in the library. Because of its paint layers nothing was replaced, and saving the document does not write it. Next to the texture, take the library version (can be undone) or write your image to the library file. Painting on and saving also overwrites the file.`,
+    outdatedKept: (locations: string) => `${locations} has a different image in the library. Because of its paint layers, or because the file is not a PNG, is damaged or is too large for a document, nothing was replaced, and saving the document does not write it. Next to the texture, take the library version (can be undone) or write your image to the library file. Painting on and saving also overwrites the file.`,
     onlyPng: 'Only PNG textures can go into the library.',
     fromLibrary: 'From library…',
     linkAll: 'Link to library',
+    linkRefused: (textures: { location: string; reason: 'tooLarge' | 'notPng' | 'damaged' }[]) =>
+      `Not linked: ${textures.map((t) => `${t.location} (${{ tooLarge: 'too large', notPng: 'not a PNG', damaged: 'damaged' }[t.reason]})`).join(', ')}.`,
     dropHint: 'Drag textures from the library here or onto a cuboid face.',
   },
   mcp: {

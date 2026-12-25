@@ -2,13 +2,76 @@ import { originStep } from './history';
 import { defaultPreferences } from './preferences';
 import type { AppState, Doc, DocState } from './types';
 
-export function newId(): string {
-  // Never digits only: objects list integer-like keys first, so records keyed by id would lose insertion order.
-  let id: string;
-  do id = crypto.randomUUID().slice(0, 8);
-  while (/^\d+$/.test(id));
-  return id;
+/** Ids are 48 bits, written as 12 hex characters. */
+const ID_SPACE = 2 ** 48;
+const ID_PATTERN = /^[0-9a-f]{12}$/;
+/** Reserved ranges closer together than this are joined: the ids of one run are neighbours, so the list stays short. */
+const JOIN_GAP = 1024;
+
+/**
+ * Ids counted up from a random start. A source never hands out an id twice, and never one that was reserved
+ * (the ids of opened files, which an earlier run may have counted through the same numbers).
+ */
+export function createIdSource(random: () => string = () => crypto.randomUUID()) {
+  let counter: number | null = null;
+  /** Sorted, disjoint [first, last] ranges. */
+  let reserved: [number, number][] = [];
+  const rangeOf = (value: number) => {
+    let low = 0;
+    let high = reserved.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (value < reserved[mid][0]) high = mid - 1;
+      else if (value > reserved[mid][1]) low = mid + 1;
+      else return reserved[mid];
+    }
+    return null;
+  };
+  return {
+    next(): string {
+      if (counter === null) {
+        // The first 12 hex characters of a version 4 UUID are all random.
+        const uuid = random();
+        counter = Number.parseInt(uuid.slice(0, 8) + uuid.slice(9, 13), 16) || 0;
+      }
+      for (;;) {
+        const range = rangeOf(counter);
+        if (range) {
+          counter = (range[1] + 1) % ID_SPACE;
+          continue;
+        }
+        const id = counter.toString(16).padStart(12, '0');
+        counter = (counter + 1) % ID_SPACE;
+        // Never digits only: objects list integer-like keys first, so records keyed by id would lose insertion order.
+        if (!/^\d+$/.test(id)) return id;
+      }
+    },
+    reserve(ids: Iterable<string>): void {
+      const ranges = [...reserved];
+      for (const id of ids) {
+        // Other lengths (files with 8 character ids) can never be handed out.
+        if (!ID_PATTERN.test(id)) continue;
+        const value = Number.parseInt(id, 16);
+        ranges.push([value, value]);
+      }
+      ranges.sort((a, b) => a[0] - b[0]);
+      reserved = [];
+      for (const [first, last] of ranges) {
+        const previous = reserved.at(-1);
+        if (previous && first <= previous[1] + JOIN_GAP) previous[1] = Math.max(previous[1], last);
+        else reserved.push([first, last]);
+      }
+    },
+  };
 }
+
+const ids = createIdSource();
+
+/** A new id for a document, object, group, material, ... Ids of older files are shorter and stay valid. */
+export const newId = (): string => ids.next();
+
+/** Keeps `newId` away from ids that are already in use (those of an opened file). */
+export const reserveIds = (taken: Iterable<string>): void => ids.reserve(taken);
 
 export const emptyDocState: DocState = {
   objects: {},

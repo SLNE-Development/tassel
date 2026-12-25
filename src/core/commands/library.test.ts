@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineCommand, runCommand, updateDocState } from './registry';
+import type { SyncReport } from './library';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
-import { parseProject } from '../project';
+import { parseProject, serializeProject } from '../project';
 import type { Texture } from '../types';
 import {
   defaultProjectConfig,
@@ -161,7 +162,7 @@ describe('linking Minecraft textures', () => {
     const b = (await t.run('texture.add', { name: 'gone', mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 })).id;
     const c = (await t.run('texture.add', { name: 'embedded', mimeType: 'image/png', data: png(16, 16, 8), width: 16, height: 16 })).id;
     const result = await t.run('library.link_all', {});
-    expect(result).toEqual({ linked: [a], missing: [b] });
+    expect(result).toEqual({ linked: [a], missing: [b], refused: [] });
     expect(t.state().textures[a].data).toBe(ROCK);
     expect(t.state().textures[b].link).toEqual({ namespace: 'minecraft', path: 'block/gone' });
     expect(t.state().textures[c].link).toBeUndefined();
@@ -1025,5 +1026,170 @@ describe('painted textures and images older than their file', () => {
     await t.run('history.redo', {});
     expect(await save(t)).toHaveLength(1);
     expect(file()).toBe(PAINTED);
+  });
+});
+
+describe('a library file that is too large for a document', () => {
+  const HUGE = png(20000, 16, 4);
+  const location = 'surf_textures:block/rock';
+
+  /** Saves every open document and checks that the file still has its newer content. */
+  async function savesKeepTheFile(t: TestApp, content: string) {
+    // Twice: a save that left a texture out must not write it the next time.
+    for (const id of [...t.app().docOrder, ...t.app().docOrder]) await t.run('document.mark_saved', { id });
+    expect(lib.files.get(location)!.data).toBe(content);
+  }
+
+  it('is reported as outdated by a refresh and not written over by saving', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, HUGE);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason: 'tooLarge' }]);
+    expect(report.missing).toEqual([]);
+    await savesKeepTheFile(t, HUGE);
+  });
+
+  it.each([
+    ['texture.link', (id: string) => ({ id, location })],
+    ['texture.add_from_library', () => ({ location })],
+  ])('is not written over after %s refused it', async (command, params) => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    // add_from_library reuses a texture the document already has: ask from another one.
+    if (command === 'texture.add_from_library') await t.run('document.new', { format: 'minecraft_java' });
+    lib.put(location, HUGE);
+    await expect(t.run(command, params(id))).rejects.toThrow(/limit of a texture/);
+    expect(t.app().docs[first].state.textures[id].data).toBe(ROCK);
+    await savesKeepTheFile(t, HUGE);
+  });
+
+  it('is not written over by painting from before it was refused, which the document keeps', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    patchTexture(t, id, { data: PAINTED });
+    lib.put(location, HUGE);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason: 'tooLarge' }]);
+    await savesKeepTheFile(t, HUGE);
+    expect(t.state().textures[id].data).toBe(PAINTED);
+  });
+
+  it('is overwritten by painting done after it was refused, also after another refresh', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, HUGE);
+    await t.run('library.refresh', {});
+    patchTexture(t, id, { data: PAINTED });
+    await t.run('library.refresh', {});
+    await t.run('document.mark_saved', {});
+    expect(lib.files.get(location)!.data).toBe(PAINTED);
+  });
+
+  it('stays in a document that was opened after it was first refused', async () => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    await t.run('texture.add_from_library', { location });
+    await t.run('document.new', { format: 'minecraft_java' });
+    await t.run('texture.add_from_library', { location });
+    // As just opened from disk: no history.
+    t.ctx.set((app) => ({ ...app, docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], past: [], future: [] } } }));
+    lib.put(location, HUGE);
+    await t.run('library.refresh', { documentIds: [first] });
+    await t.run('library.refresh', {});
+    await savesKeepTheFile(t, HUGE);
+  });
+});
+
+describe('a command that fails after it wrote a library file', () => {
+  const location = 'surf_textures:block/rock';
+
+  it('keeps the new image in the linked copies when library.import cannot link', async () => {
+    const t = await mcApp();
+    const first = t.app().activeDocId;
+    const a = (await t.run('texture.add_from_library', { location })).id;
+    await t.run('document.new', { format: 'minecraft_java' });
+    const b = await addPlain(t, 'other', PAINTED);
+    lib.broken.add(location);
+    await expect(t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true, link: b })).rejects.toThrow(/access denied/);
+    lib.broken.clear();
+    expect(t.app().docs[first].state.textures[a].data).toBe(ROCK_V2);
+    await t.run('document.mark_saved', { id: first });
+    expect(lib.files.get(location)!.data).toBe(ROCK_V2);
+  });
+});
+
+/** The PNG signature alone: no size to read. */
+const SIGNATURE_ONLY = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+describe('a library file that is no usable PNG', () => {
+  const location = 'surf_textures:block/rock';
+
+  it.each([
+    ['notPng', Buffer.from('this is not an image at all').toString('base64')],
+    ['damaged', Buffer.from(SIGNATURE_ONLY).toString('base64')],
+    ['tooLarge', png(20000, 16, 4)],
+  ])('is not taken by a refresh and reported as %s', async (reason, content) => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location })).id;
+    lib.put(location, content);
+    const report = (await t.run('library.refresh', {})) as SyncReport;
+    expect(report.outdated).toEqual([{ documentId: t.app().activeDocId, textureId: id, location, reason }]);
+    expect(t.state().textures[id].data).toBe(ROCK);
+    expect(parseProject(serializeProject(activeDoc(t), { compact: true })).state.textures[id].data).toBe(ROCK);
+  });
+
+  it('is named by the error of a command that refuses it', async () => {
+    const t = await mcApp();
+    lib.put(location, Buffer.from('this is not an image at all').toString('base64'));
+    await expect(t.run('texture.add_from_library', { location })).rejects.toThrow(`${location}: `);
+  });
+
+  it('is listed by library.link_all, which links the other textures', async () => {
+    lib.put('surf_textures:block/other', ROCK_V2);
+    const t = await mcApp();
+    const rock = (await t.run('texture.add_from_library', { location })).id;
+    const other = (await t.run('texture.add_from_library', { location: 'surf_textures:block/other' })).id;
+    await t.run('texture.unlink', { id: rock });
+    await t.run('texture.unlink', { id: other });
+    lib.put(location, png(20000, 16, 4));
+    const result = await t.run('library.link_all', {});
+    expect(result).toEqual({ linked: [other], missing: [], refused: [{ id: rock, name: 'rock', location, reason: 'tooLarge' }] });
+    expect(t.state().textures[other].link).toBeDefined();
+    expect(t.state().textures[rock].link).toBeUndefined();
+  });
+});
+
+describe('a linked texture that became the placeholder on opening', () => {
+  it('is not written over its library file by saving', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    patchTexture(t, id, { data: MISSING_TEXTURE_PNG });
+    await t.run('document.mark_saved', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+  });
+
+  it('takes a read-only file on the first refresh, when nothing was read before', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'minecraft:block/stone' })).id;
+    const stone = t.state().textures[id].data;
+    patchTexture(t, id, { data: MISSING_TEXTURE_PNG });
+    lib.baselines.delete('minecraft:block/stone');
+    const report = await t.run('library.refresh', {});
+    expect(report.updated).toHaveLength(1);
+    expect(t.state().textures[id].data).toBe(stone);
+  });
+
+  it('takes the file when the baseline is already set by another document, and library.save_texture refuses to write it', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    patchTexture(t, id, { data: MISSING_TEXTURE_PNG });
+    expect(lib.baseline('surf_textures:block/rock')).toBe(ROCK);
+    await expect(t.run('library.save_texture', { id })).rejects.toThrow('placeholder');
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+    const report = await t.run('library.refresh', {});
+    expect(report.updated).toHaveLength(1);
+    expect(t.state().textures[id].data).toBe(ROCK);
   });
 });

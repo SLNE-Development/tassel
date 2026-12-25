@@ -7,10 +7,11 @@ import type { AnyCommand, CommandContext } from './registry';
 /**
  * Commands whose changes to existing documents stay when they fail; documents they created are closed all
  * the same. library.refresh brings textures in line with files it has already read: old pixels back would
- * count as unsaved painting and be written over the newer file. script.run puts its own document back and
+ * count as unsaved painting and be written over the newer file. The same holds for library.import, which
+ * updates linked copies after writing and can then fail to link. script.run puts its own document back and
  * may have run such commands on others.
  */
-const KEEPS_CHANGES = new Set(['library.refresh', 'script.run']);
+const KEEPS_CHANGES = new Set(['library.refresh', 'library.import', 'script.run']);
 
 /** What a command wrote to one document. */
 interface Change {

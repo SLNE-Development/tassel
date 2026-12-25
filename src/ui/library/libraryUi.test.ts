@@ -89,7 +89,7 @@ describe('outdated textures', () => {
     services.imaging = createImagingService();
     const old = await services.imaging.blank(16, 16, '#000000');
     const data = await services.imaging.blank(16, 16, '#ffffff');
-    services.textureLibrary = { read: async () => ({ entry: { animation: null }, data }) } as unknown as Services['textureLibrary'];
+    services.textureLibrary = { baseline: () => undefined, read: async () => ({ entry: { animation: null }, data }) } as unknown as Services['textureLibrary'];
     const { id } = (await execute('texture.add', { name: 'a', mimeType: 'image/png', data: old, width: 16, height: 16 })) as { id: string };
     const first = useApp.getState().activeDocId;
     await execute('document.new', {});

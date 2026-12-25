@@ -7,6 +7,9 @@ import { notifyInfo } from './toast';
 export const droppedNotice: NoticeService = {
   droppedData({ dropped, name, rewritesFile }) {
     const t = getT().files;
-    notifyInfo(t.droppedTitle(name), [...dropped.map(t.dropped), rewritesFile ? t.droppedHint : t.droppedHintUnchanged].join(' '), 0);
+    // Repairs alone lose no removed feature, so they are worded as what they are.
+    const repaired = dropped.every((entry) => entry.kind === 'repaired');
+    const hint = rewritesFile ? (repaired ? t.repairedHint : t.droppedHint) : repaired ? t.repairedHintUnchanged : t.droppedHintUnchanged;
+    notifyInfo((repaired ? t.repairedTitle : t.droppedTitle)(name), [...dropped.map(t.dropped), hint].join(' '), 0);
   },
 };

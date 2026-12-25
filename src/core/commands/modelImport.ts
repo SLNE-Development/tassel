@@ -4,12 +4,13 @@ import { importBbmodel } from '../bbmodel';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { openJavaModelWithParents, parentModes, type ParentMode } from '../minecraft/openModel';
 import { FACTORY_SIDECAR_REASON, factorySidecarByName, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, modelFileKind, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
-import { serializeProject } from '../project';
+import { importedImageSchema } from '../minecraft/schema';
+import { parseProject, serializeProject } from '../project';
 import { addDoc, createDoc, uniqueName } from '../state';
 import type { DocState, JavaImage } from '../types';
 import { defineCommand, type CommandContext } from './registry';
 
-const imageSchema = z.object({ data: z.string().min(1), width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) });
+const imageSchema = importedImageSchema;
 
 /** How two paths are compared: Windows and macOS do not tell names apart by case (or, on macOS, by Unicode form). */
 // A leading "//" counts as "/": outside Windows it is one, and taking two paths for the same only skips a file.
@@ -188,6 +189,8 @@ export const modelImportCommands = [
             text = exportJavaModel(result.state);
           } else {
             text = serializeProject(createDoc(stem, result.state));
+            // A file that would not open again is not written; the source is named under `failed`.
+            parseProject(text);
           }
           const first = written.get(pathKey(target));
           if (first !== undefined) {

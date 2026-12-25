@@ -7,13 +7,13 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
-import { base64ImageSize } from './imageInfo';
-import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
+import { materialFields, repairMaterials, textureProblem } from './materials';
 import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
-import { newId } from './state';
+import { newId, reserveIds } from './state';
+import { noRepairs, repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
 import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
@@ -62,39 +62,8 @@ const textureSchema = z
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
   })
   .superRefine((texture, ctx) => {
-    const fail = (message: string) => ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${message}` });
-    const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
-    if (!validSize(texture.width) || !validSize(texture.height)) {
-      fail(`width and height must be integers from 1 to ${MAX_TEXTURE_SIZE}`);
-    }
-    const problem = textureDataProblem(texture.mimeType, texture.data);
-    if (problem === 'empty') fail('has no image data');
-    else if (problem === 'tooLarge') fail('image data is larger than 64 MB');
-    else if (problem === 'notBase64') fail('image data is not valid base64');
-    else if (problem === 'signature') fail(`image data is not an image of type ${texture.mimeType}`);
-    // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
-    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
-    else {
-      const header = textureSizeProblem(texture.data, texture.width, texture.height);
-      if (header && header !== 'unreadable') {
-        fail(`is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`);
-      }
-    }
-    if (texture.animation && texture.height % texture.width !== 0) {
-      fail(`is animated, so its height (${texture.height}) must be a whole number of square frames of its width (${texture.width})`);
-    }
-    if (!texture.layers) return;
-    // Layers are PNGs of exactly the texture's size, and the texture's own image is then the flattened PNG.
-    if (texture.layers.length === 0) fail('has an empty list of paint layers');
-    if (texture.mimeType !== 'image/png') fail('has paint layers but its image is not a PNG');
-    if (new Set(texture.layers.map((layer) => layer.id)).size !== texture.layers.length) fail('has two paint layers with the same id');
-    for (const layer of texture.layers) {
-      const size = textureDataProblem('image/png', layer.data) ? null : base64ImageSize(layer.data);
-      if (!size) fail(`paint layer "${layer.name}" is not a valid PNG image`);
-      else if (size.width !== texture.width || size.height !== texture.height) {
-        fail(`paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`);
-      }
-    }
+    const problem = textureProblem(texture);
+    if (problem) ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${problem}` });
   });
 
 const materialSchema = z.object({
@@ -274,12 +243,14 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   assertNoRemovedFeatures(raw);
   const kept = dropRemovedData(raw);
   raw = kept.raw;
+  const repairs = noRepairs();
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
-    raw = expandCompact(raw);
+    raw = expandCompact(raw, repairs);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  repairFileValues(raw, repairs);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -287,6 +258,8 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
+  // Before anything gets a new id: an earlier run may have counted through the numbers this one is at.
+  reserveIds(fileIds(parsed.data));
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
   for (const raw of parsed.data.objects) {
@@ -330,9 +303,10 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const dropped = [...kept.dropped, ...repairedData(repairs)];
   return {
     name: parsed.data.name,
-    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
+    dropped, warnings: dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,
@@ -350,6 +324,14 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/** Every id of a file that `newId` may have made (instance ids are numbered per set). */
+function* fileIds(data: z.infer<typeof projectSchema>): Iterable<string> {
+  const { objects, groups, materials, textures, assets = [], areas = [] } = data;
+  for (const list of [objects, groups, materials, textures, assets, areas]) for (const entry of list) yield entry.id;
+  for (const object of objects) for (const modifier of object.modifiers) yield modifier.id;
+  for (const texture of textures) for (const layer of texture.layers ?? []) yield layer.id;
 }
 
 /** The assets of a file by id (a duplicate id keeps the first). */

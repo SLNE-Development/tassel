@@ -6,7 +6,8 @@ import { execute, selectDocState, useApp } from '../../app/store';
 import { isOutdated, linkLocation, type LibraryEntry, type TextureLibraryService, type TextureLink } from '../../core/textureLibrary';
 import type { CuboidFaceName, Texture, TextureSlot } from '../../core/types';
 import { libraryProject, librarySnapshot, onLibraryChange, readLibraryImage, resolveCached, textureLibrary } from '../../texlib';
-import { notifyError } from '../toast';
+import { getT } from '../../i18n';
+import { notifyError, notifyInfo } from '../toast';
 
 // UI state of the Textures library panel, thumbnails, link status and drag and drop of library textures.
 
@@ -155,6 +156,13 @@ export function useLinkStatus(texture: Pick<Texture, 'id' | 'data' | 'link'>): {
 /** Replaces an outdated texture by its file, dropping the paint layers in one undo step. */
 export async function takeLibraryVersion(documentId: string, texture: Pick<Texture, 'id' | 'link'>): Promise<void> {
   await execute('texture.link', { id: texture.id, location: linkLocation(texture.link!) }, { documentId });
+}
+
+/** Links a document's textures to the library and names the files that could not be taken. */
+export async function linkAllTextures(documentId?: string): Promise<void> {
+  const { refused } = (await execute('library.link_all', {}, { documentId })) as { refused: { location: string; reason: 'tooLarge' | 'notPng' | 'damaged' }[] };
+  const t = getT().library;
+  if (refused.length > 0) notifyInfo(t.title, t.linkRefused(refused), 0);
 }
 
 // ---- thumbnails ---------------------------------------------------------------------------------
