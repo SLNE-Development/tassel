@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../../app/store';
 import { useT } from '../../i18n';
-import { dispatch } from '../actions';
+import { dispatch, unlinkAsset } from '../actions';
 import { PickMenu } from '../controls';
 import { useLiveEdit } from '../live';
 import { metaChange, parseMetaValue } from '../metaValue';
@@ -91,7 +91,7 @@ function AssetSection({ id }: { id: string }) {
           <Replace size={13} /> {t.prefabs.replaceWith}
         </button>
         {!isSet && (
-          <button className={chipButton} onClick={() => void dispatch('asset.unlink', { ids: [id] })}>
+          <button className={chipButton} onClick={() => void unlinkAsset(id)}>
             <Unlink size={13} /> {t.prefabs.unlink}
           </button>
         )}
