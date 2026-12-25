@@ -260,6 +260,12 @@ export function filterEntries(entries: readonly LibraryEntry[], query: LibraryQu
     .sort((a, b) => a.location.localeCompare(b.location) || sourceRank[a.sourceKind] - sourceRank[b.sourceKind]);
 }
 
+/** Sorted by path segments, so that the folders inside one follow it: as a plain string "block-old" sorts before "block/ore". */
+function sortFolders(folders: ReadonlySet<string>): string[] {
+  const key = (folder: string) => folder.replaceAll('/', '\0');
+  return [...folders].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+}
+
 /** Namespaces and their folders (every level), for the browser tree. */
 export function libraryTree(entries: readonly LibraryEntry[]): { namespace: string; folders: string[]; count: number }[] {
   const byNamespace = new Map<string, { folders: Set<string>; count: number }>();
@@ -272,7 +278,7 @@ export function libraryTree(entries: readonly LibraryEntry[]): { namespace: stri
   }
   return [...byNamespace.entries()]
     .sort(([a], [b]) => (a === 'minecraft' ? 1 : b === 'minecraft' ? -1 : a.localeCompare(b)))
-    .map(([namespace, item]) => ({ namespace, folders: [...item.folders].sort(), count: item.count }));
+    .map(([namespace, item]) => ({ namespace, folders: sortFolders(item.folders), count: item.count }));
 }
 
 // ---- keeping linked textures in step with their files ----------------------------------------------
