@@ -5,8 +5,9 @@ import { Box3, Color, InstancedMesh, MathUtils, Matrix4, Object3D, Quaternion, V
 import type { AssetDef, InstanceSet } from '../core/types';
 import type { MeshGeometry } from './geometry';
 
-/** Colour of selected instances (multiplied with the surface). */
+/** Colour of selected instances (multiplied with the surface); follows the theme. */
 const SELECTED = new Color('#ffb84d');
+export const setSelectionTint = (color: string) => void SELECTED.set(color);
 const WHITE = new Color('#ffffff');
 
 /**
@@ -50,6 +51,19 @@ export function createInstancedMesh(geometry: MeshGeometry, material: Material |
   mesh.receiveShadow = true;
   return mesh;
 }
+
+function writeColors(mesh: InstancedMesh, { items, selected }: InstanceSet): void {
+  const tinted = selected && selected.length > 0 ? new Set(selected) : null;
+  for (let i = 0; i < items.length; i++) mesh.setColorAt(i, tinted?.has(items[i].id) ? SELECTED : WHITE);
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+
+/** Writes the colours again after the selection tint changed; without a selection nothing shows the tint. */
+export function tintInstances(mesh: InstancedMesh, set: InstanceSet): void {
+  if (set.selected?.length) writeColors(mesh, set);
+}
+
+export const selectionTint = (): string => SELECTED.getHexString();
 
 /**
  * The box of what an entry's solid draws, in the group's space: around all instances for an instanced
@@ -121,9 +135,7 @@ export function updateInstances(mesh: InstancedMesh, set: InstanceSet): void {
     mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
   }
   mesh.instanceMatrix.needsUpdate = true;
-  const selected = set.selected && set.selected.length > 0 ? new Set(set.selected) : null;
-  for (let i = 0; i < items.length; i++) mesh.setColorAt(i, selected?.has(items[i].id) ? SELECTED : WHITE);
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  writeColors(mesh, set);
   // Picking and culling use the bounds of all instances.
   mesh.boundingBox = null;
   mesh.boundingSphere = null;

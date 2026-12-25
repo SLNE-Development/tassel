@@ -4,6 +4,7 @@
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { studioDe } from './studio.de';
+import { workbenchDe } from './workbench.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 
 const locale = 'de-DE';
@@ -396,12 +397,6 @@ export const de = {
     title: 'Einstellungen',
     reset: 'Auf Standard zurücksetzen',
     appearance: 'Darstellung',
-    theme: 'Design',
-    themes: {
-      dark: 'Dunkel',
-      light: 'Hell',
-      system: 'System',
-    },
     accent: 'Akzentfarbe',
     accents: {
       brass: 'Messing',
@@ -1828,6 +1823,8 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Themes and appearance (workbench.de.ts). */
+  workbench: workbenchDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',

@@ -1,5 +1,6 @@
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { onAppearanceChange } from '../../app/preferences';
 import { selectDocState, useApp } from '../../app/store';
 import { faceRegions, frameHeight } from '../../core/minecraft/paintRegions';
 import { brushFootprint, rgbToHex } from '../../imaging/pixelArt';
@@ -512,6 +513,8 @@ export function PixelEditor() {
     });
     const stopPixel = usePixel.subscribe(schedule);
     const stopApp = useApp.subscribe(schedule);
+    // Also without a store change: the operating system switching between light and dark.
+    const stopAppearance = onAppearanceChange(schedule);
 
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointermove', onMove);
@@ -533,6 +536,7 @@ export function PixelEditor() {
       stopSession();
       stopPixel();
       stopApp();
+      stopAppearance();
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
@@ -561,7 +565,7 @@ export function PixelEditor() {
   }
 
   const button =
-    'grid h-7 w-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
+    'grid size-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
 
   return (
     <div ref={host} className="absolute inset-0 select-none overflow-hidden bg-[var(--ink)]">

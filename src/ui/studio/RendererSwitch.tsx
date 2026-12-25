@@ -65,7 +65,7 @@ function PresetPreviews() {
         <div className="mb-1.5 grid grid-cols-3 gap-1">
           {studioPresets.map((preset) => (
             <button key={preset} className="flex flex-col items-center gap-0.5" title={t.presetHints[preset]} onClick={() => setStudio({ preset })}>
-              {images[preset] ? <img src={images[preset]} alt={t.presets[preset]} className="aspect-video w-full rounded-[4px] object-cover ring-1 ring-line" /> : <div className="aspect-video w-full rounded-[4px] bg-ink ring-1 ring-line" />}
+              {images[preset] ? <img src={images[preset]} alt={t.presets[preset]} className="aspect-video w-full rounded object-cover ring-1 ring-line" /> : <div className="aspect-video w-full rounded bg-ink ring-1 ring-line" />}
               <span className={`${text} text-dim`}>{t.presets[preset]}</span>
             </button>
           ))}

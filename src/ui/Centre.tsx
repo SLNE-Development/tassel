@@ -31,7 +31,7 @@ const ViewportHost = memo(function ViewportHost() {
 });
 
 const Key = ({ children }: { children: string }) => (
-  <kbd className="rounded-[5px] border border-line-strong bg-panel px-1.5 py-0.5 font-sans text-[calc(12px*var(--font-scale))] text-text">{children}</kbd>
+  <kbd className="rounded-item border border-line-strong bg-panel px-1.5 py-0.5 font-sans text-[calc(12px*var(--font-scale))] text-text">{children}</kbd>
 );
 
 function EmptyHint() {

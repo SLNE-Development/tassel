@@ -32,7 +32,7 @@ function RenameInput({ kind, id, name }: { kind: RowKind; id: string; name: stri
       autoFocus
       defaultValue={name}
       aria-label={t.common.name}
-      className="h-5.5 min-w-0 flex-1 rounded-[4px] bg-ink px-1.5 text-text outline-1 outline-accent"
+      className="h-5.5 min-w-0 flex-1 rounded bg-ink px-1.5 text-text outline-1 outline-accent"
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => finish(e.currentTarget.value)}
       onClick={(e) => e.stopPropagation()}

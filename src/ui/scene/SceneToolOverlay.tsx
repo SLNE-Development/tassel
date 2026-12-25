@@ -211,7 +211,7 @@ export function SceneToolOverlay() {
     >
       {path && (
         <svg className="pointer-events-none absolute inset-0 h-full w-full">
-          <path d={path} fill="rgba(255,184,77,0.12)" stroke="#ffb84d" strokeWidth={1.5} strokeDasharray="4 3" />
+          <path d={path} fill="var(--highlight)" fillOpacity={0.12} stroke="var(--highlight)" strokeWidth={1.5} strokeDasharray="4 3" />
         </svg>
       )}
       {tool === 'area' ? (

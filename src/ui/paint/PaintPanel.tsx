@@ -69,7 +69,7 @@ function useLayerThumbnail(layer: PaintLayer, texture: Texture): string | null {
 
 function Thumb({ url }: { url: string | null }) {
   return (
-    <span aria-hidden className="size-7 shrink-0 overflow-hidden rounded-[5px] ring-1 ring-line-strong ring-inset" style={checker}>
+    <span aria-hidden className="size-[28px] shrink-0 overflow-hidden rounded-item ring-1 ring-line-strong ring-inset" style={checker}>
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
     </span>
   );
@@ -169,7 +169,7 @@ function Target({ target }: { target: PaintTarget }) {
     <div className="flex flex-col gap-1.5">
       <Row title={t.materials.title}>
         <span className="flex h-7 min-w-0 items-center gap-2 text-[calc(12.5px*var(--font-scale))] text-text">
-          <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong ring-inset" style={{ background: material.baseColor }} />
+          <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: material.baseColor }} />
           <span className="truncate">{material.name}</span>
         </span>
       </Row>

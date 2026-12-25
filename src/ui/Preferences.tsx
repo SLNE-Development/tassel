@@ -1,12 +1,17 @@
+import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
 import { Slider } from '@base-ui/react/slider';
-import { Check, Pipette, RotateCcw, X } from 'lucide-react';
+import { Check, Copy, Pipette, RotateCcw, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { useApp } from '../app/store';
-import { defaultPreferences, type Preferences as PreferenceValues } from '../core/preferences';
+import { getAppearance } from '../app/preferences';
+import { services, useApp } from '../app/store';
+import { densities, densityLimits, densityValues, type DensityValues } from '../core/appearance';
+import { defaultPreferences, keptOnReset, type Preferences as PreferenceValues } from '../core/preferences';
+import { builtInThemeIds, builtInThemes, CUSTOM_PREFIX, inkOn, isBuiltInThemeId, type Theme } from '../core/themes';
 import { useT } from '../i18n';
 import { dispatch } from './actions';
-import { Segmented, Switch } from './controls';
+import { PickMenu, Segmented, Switch } from './controls';
+import { FontPicker } from './FontPicker';
 import { MinecraftAssetsSection } from './preview/MinecraftAssetsSection';
 import { McpSection } from './agentTools/McpSection';
 import { ScrubField } from './ScrubField';
@@ -38,7 +43,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+// `wrap`: for choices that must stay readable; they move below the label when they no longer fit beside it.
+function Row({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
+  if (wrap) {
+    return (
+      <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="w-[10.5rem] shrink-0 text-[calc(12.5px*var(--font-scale))] text-dim">{label}</span>
+        <div className="flex min-h-7 min-w-max flex-1 items-center justify-end gap-2">{children}</div>
+      </div>
+    );
+  }
   return (
     <>
       <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{label}</span>
@@ -47,49 +61,52 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// Miniature of the shell in each theme. These are pictures of the themes, so the colours are fixed.
-const themeTiles = [
-  { value: 'dark', stage: '#14181a', panel: '#232a2e', accent: '#e9b949' },
-  { value: 'light', stage: '#cdccc3', panel: '#f6f5f0', accent: '#8c6f2c' },
-  { value: 'system', stage: '', panel: '', accent: '' },
-] as const;
-
-function ThemeMiniature({ stage, panel, accent }: { stage: string; panel: string; accent: string }) {
+// Miniature of the shell in a theme.
+function ThemeMiniature({ theme }: { theme: Theme }) {
   return (
-    <span aria-hidden className="flex h-full flex-1 gap-px" style={{ background: stage }}>
-      <span className="m-1 mt-auto h-1 w-3 rounded-full" style={{ background: accent }} />
-      <span className="ml-auto h-full w-2.5" style={{ background: panel }} />
+    <span aria-hidden className="flex h-full flex-1 gap-px" style={{ background: theme.colors.viewport }}>
+      <span className="m-1 mt-auto h-1 w-3 rounded-full" style={{ background: theme.colors.accent }} />
+      <span className="ml-auto h-full w-2.5" style={{ background: theme.colors.raised }} />
     </span>
   );
 }
 
-function ThemePicker({ value }: { value: PreferenceValues['theme'] }) {
-  const t = useT().preferences;
+/** Every theme that can be chosen: the built-ins under their translated names, then the own ones. */
+function useThemeChoices(): { value: string; title: string; theme: Theme }[] {
+  const t = useT().workbench;
+  const custom = useApp((s) => s.preferences.customThemes);
+  return [
+    ...builtInThemeIds.map((id) => ({ value: id as string, title: t.themes[id], theme: builtInThemes[id] })),
+    ...custom.map((theme) => ({ value: CUSTOM_PREFIX + theme.id, title: theme.name, theme })),
+  ];
+}
+
+function ThemePicker({ preferences }: { preferences: PreferenceValues }) {
+  const t = useT().workbench;
+  const choices = useThemeChoices();
+  const value = preferences.theme;
+  const pair = [preferences.systemDarkTheme, preferences.systemLightTheme].map((name) => choices.find((c) => c.value === name)?.theme ?? builtInThemes.workbench);
   return (
     <div role="radiogroup" aria-label={t.theme} className="grid w-full grid-cols-3 gap-2">
-      {themeTiles.map((tile) => {
-        const active = tile.value === value;
+      {[{ value: 'system', title: t.system, theme: null }, ...choices].map((choice) => {
+        const active = choice.value === value;
         return (
           <button
-            key={tile.value}
+            key={choice.value}
             role="radio"
             aria-checked={active}
+            title={choice.title}
             className={`flex min-w-0 flex-col overflow-hidden rounded-md text-[calc(12px*var(--font-scale))] ring-1 ring-inset ${
               active ? 'bg-raised text-text ring-accent' : 'bg-ink text-dim ring-line hover:text-text hover:ring-line-strong'
             }`}
-            onClick={() => !active && set({ theme: tile.value })}
+            onClick={() => !active && set({ theme: choice.value })}
           >
-            <span className="m-px mb-0 flex h-8 overflow-hidden rounded-t-[5px]">
-              {tile.value === 'system' ? (
-                <>
-                  <ThemeMiniature {...themeTiles[0]} />
-                  <ThemeMiniature {...themeTiles[1]} />
-                </>
-              ) : (
-                <ThemeMiniature {...tile} />
-              )}
+            <span className="m-px mb-0 flex h-[32px] overflow-hidden rounded-t-md">
+              {(choice.theme ? [choice.theme] : pair).map((theme, i) => (
+                <ThemeMiniature key={i} theme={theme} />
+              ))}
             </span>
-            <span className="truncate px-1 py-1">{t.themes[tile.value]}</span>
+            <span className="px-1 py-1 leading-tight break-words">{choice.title}</span>
           </button>
         );
       })}
@@ -97,45 +114,174 @@ function ThemePicker({ value }: { value: PreferenceValues['theme'] }) {
   );
 }
 
+/** Copying the theme on screen makes an own one; deleting an own one asks first. */
+function ThemeActions({ preferences }: { preferences: PreferenceValues }) {
+  const t = useT();
+  const choices = useThemeChoices();
+  const [confirm, setConfirm] = useState(false);
+  const own = preferences.customThemes.find((theme) => CUSTOM_PREFIX + theme.id === preferences.theme);
+  const button = 'flex h-7 items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text';
+  const duplicate = async () => {
+    const { id } = getAppearance();
+    const from = isBuiltInThemeId(id) ? id : CUSTOM_PREFIX + id;
+    const name = choices.find((c) => c.value === from)?.title ?? '';
+    const saved = (await dispatch('preferences.theme_save', { from, name: t.workbench.copyName(name).slice(0, 64) })) as { id: string } | undefined;
+    if (saved) set({ theme: saved.id });
+  };
+  return (
+    <>
+      <span />
+      <div className="flex min-w-0 flex-wrap justify-end gap-2">
+        <button className={button} onClick={() => void duplicate()}>
+          <Copy size={13} />
+          {t.workbench.duplicate}
+        </button>
+        {own && (
+          <button className={button} onClick={() => setConfirm(true)}>
+            <Trash2 size={13} />
+            {t.workbench.remove}
+          </button>
+        )}
+      </div>
+      <AlertDialog.Root open={confirm && !!own} onOpenChange={setConfirm}>
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-scrim" />
+          <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
+            <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.workbench.remove}</AlertDialog.Title>
+            <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{own && t.workbench.removeConfirm(own.name)}</AlertDialog.Description>
+            <div className="mt-5 flex justify-end gap-2">
+              <AlertDialog.Close className={`${button} mr-auto`}>{t.dialogs.cancel}</AlertDialog.Close>
+              <AlertDialog.Close className={button} onClick={() => own && void dispatch('preferences.theme_delete', { id: own.id })}>
+                {t.workbench.remove}
+              </AlertDialog.Close>
+            </div>
+          </AlertDialog.Popup>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
+    </>
+  );
+}
+
+function ThemeSettings({ preferences }: { preferences: PreferenceValues }) {
+  const t = useT().workbench;
+  const choices = useThemeChoices();
+  return (
+    <>
+      <span className="self-start pt-1.5 text-[calc(12.5px*var(--font-scale))] text-dim">{t.theme}</span>
+      <ThemePicker preferences={preferences} />
+      {preferences.theme === 'system' &&
+        (['systemDarkTheme', 'systemLightTheme'] as const).map((key) => {
+          const label = key === 'systemDarkTheme' ? t.darkTheme : t.lightTheme;
+          return (
+            <Row key={key} label={label}>
+              <PickMenu label={label} value={preferences[key]} options={choices} placeholder={t.themes.workbench} onChange={(value) => set({ [key]: value })} />
+            </Row>
+          );
+        })}
+      <ThemeActions preferences={preferences} />
+    </>
+  );
+}
+
 function AccentPicker({ value }: { value: string }) {
-  const t = useT().preferences;
-  const custom = !accentPresets.some((preset) => preset.color === value.toLowerCase());
-  const swatch = 'relative flex size-6 shrink-0 items-center justify-center rounded-full ring-1 ring-black/20 ring-inset';
+  const t = useT();
+  const current = value.toLowerCase();
+  const custom = current !== '' && !accentPresets.some((preset) => preset.color === current);
+  const themeAccent = getAppearance().colors.accent;
+  const swatch = 'relative flex size-[24px] shrink-0 items-center justify-center rounded-full ring-1 ring-black/20 ring-inset';
   const selected = 'outline-2 outline-offset-2 outline-text';
   return (
-    <div role="radiogroup" aria-label={t.accent} className="flex flex-wrap items-center justify-end gap-2.5">
+    <div role="radiogroup" aria-label={t.preferences.accent} className="flex flex-wrap items-center justify-end gap-2.5">
+      <button
+        role="radio"
+        aria-checked={current === ''}
+        className={`h-6 rounded-full px-2.5 text-[calc(12px*var(--font-scale))] ring-1 ring-inset ${current === '' ? 'bg-raised text-text ring-accent' : 'text-dim ring-line hover:text-text'}`}
+        onClick={() => current !== '' && set({ accentColor: '' })}
+      >
+        {t.workbench.themeAccent}
+      </button>
       {accentPresets.map((preset) => {
-        const active = preset.color === value.toLowerCase();
+        const active = preset.color === current;
         return (
           <button
             key={preset.color}
             role="radio"
             aria-checked={active}
-            aria-label={t.accents[preset.key]}
-            title={t.accents[preset.key]}
+            aria-label={t.preferences.accents[preset.key]}
+            title={t.preferences.accents[preset.key]}
             className={`${swatch} ${active ? selected : ''}`}
             style={{ background: preset.color }}
             onClick={() => !active && set({ accentColor: preset.color })}
           >
-            {active && <Check size={13} strokeWidth={2.75} color="#1b1604" />}
+            {active && <Check size={13} strokeWidth={2.75} color={inkOn(preset.color)} />}
           </button>
         );
       })}
       <label
-        title={t.accentCustom}
+        title={t.preferences.accentCustom}
         className={`${swatch} cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${custom ? selected : 'bg-ink text-dim hover:text-text'}`}
         style={custom ? { background: value } : undefined}
       >
-        <Pipette size={12} strokeWidth={2} color={custom ? '#1b1604' : undefined} />
+        <Pipette size={12} strokeWidth={2} color={custom ? inkOn(value) : undefined} />
         <input
           type="color"
-          aria-label={t.accentCustom}
+          aria-label={t.preferences.accentCustom}
           className="absolute inset-0 size-full cursor-pointer opacity-0"
-          value={value}
+          value={value || themeAccent}
           onChange={(event) => set({ accentColor: event.currentTarget.value })}
         />
       </label>
     </div>
+  );
+}
+
+/** Density, font and motion. */
+function AppearanceSettings({ preferences }: { preferences: PreferenceValues }) {
+  const t = useT().workbench;
+  const sizes = densityValues(preferences);
+  const slider = (key: keyof DensityValues, label: string) => (
+    <Row label={label}>
+      <PreferenceSlider label={label} value={sizes[key]} min={densityLimits[key][0]} max={densityLimits[key][1]} step={1} format={(v) => `${v} px`} onChange={(v) => set({ [key]: v })} />
+    </Row>
+  );
+  return (
+    <>
+      <Row label={t.density} wrap>
+        <div className="min-w-0 flex-1">
+          <Segmented label={t.density} value={preferences.density} options={densities.map((value) => ({ value, title: t.densities[value] }))} onChange={(density) => set({ density })} />
+        </div>
+      </Row>
+      {slider('densityPadding', t.densityPadding)}
+      {slider('rowHeight', t.rowHeight)}
+      {slider('cornerRadius', t.cornerRadius)}
+      <Row label={t.font} wrap>
+        <div className="min-w-0 flex-1">
+          <Segmented label={t.font} value={preferences.fontFamily} options={(['plex', 'system', 'custom'] as const).map((value) => ({ value, title: t.fonts[value] }))} onChange={(fontFamily) => set({ fontFamily })} />
+        </div>
+      </Row>
+      {preferences.fontFamily === 'custom' && (
+        <Row label={t.installedFont}>
+          {services.fonts ? (
+            <FontPicker label={t.installedFont} builtinChoice={false} value={preferences.fontName} onChange={(fontName) => set({ fontName })} />
+          ) : (
+            // A browser cannot list the installed fonts; the name can still be typed.
+            <input
+              aria-label={t.installedFont}
+              className="h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset focus:ring-accent"
+              defaultValue={preferences.fontName}
+              maxLength={100}
+              onBlur={(event) => set({ fontName: event.currentTarget.value })}
+              onKeyDown={(event) => event.key === 'Enter' && set({ fontName: event.currentTarget.value })}
+            />
+          )}
+        </Row>
+      )}
+      <Row label={t.motion} wrap>
+        <div className="min-w-0 flex-1">
+          <Segmented label={t.motion} value={preferences.motion} options={(['system', 'on', 'off'] as const).map((value) => ({ value, title: t.motions[value] }))} onChange={(motion) => set({ motion })} />
+        </div>
+      </Row>
+    </>
   );
 }
 
@@ -188,7 +334,7 @@ function PreferenceSlider({
           </Slider.Track>
         </Slider.Control>
       </Slider.Root>
-      <span className="tnum w-12 shrink-0 text-right text-[calc(12.5px*var(--font-scale))] text-text">{format(shown)}</span>
+      <span className="tnum min-w-12 shrink-0 text-right whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-text">{format(shown)}</span>
     </>
   );
 }
@@ -197,17 +343,17 @@ function PreferencesBody() {
   const t = useT().preferences;
   const preferences = useApp((s) => s.preferences);
   const decimal = (value: number) => value.toLocaleString(preferences.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const isDefault = (Object.keys(defaultPreferences) as (keyof PreferenceValues)[]).every((key) => preferences[key] === defaultPreferences[key]);
+  // What reset keeps does not count.
+  const isDefault = (Object.keys(defaultPreferences) as (keyof PreferenceValues)[]).every((key) => (keptOnReset as readonly string[]).includes(key) || preferences[key] === defaultPreferences[key]);
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Section title={t.appearance}>
-          <span className="self-start pt-1.5 text-[calc(12.5px*var(--font-scale))] text-dim">{t.theme}</span>
-          <ThemePicker value={preferences.theme} />
+          <ThemeSettings preferences={preferences} />
           <Row label={t.accent}>
             <AccentPicker value={preferences.accentColor} />
           </Row>
-          <Row label={t.uiScale}>
+          <Row label={t.uiScale} wrap>
             <div className="min-w-0 flex-1">
               <Segmented
                 label={t.uiScale}
@@ -216,15 +362,16 @@ function PreferencesBody() {
                 onChange={(uiScale) => set({ uiScale })}
               />
             </div>
-            <span className="w-12 shrink-0 text-right text-[calc(12.5px*var(--font-scale))] text-text tnum">{percent(preferences.uiScale)}</span>
+            <span className="min-w-12 shrink-0 text-right whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-text tnum">{percent(preferences.uiScale)}</span>
           </Row>
           <Row label={t.fontScale}>
             <PreferenceSlider label={t.fontScale} value={preferences.fontScale} min={0.85} max={1.3} step={0.05} format={percent} onChange={(fontScale) => set({ fontScale })} />
           </Row>
+          <AppearanceSettings preferences={preferences} />
         </Section>
 
         <Section title={t.language}>
-          <Row label={t.languageLabel}>
+          <Row label={t.languageLabel} wrap>
             <div className="min-w-0 flex-1">
               <Segmented
                 label={t.language}

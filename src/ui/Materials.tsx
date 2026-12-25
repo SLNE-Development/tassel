@@ -36,7 +36,7 @@ async function assigning(run: () => Promise<unknown>): Promise<void> {
 }
 
 function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
+  return <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
 }
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
@@ -55,7 +55,7 @@ function DeleteDialog({ material, others, onClose }: { material: Material | null
   return (
     <AlertDialog.Root open={material !== null} onOpenChange={(next) => !next && onClose()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.materials.deleteTitle}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">
@@ -208,7 +208,7 @@ function NameField({ material }: { material: Material }) {
 function Thumbnail({ texture }: { texture: Texture | undefined }) {
   const url = useThumbnail(texture);
   return (
-    <span className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-ink ring-1 ring-line ring-inset">
+    <span className="relative flex size-[28px] shrink-0 items-center justify-center overflow-hidden rounded-item bg-ink ring-1 ring-line ring-inset">
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
       {texture && <LinkBadge texture={texture} />}
     </span>

@@ -253,7 +253,7 @@ function Stage({ ratio, showCanvas }: { ratio: number; showCanvas: boolean }) {
           ref={host}
           role="img"
           aria-label={t.image}
-          className="overflow-hidden rounded-[3px] shadow-pop ring-1 ring-line-strong"
+          className="overflow-hidden rounded-xs shadow-pop ring-1 ring-line-strong"
           // A chequered ground shows where the picture is transparent.
           style={{ aspectRatio: String(ratio), width: `min(100cqw, calc(100cqh * ${ratio}))`, backgroundImage: 'repeating-conic-gradient(var(--line-strong) 0% 25%, transparent 0% 50%)', backgroundSize: '16px 16px' }}
         />

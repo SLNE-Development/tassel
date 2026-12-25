@@ -97,7 +97,7 @@ function SavedAngles() {
           {angles.map((angle) => (
             <li key={angle.name} className="group flex items-center gap-1">
               <button
-                className={`flex h-6 min-w-0 flex-1 items-center gap-2 rounded-[5px] px-1.5 text-left ${text} text-text hover:bg-raised`}
+                className={`flex h-6 min-w-0 flex-1 items-center gap-2 rounded-item px-1.5 text-left ${text} text-text hover:bg-raised`}
                 onClick={() => void dispatch('view.set_angle', { name: angle.name })}
               >
                 <Camera size={12} className="shrink-0 text-faint" />
@@ -106,7 +106,7 @@ function SavedAngles() {
               <button
                 aria-label={t.deleteAngle(angle.name)}
                 title={t.deleteAngle(angle.name)}
-                className="flex size-6 shrink-0 items-center justify-center rounded-[5px] text-faint opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-text focus-visible:opacity-100"
+                className="flex size-6 shrink-0 items-center justify-center rounded-item text-faint opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-text focus-visible:opacity-100"
                 onClick={() => void dispatch('view.delete_angle', { name: angle.name })}
               >
                 <Trash2 size={12} />
