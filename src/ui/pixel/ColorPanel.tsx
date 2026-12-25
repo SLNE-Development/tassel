@@ -14,10 +14,17 @@ import { defaultPalette, setPalette, setPrimary, swapColors, usePixel } from './
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 const sectionTitle = 'text-[calc(12px*var(--font-scale))] font-semibold text-dim';
 
-/** Delete on a focused palette colour removes it. It is claimed, or the global shortcut would act on it too. */
-export function paletteKeyDown(e: { key: string; preventDefault(): void }, remove: () => void): void {
+/**
+ * Delete on a focused palette colour removes it. It is claimed, or the global shortcut would act on it too; for the
+ * same reason the focus moves to a neighbour first, so that the next Delete does not clear pixels.
+ */
+export function paletteKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }, swatches: () => ArrayLike<{ focus(): void }>, index: number, remove: () => void): void {
   if (e.key !== 'Delete') return;
   e.preventDefault();
+  // A held key would otherwise walk through the whole palette.
+  if (e.repeat) return;
+  const all = swatches();
+  (all[index + 1] ?? all[index - 1])?.focus();
   remove();
 }
 
@@ -245,7 +252,7 @@ function Palette({ current }: { current: string }) {
         />
       </div>
       <div role="group" aria-label={t.palette} className="flex flex-wrap gap-1">
-        {palette.map((color) => (
+        {palette.map((color, index) => (
           <Tip key={color} label={`${color} - ${t.paletteHint}`}>
             <button
               aria-label={t.useColor(color)}
@@ -260,7 +267,10 @@ function Palette({ current }: { current: string }) {
                 e.preventDefault();
                 usePixel.setState({ secondary: color });
               }}
-              onKeyDown={(e) => paletteKeyDown(e, () => setPalette(palette.filter((c) => c !== color)))}
+              onKeyDown={(e) => {
+                const group = e.currentTarget.closest('[role="group"]')!;
+                paletteKeyDown(e, () => group.querySelectorAll('button'), index, () => setPalette(palette.filter((c) => c !== color)));
+              }}
             />
           </Tip>
         ))}

@@ -115,6 +115,18 @@ describe('the target of the pixel session', () => {
     expect(await pixelOf(state().textures[b].data, 2, 2)).toEqual([200, 200, 200, 255]);
   });
 
+  it('drops a running load when there is nothing to paint any more', async () => {
+    const a = await addTexture('a', 10);
+    const b = await addTexture('b', 200);
+    usePixel.setState({ textureId: a });
+    await shows(a);
+    const hold = holdDecodes((data) => data === state().textures[b].data);
+    usePixel.setState({ textureId: b });
+    useApp.setState({ workspace: 'modeling' });
+    await hold.released();
+    expect(pixelSession.texture).toBeNull();
+  });
+
   it('paints nothing on the old texture while another one is loading', async () => {
     const a = await addTexture('a', 10);
     const b = await addTexture('b', 200);
