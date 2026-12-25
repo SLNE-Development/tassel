@@ -13,24 +13,26 @@ function wanted(): string {
 }
 
 /** What a dialog opened now works on (of the chosen texture, which may still be loading). */
-export function dialogScope(): { selected: boolean; shapes: SelectionShape[] | undefined; framed: boolean; widens: boolean } {
+export function dialogScope(): { selected: boolean; shapes: SelectionShape[] | undefined; all: SelectionShape[] | undefined; framed: boolean; widens: boolean } {
   const texture = currentPixelTexture();
-  const selected = selectionParam(usePixel.getState(), texture) !== undefined;
+  const all = selectionParam(usePixel.getState(), texture);
   return {
-    selected,
+    selected: all !== undefined,
     shapes: adjustSelection(usePixel.getState(), texture),
-    /** Whether the shapes are one frame of the animation. */
-    framed: !selected && !!texture?.animation,
+    /** What "all frames" works on: the selection as it is, or everything. */
+    all,
+    /** Whether the shapes are limited to one frame of the animation. */
+    framed: !!texture?.animation,
     /** Whether "all frames" would add anything. */
-    widens: !selected && !!texture?.animation && frameCount(texture) > 1,
+    widens: !!texture?.animation && frameCount(texture) > 1,
   };
 }
 
 export interface AdjustPreview {
   /** Previews the adjustment with the values of the dialog. */
   show(adjust: Adjustment): void;
-  /** Changes what is worked on (undefined: everything) and previews again. */
-  limit(selection: SelectionShape[] | undefined): void;
+  /** Changes what is worked on (undefined: everything), `framed` if that is one frame, and previews again. */
+  limit(selection: SelectionShape[] | undefined, framed: boolean): void;
   /** Commits what is previewed, once its pixels are loaded. */
   commit(): Promise<void>;
   /** Takes the preview away, unless it was committed. */
@@ -40,11 +42,15 @@ export interface AdjustPreview {
 /**
  * The preview of an image adjustment dialog on the painted layer. It is made again when the session reloads
  * its pixels; `gone` is called once there is nothing left to do: after a commit, or when another image is
- * the one painted on. `framed`: the selection is a frame, which is only a place in the strip, so the image or
- * animation changing from outside (reordered frames) makes it another image too.
+ * the one painted on. `framed`: the selection is limited to a frame, which is only a place in the strip, so the
+ * image or animation changing from outside (reordered frames) makes it another image too.
  */
 export function openAdjustPreview(selection: SelectionShape[] | undefined, gone: () => void, framed = false): AdjustPreview {
+  // The frame under the preview stays, as while it is painted on.
+  usePixel.setState({ playing: false });
   const target = wanted();
+  const still = !currentPixelTexture()?.animation;
+  let limited = framed;
   let adjust: Adjustment | null = null;
   let open = true;
   let wake: (() => void) | null = null;
@@ -61,10 +67,11 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
       if (!pixelSession.uncommitted) chosen = content();
       return false;
     }
-    // Widened to everything (no selection), there is no place to lose.
-    return !!selection && content().some((part, i) => part !== chosen![i]);
+    // Widened to all frames, there is no place to lose.
+    return limited && content().some((part, i) => part !== chosen![i]);
   };
-  const stale = () => wanted() !== target || moved();
+  // A still texture that became animated: nothing here says which frame was meant.
+  const stale = () => wanted() !== target || (still && !!currentPixelTexture()?.animation) || moved();
 
   const preview = () => {
     if (adjust && pixelSession.onTarget) pixelSession.show({ op: 'adjust', adjust, selection });
@@ -115,9 +122,10 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
       adjust = next;
       preview();
     },
-    limit(next) {
+    limit(next, nextFramed) {
       if (!open) return;
       selection = next;
+      limited = nextFramed;
       check();
       if (open) preview();
     },
@@ -143,6 +151,7 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
 export function commitAdjust(adjust: Adjustment): Promise<void> {
   // While another texture or layer is still loading, the one shown is not the one meant.
   if (!pixelSession.onTarget) return Promise.resolve();
+  usePixel.setState({ playing: false });
   // The session's texture can still be the one before frames were added.
   const selection = adjustSelection(usePixel.getState(), currentPixelTexture());
   return runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection }, { op: 'adjust', adjust, selection }));

@@ -82,7 +82,7 @@ function RangeRow({ label, value, min, max, step, onChange }: { label: string; v
  */
 function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjustment; children: ReactNode }) {
   const t = useT().pixel.panel;
-  // The selection or frame when the dialog opened: what the preview and the command both work on.
+  // The selection and frame when the dialog opened: what the preview and the command both work on.
   const [scope] = useState(dialogScope);
   const [allFrames, setAllFrames] = useState(false);
   const preview = useRef<AdjustPreview>(null);
@@ -96,7 +96,7 @@ function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjus
     return opened.close;
   }, [scope]);
   useEffect(() => {
-    preview.current?.limit(allFrames ? undefined : scope.shapes);
+    preview.current?.limit(allFrames ? scope.all : scope.shapes, scope.framed && !allFrames);
   }, [scope, allFrames]);
   useEffect(() => {
     preview.current?.show(JSON.parse(content) as Adjustment);

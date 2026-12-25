@@ -12,10 +12,10 @@ import { imaging } from '../../imaging';
 import { decodePng, encodePng } from '../../imaging/png';
 import { fromBase64, toBase64 } from '../../io/bytes';
 import { commitAdjust, dialogScope, openAdjustPreview } from './adjustPreview';
-import { clearSelectedPixels } from './pixelActions';
+import { clearSelectedPixels, selectPixelLayer } from './pixelActions';
 import { pixelSession } from './pixelSession';
 import { usePixel } from './pixelStore';
-import { adjustSelection } from './pixelTools';
+import { adjustSelection, selectAll } from './pixelTools';
 
 const state = () => selectDocState(useApp.getState());
 const invert = { type: 'invert' } as const;
@@ -73,21 +73,72 @@ describe('what an adjustment works on', () => {
   it('is everything on a still texture', async () => {
     await strip(0, false);
     expect(scope()).toBeUndefined();
-    expect(dialogScope()).toEqual({ selected: false, shapes: undefined, framed: false, widens: false });
+    expect(dialogScope()).toEqual({ selected: false, shapes: undefined, all: undefined, framed: false, widens: false });
   });
 
   it('is the shown frame of an animated one', async () => {
     await strip(2);
     const frame = [{ shape: 'rect', x: 0, y: 8, width: 4, height: 4, mode: 'replace' }];
     expect(scope()).toEqual(frame);
-    expect(dialogScope()).toEqual({ selected: false, shapes: frame, framed: true, widens: true });
+    expect(dialogScope()).toEqual({ selected: false, shapes: frame, all: undefined, framed: true, widens: true });
   });
 
-  it('is the selection alone when there is one', async () => {
+  it('is the part of the selection in the shown frame, or all of it', async () => {
     const id = await strip(2);
-    selectRow(id, 0);
-    expect(scope()).toEqual([expect.objectContaining({ y: 0, height: 1 })]);
-    expect(dialogScope()).toMatchObject({ selected: true, shapes: scope(), framed: false, widens: false });
+    selectRow(id, 8);
+    expect(scope()).toEqual([expect.objectContaining({ y: 8, height: 1 }), expect.objectContaining({ y: 8, height: 4, mode: 'intersect' })]);
+    expect(dialogScope()).toEqual({ selected: true, shapes: scope(), all: [expect.objectContaining({ y: 8, height: 1 })], framed: true, widens: true });
+  });
+});
+
+describe.each([false, true])('an adjustment with a selection (layered: %s)', (layered) => {
+  async function setup() {
+    const id = await strip(2);
+    if (layered) {
+      const bottom = state().textures[id];
+      await execute('paint.add_layer', { textureId: bottom.id, name: 'top' });
+      selectPixelLayer(id, state().textures[id].layers![0].id);
+      await settled(id);
+    }
+    return id;
+  }
+
+  const selections = [
+    ['everything', () => selectAll(), third, all],
+    ['another frame', (id: string) => selectRow(id, 0), none, [inverted, same, same, same]],
+  ] as const;
+
+  it.each(selections)('%s: a direct action stays in the shown frame', async (_name, select, narrow) => {
+    const id = await setup();
+    select(id);
+    await commitAdjust(invert);
+    await settled(id);
+    expect(await committed(id)).toEqual(narrow);
+  });
+
+  it.each(selections)('%s: a dialog stays in the shown frame', async (_name, select, narrow) => {
+    const id = await setup();
+    select(id);
+    const { shapes, framed } = dialogScope();
+    const preview = openAdjustPreview(shapes, () => {}, framed);
+    preview.show(invert);
+    expect(shown()).toEqual(narrow);
+    await preview.commit();
+    await settled(id);
+    expect(await committed(id)).toEqual(narrow);
+  });
+
+  it.each(selections)('%s: all frames takes the selection as it is', async (_name, select, _narrow, wide) => {
+    const id = await setup();
+    select(id);
+    const { shapes, all: whole, framed } = dialogScope();
+    const preview = openAdjustPreview(shapes, () => {}, framed);
+    preview.show(invert);
+    preview.limit(whole, false);
+    expect(shown()).toEqual(wide);
+    await preview.commit();
+    await settled(id);
+    expect(await committed(id)).toEqual(wide);
   });
 });
 
@@ -120,11 +171,11 @@ describe('an adjustment of an animated texture', () => {
     const { shapes } = dialogScope();
     const gone = vi.fn();
     const preview = dialog(gone);
-    preview.limit(undefined);
+    preview.limit(undefined, false);
     await outside[0][1](id);
     await vi.waitFor(() => expect(pixelSession.texture).toBe(state().textures[id])); // not settled(): the preview keeps the session busy
     expect(gone).not.toHaveBeenCalled();
-    preview.limit(shapes);
+    preview.limit(shapes, true);
     expect(gone).toHaveBeenCalledOnce();
   });
 
@@ -183,7 +234,7 @@ describe('an adjustment of an animated texture', () => {
   it('previews and commits all frames once widened, as one undo step', async () => {
     const id = await strip(2);
     const preview = dialog();
-    preview.limit(undefined);
+    preview.limit(undefined, false);
     expect(shown()).toEqual(all);
     await preview.commit();
     await settled(id);
@@ -196,9 +247,54 @@ describe('an adjustment of an animated texture', () => {
     await strip(2);
     const scope = dialogScope();
     const preview = dialog();
-    preview.limit(undefined);
-    preview.limit(scope.shapes);
+    preview.limit(undefined, false);
+    preview.limit(scope.shapes, true);
     expect(shown()).toEqual(third);
+    preview.close();
+  });
+});
+
+describe('playback', () => {
+  it('stops when a dialog opens', async () => {
+    await strip(2);
+    usePixel.setState({ playing: true });
+    const preview = openAdjustPreview(dialogScope().shapes, () => {}, true);
+    expect(usePixel.getState().playing).toBe(false);
+    preview.close();
+  });
+
+  it('stops for a direct action', async () => {
+    const id = await strip(2);
+    usePixel.setState({ playing: true });
+    await commitAdjust(invert);
+    expect(usePixel.getState().playing).toBe(false);
+    await settled(id);
+  });
+});
+
+describe('a still texture while a dialog is open', () => {
+  const open = async () => {
+    const id = await strip(0, false);
+    const gone = vi.fn();
+    const { shapes, framed } = dialogScope();
+    const preview = openAdjustPreview(shapes, gone, framed);
+    preview.show(invert);
+    return { id, gone, preview };
+  };
+
+  it('closes the dialog when it becomes animated', async () => {
+    const { id, gone, preview } = await open();
+    await execute('texture.set_animation', { id, animation: { frametime: 1, interpolate: false } });
+    expect(gone).toHaveBeenCalledOnce();
+    const textures = state().textures;
+    await preview.commit();
+    expect(state().textures).toBe(textures);
+  });
+
+  it('keeps it open through other edits', async () => {
+    const { id, gone, preview } = await open();
+    await execute('paint.pixel_stroke', { textureId: id, points: [[1, 1]], color: '#c80000' });
+    expect(gone).not.toHaveBeenCalled();
     preview.close();
   });
 });
