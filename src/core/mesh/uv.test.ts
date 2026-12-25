@@ -18,6 +18,7 @@ import { transformVertices } from './ops/transform';
 import { faceArea } from './ops/util';
 import { edges, polyMeshSchema, triangulate } from './polymesh';
 import { createPrimitive } from './primitives';
+import { createTube } from './tube';
 import { edgeFaces } from './topology';
 import { clearUvs, packUvs, transformUvs, unwrap, uvArea, uvCharts } from './uv';
 
@@ -182,8 +183,9 @@ describe.each(solidList)('unwrap %s', (name, mesh) => {
 
   it('smart with a wide margin and a small angle', () => {
     const result = unwrap(mesh, { method: 'smart', angle: 20, margin: 0.05 });
-    // Many small charts may need a smaller margin than asked for; these meshes do not.
-    expectPacked(result.mesh, name === 'ico_sphere' ? 0 : 0.05);
+    // Many small charts get a smaller margin than asked for.
+    expect(result.margin).toBe(Math.min(0.05, 0.25 / Math.sqrt(result.charts)));
+    expectPacked(result.mesh, result.margin!);
   });
 
   it.each(['planar', 'cylinder', 'sphere'] as const)('%s: aligned UVs and no face smeared across the texture', (method) => {
@@ -306,6 +308,153 @@ describe('smart unwrap', () => {
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0, 1], faces: [[0, 1, 2], [0, 1, 3]] };
     for (const method of ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const) expectAligned(unwrap(mesh, { method }).mesh);
     expect(unwrap({ positions: [], faces: [] }, { method: 'smart' })).toMatchObject({ charts: 0, coverage: 0, mesh: { uvs: [] } });
+  });
+});
+
+describe('packing many charts', () => {
+  /** `count` cubes of edge length 1 in a row, as one mesh: six box charts each. */
+  function cubes(count: number): PolyMesh {
+    const one = createPrimitive('cube', { size: 1 });
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let c = 0; c < count; c++) {
+      one.positions.forEach((x, i) => positions.push(i % 3 === 0 ? x + 2 * c : x));
+      for (const face of one.faces) faces.push(face.map((v) => v + c * 8));
+    }
+    return { positions, faces };
+  }
+
+  it('400 cubes: the gap shrinks so that the charts keep a usable size', () => {
+    const mesh = cubes(400);
+    const result = unwrap(mesh, { method: 'box', margin: 0.02 });
+    expect(result.charts).toBe(2400);
+    expect(result.coverage).toBeGreaterThan(0.4);
+    const uvs = result.mesh.uvs!;
+    expect(uvs.filter((uv) => !(uvArea(uv) > 1e-4))).toEqual([]);
+    const margin = result.margin!;
+    expect(margin).toBeGreaterThan(0.003);
+    expect(margin).toBeLessThan(0.02);
+
+    // Every chart is one upright rectangle, so the distance between bounding boxes also rules out overlap.
+    const tolerance = 1e-5;
+    const boxes = uvs.map((_, f) => chartBox(result.mesh, [f]));
+    let outside = 0;
+    let close = 0;
+    boxes.forEach((a, i) => {
+      if (Math.min(...a.min) < margin - tolerance || Math.max(...a.max) > 1 - margin + tolerance) outside++;
+      for (let j = i + 1; j < boxes.length; j++) {
+        const b = boxes[j];
+        const gap = Math.max(a.min[0] - b.max[0], b.min[0] - a.max[0], a.min[1] - b.max[1], b.min[1] - a.max[1]);
+        if (gap < margin - tolerance) close++;
+      }
+    });
+    expect({ outside, close }).toEqual({ outside: 0, close: 0 });
+
+    const again = packUvs(result.mesh, 0.02);
+    expect(again.margin).toBe(margin);
+    expect(again.coverage).toBeGreaterThan(0.4);
+  });
+
+  it('packs 70,000 charts without overflowing the call stack', () => {
+    // Faces without any UV area, each on vertices of its own: cheap to pack, and one chart each.
+    const count = 70_000;
+    const mesh: PolyMesh = {
+      positions: Array.from({ length: count }, () => [0, 0, 0, 1, 0, 0, 0, 1, 0]).flat(),
+      faces: Array.from({ length: count }, (_, f) => [3 * f, 3 * f + 1, 3 * f + 2]),
+      uvs: Array.from({ length: count }, () => [0, 0, 0, 0, 0, 0]),
+    };
+    const packed = packUvs(mesh, 0);
+    expect(packed.charts).toBe(count);
+    expect(packed.margin).toBe(0);
+  });
+
+  it('few charts keep the requested margin', () => {
+    for (const margin of [0, 0.02, 0.1]) {
+      expect(unwrap(cube, { method: 'box', margin }).margin).toBe(margin);
+      expect(packUvs(unwrap(cube, { method: 'smart' }).mesh, margin).margin).toBe(margin);
+    }
+    expect(unwrap(createPrimitive('plane'), { method: 'smart', margin: 0.25 }).margin).toBe(0.25);
+    expect('margin' in unwrap(cube, { method: 'planar' })).toBe(false);
+  });
+});
+
+describe('smart unwrap: surfaces that lie above each other', () => {
+  /** A spiral ramp: `turns` windings of a flat band, each one higher than the one before, as one connected mesh. */
+  function spiralRamp(turns: number, steps = 48): PolyMesh {
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let i = 0; i <= turns * steps; i++) {
+      const a = (i / steps) * 2 * Math.PI;
+      for (const r of [1, 1.5, 2]) positions.push(r * Math.cos(a), i / steps, -r * Math.sin(a));
+      if (i === 0) continue;
+      for (const k of [(i - 1) * 3, (i - 1) * 3 + 1]) faces.push([k, k + 1, k + 4, k + 3]);
+    }
+    return { positions, faces };
+  }
+
+  /** A tube along a helix. */
+  function spring(turns: number): PolyMesh {
+    const points: [number, number, number][] = [];
+    for (let i = 0; i <= turns * 24; i++) {
+      const a = (i / 24) * 2 * Math.PI;
+      points.push([2 * Math.cos(a), (i / 24) * 0.8, 2 * Math.sin(a)]);
+    }
+    return createTube(points, { radius: 0.3 });
+  }
+
+  /**
+   * Rasterises the UVs: the number of texels lying strictly inside more than one face, and the share of
+   * the texels that are inside or on the border of some face.
+   */
+  function rasterise(mesh: PolyMesh, size = 1024): { overlapped: number; covered: number } {
+    const owner = new Int32Array(size * size).fill(-1);
+    const touched = new Uint8Array(size * size);
+    const overlapped = new Set<number>();
+    for (const { face, uv } of uvTriangles(mesh)) {
+      const [ax, ay, bx, by, cx, cy] = uv.map((x) => x * size);
+      const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (area === 0) continue;
+      for (let y = Math.floor(Math.min(ay, by, cy)); y < Math.min(size, Math.ceil(Math.max(ay, by, cy))); y++) {
+        for (let x = Math.floor(Math.min(ax, bx, cx)); x < Math.min(size, Math.ceil(Math.max(ax, bx, cx))); x++) {
+          const [px, py] = [x + 0.5, y + 0.5];
+          const inside = Math.min(
+            ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / area,
+            ((cx - bx) * (py - by) - (cy - by) * (px - bx)) / area,
+            ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) / area,
+          );
+          const t = y * size + x;
+          if (inside >= -1e-9) touched[t] = 1;
+          if (inside <= 1e-9) continue;
+          if (owner[t] >= 0 && owner[t] !== face) overlapped.add(t);
+          owner[t] = face;
+        }
+      }
+    }
+    return { overlapped: overlapped.size, covered: touched.reduce((a, b) => a + b, 0) / (size * size) };
+  }
+
+  it.each([
+    ['a spiral ramp with four windings', spiralRamp(4), 8],
+    ['a spring with six windings', spring(6), 120],
+  ])('%s: no texel belongs to two faces', (_, mesh, maxCharts) => {
+    const result = unwrap(mesh, { method: 'smart' });
+    const { overlapped, covered } = rasterise(result.mesh);
+    expect(overlapped).toBe(0);
+    // With nothing on top of each other, the face areas add up to the covered area.
+    const area = result.mesh.uvs!.reduce((sum, uv) => sum + Math.abs(uvArea(uv)), 0);
+    expect(covered / area).toBeGreaterThan(0.97);
+    expect(covered / area).toBeLessThan(1.03);
+    expect(result.charts).toBeLessThanOrEqual(maxCharts);
+    // The charts stay connected.
+    expect(uvCharts(result.mesh).length).toBe(result.charts);
+  });
+
+  it('a concave face and the face filling its notch are no overlap', () => {
+    // An L-shaped hexagon with the missing square as a second face, both facing up.
+    const outline = [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2, 2, 2];
+    const positions: number[] = [];
+    for (let i = 0; i < outline.length; i += 2) positions.push(outline[i], 0, -outline[i + 1]);
+    expect(unwrap({ positions, faces: [[1, 2, 3, 4, 5, 0], [3, 2, 6, 4]] }, { method: 'smart' }).charts).toBe(1);
   });
 });
 

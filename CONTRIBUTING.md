@@ -28,6 +28,17 @@ Follow [Build from source](README.md#build-from-source) in the README, then run 
 Do not bump the version in a regular pull request: a version bump on `master` publishes a release (see
 [Releasing](README.md#releasing)).
 
+## Updating Tauri
+
+The npm packages (`@tauri-apps/api`, `@tauri-apps/plugin-*`) and their crates (`tauri`, `tauri-plugin-*`) must be on the
+same minor version, otherwise `tauri build` stops. Dependabot cannot keep the two sides together without putting all
+other dependencies into the same pull request, so its regular updates only propose patch versions for every `tauri*`
+crate and `@tauri-apps` package.
+
+Raise minor versions by hand, both sides in one pull request. If the new crates need a newer Rust, raise `rust-version`
+in `src-tauri/Cargo.toml` and in the README too: Cargo prefers versions that fit it and holds back the others. Check the
+result with `npm test` and `npx tauri build --debug --no-bundle`.
+
 ## Reporting bugs
 
 Open an issue with the bug report template. Include your OS, the Tessel version, and steps to reproduce. For problems

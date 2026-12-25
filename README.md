@@ -49,7 +49,7 @@ claude mcp add --transport http tessel http://127.0.0.1:4737/mcp --header "Autho
 Requirements:
 
 - [Node.js](https://nodejs.org) 24 and npm
-- [Rust](https://rustup.rs) (stable, 1.90 or newer)
+- [Rust](https://rustup.rs) (stable, 1.94 or newer)
 - The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system (WebView2 on Windows, Xcode Command
   Line Tools on macOS, WebKitGTK on Linux)
 

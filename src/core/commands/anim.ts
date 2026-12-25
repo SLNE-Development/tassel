@@ -5,13 +5,13 @@ import {
   DEFAULT_CAMERA_FOV,
   MAX_FPS,
   MAX_FRAME_COUNT,
-  MAX_KEYS,
   MAX_KEY_FRAME,
   animatedObjectIds,
   animatedState,
   animationChannels,
   animationSummary,
   cameraAt,
+  checkKeyLimit,
   holdsBefore,
   countKeys,
   defaultAnimation,
@@ -88,10 +88,7 @@ export const animationOf = (state: DocState): Animation => state.animation ?? de
 
 /** Stores the animation (one undo step) after checking the document-wide key limit. */
 export function commit(ctx: CommandContext, animation: Animation): void {
-  const count = countKeys(animation);
-  if (count > MAX_KEYS) {
-    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects, a shorter frame range, or remove keys with anim.clear.`);
-  }
+  checkKeyLimit(animation, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
   updateDocState(ctx, (s) => ({ ...s, animation }));
 }
 
@@ -315,6 +312,7 @@ export const animCommands = [
       'Use it to delay a motion, to make room in the middle of an animation (fromFrame = where the gap starts) or to close a gap (negative delta). ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` shifts the camera keys (alone, or together with the given objects); `all: true` shifts every object track and the camera. With none of these: the selected objects. ' +
       'Nothing is changed and the command fails if a key would land before frame 0, beyond frame 1000000, or - with a negative delta - on or before an earlier key of the same channel that stays where it is (keys never overtake each other). ' +
+      'The record of which frames were animated moves along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
       'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.',
     params: z.object({
       ids: idsParam,
@@ -349,7 +347,7 @@ export const animCommands = [
       for (const id of wanted) {
         const track = own(animation.tracks, id);
         if (!track) continue;
-        const draft: TrackDraft = {};
+        const draft: TrackDraft = { ...track };
         const before = moved;
         for (const channel of animationChannels) {
           const keys = track[channel];

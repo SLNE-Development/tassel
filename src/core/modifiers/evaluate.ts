@@ -1,3 +1,4 @@
+import { instanceWorldTransform } from '../instances/model';
 import { own } from '../state';
 import type { DocState, Modifier, PolyMesh, SceneObject, Transform } from '../types';
 import { array } from './array';
@@ -13,7 +14,7 @@ export interface Evaluated {
 }
 
 /** What a boolean modifier operates with, or the reason why it cannot. */
-type Target = { transform: Transform; evaluated: Evaluated } | string;
+type Target = { object: SceneObject; evaluated: Evaluated } | string;
 
 /** True if `fromId` depends on `toId` through enabled boolean modifiers. */
 function dependsOn(state: DocState, fromId: string, toId: string, seen = new Set<string>()): boolean {
@@ -31,7 +32,14 @@ function resolveTarget(state: DocState, object: SceneObject, targetId: string | 
   const target = own(state.objects, targetId);
   if (!target) return `The target object "${targetId}" does not exist`;
   if (dependsOn(state, targetId, object.id)) return 'The boolean targets form a cycle (the target depends on this object)';
-  return { transform: target.transform, evaluated: evaluateObject(state, targetId) };
+  if (target.instances && !target.instances.items.some((i) => i.visible !== false)) return 'The target instance set has no visible instances';
+  return { object: target, evaluated: evaluateObject(state, targetId) };
+}
+
+/** Where the target's mesh stands: at the object, or for an instance set at each of its visible instances. */
+function placements(target: SceneObject): Transform[] {
+  if (!target.instances) return [target.transform];
+  return target.instances.items.filter((i) => i.visible !== false).map((i) => instanceWorldTransform(target, i));
 }
 
 function sameOrientation(a: Transform, b: Transform): boolean {
@@ -40,7 +48,8 @@ function sameOrientation(a: Transform, b: Transform): boolean {
 
 function sameTarget(a: Target, b: Target): boolean {
   if (typeof a === 'string' || typeof b === 'string') return a === b;
-  return a.transform === b.transform && a.evaluated === b.evaluated;
+  // The item list, not the set: selecting instances or editing their tracks keeps it.
+  return a.object.transform === b.object.transform && a.object.instances?.items === b.object.instances?.items && a.evaluated === b.evaluated;
 }
 
 function applyResolved(object: SceneObject, mesh: PolyMesh, modifier: Modifier, target: Target | null): PolyMesh {
@@ -53,9 +62,12 @@ function applyResolved(object: SceneObject, mesh: PolyMesh, modifier: Modifier, 
       return array(mesh, modifier.count, modifier.offset, { ...modifier, transform: object.transform });
     case 'boolean': {
       if (typeof target === 'string') throw new Error(target);
-      const matrix = relativeMatrix(target!.transform, object.transform);
-      if (!matrix) throw new Error('The object has a scale of zero');
-      return boolean(mesh, target!.evaluated.mesh, matrix, modifier.operation);
+      const matrices = placements(target!.object).map((placement) => {
+        const matrix = relativeMatrix(placement, object.transform);
+        if (!matrix) throw new Error('The object has a scale of zero');
+        return matrix;
+      });
+      return boolean(mesh, target!.evaluated.mesh, matrices, modifier.operation);
     }
   }
 }
