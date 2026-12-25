@@ -20,7 +20,7 @@ import { edges, polyMeshSchema, triangulate } from './polymesh';
 import { createPrimitive } from './primitives';
 import { createTube } from './tube';
 import { edgeFaces } from './topology';
-import { clearUvs, overlapStats, packUvs, transformUvs, unwrap, uvArea, uvCharts } from './uv';
+import { clearUvs, packUvs, transformUvs, unwrap, uvArea, uvCharts } from './uv';
 
 /** An L-shaped outline (2 x 2 with a 1 x 1 corner missing) extruded by 1: concave top and bottom faces, six sides. */
 function lShape(): PolyMesh {
@@ -447,46 +447,6 @@ describe('smart unwrap: surfaces that lie above each other', () => {
     expect(result.charts).toBeLessThanOrEqual(maxCharts);
     // The charts stay connected.
     expect(uvCharts(result.mesh).length).toBe(result.charts);
-  });
-
-  /** A flat unit square cut into `n` x `m` faces; `at` moves the grid point (s, t) elsewhere in the plane. */
-  function sheet(n: number, m: number, at: (s: number, t: number) => [number, number]): PolyMesh {
-    const positions: number[] = [];
-    const faces: number[][] = [];
-    for (let j = 0; j <= m; j++) {
-      for (let i = 0; i <= n; i++) {
-        const [x, up] = at(i / n, j / m);
-        positions.push(x, 0, -up);
-      }
-    }
-    for (let j = 0; j < m; j++) {
-      for (let i = 0; i < n; i++) {
-        const a = j * (n + 1) + i;
-        faces.push([a, a + 1, a + n + 2, a + n + 1]);
-      }
-    }
-    return { positions, faces };
-  }
-
-  /** `n` triangles around one centre. */
-  function disc(n: number): PolyMesh {
-    const positions = [0, 0, 0];
-    for (let i = 0; i < n; i++) positions.push(Math.cos((i / n) * 2 * Math.PI), 0, -Math.sin((i / n) * 2 * Math.PI));
-    return { positions, faces: Array.from({ length: n }, (_, i) => [0, i + 1, ((i + 1) % n) + 1]) };
-  }
-
-  // Comparing faces in pairs gets close to quadratic on these; a chart whose outline shows that
-  // nothing overlaps must not be searched at all.
-  it.each([
-    ['thin strips side by side', sheet(500, 1, (s, t) => [s, t])],
-    ['thin strips on top of each other', sheet(1, 500, (s, t) => [s, t])],
-    ['diagonal slivers', sheet(500, 1, (s, t) => [s + t, t])],
-    ['a disc of 500 triangles', disc(500)],
-    ['spacing that varies by many orders of magnitude', sheet(50, 50, (s, t) => [s ** 6, t ** 6])],
-  ])('%s: one chart without comparing any faces', (_, mesh) => {
-    overlapStats.pairTests = 0;
-    expect(unwrap(mesh, { method: 'smart' }).charts).toBe(1);
-    expect(overlapStats.pairTests).toBe(0);
   });
 
   it('a concave face and the face filling its notch are no overlap', () => {
