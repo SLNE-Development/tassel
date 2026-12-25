@@ -3,7 +3,7 @@ import { selectDocState, useApp } from '../../app/store';
 import { pixelMirror } from '../../core/commands/pixelPaint';
 import { frameHeight } from '../../core/minecraft/paintRegions';
 import type { PixelOp, PixelPaint, PixelRect, Px, SelectionShape, SelectMode } from '../../core/pixelOps';
-import type { CuboidFaceName } from '../../core/types';
+import type { CuboidFaceName, Texture } from '../../core/types';
 import { maskToShape, rgbToHex, selectionMask } from '../../imaging/pixelArt';
 import { pixelSession } from './pixelSession';
 import { shownFrame, usePixel, type PixelSelection, type PixelTool, type PixelUiState } from './pixelStore';
@@ -58,9 +58,9 @@ export function toolOptions(tool: PixelTool): { lockAlpha: boolean; eraseMode: b
 }
 
 /** The selection as the commands take it (undefined: nothing selected = everywhere). */
-export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.getState()): SelectionShape[] | undefined {
+export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.getState(), texture: Pick<Texture, 'id' | 'width' | 'height'> | null | undefined = pixelSession.texture): SelectionShape[] | undefined {
   const sel = ui.selection;
-  if (!sel || sel.textureId !== pixelSession.texture?.id || sel.width !== pixelSession.width || sel.height !== pixelSession.height) return undefined;
+  if (!sel || !texture || sel.textureId !== texture.id || sel.width !== texture.width || sel.height !== texture.height) return undefined;
   const shape = maskToShape(sel.mask, sel.width, sel.height);
   return shape ? [shape] : undefined;
 }

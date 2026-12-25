@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../imaging', async () => {
+  const { createImagingService } = await import('../../imaging/service');
+  return { imaging: createImagingService() };
+});
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+
+import { execute, selectDocState, services, useApp } from '../../app/store';
+import { createAppState } from '../../core/state';
+import { imaging } from '../../imaging';
+import { decodePng, encodePng } from '../../imaging/png';
+import { fromBase64, toBase64 } from '../../io/bytes';
+import { commitAdjust, openAdjustPreview } from './adjustPreview';
+import { pixelSession } from './pixelSession';
+import { usePixel } from './pixelStore';
+
+const state = () => selectDocState(useApp.getState());
+const invert = { type: 'invert' } as const;
+
+async function addTexture(name: string, size = 8): Promise<string> {
+  const pixels = Uint8ClampedArray.from({ length: size * size * 4 }, (_, i) => (i % 4 === 3 ? 255 : 100));
+  const data = toBase64(await encodePng(pixels, size, size));
+  return ((await execute('texture.add', { name, mimeType: 'image/png', data, width: size, height: size })) as { id: string }).id;
+}
+
+const red = async (id: string, x = 1, y = 1) => {
+  const { pixels, width } = (await decodePng(fromBase64(state().textures[id].data)))!;
+  return pixels[(y * width + x) * 4];
+};
+
+const settled = (id: string) =>
+  vi.waitFor(() => {
+    expect(pixelSession.texture).toBe(state().textures[id]);
+  });
+
+async function open() {
+  const a = await addTexture('a');
+  usePixel.setState({ textureId: a });
+  await settled(a);
+  const gone = vi.fn();
+  const preview = openAdjustPreview(undefined, gone);
+  preview.show(invert);
+  return { a, gone, preview };
+}
+
+beforeEach(async () => {
+  pixelSession.show(null);
+  services.imaging = imaging;
+  useApp.setState(createAppState(), true);
+  usePixel.setState(usePixel.getInitialState(), true);
+  await execute('document.new', { format: 'minecraft_java' });
+  useApp.setState({ workspace: 'paint' });
+});
+
+describe('an adjustment dialog while the texture changes', () => {
+  it('previews again on the changed pixels', async () => {
+    const { a, gone, preview } = await open();
+    await execute('paint.pixel_stroke', { textureId: a, points: [[1, 1]], color: '#c80000' });
+    await settled(a);
+    expect(pixelSession.sample(1, 1)![0]).toBe(55);
+    await execute('history.undo');
+    await settled(a);
+    expect(pixelSession.sample(1, 1)![0]).toBe(155);
+    expect(gone).not.toHaveBeenCalled();
+    await preview.commit();
+    await settled(a);
+    expect(await red(a)).toBe(155);
+    expect(gone).toHaveBeenCalledOnce();
+  });
+
+  it('leaves no preview behind after OK', async () => {
+    const { a, preview } = await open();
+    await preview.commit();
+    preview.close();
+    await settled(a);
+    await vi.waitFor(() => expect(pixelSession.busy).toBe(false));
+    expect(pixelSession.sample(1, 1)![0]).toBe(155);
+  });
+
+  it.each([
+    ['another texture is chosen', async () => usePixel.setState({ textureId: await addTexture('b') })],
+    ['a layer is added on top', async (a: string) => void (await execute('paint.add_layer', { textureId: a, name: 'one' }))],
+    ['the texture changes its size', async (a: string) => void (await execute('paint.transform', { textureId: a, transform: { op: 'resize', width: 16, height: 16, mode: 'canvas' } }))],
+    [
+      'another document holds the same texture',
+      async () => {
+        const copy = state();
+        await execute('document.new', { format: 'minecraft_java' });
+        useApp.setState((s) => ({ docs: { ...s.docs, [s.activeDocId]: { ...s.docs[s.activeDocId], state: copy } } }));
+      },
+    ],
+  ])('closes without changing anything when %s', async (_name, change) => {
+    const { a, gone, preview } = await open();
+    await change(a);
+    expect(gone).toHaveBeenCalledOnce();
+    const textures = state().textures;
+    await preview.commit();
+    expect(state().textures).toBe(textures);
+  });
+});
+
+describe('an adjustment without a dialog', () => {
+  it('does nothing while the chosen texture is still loading', async () => {
+    const a = await addTexture('a');
+    const b = await addTexture('b');
+    usePixel.setState({ textureId: a });
+    await settled(a);
+    usePixel.setState({ textureId: b });
+    const textures = state().textures;
+    await commitAdjust(invert);
+    expect(state().textures).toBe(textures);
+    await settled(b);
+    await commitAdjust(invert);
+    await settled(b);
+    expect(await red(b)).toBe(155);
+  });
+});

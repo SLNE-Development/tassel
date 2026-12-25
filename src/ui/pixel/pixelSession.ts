@@ -43,6 +43,7 @@ class PixelSession {
   private committing = 0;
   private preview: PixelOp | null = null;
   private readonly listeners = new Set<() => void>();
+  private readonly reloadListeners = new Set<() => void>();
 
   constructor() {
     useApp.subscribe(() => this.sync());
@@ -54,6 +55,12 @@ class PixelSession {
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Told when the pixels were loaded anew, which drops the preview. Who holds one shows it again. */
+  onReload(listener: () => void): () => void {
+    this.reloadListeners.add(listener);
+    return () => this.reloadListeners.delete(listener);
   }
 
   private changed(): void {
@@ -116,6 +123,7 @@ class PixelSession {
         this.preview = null;
         this.pixels = compositeLayers(texture.width, texture.height, loaded.stack);
         this.changed();
+        for (const listener of this.reloadListeners) listener();
       },
       (error) => {
         if (this.loading === request) this.loading = null;
