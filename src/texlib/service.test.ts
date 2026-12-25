@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const backend = vi.hoisted(() => ({ invoke: null as unknown as (cmd: string, args: Record<string, unknown>) => unknown }));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (cmd: string, args: Record<string, unknown> = {}) => backend.invoke(cmd, args),
+  isTauri: () => false,
+}));
+
+const project = { id: 'p', name: 'P', path: 'C:/p', exists: true, remote: null, isRepo: false, branch: null };
+const scanned = (path: string) => ({ file: `assets/ns/textures/${path}.png`, namespace: 'ns', path, size: 1, modified: 1, width: 16, height: 16 });
+
+/** A backend whose folder list and scans can be held back, and a project with files. */
+class Backend {
+  folders: { source: string; id: string; name: string; path: string; exists: boolean }[] = [];
+  textures = [scanned('block/rock')];
+  files = new Map<string, string>();
+  scans = 0;
+  hold = false;
+  private held: (() => void)[] = [];
+
+  release() {
+    this.hold = false;
+    for (const go of this.held.splice(0)) go();
+  }
+
+  private direct(dir: string) {
+    const prefix = dir ? `${dir}/` : '';
+    const entries = new Map<string, { name: string; path: string; kind: 'dir' | 'file' }>();
+    for (const path of this.files.keys()) {
+      if (!path.startsWith(prefix)) continue;
+      const [name, ...rest] = path.slice(prefix.length).split('/');
+      entries.set(name, { name, path: prefix + name, kind: rest.length ? 'dir' : 'file' });
+    }
+    return [...entries.values()];
+  }
+
+  async invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+    switch (cmd) {
+      case 'project_list':
+        return [project];
+      case 'texlib_folders':
+        return [...this.folders];
+      case 'texlib_add_folder': {
+        const folder = { source: 'folder:f', id: 'f', name: 'F', path: String(args.path), exists: true };
+        this.folders.push(folder);
+        return folder;
+      }
+      case 'texlib_scan': {
+        this.scans++;
+        if (this.hold) await new Promise<void>((go) => this.held.push(go));
+        return { assets: 'assets', textures: args.source === 'project:p' ? this.textures : [], truncated: false };
+      }
+      case 'texlib_move':
+        this.textures = [scanned('block/stone')];
+        return undefined;
+      case 'texlib_list_files': {
+        const prefix = args.dir ? `${args.dir}/` : '';
+        const all = [...this.files.keys()].filter((p) => p.startsWith(prefix)).sort();
+        return all.slice(0, 5000).map((path) => ({ name: path.split('/').pop()!, path, kind: 'file' }));
+      }
+      case 'project_list_dir':
+        return this.direct(String(args.dir));
+      case 'project_read_text': {
+        const text = this.files.get(String(args.path));
+        if (text === undefined) throw new Error('not found');
+        return text;
+      }
+      case 'project_write_text':
+        this.files.set(String(args.path), String(args.contents));
+        return args.path;
+      default:
+        throw new Error(`unexpected ${cmd}`);
+    }
+  }
+}
+
+let fake: Backend;
+
+beforeEach(() => {
+  vi.resetModules();
+  fake = new Backend();
+  backend.invoke = (cmd, args) => fake.invoke(cmd, args);
+});
+
+async function load() {
+  const { useProjects } = await import('../ui/projects/projectsStore');
+  useProjects.setState({ projects: [project], activeId: 'p' });
+  return import('./service');
+}
+
+describe('vanilla textures', () => {
+  it('reads the real animation of an animated texture', async () => {
+    const png = new Uint8Array(33);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(png.buffer).setUint32(16, 16);
+    new DataView(png.buffer).setUint32(20, 64);
+    const mcmeta = new TextEncoder().encode('{"animation":{"frametime":2}}');
+    const files = new Map([
+      ['assets/minecraft/textures/block/water.png', png],
+      ['assets/minecraft/textures/block/water.png.mcmeta', mcmeta],
+    ]);
+    vi.doMock('../mcassets', async () => {
+      const { MinecraftAssets } = await import('../mcassets/loader');
+      const assets = new MinecraftAssets({ read: async (p) => files.get(p) ?? null, list: async () => [...files.keys()] });
+      return {
+        getMinecraftAssets: () => assets,
+        minecraftAssetsStatus: () => ({ state: 'ready', path: 'x', info: null, error: null }),
+        onMinecraftAssetsChange: () => () => {},
+      };
+    });
+    const { textureLibrary } = await load();
+    const file = await textureLibrary.read({ namespace: 'minecraft', path: 'block/water' });
+    expect(file!.entry.animation).toEqual({ frames: 4, frametime: 2, interpolate: false, frameWidth: 16, frameHeight: 16 });
+    vi.doUnmock('../mcassets');
+  });
+});

@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useApp } from '../app/store';
 import { projectsApi, type ProjectEntry, type ProjectInfo } from '../bridge/projects';
 import { base64ImageSize } from '../core/imageInfo';
+import { assetPath } from '../core/minecraftAssets';
 import { activeDoc } from '../core/state';
 import {
   PROJECT_CONFIG_FILE,
@@ -272,6 +273,13 @@ async function readEntry(entry: LibraryEntry): Promise<string | null> {
   }
 }
 
+/** Vanilla entries only carry a placeholder animation: the real one needs the image size. */
+async function vanillaAnimation(location: string, data: string): Promise<LibraryEntry['animation']> {
+  const bytes = await getMinecraftAssets()?.file(assetPath('textureMeta', location)).catch(() => null);
+  const size = base64ImageSize(data);
+  return bytes && size ? parseMcmeta(new TextDecoder().decode(bytes), size.width, size.height) : null;
+}
+
 /** Reads a library file's PNG as base64, for thumbnails (does not touch the baselines). */
 export async function readLibraryImage(entry: LibraryEntry): Promise<string | null> {
   return readEntry(entry);
@@ -311,6 +319,7 @@ export const textureLibrary: TextureLibraryService = {
     const data = await readEntry(entry);
     if (data === null) return null;
     baselines.set(entry.location, data);
+    if (entry.sourceKind === 'vanilla' && entry.animation) entry = { ...entry, animation: await vanillaAnimation(entry.location, data) };
     return { entry, data };
   },
 
