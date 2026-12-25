@@ -310,7 +310,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       }
       let decision = syncDecision(current.data, file.data, baselines.get(location));
       // Pixels painted onto a read-only (vanilla) texture cannot be saved there: never replace them silently.
-      if (decision === 'update' && file.readOnly && baselines.get(location) === undefined) decision = 'local';
+      if (decision === 'update' && file.readOnly && baselines.get(location) === undefined && current.data !== MISSING_TEXTURE_PNG) decision = 'local';
       // Painted layers that differ from the file in a just opened document are not a change of this session.
       if ((decision === 'local' || decision === 'conflict') && !file.readOnly && current.layers?.length && !hasHistory(ctx.get().docs[doc.id])) {
         lib.markOutdated(doc.id, texture.id, current.data);

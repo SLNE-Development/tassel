@@ -357,7 +357,18 @@ describe('images an import is given that no file could hold', () => {
 
   it('are accepted by the Blockbench import too', async () => {
     const t = testApp();
-    await t.run('document.import_bbmodel', { text: javaBlock, name: 'lamp', images: { 0: { data: '', width: 10000, height: 16 } } });
-    expect(Object.values(t.state().textures).length).toBeGreaterThan(0);
+    // No embedded image, so the one handed in is used.
+    const project = JSON.parse(javaBlock);
+    delete project.textures[0].source;
+    await t.run('document.import_bbmodel', { text: JSON.stringify(project), name: 'lamp', images: { 0: { data: '', width: 10000, height: 16 } } });
+    expect(Object.values(t.state().textures).map((x) => x.data)).toEqual([MISSING_TEXTURE_PNG]);
+  });
+
+  it('are accepted when their size is no number, in a Java model', async () => {
+    const t = testApp();
+    const images = { 'block/x': { data: MISSING_TEXTURE_PNG, width: 'wide', height: 1.5 } };
+    await t.run('document.import_java', { json: java, images });
+    // The size comes from the image header.
+    expect(Object.values(t.state().textures)[0]).toMatchObject({ data: MISSING_TEXTURE_PNG, width: 16, height: 16 });
   });
 });

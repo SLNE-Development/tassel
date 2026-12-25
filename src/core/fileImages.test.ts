@@ -108,6 +108,32 @@ describe.each([
     expect(kinds(dropped)).toEqual(['image_sizes']);
   });
 
+  it('keeps the declared sides of a PNG whose layers have them, when only the sides are swapped', async () => {
+    const layers = [layer('a', png(16, 32, 1))];
+    const { texture, dropped } = await open({ data: png(32, 16), width: 16, height: 32, layers });
+    expect(texture).toMatchObject({ width: 16, height: 32, layers });
+    expect(kinds(dropped)).toEqual([]);
+  });
+
+  it.each([
+    ['a data: prefix', (d: string) => `data:image/png;base64,${d}`],
+    ['line breaks', (d: string) => d.replace(/(.{20})/g, '$1\n')],
+    ['the URL-safe alphabet', (d: string) => d.replace(/\+/g, '-').replace(/\//g, '_')],
+  ])('keeps a paint layer that only has %s', async (_, damage) => {
+    const good = png(16, 16, 255);
+    const { texture, dropped } = await open({ layers: [layer('a', damage(good))] });
+    expect(texture.layers).toEqual([layer('a', good)]);
+    expect(kinds(dropped)).toEqual([]);
+  });
+
+  it('keeps an image that only has the URL-safe alphabet', async () => {
+    const urlSafe = png(16, 16, 255).replace(/\+/g, '-').replace(/\//g, '_');
+    expect(urlSafe).not.toBe(png(16, 16, 255));
+    const { texture, dropped } = await open({ data: urlSafe });
+    expect(texture.data).toBe(png(16, 16, 255));
+    expect(kinds(dropped)).toEqual([]);
+  });
+
   it.each([
     ['a data: prefix', (d: string) => `data:image/png;base64,${d}`],
     ['line breaks', (d: string) => d.replace(/(.{20})/g, '$1\n')],

@@ -39,7 +39,7 @@ export const cuboidSchema = z.object({
  * An image handed to an import. Not limited here: one the file format could not hold (empty, huge, wrong size)
  * becomes the placeholder with a warning, and must not refuse the whole import.
  */
-export const importedImageSchema = z.object({ data: z.string(), width: z.number().int(), height: z.number().int() });
+export const importedImageSchema = z.object({ data: z.string(), width: z.number().catch(0), height: z.number().catch(0) });
 
 export const textureSizeSchema = z.tuple([z.number().int().min(1).max(4096), z.number().int().min(1).max(4096)]);
 

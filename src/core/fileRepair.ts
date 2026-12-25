@@ -135,14 +135,24 @@ function repairImage(texture: Json, repairs: Repairs): void {
 
   // Layers are only touched when each has image data at all; anything else is rejected as before.
   const layers = Array.isArray(texture.layers) && texture.layers.every((l) => isRecord(l) && typeof l.data === 'string') ? (texture.layers as Json[]) : null;
+  for (const layer of layers ?? []) {
+    if (textureDataProblem('image/png', layer.data as string) !== 'notBase64') continue;
+    const fixed = normalisedBase64(layer.data as string);
+    if (fixed !== null) layer.data = fixed;
+  }
   const layerSize = (layer: Json) => (textureDataProblem('image/png', layer.data as string) ? null : base64ImageSize(layer.data as string));
   const sized = (layers ?? []).flatMap((layer) => {
     const size = layerSize(layer);
     return size && fits(size) ? [{ layer, size }] : [];
   });
   // A PNG has no EXIF rotation: its header size is the size, swapped sides included. Photos may be shown rotated.
-  const shown = !readable ? null : header && (!declared || type === 'image/png' || textureSizeProblem(data, declared.width, declared.height)) ? header : declared;
+  let shown = !readable ? null : header && (!declared || type === 'image/png' || textureSizeProblem(data, declared.width, declared.height)) ? header : declared;
   const matches = (size: { width: number; height: number }) => shown !== null && size.width === shown.width && size.height === shown.height;
+  // Layers are the one sign of what a PNG was meant to be: with sides swapped only, and layers of the declared size but none of the header's, they win.
+  if (type === 'image/png' && header && declared && shown === header && header.width === declared.height && header.height === declared.width && !sized.some((s) => matches(s.size))) {
+    const swapped = sized.filter((s) => s.size.width === declared.width && s.size.height === declared.height);
+    if (swapped.length > 0) shown = declared;
+  }
   const matching = sized.filter((s) => matches(s.size));
   // Paint layers need a PNG: a JPEG or WebP is replaced by a layer of its size, if there is one (else it stays and the
   // layers go). An unreadable image is replaced by the topmost visible layer, which is all of the picture that is left.
