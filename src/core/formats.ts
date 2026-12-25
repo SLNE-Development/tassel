@@ -1,8 +1,6 @@
 // Document formats: what kind of model a document is, and which commands work in which kind.
 // A 'free' document is a general 3D model (polygon meshes, modifiers, materials, animation); a
-// 'minecraft_java' document is a Minecraft Java block/item model built from cuboid elements; a 'minecraft_factory'
-// document is a Minecraft Java model too (everything that works there works here) plus a machine definition with
-// ports for a server plugin (core/minecraft/factory).
+// 'minecraft_java' document is a Minecraft Java block/item model built from cuboid elements.
 import type { DocFormat, DocState } from './types';
 
 export { docFormats, type DocFormat } from './types';
@@ -12,39 +10,18 @@ export function docFormat(state: Pick<DocState, 'format'>): DocFormat {
   return state.format ?? 'free';
 }
 
-/** Whether the document is a Minecraft Java model: a plain one or a factory model, which extends it. */
+/** Whether the document is a Minecraft Java model. */
 export const isMinecraft = (state: Pick<DocState, 'format'>): boolean => isMinecraftFormat(docFormat(state));
-export const isMinecraftFormat = (format: DocFormat): boolean => format === 'minecraft_java' || format === 'minecraft_factory';
-export const isFactory = (state: Pick<DocState, 'format'>): boolean => docFormat(state) === 'minecraft_factory';
-
-/** A Minecraft item model definition document (no scene objects; see core/minecraft/items). */
-export const isItemDefinition = (state: Pick<DocState, 'format'>): boolean => docFormat(state) === 'minecraft_item';
+export const isMinecraftFormat = (format: DocFormat): boolean => format === 'minecraft_java';
 
 /** English name of a format, for error messages and MCP descriptions. */
 export const formatNames: Record<DocFormat, string> = {
   free: 'Free model',
   minecraft_java: 'Minecraft Java Block/Item',
-  minecraft_item: 'Minecraft Item Definition',
-  minecraft_factory: 'Minecraft Factory Model',
 };
 
 export const FREE_ONLY: readonly DocFormat[] = ['free'];
-/** Minecraft Java models: plain ones and factory models, which extend them. */
-export const MINECRAFT_ONLY: readonly DocFormat[] = ['minecraft_java', 'minecraft_factory'];
-export const FACTORY_ONLY: readonly DocFormat[] = ['minecraft_factory'];
-export const ITEM_DEFINITION_ONLY: readonly DocFormat[] = ['minecraft_item'];
-/** The formats that hold a 3D scene (objects, groups, textures): everything but item definitions. */
-export const MODEL_FORMATS: readonly DocFormat[] = ['free', 'minecraft_java', 'minecraft_factory'];
-
-/**
- * Command prefixes that work in item definition documents too, although those have no scene: documents,
- * history, preferences, the Minecraft assets source and the view (the preview of the chosen model).
- * Every other command that declares no formats only works in documents with a scene.
- */
-const SCENELESS_PREFIXES = ['app.', 'assets.', 'document.', 'history.', 'preferences.', 'font.', 'view.', 'job.', 'jobs.'];
-/** Single commands that also work there: export.file writes an item definition as .json. */
-const SCENELESS_IDS = ['export.file'];
-
+export const MINECRAFT_ONLY: readonly DocFormat[] = ['minecraft_java'];
 /**
  * Formats of the commands that do not declare `formats` themselves, by id prefix or full id. Commands of
  * a prefix that is not listed work in every format. Keeping the list here (rather than on every
@@ -73,10 +50,6 @@ const formatsByCommand: Readonly<Record<string, readonly DocFormat[]>> = {
   // Minecraft cuboid elements and model settings.
   'cuboid.': MINECRAFT_ONLY,
   'minecraft.': MINECRAFT_ONLY,
-  // Factory machine definition: ports, footprint, facings.
-  'factory.': FACTORY_ONLY,
-  // Minecraft item model definitions.
-  'item.': ITEM_DEFINITION_ONLY,
 };
 
 /** The formats a command works in; undefined = every format. `declared` is the command's own `formats`. */
@@ -85,7 +58,7 @@ export function commandFormats(id: string, declared?: readonly DocFormat[]): rea
   if (Object.hasOwn(formatsByCommand, id)) return formatsByCommand[id];
   const prefix = id.slice(0, id.indexOf('.') + 1);
   if (prefix && Object.hasOwn(formatsByCommand, prefix)) return formatsByCommand[prefix];
-  return SCENELESS_PREFIXES.includes(prefix) || SCENELESS_IDS.includes(id) ? undefined : MODEL_FORMATS;
+  return undefined;
 }
 
 export function commandAllowedIn(id: string, declared: readonly DocFormat[] | undefined, format: DocFormat): boolean {
@@ -96,8 +69,7 @@ export function commandAllowedIn(id: string, declared: readonly DocFormat[] | un
 /** The sentence MCP descriptions start with for commands that only work in some formats, or ''. */
 export function formatNote(id: string, declared?: readonly DocFormat[]): string {
   const formats = commandFormats(id, declared);
-  // Scene commands do not say that they skip item definitions: those documents name their own item_* tools.
-  if (!formats || formats === MODEL_FORMATS || formats.length === allFormats.length) return '';
+  if (!formats || formats.length === allFormats.length) return '';
   return `Only in ${formats.map((f) => formatNames[f]).join(' or ')} documents (see document_list "format"). `;
 }
 

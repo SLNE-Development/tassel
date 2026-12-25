@@ -1,12 +1,11 @@
 import { isMinecraftFormat } from '../../core/formats';
-import { FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, SquareDashedMousePointer, TestTube, View, Grid3x3 } from 'lucide-react';
+import { FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
 import { Activity } from 'lucide-react';
 import { ActivityPanel } from '../activity/ActivityPanel';
 import { setActivityPanelOpen, useActivityUi } from '../activity/activityUi';
 import { DisplayPanel } from '../display/DisplayPanel';
 import { HistoryPanel } from '../history/HistoryPanel';
 import { setHistoryPanelOpen, useHistoryUi } from '../history/historyUi';
-import { ItemInspector, TestInputs } from '../items/ItemInspector';
 import { TextureLibraryPanel } from '../library/TextureLibraryPanel';
 import { setLibraryPanelOpen, useLibraryUi } from '../library/libraryUi';
 import { Outliner } from '../Outliner';
@@ -22,9 +21,8 @@ import { registerScenePanels } from '../scene/register';
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
 // closed until opened), the Outliner over the Properties on the right, and in the Properties' place
-// whatever the workspace and format edit instead (paint layers, pixel art, display transforms, items).
+// whatever the workspace and format edit instead (paint layers, pixel art, display transforms).
 
-const item = (c: PanelContext) => c.format === 'minecraft_item';
 const minecraft = (c: PanelContext) => isMinecraftFormat(c.format);
 
 let registered = false;
@@ -87,8 +85,7 @@ export function registerBuiltInPanels(): void {
     },
   });
   const right = { side: 'right', column: 'sidebar', width: 272 } as const;
-  registerPanel({ ...right, id: 'outliner', group: 'top', order: 30, weight: 2, title: (t) => t.outliner.title, icon: ListTree, component: Outliner, when: (c) => !item(c) });
-  registerPanel({ ...right, id: 'item-inputs', group: 'top', order: 31, weight: 2, title: (t) => t.items.inputs.title, icon: TestTube, component: TestInputs, when: item });
+  registerPanel({ ...right, id: 'outliner', group: 'top', order: 30, weight: 2, title: (t) => t.outliner.title, icon: ListTree, component: Outliner });
   registerPanel({
     ...right,
     id: 'properties',
@@ -98,12 +95,11 @@ export function registerBuiltInPanels(): void {
     title: (t) => t.properties.title,
     icon: SlidersHorizontal,
     component: Properties,
-    when: (c) => !item(c) && c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c)),
+    when: (c) => c.workspace !== 'paint' && !(c.workspace === 'display' && minecraft(c)),
   });
-  registerPanel({ ...right, id: 'paint', group: 'bottom', order: 41, weight: 3, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => !item(c) && c.workspace === 'paint' && !minecraft(c) });
+  registerPanel({ ...right, id: 'paint', group: 'bottom', order: 41, weight: 3, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => c.workspace === 'paint' && !minecraft(c) });
   registerPanel({ ...right, id: 'pixel', group: 'bottom', order: 42, weight: 3, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
   registerPanel({ ...right, id: 'display', group: 'bottom', order: 43, weight: 3, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
-  registerPanel({ ...right, id: 'item-inspector', group: 'bottom', order: 44, weight: 3, title: (t) => t.items.inspector, icon: SquareDashedMousePointer, component: ItemInspector, when: item });
   registerPanel({
     id: 'activity',
     title: (t) => t.activity.title,

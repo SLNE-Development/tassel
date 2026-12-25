@@ -1,11 +1,51 @@
 // German texts: the source dictionary. `en.ts` has to provide exactly the same keys.
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
+import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { studioDe } from './studio.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
+
+const shotsDe = (n: number) => (n === 1 ? '1 Shot' : `${num(n)} Shots`);
+
+const droppedObjectsDe = {
+  particle: { one: 'Partikelobjekt', many: 'Partikelobjekte', pronoun: 'es', feature: 'Partikelsysteme' },
+  set: { one: 'Set-Einbindung', many: 'Set-Einbindungen', pronoun: 'sie', feature: 'Sets' },
+};
+
+/** What was dropped from a file, in German (the English wording is `describeDropped` in core). */
+function describeDroppedDe(entry: DroppedData): string {
+  switch (entry.kind) {
+    case 'factory_model':
+      return 'Diese Datei ist ein Minecraft-Factory-Modell. Sie wurde als gewöhnliches Minecraft-Java-Modell geöffnet; die Maschinendaten (Anschlüsse, Grundfläche, Ausrichtungen) wurden verworfen: Tessel unterstützt keine Factory-Modelle mehr.';
+    case 'shot_list':
+      return `Die Kamera-Shotliste (${shotsDe(entry.count)}) wurde verworfen: Tessel unterstützt keine Shotlisten mehr.`;
+    case 'set_shots':
+      return `Die Set-Shots (${shotsDe(entry.count)}) wurden verworfen: Tessel unterstützt keine Sets mehr.`;
+    case 'zoom_chain':
+      return 'Die Zoomkette wurde verworfen: Tessel unterstützt keine Zoomketten mehr.';
+    case 'world':
+      return 'Die Quelldaten der Weltwerkzeuge (Straßen, Gelände, Wasser, Baublöcke) wurden verworfen: Tessel unterstützt sie nicht mehr. Die damit erzeugten Objekte bleiben als gewöhnliche Objekte erhalten.';
+    case 'figures':
+      return `Die Figuren-Rigs (${entry.count === 1 ? '1 Figur' : `${num(entry.count)} Figuren`}) wurden verworfen: Tessel unterstützt keine Figuren mehr. Ihre Körperteile bleiben als gewöhnliche Objekte mit Materialien, Gruppe und Animations-Keys erhalten.`;
+    case 'objects': {
+      const { one, many, pronoun, feature } = droppedObjectsDe[entry.object];
+      const single = entry.count === 1;
+      const names = entry.names.map((name) => (name === null ? '(ohne Namen)' : `„${name}“`)).join(', ');
+      const more = entry.count - entry.names.length;
+      const list = `${names}${more > 0 ? ` und ${num(more)} weitere` : ''}`;
+      const count = `${num(entry.count)} ${single ? one : many}`;
+      const what = entry.removed
+        ? `${single ? 'wurde' : 'wurden'} entfernt`
+        : single
+          ? `bleibt als gewöhnliches Objekt erhalten, weil ${pronoun} eigene Geometrie hat`
+          : 'bleiben als gewöhnliche Objekte erhalten, weil sie eigene Geometrie haben';
+      return `${count} ${what} (${list}): Tessel unterstützt keine ${feature} mehr.`;
+    }
+  }
+}
 
 /** `of(n)` is the noun after "von n": "3 von 8 Eckpunkten". */
 const elements = {
@@ -969,8 +1009,12 @@ export const de = {
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
-    droppedTitle: 'Inhalte der Datei nicht übernommen',
+    droppedTitle: (name: string) => `„${name}“: Inhalte nicht übernommen`,
+    dropped: (entry: DroppedData): string => describeDroppedDe(entry),
     droppedHint: 'Das Dokument enthielt Inhalte, die Tessel nicht mehr unterstützt. Beim Speichern werden sie endgültig aus der Datei entfernt.',
+    droppedHintUnchanged: 'Die Datei enthält Inhalte, die Tessel nicht mehr unterstützt. Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
+    factoryExport: (file: string, model: string) =>
+      `Export nach „${file}“ nicht möglich: .factory.json-Dateien enthalten die Maschinendaten von Factory-Modellen, die Tessel nicht mehr unterstützt und nicht überschreibt. Exportiere stattdessen nach „${model}“.`,
   },
 
   toasts: {
@@ -1540,95 +1584,6 @@ export const de = {
       noElementHint: 'Wähle einen Würfel, um seine Flächen zu texturieren.',
     },
   },
-  /** Fabrik-Modelle: die Maschine, ihre Anschlüsse und deren Editoren (src/ui/factory). */
-  factory: {
-    panel: { machine: 'Maschine', ports: 'Anschlüsse' },
-    machine: {
-      id: 'Maschinen-ID',
-      idHint: 'z. B. factory:crusher',
-      displayName: 'Anzeigename',
-      footprint: 'Grundfläche (Blöcke)',
-      anchor: 'Ankerblock',
-      facings: 'Erlaubte Ausrichtungen',
-      defaultFacing: 'Standardausrichtung',
-      properties: 'Eigenschaften',
-      check: 'Maschinenprüfung',
-      validOk: 'Keine Probleme gefunden',
-    },
-    props: {
-      key: 'Schlüssel',
-      value: 'Wert',
-      add: 'Eigenschaft hinzufügen',
-      remove: 'Eigenschaft entfernen',
-      empty: 'Keine Eigenschaften.',
-      hint: 'Zahlen und true/false werden als solche gespeichert; Text in Anführungszeichen bleibt eine Zeichenkette.',
-    },
-    ports: {
-      list: 'Anschlüsse',
-      empty: 'Noch keine Anschlüsse. Füge einen hinzu, um zu beschreiben, wo Ressourcen in die Maschine hinein- oder aus ihr herausgelangen.',
-      add: 'Anschluss hinzufügen',
-      duplicate: 'Anschluss duplizieren',
-      remove: 'Anschluss entfernen',
-      moveUp: 'Anschluss nach oben',
-      moveDown: 'Anschluss nach unten',
-      select: 'Wähle einen Anschluss, um ihn zu bearbeiten.',
-      noFace: 'keine Fläche',
-    },
-    port: {
-      id: 'ID',
-      name: 'Name',
-      kind: 'Art',
-      kinds: { input: 'Eingang', output: 'Ausgang', bidirectional: 'Beides' },
-      resource: 'Ressource',
-      connector: 'Verbinder',
-      face: 'Fläche',
-      noFace: 'Keine',
-      position: 'Position (px)',
-      size: 'Öffnung (px)',
-      capacity: 'Kapazität',
-      rate: 'Rate',
-      none: 'keine',
-      tags: 'Tags',
-      tagsHint: 'durch Komma getrennt',
-      properties: 'Anschluss-Eigenschaften',
-    },
-    issues: {
-      machine_id: 'Die Maschinen-ID braucht einen Namensraum, z. B. factory:crusher.',
-      no_facings: 'Die Maschine erlaubt keine Ausrichtung.',
-      default_facing: 'Die Standardausrichtung gehört nicht zu den erlaubten Ausrichtungen.',
-      anchor: 'Der Ankerblock liegt außerhalb der Grundfläche.',
-      property_key: 'Ein Eigenschaftsschlüssel enthält ungültige Zeichen.',
-      port_id: 'Die Anschluss-ID ist ungültig (a–z, 0–9, _ . -, höchstens 64 Zeichen).',
-      duplicate_port_id: 'Ein anderer Anschluss hat dieselbe ID.',
-      missing_direction: 'Der Anschluss hat keine Fläche, seine Richtung ist daher unbekannt.',
-      port_outside: 'Der Anschluss liegt außerhalb der Grundfläche.',
-      port_off_face: 'Der Anschluss liegt nicht auf der Seite der Grundfläche, zu der er zeigt.',
-      resource: 'Die Ressource ist keine gültige ID.',
-      connector: 'Der Verbinder ist keine gültige ID.',
-      tag: 'Ein Tag ist keine gültige ID.',
-      element_outside: 'Das Element ragt aus der Grundfläche heraus.',
-    },
-    outliner: { ports: 'Anschlüsse' },
-    newDoc: {
-      factory: 'Fabrik-Modell',
-      factoryText: 'Ein Minecraft-Modell mit Maschinendefinition (Anschlüsse, Grundfläche, Ausrichtungen) für ein Server-Plugin.',
-      machineId: 'Maschinen-ID',
-      machineIdHint: 'factory:<Dateiname>',
-      template: 'Vorlage',
-      templates: {
-        empty: 'Leer',
-        machine: 'Maschine',
-        conveyor: 'Förderband-Segment',
-        pipe_junction: 'Rohrverteiler',
-      },
-      templateText: {
-        empty: 'Keine Elemente und keine Anschlüsse.',
-        machine: 'Ein Block mit einem Eingang und einem Ausgang.',
-        conveyor: 'Ein Band mit Ein- und Ausgang.',
-        pipe_junction: 'Ein Sechs-Wege-Verteiler mit Flüssigkeitsanschluss auf jeder Seite.',
-      },
-    },
-  },
   /** Display-Arbeitsbereich von Minecraft-Java-Modellen (src/ui/display). */
   display: {
     panel: 'Display',
@@ -1711,164 +1666,6 @@ export const de = {
     approx: 'Referenzszenen bilden das Spiel nur näherungsweise nach.',
   },
   /** Vorschau-Optionen des Viewports (src/ui/preview) und die Minecraft-Assets in den Einstellungen. */
-  items: {
-    newDocTitle: 'Item-Definition',
-    newDocText: 'Welches Modell ein Item zeigt: items/<id>.json mit Bedingungen, Auswahl nach Wert und custom_model_data.',
-    actions: {
-      newItem: 'Neue Item-Definition …',
-      createForModel: 'Item-Definition für dieses Modell …',
-      validate: 'Item-Definition prüfen',
-    },
-    kinds: {
-      model: 'Modell',
-      composite: 'Zusammengesetzt',
-      condition: 'Bedingung',
-      select: 'Auswahl',
-      range_dispatch: 'Bereich',
-      special: 'Spezial',
-      empty: 'Leer',
-      bundle_selected_item: 'Bündel-Auswahl',
-      unknown: 'Unbekannt',
-    },
-    typeHelp: {
-      model: 'Zeigt ein Block- oder Item-Modell; Tönungen färben dessen Flächen mit tintindex.',
-      composite: 'Zeigt alle Teile übereinander.',
-      condition: 'Eine Ja/Nein-Eigenschaft wählt zwischen „wahr“ und „falsch“.',
-      select: 'Der erste Fall, dessen Wert die Eigenschaft hat; sonst der Fallback.',
-      range_dispatch: 'Der Eintrag mit dem größten Schwellwert ≤ Wert × Skalierung; sonst der Fallback.',
-      special: 'Ein fest eingebauter Renderer (Truhe, Banner, Kopf …); das Basismodell liefert Partikel und Anzeige.',
-      empty: 'Zeigt nichts.',
-      bundle_selected_item: 'Zeigt das im Bündel ausgewählte Item.',
-      unknown: 'Typ oder Aufbau unbekannt: bleibt unverändert erhalten und lässt sich als JSON bearbeiten.',
-    },
-    propertyHelp: {
-      condition: 'Ja/Nein-Eigenschaft des Items oder der Situation.',
-      select: 'Eigenschaft, deren Wert mit den Fällen verglichen wird.',
-      range_dispatch: 'Zahl, die mit den Schwellwerten verglichen wird.',
-    },
-    addPart: { select: 'Fall hinzufügen', range_dispatch: 'Eintrag hinzufügen', composite: 'Teil hinzufügen' },
-    treeTitle: 'Item-Definition',
-    inspector: 'Knoten bearbeiten',
-    fileSettings: 'Datei',
-    file: 'Datei',
-    root: 'Wurzel',
-    modelKey: 'model',
-    onTrue: 'wahr',
-    onFalse: 'falsch',
-    fallback: 'Fallback',
-    shown: 'sichtbar',
-    collapse: 'Einklappen',
-    expand: 'Ausklappen',
-    moveUp: 'Nach oben',
-    moveDown: 'Nach unten',
-    removePart: 'Entfernen',
-    noModel: '(kein Modell)',
-    missingModel: 'Fehlendes Modell',
-    nothingSelected: 'Nichts ausgewählt',
-    check: 'Prüfung',
-    noIssues: 'Keine Probleme gefunden',
-    namespace: 'Namespace',
-    itemId: 'Item-ID',
-    version: 'Version',
-    rootOptions: 'Optionen',
-    rootHint: 'Leere Optionen schreibt Tessel nicht; Minecraft nutzt dann den Standard.',
-    type: 'Typ',
-    model: 'Modell',
-    modelPlaceholder: 'mymod:item/name',
-    base: 'Basismodell',
-    specialType: 'Renderer',
-    property: 'Eigenschaft',
-    when: 'Wert',
-    whenHint: 'Werte, durch Komma getrennt',
-    threshold: 'Schwellwert',
-    scale: 'Skalierung',
-    tints: 'Tönungen',
-    tintType: 'Tönungsquelle',
-    tintIndexHint: 'tintindex, den diese Tönung färbt',
-    addTint: 'Tönung hinzufügen',
-    removeTint: 'Tönung entfernen',
-    addFallback: 'Fallback hinzufügen',
-    removeFallback: 'Fallback entfernen',
-    transformation: 'Transformation',
-    transformationHint: 'Matrix (16 Zahlen) oder { translation, left_rotation, scale, right_rotation }. Die Vorschau zeigt nur die Verschiebung.',
-    removeTransformation: 'Transformation entfernen',
-    nodeJson: 'Als JSON bearbeiten',
-    unknownKeys: 'Unbekannte Schlüssel (bleiben erhalten)',
-    removeKey: (key: string) => `„${key}“ entfernen`,
-    useDefault: (value: string) => `Standard verwenden (${value})`,
-    choose: 'Wählen',
-    inputs: {
-      title: 'Testwerte',
-      displayContext: 'Anzeige',
-      floats: 'CMD floats',
-      flags: 'CMD flags',
-      strings: 'CMD strings',
-      colors: 'CMD colors',
-      damage: 'Schaden',
-      maxDamage: 'Max. Schaden',
-      count: 'Anzahl',
-      maxStack: 'Max. Stapel',
-      noValue: '(keiner)',
-      result: 'Ergebnis',
-    },
-    preview: {
-      shows: 'Zeigt:',
-      nothing: 'nichts',
-      reload: 'Modelle neu laden',
-      noAssets: 'Ohne Minecraft-Assets (Einstellungen > Minecraft) und ohne offenes Projekt kann die Vorschau keine Modelle laden.',
-      problems: {
-        missing: 'wurde weder im Projekt noch in Vanilla gefunden.',
-        error: 'ließ sich nicht lesen.',
-        special: 'ist ein eingebauter Renderer und wird nicht gezeichnet.',
-        nothing: 'zeichnet nichts.',
-        noElements: 'hat keine Elemente zum Zeichnen.',
-      },
-    },
-    issues: {
-      unknownType: (s: string) => `Typ „${s}“ ist für diese Version unbekannt.`,
-      unknownProperty: (s: string) => `Eigenschaft „${s}“ ist hier unbekannt.`,
-      unknownTint: (s: string) => `Tönung ${s} hat einen unbekannten Typ.`,
-      unknownSpecial: (s: string) => `Renderer „${s}“ ist unbekannt.`,
-      unknownField: (s: string) => `Unbekannter Schlüssel „${s}“ (bleibt erhalten).`,
-      missingModel: (_s: string) => 'Modellverweis fehlt.',
-      invalidResource: (s: string) => `„${s}“ ist kein gültiger Ressourcenpfad.`,
-      missingField: (s: string) => `„${s}“ fehlt.`,
-      invalidField: (s: string) => `„${s}“ hat einen ungültigen Wert.`,
-      invalidWhen: (s: string) => `Wert ${s} kommt nie vor.`,
-      duplicateWhen: (s: string) => `Wert ${s} steht mehrfach; nur der erste Fall zählt.`,
-      noCases: (_s: string) => 'Auswahl ohne Fälle: Minecraft lehnt das ab.',
-      noFallback: (_s: string) => 'Kein Fallback: sonst erscheint das fehlende Modell.',
-      duplicateThreshold: (s: string) => `Schwellwert ${s} steht mehrfach.`,
-      emptyComposite: (_s: string) => 'Zusammengesetzt ohne Teile.',
-    },
-    wizard: {
-      title: 'Neue Item-Definition',
-      fromModelTitle: 'Item-Definition für dieses Modell',
-      replaceTitle: 'Durch Varianten ersetzen',
-      intro: 'Ein Item zeigt das Basismodell; über die Komponente custom_model_data lassen sich Varianten wählen. Ohne Varianten zeigt es nur das Basismodell.',
-      namespace: 'Namespace',
-      itemId: 'Item-ID',
-      badId: 'Nur Kleinbuchstaben, Ziffern und _ . - / sind erlaubt.',
-      base: 'Basismodell',
-      mode: 'Varianten nach',
-      modes: { range: 'Zahl', select: 'Text', flags: 'Schalter' },
-      modeHelp: {
-        range: 'custom_model_data floats: die Variante mit dem größten Wert ≤ der Zahl (wie das frühere CustomModelData).',
-        select: 'custom_model_data strings: die Variante, deren Text gleich ist.',
-        flags: 'custom_model_data flags: die erste Variante, deren Schalter an ist.',
-      },
-      index: 'Listenindex',
-      variantModel: 'Modell der Variante',
-      value: 'Wert',
-      flag: 'Schalter',
-      addVariant: 'Variante hinzufügen',
-      removeVariant: 'Variante entfernen',
-      noVariants: 'Ohne Varianten zeigt das Item nur das Basismodell.',
-      cancel: 'Abbrechen',
-      create: 'Erstellen',
-      apply: 'Ersetzen',
-    },
-  },
   preview: {
     button: 'Vorschau-Optionen',
     background: 'Hintergrund',

@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { flattenAssets } from '../assets/model';
-import { isFactory, isItemDefinition, isMinecraft } from '../formats';
-import { exportFactorySidecar, sidecarFileName } from '../minecraft/factory/sidecar';
-import { serializeItemDefinition } from '../minecraft/items/codec';
+import { isMinecraft } from '../formats';
 import { exportJavaModel } from '../minecraft/javaExport';
+import { reportDropped } from '../droppedData';
 import { parseProject } from '../project';
+import type { DroppedData } from '../removedFeatures';
 import { resolveGroupId } from '../refs';
 import { activeDoc } from '../state';
 import { exportFormats, importFormats } from '../types';
@@ -19,20 +19,12 @@ export const MAX_IMPORT_BASE64 = 256 * 1024 * 1024;
 
 async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string) {
   const state = docState(ctx);
-  if (format === 'json' && isItemDefinition(state)) {
-    // A Minecraft item definition is written as it is: its file is the document.
-    const item = state.item!;
-    return { format, text: serializeItemDefinition(item.definition), fileName: `${item.id.split('/').pop()}.json` };
-  }
-  if (isItemDefinition(state)) throw new Error('An item definition document can only be exported as json (its items/<id>.json file)');
   if (format === 'json') {
     // Minecraft Java model: written by core itself; the export flag of elements decides, not visibility.
     if (!isMinecraft(state)) throw new Error('json (Minecraft Java model) can only be exported from a Minecraft Java document; this document is a Free model');
     if (selectionOnly && state.selection.length === 0) throw new Error('Nothing is selected');
     const fileName = state.java!.fileName;
-    // A factory model also writes its sidecar for the server plugin, next to the model as <fileName>.factory.json.
-    const sidecar = isFactory(state) ? { sidecar: { fileName: sidecarFileName(fileName), text: exportFactorySidecar(state) } } : {};
-    return { format, text: exportJavaModel(state, selectionOnly ? { ids: state.selection } : {}), fileName: `${fileName}.json`, ...sidecar };
+    return { format, text: exportJavaModel(state, selectionOnly ? { ids: state.selection } : {}), fileName: `${fileName}.json` };
   }
   if (!ctx.services.exporter) throw new Error('The exporter is not ready yet');
   if (selectionOnly && state.selection.length === 0) throw new Error('Nothing is selected');
@@ -73,7 +65,7 @@ function stem(name: string): string {
 }
 
 const formatNotes =
-  'glb = binary glTF 2.0 in one file (usually what you want); gltf = glTF JSON text with everything embedded as base64 (about a third larger); obj = Wavefront OBJ with polygons kept as polygons, in world space, plus mtl (material library text), mtlName and files (the texture images as { name, base64 }) that belong next to the .obj; stl = binary STL, triangles in world space, no materials or UVs; ply = binary PLY, triangles in world space with normals and UVs, no materials; usdz = USD archive for AR viewers, textures re-encoded and limited to 4096 px; json = Minecraft Java block/item model (Minecraft Java and factory documents only): the model JSON as text, written for the target version of the document, with every cuboid element whose export flag is on (visibility does not matter), textures as resource locations, and fileName (the model file name); a factory document also returns sidecar { fileName, text }, the <fileName>.factory.json for the server plugin; in a Minecraft item definition document, json (the only format there) is the items/<id>.json file';
+  'glb = binary glTF 2.0 in one file (usually what you want); gltf = glTF JSON text with everything embedded as base64 (about a third larger); obj = Wavefront OBJ with polygons kept as polygons, in world space, plus mtl (material library text), mtlName and files (the texture images as { name, base64 }) that belong next to the .obj; stl = binary STL, triangles in world space, no materials or UVs; ply = binary PLY, triangles in world space with normals and UVs, no materials; usdz = USD archive for AR viewers, textures re-encoded and limited to 4096 px; json = Minecraft Java block/item model (Minecraft Java documents only): the model JSON as text, written for the target version of the document, with every cuboid element whose export flag is on (visibility does not matter), textures as resource locations, and fileName (the model file name)';
 
 export const fileCommands = [
   defineCommand({
@@ -115,7 +107,7 @@ Materials: with reuseMaterials (default true) an imported material is not added 
 
 Formats: glb / gltf (hierarchy, PBR materials, embedded textures; a .gltf must be self-contained; names are kept exactly; files written by Tessel come back with their polygons (quads, n-gons) and corner UVs, other glTF files as triangles), obj (polygons and UVs kept; materials by name only), stl and ply (one object, no materials), fbx (meshes, hierarchy, basic materials, embedded textures; converted to Y up and meters), tessel (a Tessel project file: ALL its objects with their modifiers, visibility, groups, materials and textures are merged into this document under new ids; boolean modifiers keep pointing at the merged copies of their targets). Triangle formats come in as triangle meshes with vertices at the same position welded. Parent nodes become groups; world transforms are kept as object transforms where possible and baked into the vertices otherwise (shear, mirroring; this also happens for a non-uniform or negative placement scale on rotated objects).
 
-Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them.`,
+Returns objects, groups, materials and textures as { id, name } (materials and textures with reused: true when an existing one was used), reused: { materials, textures } (counts), groupId (only with groupName), bounds: { min, max } (world-space box around everything added, after the placement) and warnings about anything that was skipped (e.g. textures in separate files). Names are made unique in the document, so compare the returned names if you rely on them. A tessel file with data this version no longer supports is imported without it: the first droppedContent warnings say what was dropped (the file itself stays unchanged).`,
     params: z.object({
       format: z.enum(importFormats),
       name: z.string().min(1).describe('File name, e.g. "chair.glb".'),
@@ -143,10 +135,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
       }
       const fallbackName = stem(p.name) || 'Import';
       let scene: ImportedScene;
-      let dropped: string[] = [];
+      let dropped: DroppedData[] = [];
       if (p.format === 'tessel') {
-        const { state: project, warnings } = parseProject(p.text ?? utf8FromBase64(p.base64 ?? ''));
-        dropped = warnings;
+        const { state: project, dropped: lost } = parseProject(p.text ?? utf8FromBase64(p.base64 ?? ''));
+        dropped = lost;
         if (project.order.length === 0) throw new Error('The project contains no objects, so there is nothing to import (for its materials alone use material.import)');
         scene = projectToScene(project);
       } else {
@@ -164,7 +156,9 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         reuseMaterials: p.reuseMaterials,
       });
       updateDocState(ctx, () => state);
-      return dropped.length > 0 ? { ...result, warnings: [...dropped, ...result.warnings] } : result;
+      const { warnings } = reportDropped(ctx.services, dropped, { name: p.name, rewritesFile: false });
+      // droppedContent: how many of the warnings are dropped data, which the UI shows as a notice of its own.
+      return warnings ? { ...result, warnings: [...warnings, ...result.warnings], droppedContent: warnings.length } : result;
     },
   }),
 

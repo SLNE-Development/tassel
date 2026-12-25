@@ -5,10 +5,8 @@ import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
-import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, dropRemovedData } from './removedFeatures';
-import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
@@ -170,12 +168,8 @@ const projectSchema = z.object({
   name: z.string(),
   // The kind of document (core/formats.ts). Files written before formats existed are free models.
   documentFormat: z.enum(docFormats).default('free'),
-  // Minecraft Java model settings, present in minecraft_java and minecraft_factory documents.
+  // Minecraft Java model settings, present in minecraft_java documents.
   java: javaSettingsSchema.optional(),
-  // The machine definition of a minecraft_factory document.
-  factory: factoryMachineSchema.optional(),
-  // The item definition of a minecraft_item document.
-  item: itemSettingsSchema.optional(),
   objects: z.array(
     z.object({
       id: z.string().min(1),
@@ -248,8 +242,6 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Free documents leave the key out, so their files stay exactly as before formats existed.
     ...(doc.state.format && doc.state.format !== 'free' ? { documentFormat: doc.state.format } : {}),
     ...(doc.state.java ? { java: doc.state.java } : {}),
-    ...(doc.state.factory ? { factory: doc.state.factory } : {}),
-    ...(doc.state.item ? { item: itemSettingsToJson(doc.state.item) } : {}),
     objects,
     groups: doc.state.groupOrder.map((id) => doc.state.groups[id]),
     materials: Object.values(doc.state.materials),
@@ -264,10 +256,10 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
 }
 
 /**
- * Parses and validates a project file. Throws with a readable message if it is not valid. `warnings` names
- * removed data of the file that the state no longer has (core/removedFeatures.ts).
+ * Parses and validates a project file. Throws with a readable message if it is not valid. `dropped` is the
+ * removed data of the file that the state no longer has (core/removedFeatures.ts), `warnings` the same in English.
  */
-export function parseProject(json: string): { name: string; state: DocState; warnings: string[] } {
+export function parseProject(json: string): { name: string; state: DocState; dropped: DroppedData[]; warnings: string[] } {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -288,16 +280,7 @@ export function parseProject(json: string): { name: string; state: DocState; war
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
   const minecraft = isMinecraftFormat(format);
-  const factory = format === 'minecraft_factory' ? repairMachine(parsed.data.factory ?? factoryMachineSchema.parse({})) : undefined;
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
-  let item;
-  if (format === 'minecraft_item') {
-    try {
-      item = itemSettingsFromJson(parsed.data.item ?? itemSettingsSchema.parse({ definition: { model: { type: 'minecraft:empty' } } }));
-    } catch (error) {
-      throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
   const objects: Record<string, SceneObject> = {};
@@ -343,7 +326,7 @@ export function parseProject(json: string): { name: string; state: DocState; war
   }
   return {
     name: parsed.data.name,
-    warnings: kept.warnings,
+    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,
@@ -356,8 +339,6 @@ export function parseProject(json: string): { name: string; state: DocState; war
       edit: null,
       ...(animation ? { animation } : {}),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
-      ...(factory ? { factory } : {}),
-      ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),

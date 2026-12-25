@@ -18,6 +18,17 @@ beforeAll(async () => {
 const byId = (id: string): Action => actions.find((a) => a.id === id)!;
 const allowedIn = (format: 'free' | 'minecraft_java') => new Set(actions.filter((a) => actionAllowedIn(a, format)).map((a) => a.id));
 
+describe('actions named by the UI', () => {
+  // getAction throws for an unknown id, which takes the whole window down when its menu is opened.
+  it('all exist', () => {
+    const sources = import.meta.glob<string>('./**/*.tsx', { query: '?raw', import: 'default', eager: true });
+    const named = Object.values(sources).flatMap((source) => [...source.matchAll(/(?:<ActionItem\s+id=|getAction\()['"]([^'"]+)['"]/g)].map((m) => m[1]));
+    expect(named).toContain('file.new');
+    const known = new Set(actions.map((a) => a.id));
+    expect(named.filter((id) => !known.has(id))).toEqual([]);
+  });
+});
+
 describe('actions per document format', () => {
   let free: Set<string>;
   let minecraft: Set<string>;

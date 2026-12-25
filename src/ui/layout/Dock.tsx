@@ -47,8 +47,7 @@ const useDockUi = create<DockUi>(() => ({ drag: null, menu: null }));
 export function usePanelContext(): PanelContext {
   const format = useDocFormat();
   const workspace = useApp((s) => s.workspace);
-  // Item definitions have no scene of their own and always show the modelling layout.
-  return useMemo(() => ({ format, workspace: format === 'minecraft_item' ? 'modeling' : workspace }), [format, workspace]);
+  return useMemo(() => ({ format, workspace }), [format, workspace]);
 }
 
 /** Screen px per layout px of an element (1 unless the interface is zoomed with CSS). */

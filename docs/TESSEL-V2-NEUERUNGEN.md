@@ -5,7 +5,7 @@ in Grad, `documentId` an jedem Tool). Jede Funktion hat auch eine UI; die Panels
 und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkürzel** (`?`/`F1`) änderbar.
 
 ## 1 Aktivität, Jobs
-- Panel „Aktivität“ (`Strg+J`): Renders (Abbrechen, Vorschau, fps, ETA,
+- Panel „Aktivität“ (`Strg+J`): Renders (Abbrechen, Renderer und Bildgröße, Samples je Sekunde, ETA,
   Ordner öffnen), Batches (Befehl n/N, Fehler), Generatoren, Prüfungen, Updates; Herkunft Agent/Benutzer.
 - `batch { async: true }` → `{ jobId }`; `jobs_list`, `job_status { jobId }`,
   `job_cancel`, `jobs_clear_finished`.

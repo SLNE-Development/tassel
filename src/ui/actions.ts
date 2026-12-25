@@ -13,7 +13,6 @@ import { activeFormat } from './format';
 import { runOp } from './live';
 import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
-import { itemActions, saveItemDefinition } from './items/itemActions';
 import { paintActions } from './paint/paintActions';
 import { previewActions } from './preview/previewActions';
 import { timelineActions } from './timeline/timelineActions';
@@ -165,9 +164,7 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 }
 
 export async function saveActiveDoc(saveAs = false): Promise<boolean> {
-  // An item definition is saved as its items/<id>.json file, not as a project.
-  const item = selectDocState(useApp.getState()).item !== undefined;
-  const saved = item ? await saveItemDefinition(saveAs) : await saveProject({ saveAs });
+  const saved = await saveProject({ saveAs });
   if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
   return saved;
 }
@@ -181,7 +178,9 @@ async function importIntoActiveDoc() {
   if (!result) return;
   notifySuccess(getT().files.imported, getT().files.importedObjects(result.objects.length));
   // What the file had but could not be imported; the texts come from the command, like error messages.
-  if (result.warnings.length > 0) notifyInfo(getT().files.importNotes(result.warnings.length), result.warnings.join(' '));
+  // Dropped content has its own notice, raised by the command.
+  const notes = result.warnings.slice(result.droppedContent ?? 0);
+  if (notes.length > 0) notifyInfo(getT().files.importNotes(notes.length), notes.join(' '));
 }
 
 export const actions: readonly Action[] = [
@@ -286,7 +285,6 @@ export const actions: readonly Action[] = [
   // Minecraft Java
   ...minecraftActions(action),
   ...modelImportActions(action),
-  ...itemActions(action),
 
   // Asset generator
   ...studioActions(action),
