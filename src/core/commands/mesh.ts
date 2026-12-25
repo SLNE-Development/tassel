@@ -10,7 +10,8 @@ import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
 import { subdivideFaces } from '../mesh/ops/subdivide';
 import { transformVertices } from '../mesh/ops/transform';
-import type { MeshOpResult } from '../mesh/ops/types';
+import { carried, type MeshOpResult } from '../mesh/ops/types';
+import type { MeshSources } from '../mesh/attributes';
 import { meshStats } from '../mesh/polymesh';
 import {
   checkElements,
@@ -76,15 +77,18 @@ function select(ctx: CommandContext, elements: MeshSelection, action: z.infer<ty
  */
 function applyOp(ctx: CommandContext, result: MeshOpResult, keepSelection = false) {
   const { edit, mesh: before } = requireEdit(docState(ctx));
-  const sel: MeshSelection = keepSelection ? edit : selectionFromElements(result.mesh, edit.elementMode, result);
-  // Operations that change the topology cannot keep the UVs; say so, the caller may want to unwrap again.
-  const uvsDropped = before.uvs && !result.mesh.uvs ? { uvsDropped: true } : {};
+  let built: MeshSources | undefined;
+  const sources = () => (built ??= result.sources());
+  const mesh = carried(before, { ...result, sources });
+  const sel: MeshSelection = keepSelection ? edit : selectionFromElements(mesh, edit.elementMode, result);
+  // New surfaces only get UVs from their neighbours; name them, the caller may want to unwrap them.
+  const added = mesh.uvs ? sources().faces.flatMap((old, f) => (old < 0 ? [f] : [])) : [];
   updateDocState(ctx, (s) => ({
     ...s,
-    objects: { ...s.objects, [edit.objectId]: { ...s.objects[edit.objectId], mesh: result.mesh } },
+    objects: { ...s.objects, [edit.objectId]: { ...s.objects[edit.objectId], mesh } },
     edit: { ...edit, ...sel },
   }));
-  return { ...meshStats(result.mesh), ...selectionResult(sel), selectionBounds: selectionBounds(result.mesh, sel), ...uvsDropped };
+  return { ...meshStats(mesh), ...selectionResult(sel), selectionBounds: selectionBounds(mesh, sel), ...(added.length > 0 ? { newUvFaces: added } : {}) };
 }
 
 /** Bounding box of the selected elements' vertices in the object's local space, or null if nothing is selected. */
@@ -139,7 +143,9 @@ function enterEdit(ctx: CommandContext, objectId: string | undefined) {
 const afterwards = 'Afterwards the selection is';
 const needsEdit = 'Requires edit mode.';
 const noUndo = 'Not an undo step.';
-const dropsUvs = 'Removes the UVs of the mesh if it has any (`uvsDropped: true` in the result); unwrap again with uv.unwrap.';
+const keepsUvs = 'UVs and marked edges are kept.';
+const addsFaces =
+  'UVs and marked edges are kept. New faces take their UVs from neighbouring faces, so they can be squashed; the result lists them as `newUvFaces` (unwrap them with uv.unwrap if they need a texture of their own).';
 
 export const meshCommands = [
   // ---- Mode ------------------------------------------------------------------------------------
@@ -403,7 +409,7 @@ export const meshCommands = [
       'and new side faces connect them to the rest of the mesh. Edges between selected faces are not duplicated. ' +
       'Needs at least one selected face (in vertex / edge mode: faces whose vertices are all selected); fails if the selected faces face opposite ways. ' +
       `${afterwards} the moved faces, so a following mesh.transform or another mesh.extrude continues from them. ` +
-      `Returns the new mesh statistics. ${dropsUvs}`,
+      `Returns the new mesh statistics. ${addsFaces}`,
     params: z.object({ distance: z.number().default(0.5).describe('Meters along the averaged face normal.') }),
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
@@ -419,7 +425,7 @@ export const meshCommands = [
       '`thickness` is the width of that ring in meters (keep it below half the width of the faces), ' +
       '`depth` additionally moves the inner faces along their normal (negative = sunk in). ' +
       '`individual` insets every selected face on its own instead of the region as a whole. ' +
-      `${afterwards} the inner faces (same count as before), so mesh.inset followed by mesh.extrude makes a panel or a window. ${dropsUvs}`,
+      `${afterwards} the inner faces (same count as before), so mesh.inset followed by mesh.extrude makes a panel or a window. ${addsFaces}`,
     params: z.object({
       thickness: z.number().min(0).default(0.2),
       depth: z.number().default(0),
@@ -437,7 +443,7 @@ export const meshCommands = [
     description:
       'Bevel the selected edges: each edge is replaced by a strip of faces, cutting the corner. ' +
       '`width` is how far the new edges are offset along the adjacent faces (meters), `segments` the number of faces across the strip (more = rounder). ' +
-      `Needs at least one selected edge (in vertex / face mode: edges whose two vertices are selected). ${afterwards} the new bevel faces. ${dropsUvs}`,
+      `Needs at least one selected edge (in vertex / face mode: edges whose two vertices are selected). ${afterwards} the new bevel faces. ${addsFaces}`,
     params: z.object({ width: z.number().positive().default(0.1), segments: z.number().int().min(1).max(32).default(1) }),
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
@@ -454,7 +460,7 @@ export const meshCommands = [
       'Insert `cuts` evenly spaced edge loops across the ring of quads that runs through an edge: every edge of the ring ' +
       '(the given edge and the edges opposite to it, quad by quad) is split, like slicing a cylinder into shorter sections. ' +
       '`edge` is a [vertexA, vertexB] pair; it defaults to the selected edge when exactly one edge is selected. ' +
-      `${afterwards} the new edges. ${dropsUvs}`,
+      `${afterwards} the new edges. ${keepsUvs}`,
     params: z.object({ edge: edgeParam.optional(), cuts: z.number().int().min(1).max(100).default(1) }),
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
@@ -477,7 +483,7 @@ export const meshCommands = [
       'Subdivide the selected faces with `cuts` cuts per edge: a quad becomes (cuts+1)^2 quads, a triangle (cuts+1)^2 triangles, ' +
       'a face with more than 4 vertices a fan of triangles around its centre. Concave faces are split into triangles first. The shape does not change. ' +
       'Unselected neighbouring faces receive the new edge vertices (they become n-gons), so the mesh stays closed. ' +
-      `${afterwards} the new faces. ${dropsUvs}`,
+      `${afterwards} the new faces. ${keepsUvs}`,
     params: z.object({ cuts: z.number().int().min(1).max(10).default(1) }),
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
@@ -590,7 +596,7 @@ export const meshCommands = [
       'or in vertex mode its vertices; the face follows that loop and is oriented like its neighbours. ' +
       'An open chain of edges also works: the face closes it with one new edge. ' +
       'Fails with an explanation if the selection is not one loop or one chain of open edges. ' +
-      `${afterwards} the new face. ${dropsUvs}`,
+      `${afterwards} the new face. ${addsFaces}`,
     params: z.object({}),
     run(ctx) {
       const { edit, mesh } = requireEdit(docState(ctx));

@@ -1,6 +1,7 @@
 import type { Edge, PolyMesh, Vec3 } from '../../types';
+import { indices, locate, type MeshSources, type VertexSource } from '../attributes';
 import { faceNormal } from '../polymesh';
-import { edgeFaces, edgeKey, makeEdge } from '../topology';
+import { edgeFaces, edgeKey, makeEdge, markNames, type EdgeMarks } from '../topology';
 import type { MeshOpResult } from './types';
 
 // Edge bevel.
@@ -36,6 +37,9 @@ interface VertexPlan {
   /** Per bevelled edge: angle between the two in-face perpendiculars of the edge. */
   angles: number[];
 }
+
+/** Where a boundary point lies: slid along the edge to `towards`, or inside face `face`. */
+type Spot = { towards: number; distance: number } | { face: number };
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -153,6 +157,9 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
   /** Per face: the replacement for each corner (sparse, by position in the face loop). */
   const replacements = new Map<number, number[][]>();
 
+  /** Where the boundary points are, by their vertex index, for the sources. */
+  const spots = new Map<number, Spot>();
+
   /** Some point lies inside a face instead of on an edge. */
   let innerCorner = false;
 
@@ -174,14 +181,16 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
      * perpendicular `perp`: along the neighbouring unbevelled edge `along` or, at an inner corner,
      * where that edge points the other way, straight into the face.
      */
-    const side = (i: number, along: Vec3, perp: Vec3) => {
+    const side = (i: number, edge: number, perp: Vec3) => {
+      const along = toPrev[edge];
       const sine = dot(along, perp);
       if (Math.abs(sine) < 1e-6) {
         throw new Error(`Cannot bevel at vertex ${v}: a neighbouring edge runs straight on from a bevelled edge or folds back onto it.`);
       }
       const inner = sine < 0;
       if (inner) innerCorner = true;
-      return { inner, distance: 1 / sine, offset: inner ? perp : scale(along, 1 / sine) };
+      const spot: Spot = inner ? { face: fan[i].face } : { towards: fan[edge].prev, distance: 1 / sine };
+      return { inner, distance: 1 / sine, offset: inner ? perp : scale(along, 1 / sine), spot };
     };
 
     const spans = bevelled.map((s, j) => {
@@ -189,19 +198,21 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       if (r === 0) return { s, r, ends: null };
       const last = (s + r) % k; // fan face before the next bevelled edge
       // The sides of the sector, at its first and its last unbevelled edge.
-      return { s, r, ends: [side(s, toPrev[(s + 1) % k], perpIn[s]), side(last, toPrev[last], perpOut[last])] as const };
+      return { s, r, ends: [side(s, (s + 1) % k, perpIn[s]), side(last, last, perpOut[last])] as const };
     });
     const kept = spans.some(({ r, ends }) => r >= 3 || ends?.some((end) => end.inner));
     let reused = kept;
-    const allocate = (o: Vec3): number => {
+    const allocate = (o: Vec3, spot: Spot): number => {
+      let q = v;
       if (!reused) {
         reused = true;
         offset[v] = o;
-        return v;
+      } else {
+        q = base.push(v) - 1;
+        offset.push(o);
       }
-      base.push(v);
-      offset.push(o);
-      return base.length - 1;
+      spots.set(q, spot);
+      return q;
     };
     const replace = (i: number, by: number[]) => {
       const c = fan[i % k];
@@ -217,7 +228,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
         const d2 = perpOut[s];
         const denominator = 1 + dot(d1, d2);
         if (denominator < 1e-6) throw new Error(`Cannot bevel at vertex ${v}: two bevelled edges fold back onto each other.`);
-        const q = allocate(scale(add(d1, d2), 1 / denominator));
+        const q = allocate(scale(add(d1, d2), 1 / denominator), { face: fan[s].face });
         replace(s, [q]);
         return [q];
       }
@@ -225,13 +236,14 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       const inner = first.inner || final.inner;
       if (r === 1 && !inner) {
         // One edge has to serve both sides; exact when it meets both bevelled edges at the same angle.
-        const q = allocate(scale(toPrev[(s + 1) % k], (first.distance + final.distance) / 2));
+        const distance = (first.distance + final.distance) / 2;
+        const q = allocate(scale(toPrev[(s + 1) % k], distance), { towards: fan[(s + 1) % k].prev, distance });
         replace(s, [q]);
         replace(s + 1, [q]);
         return [q];
       }
-      const a = allocate(first.offset);
-      const b = allocate(final.offset);
+      const a = allocate(first.offset, first.spot);
+      const b = allocate(final.offset, final.spot);
       if (r === 2 && !inner) {
         replace(s, [a]);
         replace(s + 1, [a, b]);
@@ -286,10 +298,14 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
   });
   const moved = (i: number): Vec3 => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
   const push = (q: Vec3): number => positions.push(q[0], q[1], q[2]) / 3 - 1;
+  /** The old vertex of every arc and cap point added after the boundary points. */
+  const capOrigins = new Map<number, number>();
 
   // Profiles: `segments + 1` vertices per end of a bevelled edge, keyed `${vertex}>${other end}`.
   const profiles = new Map<string, number[]>();
   const caps: number[][] = [];
+  /** Per vertex: its points and profiles in fan order (before turning it around for the caps). */
+  const rings = new Map<number, number[]>();
   for (const { vertex: v, fan, bevelled, sectors, kept, angles } of plans) {
     const m = bevelled.length;
     const p = point(v);
@@ -318,16 +334,20 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       const arc = [from];
       for (let s = 1; s < segments; s++) {
         const [a, b] = arcWeights(phi, s / segments);
-        arc.push(push(add(apex, add(scale(leg1, a), scale(leg2, b)))));
+        const q = push(add(apex, add(scale(leg1, a), scale(leg2, b))));
+        capOrigins.set(q, v);
+        arc.push(q);
       }
       arc.push(to);
       profiles.set(`${v}>${other}`, arc);
       return arc;
     });
+    const around = sectors.flatMap((points, j) => [...points, ...arcs[(j + 1) % m].slice(1, -1)]);
+    rings.set(v, around);
     if (shared) continue;
 
     // Perimeter in fan order; reversed it is counter-clockwise seen from outside.
-    const perimeter = sectors.flatMap((points, j) => [...points, ...arcs[(j + 1) % m].slice(1, -1)]).reverse();
+    const perimeter = [...around].reverse();
     if (perimeter.length < 3) continue;
     if (kept) {
       // One cap per stretch between two occurrences of the vertex, each starting at the vertex so that
@@ -343,6 +363,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       // the sphere for a cube corner; elsewhere it is a reasonable bulge towards the old vertex.
       const mean = scale(sectors.flat().reduce<Vec3>((sum, q) => add(sum, moved(q)), [0, 0, 0]), 1 / sectors.flat().length);
       const centre = push(add(p, scale(sub(mean, p), (3 - Math.sqrt(3)) / 2)));
+      capOrigins.set(centre, v);
       perimeter.forEach((q, i) => caps.push([centre, q, perimeter[(i + 1) % perimeter.length]]));
     } else {
       caps.push(perimeter);
@@ -356,7 +377,94 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
     for (let s = 0; s < segments; s++) faces.push([pa[s], pa[s + 1], pb[segments - s - 1], pb[segments - s]]);
   }
   for (const cap of caps) faces.push(cap); // spreading a large list would overflow the call stack
-  return { mesh: { positions, faces }, faces: Array.from({ length: faces.length - firstNew }, (_, i) => firstNew + i) };
+  const out = { positions, faces };
+  const sources = (): MeshSources => {
+    const whole = (v: number, on: boolean): VertexSource => ({ from: [[v, 1]], on });
+    const vertices = indices(positions.length / 3).map((q): VertexSource => {
+      const spot = spots.get(q);
+      // Old vertices that stayed where they were; then the arc and cap points, which belong to their vertex.
+      if (!spot) return q < vertexCount ? whole(q, true) : whole(q < base.length ? base[q] : capOrigins.get(q)!, false);
+      const v = base[q];
+      if ('face' in spot) return { from: locate(mesh, mesh.faces[spot.face], moved(q)), on: true };
+      const t = (width * spot.distance) / Math.hypot(...sub(point(spot.towards), point(v)));
+      return { from: [[v, 1 - t], [spot.towards, t]], on: true };
+    });
+    return { vertices, faces: indices(faces.length).map((f) => (f < mesh.faces.length ? f : -1)) };
+  };
+
+  const edgeOverrides = mesh.seams || mesh.sharp ? bevelMarks(mesh, selected, plans, replacements, profiles, rings, segments) : undefined;
+  return { mesh: out, sources, edgeOverrides, faces: Array.from({ length: faces.length - firstNew }, (_, i) => firstNew + i) };
+}
+
+/**
+ * The marks that do not follow from the sources. A seam along bevelled edges goes to one of the two rails
+ * (the same side all along a chain; `sharp` along them ends). Marked edges that met in a bevelled vertex and
+ * now end in different points are joined the short way around it, across the strip.
+ */
+function bevelMarks(
+  mesh: PolyMesh,
+  selected: ReadonlyMap<string, Edge>,
+  plans: readonly VertexPlan[],
+  replacements: ReadonlyMap<number, number[][]>,
+  profiles: ReadonlyMap<string, readonly number[]>,
+  rings: ReadonlyMap<number, readonly number[]>,
+  segments: number,
+): EdgeMarks {
+  const out = { seams: [] as Edge[], sharp: [] as Edge[] };
+  for (const name of markNames) {
+    const marked = new Set((mesh[name] ?? []).map(([a, b]) => edgeKey(a, b)));
+    if (marked.size === 0) continue;
+    /** Per vertex: the points in which marked edges arrive. */
+    const ends = new Map<number, number[]>();
+    const arrive = (v: number, q: number) => {
+      const list = ends.get(v);
+      if (list) list.push(q);
+      else ends.set(v, [q]);
+    };
+
+    if (name === 'seams') {
+      const chains = new Map<number, number[]>();
+      for (const [key, [a, b]] of selected) {
+        if (!marked.has(key)) continue;
+        chains.set(a, [...(chains.get(a) ?? []), b]);
+        chains.set(b, [...(chains.get(b) ?? []), a]);
+      }
+      // Walk every chain in one direction, so that consecutive edges take the rail on the same side.
+      const done = new Set<string>();
+      const walk = (u: number): void => {
+        for (const w of chains.get(u)!) {
+          if (done.has(edgeKey(u, w))) continue;
+          done.add(edgeKey(u, w));
+          const rail: Edge = [profiles.get(`${u}>${w}`)![0], profiles.get(`${w}>${u}`)![segments]];
+          out.seams.push(rail);
+          arrive(u, rail[0]);
+          arrive(w, rail[1]);
+          walk(w);
+        }
+      };
+      // Open chains from one of their ends, then the closed loops.
+      for (const [u, next] of chains) if (next.length === 1) walk(u);
+      for (const u of chains.keys()) walk(u);
+    }
+
+    for (const { vertex: v, fan } of plans) {
+      for (const corner of fan) {
+        if (!selected.has(edgeKey(v, corner.next)) && marked.has(edgeKey(v, corner.next))) {
+          arrive(v, replacements.get(corner.face)?.[corner.at]?.at(-1) ?? v);
+        }
+      }
+      const around = rings.get(v)!;
+      const places = [...new Set(ends.get(v))].map((q) => around.indexOf(q)).sort((a, b) => a - b);
+      if (places.length < 2) continue;
+      const length = around.length;
+      const gaps = places.map((place, i) => (places[(i + 1) % places.length] - place + length) % length);
+      const widest = gaps.indexOf(Math.max(...gaps));
+      for (let step = places[(widest + 1) % places.length]; step !== places[widest]; step = (step + 1) % length) {
+        out[name].push([around[step], around[(step + 1) % length]]);
+      }
+    }
+  }
+  return out;
 }
 
 /** Orders the corners of a vertex so that each one's next edge is the following one's previous edge. */
