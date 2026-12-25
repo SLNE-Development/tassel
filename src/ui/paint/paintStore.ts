@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../../app/store';
+import { MAX_PAINT_SIZE } from '../../core/commands/paint';
 import { evaluateObject } from '../../core/modifiers/evaluate';
 import type { DocState, Material, PaintLayer, SceneObject, Texture, TextureSlot } from '../../core/types';
 
@@ -118,6 +119,11 @@ export interface PaintTarget {
   layer: PaintLayer | undefined;
   problem: PaintProblem | null;
 }
+
+/** The textures of the document that can be chosen as a height texture: those small enough to paint. */
+export const heightTextureOptions = (state: DocState): Texture[] => Object.values(state.textures).filter((t) => t.width <= MAX_PAINT_SIZE && t.height <= MAX_PAINT_SIZE);
+
+export const chooseHeightTexture = (materialId: string, textureId: string) => usePaint.setState((s) => ({ heightTexture: { ...s.heightTexture, [materialId]: textureId } }));
 
 /** The texture painted for `slot` on the material, if there is one. */
 function slotTexture(state: DocState, material: Material, ui: PaintUiState): Texture | undefined {

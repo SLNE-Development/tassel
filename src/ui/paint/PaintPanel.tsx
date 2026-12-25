@@ -1,5 +1,6 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
@@ -11,7 +12,7 @@ import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
 import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, unwrapTarget, updateLayer } from './paintActions';
-import { paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
+import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
 import { createThumbnailCache } from './thumbnailCache';
 
 const iconButton =
@@ -87,8 +88,20 @@ function Fix({ title, hint, children }: { title: string; hint: string; children?
   );
 }
 
+/** Which texture holds a material's height is not saved with the document, so an existing one can be picked again. */
+function ExistingHeight({ materialId, options }: { materialId: string; options: Texture[] }) {
+  const t = useT().paint;
+  if (options.length === 0) return null;
+  return (
+    <div className="w-full">
+      <PickMenu label={t.existingTexture} value={null} placeholder={t.existingTexture} options={options.map((tex) => ({ value: tex.id, title: tex.name }))} onChange={(id) => chooseHeightTexture(materialId, id)} />
+    </div>
+  );
+}
+
 function Problem({ target }: { target: PaintTarget }) {
   const size = usePaint((s) => s.textureSize);
+  const documentState = useApp(selectDocState);
   const t = useT().paint;
   const name = target.object?.name ?? '';
   switch (target.problem) {
@@ -127,6 +140,7 @@ function Problem({ target }: { target: PaintTarget }) {
           <button className={primaryButton} onClick={() => void createTexture()}>
             {t.createTexture}
           </button>
+          {target.slot === 'height' && <ExistingHeight materialId={target.material!.id} options={heightTextureOptions(documentState)} />}
         </Fix>
       );
     default:

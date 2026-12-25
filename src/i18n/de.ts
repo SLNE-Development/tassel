@@ -729,6 +729,7 @@ export const de = {
     heightPreview: 'Die Ansicht zeigt die Höhe als Graustufen, solange dieser Kanal gewählt ist.',
     textureSize: 'Texturgröße',
     createTexture: 'Maltextur erstellen',
+    existingTexture: 'Vorhandene Textur verwenden',
     textureName: (material: string, slot: string) => `${material} ${slot}`,
     normalFromHeight: 'Normal Map erzeugen',
     normalStrength: 'Stärke',

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
-import { brushColor, currentTarget, greyHex, isScalarSlot, setBrushSize, stepBrushSize, usePaint } from './paintStore';
+import { brushColor, chooseHeightTexture, currentTarget, greyHex, heightTextureOptions, isScalarSlot, setBrushSize, stepBrushSize, usePaint } from './paintStore';
 
 const state = () => selectDocState(useApp.getState());
 
@@ -75,5 +75,21 @@ describe('brush', () => {
     expect(usePaint.getState().size).toBe(1024);
     setBrushSize(0);
     expect(usePaint.getState().size).toBe(1);
+  });
+
+  it('offers the existing textures for the height channel, whose assignment is not saved', async () => {
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('material.create', { assignTo: [state().activeId] });
+    await execute('uv.unwrap', { method: 'smart' });
+    usePaint.setState({ slot: 'height' });
+    expect(currentTarget().problem).toBe('noTexture');
+    const texture = { id: 'h', name: 'Height', mimeType: 'image/png', data: '', width: 64, height: 64 } as const;
+    const huge = { ...texture, id: 'huge', width: 10000 };
+    expect(heightTextureOptions({ ...state(), textures: { h: texture, huge } })).toEqual([texture]);
+    const app = useApp.getState();
+    const doc = app.docs[app.activeDocId];
+    useApp.setState({ docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures: { h: texture } } } } });
+    chooseHeightTexture(currentTarget().material!.id, 'h');
+    expect(currentTarget()).toMatchObject({ problem: null, texture });
   });
 });
