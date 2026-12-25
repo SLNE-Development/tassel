@@ -1,6 +1,7 @@
 // Spatial and property filters for agent queries (scene.query, anim.evaluate, view.survey). DOM-free.
 import { z } from 'zod';
 import type { Bounds } from '../bounds';
+import { materialsOf } from '../assets/model';
 import { groupWithDescendants } from '../groups';
 import { globMatcher, resolveGroupId, resolveMaterialId } from '../refs';
 import type { DocState, SceneObject, Vec3 } from '../types';
@@ -113,7 +114,7 @@ export function boundsInRegion(b: Bounds, region: Region, mode: RegionMode = 'ce
 export const whereSchema = z.object({
   name: z.string().optional().describe('Exact name or glob pattern (* and ?), case-sensitive.'),
   groupId: z.string().optional().describe('Group id or name; objects in nested groups count too.'),
-  materialId: z.string().optional().describe('Material id or name.'),
+  materialId: z.string().optional().describe('Material id or name; placed assets match when any of their parts shows it.'),
   visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
   kind: z.string().optional().describe('Shorthand for meta: { kind }.'),
   meta: z
@@ -134,7 +135,7 @@ export function whereMatcher(state: DocState, where: Where | undefined): (obj: S
   return (obj) => {
     if (name && !name(obj.name)) return false;
     if (groups && (obj.groupId === null || !groups.has(obj.groupId))) return false;
-    if (material !== null && obj.materialId !== material) return false;
+    if (material !== null && !materialsOf(state, obj).has(material)) return false;
     if (where.visible !== undefined && obj.visible !== where.visible) return false;
     for (const key of metaKeys) {
       const value = obj.meta && Object.hasOwn(obj.meta, key) ? obj.meta[key] : undefined;
