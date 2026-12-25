@@ -551,29 +551,46 @@ function best(candidates: ReturnType<typeof buildBindings>) {
   return winner;
 }
 
-/** The action bound to a key event, or to a mouse or wheel trigger of the same shape, if any. */
-export function matchShortcut(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): Action | undefined {
-  const key = event.key.toLowerCase();
+type KeyEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
+
+/**
+ * With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
+ * Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
+ */
+function altCodeMatch(comboKey: string, event: KeyEvent): boolean {
+  if (!event.altKey || event.ctrlKey || /^[a-z0-9]$/i.test(event.key) || !/^[a-z0-9]$/.test(comboKey)) return false;
+  // The layout's own base character for this physical key (AZERTY: KeyQ is "a"), when the browser can tell.
+  const base = layoutMap?.get(event.code)?.toLowerCase();
+  if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
   const code = event.code.toLowerCase();
-  const ctrl = event.ctrlKey || event.metaKey;
-  const mode: Mode = inEditMode() ? 'edit' : 'object';
-  const numpad = code.startsWith('numpad');
-  const fits = ({ combo, action }: (typeof bindings)[number]) =>
-    isAllowedHere(action) &&
-    (action.available?.() ?? true) &&
-    combo.ctrl === ctrl &&
+  return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
+}
+
+/** Whether a key press is this combo (modifiers and key), whatever action it belongs to. */
+function comboFits(combo: Combo, event: KeyEvent): boolean {
+  const code = event.code.toLowerCase();
+  return (
+    combo.ctrl === (event.ctrlKey || event.metaKey) &&
     (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
     combo.alt === event.altKey &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && (combo.key === key || altCodeMatch(combo.key)));
-  // With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
-  // Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
-  const altCodeMatch = (comboKey: string) => {
-    if (!event.altKey || event.ctrlKey || /^[a-z0-9]$/i.test(event.key) || !/^[a-z0-9]$/.test(comboKey)) return false;
-    // The layout's own base character for this physical key (AZERTY: KeyQ is "a"), when the browser can tell.
-    const base = layoutMap?.get(event.code)?.toLowerCase();
-    if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
-    return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
-  };
+    (combo.key.startsWith('numpad') ? combo.key === code : !code.startsWith('numpad') && (combo.key === event.key.toLowerCase() || altCodeMatch(combo.key, event)))
+  );
+}
+
+/**
+ * Whether a key press is one of the keys this action has now (the user's, the preset's or its own). For widgets
+ * that handle a key of their own, such as a focused layer row: the action's context and availability are not
+ * asked, only the format of the document and the keys, so the user's keymap decides what the widget reacts to.
+ */
+export function matchesAction(event: KeyEvent, id: string): boolean {
+  const action = findAction(id);
+  return !!action && isAllowedHere(action) && bindings.some((b) => b.action.id === id && comboFits(b.combo, event));
+}
+
+/** The action bound to a key event, or to a mouse or wheel trigger of the same shape, if any. */
+export function matchShortcut(event: KeyEvent): Action | undefined {
+  const mode: Mode = inEditMode() ? 'edit' : 'object';
+  const fits = ({ combo, action }: (typeof bindings)[number]) => isAllowedHere(action) && (action.available?.() ?? true) && comboFits(combo, event);
   return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)))?.action;
 }

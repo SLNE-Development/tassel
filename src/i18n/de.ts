@@ -779,6 +779,8 @@ export const de = {
     imageHint: 'Der erste Strich legt eine eigene Ebene über das Bild.',
     addLayer: 'Ebene hinzufügen',
     removeLayer: 'Ebene löschen',
+    layerRowRemove: 'Ebene im Fokus löschen (Ebenenliste)',
+    layerRowRename: 'Ebene im Fokus umbenennen (Ebenenliste)',
     mergeDown: 'Nach unten zusammenführen',
     flatten: 'Auf eine Ebene reduzieren',
     showLayer: (name: string) => `„${name}“ einblenden`,

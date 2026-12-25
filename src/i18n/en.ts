@@ -710,6 +710,8 @@ export const en: Dictionary = {
     imageHint: 'The first stroke puts a layer of its own over the image.',
     addLayer: 'Add layer',
     removeLayer: 'Delete layer',
+    layerRowRemove: 'Delete the layer in focus (layer list)',
+    layerRowRename: 'Rename the layer in focus (layer list)',
     mergeDown: 'Merge down',
     flatten: 'Flatten to one layer',
     showLayer: (name: string) => `Show “${name}”`,

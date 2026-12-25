@@ -138,6 +138,30 @@ describe('running a shortcut', () => {
     expect(run).toHaveBeenCalledTimes(5);
   });
 
+  it('asks the keymap which keys a layer row reacts to, without the row keys ever running globally', () => {
+    const matches = (key: string, id: string) => actions.matchesAction(press(key), id);
+    expect(matches('Delete', 'paint.layer_row_remove')).toBe(true);
+    expect(matches('x', 'paint.layer_row_remove')).toBe(true);
+    expect(matches('F2', 'paint.layer_row_rename')).toBe(true);
+    expect(matches('F2', 'paint.layer_row_remove')).toBe(false);
+    // Free documents have the paint row, Minecraft ones the pixel row.
+    expect(matches('F2', 'pixel.layer_row_rename')).toBe(false);
+    // Nothing runs them outside the row: the key stays the object's.
+    workspace('paint');
+    expect(actions.matchShortcut(press('Delete'))?.id).toBe('edit.delete');
+    expect(actions.matchShortcut(press('F2'))?.id).toBe('edit.rename');
+
+    keymap.setActionKeys('paint.layer_row_remove', ['Backspace']);
+    expect(matches('Backspace', 'paint.layer_row_remove')).toBe(true);
+    expect(matches('Delete', 'paint.layer_row_remove')).toBe(false);
+    expect(matches('Delete', 'edit.delete')).toBe(true);
+    keymap.setActionKeys('paint.layer_row_remove', []);
+    expect(matches('Backspace', 'paint.layer_row_remove')).toBe(false);
+    keymap.setActionKeys('paint.layer_row_remove', null);
+    expect(matches('Delete', 'paint.layer_row_remove')).toBe(true);
+    expect(matches('Delete', 'gone.action')).toBe(false);
+  });
+
   it('lets a field that is typed in commit before a mouse trigger runs', () => {
     const blur = vi.fn();
     shortcuts.commitField({ matches: (s: string) => s.includes('input'), blur });

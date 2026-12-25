@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
+import { matchesAction } from '../actions';
 import { PickMenu } from '../controls';
 import { keepObject } from '../keepObject';
 import { LayerNameField } from '../LayerNameField';
@@ -99,7 +100,10 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
       onKeyDown={(e) => {
         // Delete clears pixels and X swaps colours here: they go on to the global shortcuts.
         keepObject(e);
-        layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id), rename: () => setRenaming(true) });
+        layerRowKeyDown(e, {
+          select: () => selectPixelLayer(texture.id, layer.id),
+          rename: { matches: (k) => matchesAction(k, 'pixel.layer_row_rename'), run: () => setRenaming(true) },
+        });
       }}
     >
       <Tip label={toggle} side="left">
