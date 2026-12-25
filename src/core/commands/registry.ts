@@ -47,6 +47,8 @@ export interface CommandDef<P extends z.ZodObject = z.ZodObject> {
    * menus, the tool rail, the palette and the MCP descriptions follow the same rule.
    */
   formats?: readonly DocFormat[];
+  /** Plumbing for the app and MCP clients (bookkeeping, transactions): the command palette does not offer it. */
+  internal?: boolean;
   run(ctx: CommandContext, params: z.infer<P>): unknown;
 }
 

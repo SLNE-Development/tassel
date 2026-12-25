@@ -24,7 +24,7 @@ import { useT } from '../../i18n';
 import { slotKind } from '../../viewport/display/DisplayView';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
-import { useLiveEdit } from '../live';
+import { pointerIsDown, useLiveEdit } from '../live';
 import { itemClass, popupClass } from '../menu';
 import { FieldRow, smallButton } from '../minecraft/fields';
 import { useMinecraftAssetsStatus } from '../preview/previewActions';
@@ -68,7 +68,7 @@ function IconButton({ label, onClick, children, active, disabled }: { label: str
 }
 
 /** Slider plus numeric field for one axis of one part. */
-function AxisRow({
+export function AxisRow({
   axis,
   value,
   min,
@@ -103,7 +103,8 @@ function AxisRow({
         className="h-4 w-full min-w-0 cursor-pointer accent-[var(--accent)]"
         onChange={(e) => onChange(Number(e.currentTarget.value))}
         onPointerUp={onEnd}
-        onKeyUp={onEnd}
+        // A key let go during a mouse drag (Ctrl+Tab) does not end the drag.
+        onKeyUp={() => !pointerIsDown() && onEnd()}
       />
       <ScrubField
         label={AXES[axis].label}

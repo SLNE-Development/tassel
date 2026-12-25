@@ -16,7 +16,7 @@ import { notifyError } from '../toast';
 import { ParentSection } from '../modelImport/ParentSection';
 import { FieldRow, SectionTitle, smallButton, TextField } from './fields';
 
-const setSettings = (changes: Record<string, unknown>) => void dispatch('minecraft.set_settings', changes);
+const setSettings = (changes: Record<string, unknown>) => dispatch('minecraft.set_settings', changes);
 
 /** Findings of the model check; a click selects the element or texture they are about. */
 function Issues({ issues }: { issues: readonly JavaIssue[] }) {
@@ -131,7 +131,7 @@ function TextureRow({ texture }: { texture: Texture }) {
   const thumbnail = useThumbnail(texture);
   const t = useT().mc.textures;
   const ref = texture.java ?? { namespace: 'minecraft', folder: 'block', key: '' };
-  const set = (changes: Record<string, unknown>) => void dispatch('minecraft.set_texture', { texture: texture.id, ...changes });
+  const set = (changes: Record<string, unknown>) => dispatch('minecraft.set_texture', { texture: texture.id, ...changes });
   return (
     <li className="flex flex-col gap-1.5 rounded-lg border border-line p-2">
       <div className="flex items-center gap-2">
