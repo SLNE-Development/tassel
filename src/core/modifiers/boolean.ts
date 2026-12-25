@@ -2,8 +2,8 @@ import Module, { type Manifold, type ManifoldToplevel, type Mesh } from 'manifol
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { carry, concatMeshes, locate, type Blend, type VertexSource } from '../mesh/attributes';
 import { faceNormal } from '../mesh/polymesh';
-import { markNames } from '../mesh/topology';
-import type { BooleanOperation, PolyMesh, Transform } from '../types';
+import { markNames, type EdgeMarks } from '../mesh/topology';
+import type { BooleanOperation, Edge, PolyMesh, Transform } from '../types';
 
 let lib: ManifoldToplevel | null = null;
 let loading: Promise<void> | null = null;
@@ -292,9 +292,6 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
   // edge before the inside of a face), then the mesh before the target.
   const vertices = new Array<VertexSource>(result.positions.length / 3);
   const chosen = new Int32Array(vertices.length);
-  const marked = markNames.map((name) => new Set((before[name] ?? []).map(([a, b]) => `${a}:${b}`)));
-  const overrides = { seams: [] as [number, number][], sharp: [] as [number, number][] };
-  const anyMarked = marked.some((set) => set.size > 0);
   // The triangles of one source face share their vertices: every vertex is looked up in it once.
   const located = new Map<number, Blend>();
   const find = (v: number, f: number): Blend => {
@@ -307,7 +304,6 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
     return found;
   };
   result.faces.forEach((face, t) => {
-    const source = before.faces[faces[t]];
     const found: Blend[] = face.map((v) => find(v, faces[t]));
     face.forEach((v, i) => {
       const old = vertices[v]?.from.length ?? Infinity;
@@ -316,18 +312,99 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
         chosen[v] = faces[t];
       }
     });
-    // Looked at face by face: a cut can follow a marked edge of one shape across the inside of the other.
-    if (!anyMarked) return;
-    face.forEach((v, i) => {
-      const j = (i + 1) % face.length;
-      const ends = [...new Set([...found[i], ...found[j]].map(([w]) => w))].sort((a, b) => a - b);
-      if (ends.length !== 2) return;
-      const apart = Math.abs(source.indexOf(ends[0]) - source.indexOf(ends[1]));
-      if (apart !== 1 && apart !== source.length - 1) return;
-      markNames.forEach((name, n) => {
-        if (marked[n].has(`${ends[0]}:${ends[1]}`)) overrides[name].push([v, face[j]]);
-      });
-    });
   });
-  return carry(before, result, () => ({ vertices, faces }), overrides);
+  return carry(before, result, () => ({ vertices, faces }), marksOnEdges(before, result));
+}
+
+/**
+ * The result edges that lie on a marked edge of `before`, whichever shape it is of. This is asked of the
+ * positions: where the shapes share a surface, manifold gives the faces there to one of them only, so the
+ * sources of a vertex say nothing about the marked edges of the other.
+ */
+function marksOnEdges(before: PolyMesh, result: PolyMesh): EdgeMarks {
+  const marks: { seams?: Edge[]; sharp?: Edge[] } = {};
+  for (const name of markNames) {
+    const lines = before[name];
+    if (!lines) continue;
+    const linesAt = lineFinder(before.positions, lines);
+    const at: (readonly number[])[] = [];
+    for (let v = 0; v < result.positions.length / 3; v++) at.push(linesAt(result.positions, v));
+    const list: Edge[] = [];
+    for (const face of result.faces) {
+      for (let i = 0; i < face.length; i++) {
+        const u = face[i];
+        const v = face[(i + 1) % face.length];
+        // An edge lies on a segment if both its ends do.
+        if (at[u].length > 0 && at[u].some((line) => at[v].includes(line))) list.push([u, v]);
+      }
+    }
+    marks[name] = list;
+  }
+  return marks;
+}
+
+/** A box around some segments: two halves, or at the bottom the segments themselves. */
+type Node = { readonly box: readonly number[] } & ({ readonly lines: readonly number[] } | { readonly halves: readonly [Node, Node] });
+
+const LEAF = 8;
+
+/** A function that names the segments a point lies on, through a tree of boxes so that many marks stay cheap. */
+function lineFinder(p: readonly number[], segments: readonly Edge[]): (points: readonly number[], v: number) => number[] {
+  // Positions are float32 in manifold: the rounding grows with the distance from the origin.
+  const tolerances = segments.map(([a, b]) => {
+    let length = 0;
+    let far = 0;
+    for (let k = 0; k < 3; k++) {
+      length += (p[b * 3 + k] - p[a * 3 + k]) ** 2;
+      far = Math.max(far, Math.abs(p[a * 3 + k]), Math.abs(p[b * 3 + k]));
+    }
+    return 1e-6 * Math.sqrt(length) + 5e-7 * far;
+  });
+  const boxes = segments.map(([a, b], i) => [0, 1, 2, 0, 1, 2].map((k, side) => (side < 3 ? Math.min : Math.max)(p[a * 3 + k], p[b * 3 + k]) + (side < 3 ? -1 : 1) * tolerances[i]));
+
+  const build = (lines: number[]): Node => {
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const i of lines) {
+      for (let k = 0; k < 3; k++) {
+        box[k] = Math.min(box[k], boxes[i][k]);
+        box[k + 3] = Math.max(box[k + 3], boxes[i][k + 3]);
+      }
+    }
+    if (lines.length <= LEAF) return { box, lines };
+    // Halved across the longest side, by the middles of the segments.
+    const axis = [0, 1, 2].reduce((best, k) => (box[k + 3] - box[k] > box[best + 3] - box[best] ? k : best), 0);
+    const middle = (i: number) => boxes[i][axis] + boxes[i][axis + 3];
+    lines.sort((a, b) => middle(a) - middle(b));
+    const half = lines.length >> 1;
+    return { box, halves: [build(lines.slice(0, half)), build(lines.slice(half))] };
+  };
+  const root = build(segments.map((_, i) => i));
+
+  return (points, v) => {
+    const x = points[v * 3];
+    const y = points[v * 3 + 1];
+    const z = points[v * 3 + 2];
+    const found: number[] = [];
+    const visit = (node: Node): void => {
+      const { box } = node;
+      if (x < box[0] || y < box[1] || z < box[2] || x > box[3] || y > box[4] || z > box[5]) return;
+      if ('halves' in node) {
+        node.halves.forEach(visit);
+        return;
+      }
+      for (const i of node.lines) {
+        const [a, b] = segments[i];
+        const ux = p[b * 3] - p[a * 3];
+        const uy = p[b * 3 + 1] - p[a * 3 + 1];
+        const uz = p[b * 3 + 2] - p[a * 3 + 2];
+        const wx = x - p[a * 3];
+        const wy = y - p[a * 3 + 1];
+        const wz = z - p[a * 3 + 2];
+        const t = Math.max(0, Math.min(1, (wx * ux + wy * uy + wz * uz) / (ux * ux + uy * uy + uz * uz || 1)));
+        if (Math.hypot(wx - ux * t, wy - uy * t, wz - uz * t) <= tolerances[i]) found.push(i);
+      }
+    };
+    visit(root);
+    return found;
+  };
 }
