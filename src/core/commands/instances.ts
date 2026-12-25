@@ -390,6 +390,10 @@ export const instanceCommands = [
       const steps = Math.max(1, Math.ceil(angle / 90));
       let keys = 0;
       let lastFrame = p.toFrame;
+      // `translate` is a world offset, the keys are in the set's space. Rounding there would be magnified by the
+      // set's scale, so only the positions of sets that are not turned or scaled are rounded.
+      const offset = p.translate && toSetSpace({ ...set.transform, position: [0, 0, 0] }, p.translate);
+      const plain = set.transform.rotation.every((v) => v === 0) && set.transform.scale.every((v) => v === 1);
       const posed = animatedInstancesAt(set, p.fromFrame);
       for (const item of posed) {
         if (!wanted.has(item.id)) continue;
@@ -403,7 +407,10 @@ export const instanceCommands = [
           let t = start;
           if (scale) t = { ...t, scale: roundVec3(t.scale.map((v, a) => v * (1 + (scale[a] - 1) * s))) };
           if (p.rotate) t = rotateAbout(t, t.position, eulerMatrix(p.rotate.map((a) => a * s) as Vec3));
-          if (p.translate) t = { ...t, position: roundVec3(t.position.map((v, a) => v + p.translate![a] * s)) };
+          if (offset) {
+            const position: Vec3 = [t.position[0] + offset[0] * s, t.position[1] + offset[1] * s, t.position[2] + offset[2] * s];
+            t = { ...t, position: plain ? roundVec3(position) : position };
+          }
           return t;
         };
         const samples = p.rotate ? Array.from({ length: steps + 1 }, (_, i) => i / steps) : [0, 1];
@@ -483,12 +490,16 @@ function animatedInstancesAt(set: SceneObject, frame: number): readonly Instance
   return animatedState(fake, frame).objects[set.id].instances!.items;
 }
 
-/** A world point in the local space of a set with transform `t` (exact for sets that are only moved, as sets usually are). */
+/**
+ * A world point in the local space of a set with transform `t` (exact for sets that are only moved, as sets usually are).
+ * An axis the set has scaled to 0 gets 0: nothing along it can be seen.
+ */
 export function toSetSpace(t: Transform, world: Vec3): Vec3 {
   const p: Vec3 = [world[0] - t.position[0], world[1] - t.position[1], world[2] - t.position[2]];
   if (t.rotation.every((v) => v === 0) && t.scale.every((v) => v === 1)) return p;
   // Undo rotation (transpose) and scale.
   const r = eulerMatrix(t.rotation);
   const local = [0, 1, 2].map((c) => r[c] * p[0] + r[3 + c] * p[1] + r[6 + c] * p[2]);
-  return [local[0] / t.scale[0], local[1] / t.scale[1], local[2] / t.scale[2]];
+  const unscale = (i: 0 | 1 | 2) => (t.scale[i] === 0 ? 0 : local[i] / t.scale[i]);
+  return [unscale(0), unscale(1), unscale(2)];
 }

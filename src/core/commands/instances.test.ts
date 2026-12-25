@@ -104,3 +104,29 @@ describe('instances.add_motion show and hide', () => {
     expect(await shownFrames(set, 'b')).toEqual([]);
   });
 });
+
+describe('instances.add_motion translate', () => {
+  /** World position on the last frame after moving the one instance of a set with transform `set` by `translate`. */
+  async function moved(transform: { rotation?: number[]; scale?: number[] }, translate: number[], position: number[] = [0, 0, 0]): Promise<number[]> {
+    const set = await instanceSet([{ id: 'a', position }]);
+    await run('scene.set_transform', { items: [{ id: set, ...transform }] });
+    const start = (await run('instances.evaluate', { set, frame: 0 })).instances[0].position;
+    await run('instances.add_motion', { set, fromFrame: 0, toFrame: 20, translate });
+    const end = (await run('instances.evaluate', { set, frame: 20 })).instances[0].position;
+    return end.map((v: number, i: number) => v - start[i]);
+  }
+
+  const expectOffset = (actual: number[], expected: number[]) => actual.forEach((v, i) => expect(v, `component ${i} of [${actual}]`).toBeCloseTo(expected[i], 5));
+
+  it('is a world offset in a rotated set', async () => {
+    expectOffset(await moved({ rotation: [0, 90, 0] }, [5, 0, 0]), [5, 0, 0]);
+  });
+
+  it('is a world offset in a rotated and unevenly scaled set', async () => {
+    expectOffset(await moved({ rotation: [20, 35, 50], scale: [1000, 3, 0.5] }, [5, -2, 7], [0.001, 1, 2]), [5, -2, 7]);
+  });
+
+  it('leaves out an axis the set has scaled to 0', async () => {
+    expectOffset(await moved({ scale: [0, 1, 1] }, [5, 2, 0]), [0, 2, 0]);
+  });
+});
