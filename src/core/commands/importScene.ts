@@ -437,11 +437,9 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       if (Object.keys(overrides).length < entries.length) warnings.push(`"${name}": material overrides for parts the asset "${definition.name}" does not have were left out`);
       object = syncInstance({ ...object, asset: { id: definition.id, ...(Object.keys(overrides).length > 0 ? { overrides } : {}) }, ...(source.instances ? { instances: source.instances } : {}) }, definition);
     } else if (source.asset || source.instances) {
-      warnings.push(
-        source.instances && source.instances.items.length > 1
-          ? `"${name}": Minecraft documents have no instance sets; only one copy of the geometry was added`
-          : `"${name}": the link to its asset was not carried over; the object has its own copy of the geometry`,
-      );
+      const why = minecraft ? 'Minecraft documents have no assets or instance sets' : 'its asset definition is missing';
+      const many = source.instances && source.instances.items.length > 1;
+      warnings.push(`"${name}": ${why}; ${many ? 'only one copy of the geometry was added' : 'the object has its own copy of the geometry'}`);
     }
     if (cuboid) object = { ...object, cuboid: copyCuboid(cuboid, textureOfKey, scene.uvSize ?? uvSize(state), uvSize(state)) };
 

@@ -202,7 +202,7 @@ describe('paste keeps everything an object has', () => {
   it('warns that Minecraft elements arrive as plain meshes', async () => {
     await run('document.new', { format: 'minecraft_java' });
     const source = doc().id;
-    const element = (await run('cuboid.add', { elements: [{ from: [0, 0, 0], to: [16, 16, 16] }] }));
+    const element = (await run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] }));
     const ids = state().order;
     expect(element).toBeDefined();
     await run('document.new', {});
@@ -272,7 +272,7 @@ describe('project import keeps everything an object has', () => {
   it('keeps Minecraft elements with their textures between Minecraft documents', async () => {
     await run('document.new', { format: 'minecraft_java' });
     const texture = (await run('texture.add', { name: 'stone.png', mimeType: 'image/png', data: PNG, width: 1, height: 1 })).id;
-    await run('cuboid.add', { elements: [{ from: [0, 0, 0], to: [16, 8, 16] }] });
+    await run('cuboid.add', { from: [0, 0, 0], to: [16, 8, 16] });
     await run('cuboid.set_face', { ids: [...state().order], faces: ['north'], texture });
     const text = serializeProject(doc());
     const cuboid = state().objects[state().order[0]].cuboid!;
@@ -281,6 +281,16 @@ describe('project import keeps everything an object has', () => {
     const copy = copyOf(result.objects, 0);
     expect(copy.cuboid!.to).toEqual(cuboid.to);
     expect(state().textures[copy.cuboid!.faces.north.texture!].name).toBe('stone.png');
+  });
+
+  it('scales Minecraft elements with the placement', async () => {
+    await run('document.new', { format: 'minecraft_java' });
+    await run('cuboid.add', { from: [0, 0, 0], to: [4, 4, 4] });
+    const text = serializeProject(doc());
+    await run('document.new', { format: 'minecraft_java' });
+    const result = await load(text, { scale: 2 });
+    const { from, to } = copyOf(result.objects, 0).cuboid!;
+    expect(to.map((v, i) => v - from[i])).toEqual([8, 8, 8]);
   });
 
   it('warns about what a Minecraft document cannot hold', async () => {
