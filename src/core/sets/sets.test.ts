@@ -192,7 +192,7 @@ describe('set inclusions', () => {
     await expect(run('set.insert', { path: 'C:/frei.tessel' })).rejects.toThrow(/not a set/);
   });
 
-  it('round-trips sets, inclusions, metadata, particles and set shots through the project file', async () => {
+  it('round-trips sets, inclusions, metadata and set shots through the project file', async () => {
     await run('set.new', { name: 'Stadt' });
     await run('scene.add_primitive', { type: 'cube', name: 'Haus' });
     await run('set.set_meta', { ids: ['Haus'], meta: { kind: 'house', hideIf: 'nacht' } });
@@ -200,16 +200,12 @@ describe('set inclusions', () => {
     await run('set.add_anchor', { name: 'Eiche', position: [1, 2, 3] });
     await run('set.add_camera', { name: 'Totale', position: [0, 10, 10], target: [0, 0, 0] });
     await run('set.add_clip', { name: 'Sturm', from: 0, to: 40 });
-    await run('particles.add', { kind: 'laub', rate: 5 });
     const doc = activeDoc(app);
     const parsed = parseProject(serializeProject(doc)).state;
     expect(parsed.format).toBe('set');
     expect(parsed.set).toEqual(doc.state.set);
     const haus = parsed.order.map((id) => parsed.objects[id]).find((o) => o.name === 'Haus')!;
     expect(haus.meta).toEqual({ kind: 'house', hideIf: 'nacht' });
-    const leaves = parsed.order.map((id) => parsed.objects[id]).find((o) => o.particles)!;
-    expect(leaves.particles!.kind).toBe('laub');
-    expect(leaves.particles!.rate).toBe(5);
   });
 });
 

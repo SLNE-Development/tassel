@@ -46,7 +46,6 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
   Bloom, Nebel/Dunst ohne Horizontkante, Wolkenebene, Tonemapping, MSAA/TRAA; Umschalter im Viewport-Kopf,
   `render_set_studio`, `view_set_renderer`. Gemessen 45–150 fps bei 1080 × 1920 auf Testszenen.
 - Tiefe: Reversed-Z, Near/Far automatisch pro Bild.
-- Partikel: `particles_add { laub|regen|funken|rauch }`, deterministisch pro Frame.
 
 ## 7 Animation
 - Sichtbarkeit: vor dem ersten Key gilt der statische Wert (`holdBefore`, alte Dateien sehen gleich aus);
@@ -57,7 +56,7 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 ## 8 Neue Dokumenttypen
 - **Set** (`set_new`, `set_insert { params }`, Ausgänge, Regeln, Set-Shots), **Karte** (`map_import_geojson`,
   `map_region_set`, Marker, Linien, Berge, `zoom_chain`).
-- **Figur** (Posen, Ausdrücke, Requisiten), **Asset-Generator** (`asset_generate`).
+- **Asset-Generator** (`asset_generate`).
 
 ## 9/10 Dateien, Installation, Updates
 - Kompaktes `.tessel`-Format, ab 1 MB gzip; alte Dateien laden weiter.

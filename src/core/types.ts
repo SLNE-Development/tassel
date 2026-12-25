@@ -11,11 +11,10 @@ import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
-import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
+import type { SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { WorldState } from './world/types';
-import type { FigureRig } from './studio/types';
 
 export type Vec3 = [number, number, number];
 
@@ -183,8 +182,6 @@ export interface SceneObject {
   readonly meta?: Readonly<Record<string, MetaValue>>;
   /** Present on an inclusion of a set: the object stands for the set's content (core/sets). Its mesh is empty. */
   readonly setRef?: SetRef;
-  /** Present on a particle object: its mesh is replaced by the particles at the shown frame (core/particles). */
-  readonly particles?: ParticleSystem;
   /**
    * Present on placed assets (prefab instances, core/assets): `mesh` is then always the asset's shared mesh
    * (the same object for every instance; never stored in the file) and `materialId` its first part's material.
@@ -440,8 +437,6 @@ export interface DocState {
   readonly setShots?: readonly SetShot[];
   /** The zoom chain definition last generated in this document (zoom.chain). */
   readonly zoomChain?: ZoomChain;
-  /** Character rigs by id, whose parts are objects of this document (core/studio/figure.ts). */
-  readonly figures?: Readonly<Record<string, FigureRig>>;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */

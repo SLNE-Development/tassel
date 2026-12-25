@@ -7,14 +7,13 @@ import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cub
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, removedDataWarnings } from './removedFeatures';
-import { figuresFromProject, figuresToProject } from './studio/figureFile';
+import { assertNoRemovedFeatures, dropRemovedData } from './removedFeatures';
 import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
-import { defaultSetSettings, metaSchema, particleSystemSchema, setRefSchema, setSettingsSchema, setShotSchema, zoomChainSchema } from './sets/schema';
+import { defaultSetSettings, metaSchema, setRefSchema, setSettingsSchema, setShotSchema, zoomChainSchema } from './sets/schema';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
 import { parseWorld } from './world/types';
@@ -197,9 +196,8 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
-      // Set inclusions and particle systems (core/sets).
+      // Set inclusions (core/sets).
       setRef: setRefSchema.optional(),
-      particles: particleSystemSchema.optional(),
     }),
   ),
   // In sibling order (DocState.groupOrder). Files written before groups existed have none.
@@ -226,8 +224,6 @@ const projectSchema = z.object({
   set: setSettingsSchema.optional(),
   setShots: z.array(setShotSchema).optional(),
   zoomChain: zoomChainSchema.optional(),
-  // Figure rigs (core/studio); read by figuresFromProject.
-  figures: z.unknown().optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -274,7 +270,6 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(doc.state.set ? { set: doc.state.set } : {}),
     ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
     ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
-    ...figuresToProject(doc.state),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -294,7 +289,8 @@ export function parseProject(json: string): { name: string; state: DocState; war
   }
   // Before anything reads the content, so a removed document type is named instead of failing validation.
   assertNoRemovedFeatures(raw);
-  const warnings = removedDataWarnings(raw);
+  const kept = dropRemovedData(raw);
+  raw = kept.raw;
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
     raw = expandCompact(raw);
@@ -361,7 +357,7 @@ export function parseProject(json: string): { name: string; state: DocState; war
   const world = parseWorld(parsed.data.world);
   return {
     name: parsed.data.name,
-    warnings,
+    warnings: kept.warnings,
     state: {
       objects: repaired.objects,
       order,
@@ -381,7 +377,6 @@ export function parseProject(json: string): { name: string; state: DocState; war
       ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
       ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
       ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
-      ...figuresFromProject(parsed.data.figures, new Set(order)),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },

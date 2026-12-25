@@ -9,6 +9,7 @@ import { assetUsers } from '../../core/assets/model';
 import type { AssetDef } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
+import { openAsset } from '../loadDocument';
 import { itemClass, MenuSeparator, popupClass } from '../menu';
 import { notifyError } from '../toast';
 import { ASSET_DRAG_TYPE, defineAssetFromFile, defineAssetFromSelection, openScatter, useSceneUi } from './sceneUi';
@@ -67,7 +68,7 @@ function AssetCard({ asset, count, picked }: { asset: AssetDef; count: number; p
         <ContextMenu.Positioner className="z-50 outline-none">
           <ContextMenu.Popup className={popupClass}>
             <MenuItem icon={Shapes} title={t.prefabs.place} onClick={() => dispatch('asset.place', { asset: asset.id })} />
-            <MenuItem icon={FolderOpen} title={t.prefabs.open} onClick={() => dispatch('asset.open', { asset: asset.id })} />
+            <MenuItem icon={FolderOpen} title={t.prefabs.open} onClick={() => openAsset(asset.id)} />
             <MenuItem icon={MousePointerClick} title={t.prefabs.selectInstances} disabled={count === 0} onClick={() => dispatch('asset.select_instances', { asset: asset.id })} />
             <MenuItem icon={Replace} title={t.prefabs.replaceWith} disabled={count === 0} onClick={() => useSceneUi.setState({ replaceFrom: asset.id })} />
             <MenuItem icon={RefreshCw} title={t.prefabs.reload} disabled={!asset.path} onClick={() => dispatch('asset.reload', { asset: asset.id })} />

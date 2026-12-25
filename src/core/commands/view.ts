@@ -165,7 +165,7 @@ export const viewCommands = [
           // The viewport shows the document at its playhead; a picture of a given frame is drawn apart from it.
           ...(frame !== undefined ? { offscreen: true } : {}),
         },
-        // Set inclusions, particles and set shots are resolved (core/sets/compose.ts).
+        // Set inclusions and set shots are resolved (core/sets/compose.ts).
         frame !== undefined ? { id: doc.id, state: sceneAt(state, frame) } : hasReferences(state) ? { id: doc.id, state: sceneAt(state, 0, { animate: false, shots: false }) } : doc,
       );
       if (frame === undefined) return { image: { mimeType: 'image/png', base64 }, ...info };

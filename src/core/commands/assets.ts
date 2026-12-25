@@ -406,15 +406,17 @@ export const assetCommands = [
     id: 'asset.open',
     title: 'Asset öffnen',
     description:
-      'Open an asset for editing in a new document tab: its .tessel file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document.',
+      'Open an asset for editing in a new document tab: its .tessel file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document. A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const state = docState(ctx);
       const asset = resolveAsset(state, p.asset);
       let doc;
+      let warnings: string[] = [];
       if (asset.path) {
         const project = parseProject(await readAssetFile(ctx, asset.path));
         doc = createDoc(fileStem(asset.path), project.state, asset.path);
+        warnings = project.warnings;
       } else {
         const objects: Record<string, SceneObject> = {};
         const order: string[] = [];
@@ -431,7 +433,7 @@ export const assetCommands = [
         doc = createDoc(asset.name, { ...emptyDocState, objects, order, materials, textures });
       }
       ctx.set((app) => addDoc(app, doc));
-      return { id: doc.id, name: doc.name, path: asset.path };
+      return { id: doc.id, name: doc.name, path: asset.path, ...(warnings.length > 0 ? { warnings } : {}) };
     },
   }),
 ].map((c): AnyCommand => ({ ...c, formats: FREE_ONLY }));

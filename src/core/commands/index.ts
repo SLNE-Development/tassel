@@ -41,8 +41,7 @@ import { viewCommands } from './view';
 import { worldCommands } from './world';
 import { setCommands } from './sets';
 import { mapCommands } from './map';
-import { particleCommands } from './particles';
-import { figureCommands } from './figure';
+import { generatorCommands } from './generators';
 import { metaCommands } from './meta';
 import { assetCommands } from './assets';
 import { instanceCommands } from './instances';
@@ -84,17 +83,16 @@ export const commands: readonly AnyCommand[] = [
   ...clipboardCommands,
   ...transactionCommands,
   ...appInfoCommands,
-  ...figureCommands,
+  ...generatorCommands,
   ...createValidateCommands(() => commands),
   // Agent tools (Tessel v2 5.3-5.8): bulk meshes, sync, queries, checks, contact sheets, survey, scripts.
   ...agentSceneCommands,
   ...agentViewCommands,
   ...createScriptCommands(() => commands),
   ...worldCommands,
-  // Sets, maps and particles (core/sets, core/map, core/particles).
+  // Sets and maps (core/sets, core/map).
   ...setCommands,
   ...mapCommands,
-  ...particleCommands,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   ...metaCommands,
   ...assetCommands,

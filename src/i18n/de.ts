@@ -2047,7 +2047,7 @@ export const de = {
     blockInWater: (block: string, water: string) => `Block „${block}“ ragt ins Wasser (${water})`,
     offGround: (name: string, gap: number) => `„${name}“ ${gap > 0 ? 'schwebt' : 'steckt'} ${num(Math.abs(gap))} m ${gap > 0 ? 'über' : 'im'} Boden`,
   },
-  /** Sets (sub-scenes), maps, zoom chains and particles. */
+  /** Sets (sub-scenes), maps and zoom chains. */
   sets: {
     menu: 'Set',
     newSet: 'Neues Set',
@@ -2144,24 +2144,8 @@ export const de = {
     generate: 'Kamerafahrt erzeugen',
     generated: (frames: number, cuts: number) => `${frames} Frames, ${cuts === 1 ? '1 Schnitt' : `${cuts} Schnitte`}`,
     cutNote: 'Zwischen zwei Sets wird bei gleichem Maßstab geschnitten; der Anker bleibt in der Bildmitte.',
-    particles: 'Partikel',
-    kinds: { laub: 'Laub', regen: 'Regen', funken: 'Funken', rauch: 'Rauch' },
-    kind: 'Art',
-    rate: 'Rate (pro s)',
-    lifetime: 'Lebensdauer (s)',
-    size: 'Größe (m)',
-    speed: 'Tempo (m/s)',
-    wind: 'Wind (m/s)',
-    seed: 'Zufallswert',
-    emitter: 'Emitter',
-    shapes: { point: 'Punkt', box: 'Quader', disc: 'Scheibe' },
-    emitterSize: 'Emittergröße (m)',
-    keyRate: 'Rate am Abspielkopf keyen',
-    rateKeys: (n: number) => (n === 0 ? 'Rate nicht animiert' : n === 1 ? '1 Rate-Key' : `${n} Rate-Keys`),
-    alive: (n: number) => (n === 1 ? '1 Partikel im Bild' : `${n} Partikel im Bild`),
-    addParticles: (kind: string) => `${kind} hinzufügen`,
   },
-  /** The figure editor and the asset generator (studio.de.ts). */
+  /** The asset generator (studio.de.ts). */
   studio: studioDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {

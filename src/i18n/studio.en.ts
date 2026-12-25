@@ -1,27 +1,7 @@
-// English texts of the figure editor and the asset generator (same keys as studio.de.ts).
+// English texts of the asset generator (same keys as studio.de.ts).
 import type { studioDe } from './studio.de';
 
 export const studioEn: typeof studioDe = {
-  figure: {
-    title: 'Figure',
-    create: 'Create figure',
-    none: 'No figure in this document.',
-    figure: 'Figure',
-    poses: 'Poses',
-    joints: 'Joints',
-    joint: 'Joint',
-    expression: 'Expression',
-    prop: 'Prop',
-    slot: 'Slot',
-    outfit: 'Outfit',
-    asKey: 'As key at the current frame',
-    poseNames: { stehen: 'Stand', gehen: 'Walk (step 1)', gehen2: 'Walk (step 2)', jubeln: 'Cheer', winken: 'Wave', bein_heben: 'Lift leg', kaffee_trinken: 'Drink coffee', zeigen: 'Point' },
-    expressionNames: { neutral: 'Neutral', freude: 'Happy', traurig: 'Sad', wuetend: 'Angry', ueberrascht: 'Surprised', zwinkern: 'Wink' },
-    propNames: { tasse: 'Cup', kettensaege: 'Chainsaw', brief: 'Letter', massband: 'Tape measure' },
-    outfitNames: { alltag: 'Casual', anzug: 'Suit', post: 'Postal', arbeiter: 'Worker', rentner: 'Pensioner' },
-    slots: { hand_r: 'Right hand', hand_l: 'Left hand' },
-    empty: 'Empty',
-  },
   asset: {
     title: 'Asset generator',
     kind: 'Model',
@@ -57,14 +37,8 @@ export const studioEn: typeof studioDe = {
   },
 };
 
-/** English titles of the figure and asset commands (spread into `commandTitles`). */
+/** English titles of the asset commands (spread into `commandTitles`). */
 export const studioCommandTitles: Record<string, string> = {
-  'figure.create': 'Create Figure',
-  'figure.list': 'List Figures',
-  'figure.set_pose': 'Set Pose',
-  'figure.set_expression': 'Set Facial Expression',
-  'figure.attach_prop': 'Attach Prop',
-  'figure.set_outfit': 'Change Outfit',
   'asset.list_generators': 'List Generators',
   'asset.generate': 'Generate Asset',
 };

@@ -14,7 +14,7 @@ import { Modifiers } from './Modifiers';
 import { ScrubField } from './ScrubField';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
-import { InclusionProperties, ParticleProperties } from './sets/SetProperties';
+import { InclusionProperties } from './sets/SetProperties';
 
 const axes = [
   { label: 'X', color: 'var(--axis-x)' },
@@ -185,7 +185,6 @@ function ObjectProperties({ id }: { id: string }) {
         </div>
       )}
       {!editing && <InclusionProperties id={id} />}
-      {!editing && <ParticleProperties id={id} />}
       {!editing && <Materials id={id} />}
       <Modifiers id={id} />
       {/* Asset, instance set and metadata (ui/scene). */}

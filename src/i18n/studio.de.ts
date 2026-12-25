@@ -1,27 +1,7 @@
-// German texts of the figure editor and the asset generator. Spread into `de` as `studio`; `studio.en.ts` has
+// German texts of the asset generator. Spread into `de` as `studio`; `studio.en.ts` has
 // to provide the same keys.
 
 export const studioDe = {
-  figure: {
-    title: 'Figur',
-    create: 'Figur erstellen',
-    none: 'Keine Figur in diesem Dokument.',
-    figure: 'Figur',
-    poses: 'Posen',
-    joints: 'Gelenke',
-    joint: 'Gelenk',
-    expression: 'Ausdruck',
-    prop: 'Requisite',
-    slot: 'Platz',
-    outfit: 'Outfit',
-    asKey: 'Als Key beim aktuellen Frame',
-    poseNames: { stehen: 'Stehen', gehen: 'Gehen (Schritt 1)', gehen2: 'Gehen (Schritt 2)', jubeln: 'Jubeln', winken: 'Winken', bein_heben: 'Bein heben', kaffee_trinken: 'Kaffee trinken', zeigen: 'Zeigen' } as Record<string, string>,
-    expressionNames: { neutral: 'Neutral', freude: 'Freude', traurig: 'Traurig', wuetend: 'Wütend', ueberrascht: 'Überrascht', zwinkern: 'Zwinkern' } as Record<string, string>,
-    propNames: { tasse: 'Tasse', kettensaege: 'Kettensäge', brief: 'Brief', massband: 'Maßband' } as Record<string, string>,
-    outfitNames: { alltag: 'Alltag', anzug: 'Anzug', post: 'Post', arbeiter: 'Arbeiter', rentner: 'Rentner' } as Record<string, string>,
-    slots: { hand_r: 'Rechte Hand', hand_l: 'Linke Hand' } as Record<string, string>,
-    empty: 'Leer',
-  },
   asset: {
     title: 'Asset-Generator',
     kind: 'Modell',

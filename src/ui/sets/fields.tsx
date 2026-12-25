@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 
-// Small form controls of the set, map, zoom chain and particle panels, in the look of the Properties panel.
+// Small form controls of the set, map and zoom chain panels, in the look of the Properties panel.
 
 export const inputClass =
   'h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';

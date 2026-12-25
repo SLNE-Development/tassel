@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { encodeMesh } from './fileFormat';
 import { testApp } from './minecraft/testing';
+import { evaluateObject } from './modifiers/evaluate';
 import { parseProject, serializeProject } from './project';
 import { activeDoc } from './state';
+import type { PolyMesh } from './types';
 
 const message = (kind: string) => `This file is ${kind} document. Tessel no longer supports this document type; the file was not changed. Tessel 0.3.0 can still open it.`;
 
@@ -103,5 +106,107 @@ describe('a free document with a camera shot list', () => {
       expect(parsed.state.animation!.camera).toEqual(camera);
     }
     expect(parseProject(withShots([null, 'x', { from: 'y' }])).warnings).toEqual([dropped('3 shots')]);
+  });
+});
+
+describe('a free document with figures or particle objects', () => {
+  const transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+  const triangle = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] };
+  const object = (id: string, name: string, rest: Record<string, unknown> = {}) => ({ id, name, visible: true, transform, mesh: triangle, modifiers: [], smooth: false, groupId: null, materialId: null, ...rest });
+  // What Tessel 0.3.0 wrote: a particle object has an empty mesh of its own, in the plain or the compact form.
+  const system = { kind: 'laub', emitter: { shape: 'box', size: [6, 0.5, 6] }, rate: 5, rateKeys: [], lifetime: 6, size: 0.14, speed: 0.6, wind: [0.4, 0, 0], seed: 1, maxParticles: 2000, startFrame: 0 };
+  const leaves = (id: string, name: string, rest: Record<string, unknown> = {}) => object(id, name, { mesh: { positions: [], faces: [] }, materialId: 'particles-laub', particles: system, ...rest });
+  const compactMesh = { $m: 1, p: '', f: '', i: 16, n: 3 };
+  const part = object('head', 'Detlef head', { groupId: 'g', materialId: 'm' });
+  const rig = { id: 'f', name: 'Detlef', groupId: 'g', origin: [0, 0, 0], heading: 0, scale: 1, parts: { head: { objectId: 'head', joint: 'neck', center: [0, 1.64, 0], rotation: [0, 0, 0], scale: [1, 1, 1], slot: 'skin' } }, pose: {}, expression: 'neutral', outfit: 'alltag', props: {} };
+  const leafMaterial = { id: 'particles-laub', name: 'Partikel laub', baseColor: '#c8742a', metallic: 0, roughness: 0.85, emissive: '#000000', emissiveStrength: 0, normalScale: 1, maps: {} };
+  const material = { id: 'm', name: 'Detlef skin', baseColor: '#ddaa88', metallic: 0, roughness: 0.8, emissive: '#000000', emissiveStrength: 0, normalScale: 1, maps: {} };
+  const keys = [{ frame: 0, value: [0, 0, 0], interpolation: 'smooth' }, { frame: 24, value: [1, 0, 0], interpolation: 'smooth' }];
+  const figureRest = { objects: [part], groups: [{ id: 'g', name: 'Detlef', parentId: null }], materials: [material], animation: { fps: 24, frameCount: 48, tracks: { head: { position: keys } } }, figures: [rig] };
+  const figureWarning = (count: string) => `The figure rigs (${count}) were dropped: Tessel no longer supports figures. Their body parts are kept as ordinary objects with their materials, group and animation keys.`;
+  const particleWarning = (start: string, names: string) => `${start} removed (${names}): Tessel no longer supports particle systems.`;
+
+  it('keeps the body parts of a figure with material, group and keys', () => {
+    const parsed = parseProject(file('free', figureRest));
+    expect(parsed.warnings).toEqual([figureWarning('1 figure')]);
+    expect(parsed.state).not.toHaveProperty('figures');
+    expect(parsed.state.objects.head).toMatchObject({ name: 'Detlef head', groupId: 'g', materialId: 'm' });
+    expect(parsed.state.objects.head.mesh).toEqual(triangle);
+    expect(parsed.state.animation!.tracks.head.position).toEqual(keys);
+    expect(parseProject(file('free', { figures: [rig, { ...rig, id: 'f2' }] })).warnings).toEqual([figureWarning('2 figures')]);
+  });
+
+  it.each([
+    ['plain', { positions: [], faces: [] }],
+    ['compact', compactMesh],
+  ])('removes particle objects (%s form) and names them', (_form, mesh) => {
+    const parsed = parseProject(file('free', { objects: [object('a', 'Kiste'), leaves('p', 'Laub', { mesh }), leaves('q', 'Regen', { mesh })], animation: { tracks: { p: { position: keys }, a: { position: keys } } } }));
+    expect(parsed.warnings).toEqual([particleWarning('2 particle objects were', '"Laub", "Regen"')]);
+    expect(parsed.state.order).toEqual(['a']);
+    expect(Object.keys(parsed.state.objects)).toEqual(['a']);
+    expect(Object.keys(parsed.state.animation!.tracks)).toEqual(['a']);
+  });
+
+  it('keeps a particle object that has geometry of its own as an ordinary object', () => {
+    const compact = encodeMesh(triangle as PolyMesh);
+    for (const mesh of [triangle, compact]) {
+      const parsed = parseProject(file('free', { objects: [leaves('a', 'Kiste', { mesh }), leaves('p', 'Laub')] }));
+      expect(parsed.warnings).toEqual([
+        particleWarning('1 particle object was', '"Laub"'),
+        '1 particle object was kept as an ordinary object because it has geometry of its own ("Kiste"): Tessel no longer supports particle systems.',
+      ]);
+      expect(parsed.state.order).toEqual(['a']);
+      expect(parsed.state.objects.a.mesh).toEqual(triangle);
+      expect(parsed.state.objects.a).not.toHaveProperty('particles');
+    }
+  });
+
+  it('names at most five removed objects', () => {
+    const many = Array.from({ length: 7 }, (_, i) => leaves(`p${i}`, `Laub ${i}`));
+    expect(parseProject(file('free', { objects: many })).warnings).toEqual([particleWarning('7 particle objects were', '"Laub 0", "Laub 1", "Laub 2", "Laub 3", "Laub 4" and 2 more')]);
+    expect(parseProject(file('free', { objects: [leaves('p', 'Laub')] })).warnings).toEqual([particleWarning('1 particle object was', '"Laub"')]);
+  });
+
+  it('opens a file with both and saves it without them', async () => {
+    const t = testApp();
+    const json = file('free', { ...figureRest, objects: [part, leaves('p', 'Laub')], materials: [material, leafMaterial] });
+    const loaded = await t.run('document.load', { json });
+    expect(loaded.warnings).toEqual([figureWarning('1 figure'), particleWarning('1 particle object was', '"Laub"')]);
+    for (const compact of [false, true]) {
+      const saved = serializeProject(t.app().docs[loaded.id], { compact });
+      expect(JSON.parse(saved)).not.toHaveProperty('figures');
+      const again = parseProject(saved);
+      expect(again.warnings).toEqual([]);
+      expect(again.state.order).toEqual(['head']);
+      // The material made for the leaves is an ordinary material of the document and stays.
+      expect(again.state.materials['particles-laub'].name).toBe('Partikel laub');
+    }
+  });
+
+  it('leaves a boolean modifier that targets a removed object harmless', () => {
+    const cube = object('a', 'Kiste', { modifiers: [{ id: 'b', type: 'boolean', enabled: true, operation: 'difference', targetId: 'p' }] });
+    const { state } = parseProject(file('free', { objects: [cube, leaves('p', 'Laub')] }));
+    const evaluated = evaluateObject(state, 'a');
+    expect(evaluated.mesh).toEqual(triangle);
+    expect(evaluated.errors.b).toBe('The target object "p" does not exist');
+  });
+
+  it('opens whatever stands where the removed data was', () => {
+    for (const figures of [null, {}, 'x', 5, []]) expect(parseProject(file('free', { figures })).warnings).toEqual([]);
+    expect(parseProject(file('free', { figures: [{ id: 'f' }, null] })).warnings).toEqual([figureWarning('2 figures')]);
+    // A value that cannot be a particle system leaves the object and its geometry alone.
+    for (const particles of [null, 5, 'x', false, []]) {
+      const parsed = parseProject(file('free', { objects: [object('a', 'Kiste', { particles })] }));
+      expect(parsed.warnings).toEqual([]);
+      expect(parsed.state.objects.a.mesh).toEqual(triangle);
+      expect(parsed.state.objects.a).not.toHaveProperty('particles');
+    }
+    // A broken system or a broken rest of the object goes with the removed object.
+    const broken = [{ particles: {} }, { name: 5, particles: { kind: 'x' }, mesh: 'no', transform: 'no' }];
+    const parsed = parseProject(file('free', { objects: broken }));
+    expect(parsed.warnings).toEqual([particleWarning('2 particle objects were', '(unnamed), (unnamed)')]);
+    expect(parsed.state.order).toEqual([]);
+    expect(() => parseProject(file('free', { objects: [null] }))).toThrow(/^Not a valid Tessel file: /);
+    expect(() => parseProject(file('free', { objects: 'x' }))).toThrow(/^Not a valid Tessel file: /);
   });
 });

@@ -7,6 +7,7 @@ import { selectDocState, useApp } from '../../app/store';
 import type { MetaValue } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
+import { openAsset } from '../loadDocument';
 import { PickMenu } from '../controls';
 import { toggleTool, useSceneUi } from './sceneUi';
 
@@ -57,7 +58,7 @@ function AssetSection({ id }: { id: string }) {
         <span className="shrink-0 text-faint">r{asset.revision}</span>
       </div>
       <div className="mb-2 flex flex-wrap gap-1.5">
-        <button className={chipButton} onClick={() => void dispatch('asset.open', { asset: asset.id })}>
+        <button className={chipButton} onClick={() => void openAsset(asset.id)}>
           <FolderOpen size={13} /> {t.prefabs.open}
         </button>
         <button className={chipButton} onClick={() => void dispatch('asset.select_instances', { asset: asset.id })}>
