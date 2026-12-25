@@ -4,12 +4,12 @@
 //!
 //! Every function here blocks; the commands run them on a blocking thread.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use git2::build::{CheckoutBuilder, RepoBuilder};
 use git2::{
-  BranchType, Cred, ErrorClass, ErrorCode, FetchOptions, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
+  BranchType, Cred, ErrorClass, ErrorCode, FetchOptions, Index, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
   RepositoryState, Signature, Status, StatusOptions,
 };
 use serde::Serialize;
@@ -105,9 +105,14 @@ fn status_name(status: Status) -> Option<(&'static str, bool)> {
   Some((name, staged))
 }
 
-fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
+fn status_options() -> StatusOptions {
   let mut options = StatusOptions::new();
   options.include_untracked(true).recurse_untracked_dirs(true).renames_head_to_index(true).include_ignored(false);
+  options
+}
+
+fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
+  let mut options = status_options();
   let statuses = repo.statuses(Some(&mut options)).map_err(describe)?;
   let mut files: Vec<FileStatus> = statuses
     .iter()
@@ -273,8 +278,50 @@ fn signature(repo: &Repository, fallback: Option<&Identity>) -> Result<Signature
   Signature::now(&name, &email).map_err(describe)
 }
 
+/// The index changes for the chosen files: every path, and whether it is added from disk or removed.
+/// A staged rename is listed under one of its two paths; choosing it takes both.
+fn chosen_changes(repo: &Repository, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
+  let statuses = repo.statuses(Some(&mut status_options())).map_err(describe)?;
+  let renames: Vec<(String, String)> = statuses
+    .iter()
+    .filter(|entry| entry.status().contains(Status::INDEX_RENAMED))
+    .filter_map(|entry| {
+      let delta = entry.head_to_index()?;
+      let text = |path: Option<&Path>| path.and_then(Path::to_str).map(str::to_string);
+      Some((text(delta.old_file().path())?, text(delta.new_file().path())?))
+    })
+    .collect();
+  let mut changes = BTreeMap::new();
+  for file in files {
+    let relative = crate::projects::relative_components(file)?.join("/");
+    match renames.iter().find(|(old, new)| *old == relative || *new == relative) {
+      Some((old, new)) => {
+        // After a change of letter case only, Windows still finds a file under the old name.
+        changes.insert(old.clone(), root.join(old).exists() && old.to_lowercase() != new.to_lowercase());
+        changes.insert(new.clone(), root.join(new).exists());
+      }
+      None => {
+        changes.insert(relative.clone(), root.join(&relative).exists());
+      }
+    }
+  }
+  Ok(changes.into_iter().collect())
+}
+
+/// Removals first: an index that ignores letter case would otherwise drop a file just added.
+fn apply_changes(index: &mut Index, changes: &[(String, bool)]) -> Result<(), String> {
+  for (path, _) in changes.iter().filter(|(_, add)| !add) {
+    index.remove_path(Path::new(path)).map_err(describe)?;
+  }
+  for (path, _) in changes.iter().filter(|(_, add)| *add) {
+    index.add_path(Path::new(path)).map_err(describe)?;
+  }
+  Ok(())
+}
+
 /// Commits the given files (relative to the repository, deletions included) or, without a list,
-/// every change. Returns an error when there is nothing to commit.
+/// every change. With a list the commit is HEAD plus these files; whatever else is staged stays
+/// staged. Returns an error when there is nothing to commit; a failed commit changes nothing.
 pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Option<&Identity>) -> Result<CommitResult, String> {
   let message = message.trim();
   if message.is_empty() {
@@ -284,30 +331,36 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   if repo.state() != RepositoryState::Clean {
     return Err(format!("The repository is in the middle of a {}; finish it with another git tool first", state_name(repo.state())));
   }
+  if files.is_some_and(<[String]>::is_empty) {
+    return Err("No files were chosen for the commit".into());
+  }
   let mut index = repo.index().map_err(describe)?;
-  match files {
+  // The index is written after the commit, so make sure that it can be.
+  if let Some(lock) = index.path().map(|file| file.with_extension("lock"))
+    && lock.exists()
+  {
+    return Err(format!("Another git program is using the repository. If none is running, delete {}.", lock.display()));
+  }
+  let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+  // The index of the repository is changed in memory only, until the commit exists.
+  let changes = match files {
     None => {
       index.add_all(["*"], IndexAddOption::DEFAULT, None).map_err(describe)?;
       index.update_all(["*"], None).map_err(describe)?;
+      None
     }
     Some(files) => {
-      if files.is_empty() {
-        return Err("No files were chosen for the commit".into());
+      let changes = chosen_changes(&repo, path, files)?;
+      match &parent {
+        Some(parent) => index.read_tree(&parent.tree().map_err(describe)?).map_err(describe)?,
+        None => index.clear().map_err(describe)?,
       }
-      for file in files {
-        let relative = crate::projects::relative_components(file)?.join("/");
-        if path.join(&relative).exists() {
-          index.add_path(Path::new(&relative)).map_err(describe)?;
-        } else {
-          index.remove_path(Path::new(&relative)).map_err(describe)?;
-        }
-      }
+      apply_changes(&mut index, &changes)?;
+      Some(changes)
     }
-  }
-  index.write().map_err(describe)?;
+  };
   let tree_id = index.write_tree().map_err(describe)?;
   let tree = repo.find_tree(tree_id).map_err(describe)?;
-  let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
   if let Some(parent) = &parent
     && parent.tree_id() == tree_id
   {
@@ -326,6 +379,14 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   let signature = signature(&repo, identity)?;
   let parents: Vec<&git2::Commit> = parent.iter().collect();
   let id = repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).map_err(describe)?;
+  let mut update_index = || -> Result<(), String> {
+    if let Some(changes) = &changes {
+      index.read(true).map_err(describe)?;
+      apply_changes(&mut index, changes)?;
+    }
+    index.write().map_err(describe)
+  };
+  update_index().map_err(|e| format!("The commit {id} was made, but the git index could not be updated: {e}"))?;
   let (branch, _) = current_branch(&repo);
   Ok(CommitResult { commit: id.to_string(), branch, files: changed })
 }
