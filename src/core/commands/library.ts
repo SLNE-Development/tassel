@@ -378,6 +378,7 @@ export const libraryCommands = [
         if (existing) throw new Error(`The library already has ${linkLocation(link)} (${existing.file}); pass overwrite: true to replace it`);
       }
       // Before writing: a wrong id must not leave a file behind.
+      const docId = ctx.get().activeDocId;
       const id = p.link ? resolveTextureId(docState(ctx), p.link) : null;
       let before = lib.baseline(linkLocation(link));
       if (before === undefined && p.overwrite) {
@@ -386,7 +387,12 @@ export const libraryCommands = [
         if (old && !old.entry.readOnly && (!p.source || old.entry.source === p.source)) before = old.data;
       }
       const entry = await lib.write(link, p.data, { source: p.source, mcmeta: p.mcmeta });
-      if (before !== undefined) updateLinkedCopies(ctx, link, before, { data: p.data, ...size }, entry.animation);
+      if (before !== undefined) {
+        // Importing what the linked texture itself holds is that texture saving (see updateLinkedCopies).
+        const linked = id ? own(ctx.get().docs[docId]?.state.textures ?? {}, id) : undefined;
+        const writer = linked && sameLink(linked.link, link) && linked.data === p.data ? { docId, textureId: linked.id } : undefined;
+        updateLinkedCopies(ctx, link, before, { data: p.data, ...size }, entry.animation, writer);
+      }
       // Importing is not undoable, linking is: run it as a command of its own.
       if (id) await runCommand(linkTextureCommand, ctx, { id, location: linkLocation(link), source: entry.source });
       return { entry: entrySummary(entry) };
