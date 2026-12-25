@@ -26,6 +26,7 @@ import { filterEntries, libraryTree, type LibraryEntry } from '../../core/textur
 import { useT } from '../../i18n';
 import { trashLibraryTexture } from '../../texlib';
 import { itemClass } from '../menu';
+import { focusRow, tabStop, treeRowKey } from '../rowKeys';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
 import { LibraryDialogs } from './LibraryDialogs';
@@ -139,67 +140,104 @@ function Tree({ tree }: { tree: ReturnType<typeof libraryTree> }) {
   const folder = useLibraryUi((s) => s.folder);
   const t = useT().library;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const row = (key: string, label: ReactNode, active: boolean, depth: number, onClick: () => void, toggle?: ReactNode) => (
-    <div
-      key={key}
-      role="treeitem"
-      aria-selected={active}
-      className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-1.5 text-[calc(12px*var(--font-scale))] ${active ? 'bg-accent/12 text-text' : 'text-dim hover:bg-raised hover:text-text'}`}
-      style={{ paddingLeft: 4 + depth * 12 }}
-      onClick={onClick}
-    >
-      {toggle ?? <span className="w-3.5 shrink-0" />}
-      {label}
-    </div>
+  const setOpen = (key: string, open: boolean) => {
+    const next = new Set(collapsed);
+    if (open) next.delete(key);
+    else next.add(key);
+    setCollapsed(next);
+  };
+  interface Row {
+    key: string;
+    label: ReactNode;
+    active: boolean;
+    depth: number;
+    /** Only on rows that can be collapsed. */
+    expanded?: boolean;
+    select(): void;
+  }
+  const rows: Row[] = [
+    { key: '*', label: <span className="truncate">{t.allNamespaces}</span>, active: namespace === null, depth: 0, select: () => useLibraryUi.setState({ namespace: null, folder: null }) },
+  ];
+  for (const ns of tree) {
+    const open = !collapsed.has(ns.namespace);
+    rows.push({
+      key: ns.namespace,
+      label: (
+        <>
+          <span className="min-w-0 flex-1 truncate font-mono">{ns.namespace}</span>
+          <span className="tnum text-faint">{ns.count}</span>
+        </>
+      ),
+      active: namespace === ns.namespace && folder === null,
+      depth: 0,
+      expanded: ns.folders.length > 0 ? open : undefined,
+      select: () => useLibraryUi.setState({ namespace: ns.namespace, folder: null }),
+    });
+    if (!open) continue;
+    for (const f of ns.folders) {
+      rows.push({
+        key: `${ns.namespace}:${f}`,
+        label: (
+          <>
+            <Folder size={12} strokeWidth={1.75} className="shrink-0 opacity-70" />
+            <span className="min-w-0 truncate font-mono">{f.split('/').pop()}</span>
+          </>
+        ),
+        active: namespace === ns.namespace && folder === f,
+        depth: f.split('/').length,
+        select: () => useLibraryUi.setState({ namespace: ns.namespace, folder: f }),
+      });
+    }
+  }
+  // A selected folder in a collapsed namespace hands the tab stop to the namespace.
+  const inTabOrder = tabStop(
+    rows.map((r) => r.key),
+    namespace === null ? [] : [folder === null ? namespace : `${namespace}:${folder}`, namespace],
   );
   return (
     <div role="tree" aria-label={t.namespaces} className="flex max-h-44 shrink-0 flex-col gap-px overflow-y-auto border-b border-line px-1.5 pb-1.5">
-      {row('*', <span className="truncate">{t.allNamespaces}</span>, namespace === null, 0, () => useLibraryUi.setState({ namespace: null, folder: null }))}
-      {tree.map((ns) => {
-        const open = !collapsed.has(ns.namespace);
-        const toggle = (
-          <button
-            aria-label={open ? t.collapse : t.expand}
-            className="flex w-3.5 shrink-0 justify-center"
-            onClick={(e) => {
-              e.stopPropagation();
-              const next = new Set(collapsed);
-              if (open) next.add(ns.namespace);
-              else next.delete(ns.namespace);
-              setCollapsed(next);
-            }}
-          >
-            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          </button>
-        );
-        return [
-          row(
-            ns.namespace,
-            <>
-              <span className="min-w-0 flex-1 truncate font-mono">{ns.namespace}</span>
-              <span className="tnum text-faint">{ns.count}</span>
-            </>,
-            namespace === ns.namespace && folder === null,
-            0,
-            () => useLibraryUi.setState({ namespace: ns.namespace, folder: null }),
-            ns.folders.length > 0 ? toggle : undefined,
-          ),
-          ...(open
-            ? ns.folders.map((f) =>
-                row(
-                  `${ns.namespace}:${f}`,
-                  <>
-                    <Folder size={12} strokeWidth={1.75} className="shrink-0 opacity-70" />
-                    <span className="min-w-0 truncate font-mono">{f.split('/').pop()}</span>
-                  </>,
-                  namespace === ns.namespace && folder === f,
-                  1 + f.split('/').length - 1,
-                  () => useLibraryUi.setState({ namespace: ns.namespace, folder: f }),
-                ),
-              )
-            : []),
-        ];
-      })}
+      {rows.map((row, index) => (
+        <div
+          key={row.key}
+          role="treeitem"
+          aria-selected={row.active}
+          aria-level={row.depth + 1}
+          aria-expanded={row.expanded}
+          tabIndex={row.key === inTabOrder ? 0 : -1}
+          className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-1.5 text-[calc(12px*var(--font-scale))] outline-offset-[-2px] ${row.active ? 'bg-accent/12 text-text' : 'text-dim hover:bg-raised hover:text-text'}`}
+          style={{ paddingLeft: 4 + row.depth * 12 }}
+          onClick={row.select}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            const action = treeRowKey(e, rows, index);
+            if (!action) return;
+            e.preventDefault();
+            if (action.kind === 'focus') focusRow(e.currentTarget, action.index);
+            else if (action.kind === 'expand') setOpen(row.key, action.open);
+            else row.select();
+          }}
+        >
+          {row.expanded === undefined ? (
+            <span className="w-3.5 shrink-0" />
+          ) : (
+            // The row's arrow keys do the same, so this stays out of the tab order.
+            <button
+              tabIndex={-1}
+              aria-label={row.expanded ? t.collapse : t.expand}
+              className="flex w-3.5 shrink-0 justify-center"
+              onClick={(e) => {
+                e.stopPropagation();
+                // The focus may be on a row that is about to go.
+                e.currentTarget.parentElement?.focus();
+                setOpen(row.key, !row.expanded);
+              }}
+            >
+              {row.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            </button>
+          )}
+          {row.label}
+        </div>
+      ))}
     </div>
   );
 }

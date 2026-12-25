@@ -184,7 +184,7 @@ export const materialCommands = [
     id: 'material.delete',
     title: 'Material löschen',
     description:
-      'Delete a material. Objects that used it fall back to no material (the default clay look), asset parts too; material overrides of placed assets that point to it are removed, so those parts show the asset\'s own material again. Its textures stay in the document. Returns the ids of the objects that lost it.',
+      'Delete a material. Objects that used it fall back to no material (the default clay look), asset parts too; material overrides of placed assets that point to it are removed, so those parts show the object\'s override for all parts ("*") if it has one, else the asset\'s own material. Its textures stay in the document. Returns the ids of the objects that lost it.',
     params: z.object({ id: materialRef }),
     run(ctx, p) {
       const state = docState(ctx);

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, selectActiveDoc, selectDocState, services, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
 import { createImagingService } from '../../imaging/service';
-import { createTexture } from './paintActions';
+import { createTexture, stepLayer } from './paintActions';
 import { usePaint } from './paintStore';
 
 const doc = () => selectActiveDoc(useApp.getState());
@@ -54,5 +54,27 @@ describe('createTexture', () => {
     const first = useApp.getState().docs[id].state;
     expect(Object.values(first.materials)[0].baseColor).toBe('#ffffff');
     expect(Object.keys(first.textures)).toHaveLength(1);
+  });
+});
+
+describe('stepLayer', () => {
+  beforeEach(() => {
+    services.imaging = createImagingService();
+    useApp.setState(createAppState(), true);
+  });
+
+  it('takes a second step from where the first one left the layer', async () => {
+    const { id } = (await execute('paint.create_texture', { name: 'T', width: 16, height: 16 })) as { id: string };
+    await execute('paint.add_layer', { textureId: id, name: 'Two' });
+    await execute('paint.add_layer', { textureId: id, name: 'Three' });
+    const names = () => state().textures[id].layers!.map((l) => l.name);
+    const [bottom] = state().textures[id].layers!;
+    const before = names();
+    // Two key presses before the first move is committed.
+    await Promise.all([stepLayer(id, bottom.id, 1), stepLayer(id, bottom.id, 1)]);
+    expect(names()).toEqual([before[1], before[2], before[0]]);
+    // Past the end nothing happens.
+    await stepLayer(id, bottom.id, 1);
+    expect(names()).toEqual([before[1], before[2], before[0]]);
   });
 });

@@ -7,11 +7,12 @@ import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
 import { LiveEdit } from '../live';
 import { UnitSlider } from '../materialControls';
+import { layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
-import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, unwrapTarget, updateLayer } from './paintActions';
+import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
 import { createThumbnailCache } from './thumbnailCache';
 
@@ -250,6 +251,7 @@ function LayerRow({
   texture,
   layer,
   active,
+  tabStop,
   drop,
   onDragStart,
   onDragOver,
@@ -259,6 +261,7 @@ function LayerRow({
   texture: Texture;
   layer: PaintLayer;
   active: boolean;
+  tabStop: boolean;
   /** Where a dragged layer would land relative to this row. */
   drop: 'above' | 'below' | null;
   onDragStart(): void;
@@ -269,14 +272,24 @@ function LayerRow({
   const thumbnail = useLayerThumbnail(layer, texture);
   const [renaming, setRenaming] = useState(false);
   const reverting = useRef(false);
+  const row = useRef<HTMLLIElement>(null);
   const t = useT().paint;
   const toggle = layer.visible ? t.hideLayer(layer.name) : t.showLayer(layer.name);
   return (
     <li
+      ref={row}
       draggable={!renaming}
       aria-current={active}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      tabIndex={tabStop ? 0 : -1}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
+      onKeyDown={(e) =>
+        layerRowKeyDown(e, {
+          select: () => selectLayer(texture.id, layer.id),
+          rename: () => setRenaming(true),
+          move: (by) => void stepLayer(texture.id, layer.id, by),
+        })
+      }
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', layer.name);
@@ -321,11 +334,11 @@ function LayerRow({
             setRenaming(false);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-            if (e.key === 'Escape') {
-              reverting.current = true;
-              e.currentTarget.blur();
-            }
+            if (e.key !== 'Enter' && e.key !== 'Escape') return;
+            e.preventDefault();
+            reverting.current = e.key === 'Escape';
+            // Back to the row for the next key; leaving the field commits or reverts.
+            row.current?.focus();
           }}
         />
       ) : (
@@ -390,6 +403,7 @@ function Layers({ texture, active }: { texture: Texture; active: PaintLayer | un
               texture={texture}
               layer={layer}
               active={layer === active}
+              tabStop={active ? layer === active : row === 0}
               drop={drag && drag.gap === row ? 'above' : drag && drag.gap === row + 1 && row === shown.length - 1 ? 'below' : null}
               onDragStart={() => setDrag({ id: layer.id, gap: null })}
               onDragOver={(e) => {

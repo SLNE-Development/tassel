@@ -125,6 +125,23 @@ export const updateLayer = (textureId: string, layerId: string, change: { name?:
 /** `index` counts from the bottom, like `Texture.layers`. */
 export const moveLayer = (textureId: string, layerId: string, index: number) => run(() => execute('paint.move_layer', { textureId, layerId, index }));
 
+let steps: Promise<unknown> = Promise.resolve();
+
+/** Moves a layer one step up (1) or down (-1). Steps wait for each other: a move takes time, and the next one starts where it ended. */
+export function stepLayer(textureId: string, layerId: string, by: 1 | -1): Promise<unknown> {
+  // The document of the key press, even if the tab changes while a step waits.
+  const documentId = useApp.getState().activeDocId;
+  steps = steps.then(() =>
+    run(async () => {
+      const layers = useApp.getState().docs[documentId]?.state.textures[textureId]?.layers ?? [];
+      const from = layers.findIndex((l) => l.id === layerId);
+      const index = from + by;
+      if (from >= 0 && index >= 0 && index < layers.length) await execute('paint.move_layer', { textureId, layerId, index }, { documentId });
+    }),
+  );
+  return steps;
+}
+
 export { activeLayerOf };
 
 const toolKeys = { brush: 'B', eraser: 'E', picker: 'I' } as const;

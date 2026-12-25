@@ -380,6 +380,9 @@ export function PixelEditor() {
     };
 
     const onDown = (e: PointerEvent) => {
+      // The preventDefault below also keeps the focus where it is. A focused row would go on taking Space
+      // (and with it change the painted layer), arrows, Home and End.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const tool = usePixel.getState().tool;
       const panning = e.button === 1 || (e.button === 0 && space) || (e.button === 2 && tool !== 'picker');
       if (panning) {
