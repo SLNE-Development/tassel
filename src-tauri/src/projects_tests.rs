@@ -175,3 +175,23 @@ fn a_change_of_case_does_not_replace_another_file() {
   assert_eq!(std::fs::read_to_string(root.join("stone.png")).unwrap(), "lower");
   assert_eq!(std::fs::read_to_string(root.join("Stone.png")).unwrap(), "upper");
 }
+
+/// A link to a folder. A junction on Windows: unlike a symbolic link it needs no extra rights.
+fn link_dir(target: &Path, link: &Path) {
+  #[cfg(unix)]
+  std::os::unix::fs::symlink(target, link).unwrap();
+  #[cfg(windows)]
+  assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).status().unwrap().success());
+}
+
+#[test]
+fn two_links_to_one_target_are_two_entries() {
+  let dir = TempDir::new("projects-two-links");
+  let root = dir.0.as_path();
+  std::fs::create_dir_all(root.join("models")).unwrap();
+  link_dir(&root.join("models"), &root.join("first"));
+  link_dir(&root.join("models"), &root.join("second"));
+  let error = rename(root, "first", "second").unwrap_err();
+  assert!(error.contains("already exists"), "{error}");
+  assert!(root.join("first").exists() && root.join("second").exists());
+}

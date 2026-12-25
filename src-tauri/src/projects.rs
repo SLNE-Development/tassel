@@ -431,9 +431,10 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   Ok(target)
 }
 
-/// Whether two paths name one entry on disk. A link and the file it points to are two.
+/// Whether two paths name one entry on disk. A link is never the same as anything: resolving it would
+/// compare what it points to, and two links to one target are two entries.
 fn same_entry(a: &Path, b: &Path) -> bool {
-  a.is_symlink() == b.is_symlink() && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+  !a.is_symlink() && !b.is_symlink() && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Moves a file or folder of the project to the trash (the recycle bin on Windows).
