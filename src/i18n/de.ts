@@ -998,6 +998,7 @@ export const de = {
   toasts: {
     failed: 'Das hat nicht geklappt',
     saved: 'Gespeichert',
+    savedStillUnsaved: 'Gespeichert, aber es gibt noch ungespeicherte Änderungen',
     exported: 'Exportiert',
     glbWritten: 'GLB-Datei geschrieben',
     gltfWritten: 'glTF-Datei geschrieben',

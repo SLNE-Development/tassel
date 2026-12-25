@@ -2,8 +2,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { factoryModelName } from '../core/modelFiles';
+import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
+import { suggestedFileName } from './fileNames';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
 
@@ -28,12 +30,6 @@ function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
 }
 
-/** Characters that are not allowed in Windows file names are replaced so the dialog accepts the suggestion. */
-function suggestedFileName(name: string, extension: string): string {
-  const safe = name.replace(/[<>:"/\\|?*]/g, '_').trim() || getT().documents.untitled;
-  return `${safe}.${extension}`;
-}
-
 /** Shows an open dialog and loads the chosen .tessel project into a new tab. */
 export async function openProject(): Promise<void> {
   requireDesktop();
@@ -47,10 +43,12 @@ export async function openProject(): Promise<void> {
 export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
-  let path = opts?.saveAs ? null : current.filePath;
+  // A path set over MCP may name another file (a model .json, a .gltf): never write over that with project text.
+  const own = current.filePath && isProjectPath(current.filePath) ? current.filePath : null;
+  let path = opts?.saveAs ? null : own;
   if (!path) {
     const chosen = await save({
-      defaultPath: current.filePath ?? suggestedFileName(documentName(current), 'tessel'),
+      defaultPath: own ?? suggestedFileName(documentName(current), 'tessel'),
       filters: [projectFilter()],
     });
     if (!chosen) return false;
@@ -58,9 +56,10 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
   }
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
   // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.
-  const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string };
+  const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string; revision: string };
   await invoke('write_text_file', { path, contents: doc.json });
-  await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path) });
+  // With the revision, what changed while the file was written stays unsaved.
+  await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision });
   return true;
 }
 

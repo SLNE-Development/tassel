@@ -62,7 +62,8 @@ function CloseDocDialog() {
     try {
       // Saving works on the active document, so bring this one to the front first.
       await execute('document.switch', { id });
-      if (await saveActiveDoc()) await execute('document.close', { id });
+      // Asks again if something changed while the file was written.
+      if (await saveActiveDoc()) await requestCloseDoc(id, true);
     } catch (error) {
       notifyError(error);
     }
