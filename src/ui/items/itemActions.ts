@@ -1,6 +1,7 @@
 // Actions, file handling and project integration of item definition documents.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
+import { safeFileName, suggestedFileName } from '../../bridge/fileNames';
 import { execute, selectActiveDoc, selectDocState, useApp } from '../../app/store';
 import { ITEM_DEFINITION_ONLY, MINECRAFT_ONLY } from '../../core/formats';
 import { looksLikeItemDefinition } from '../../core/minecraft/items/codec';
@@ -55,7 +56,9 @@ export async function saveItemDefinition(saveAs = false): Promise<boolean> {
   let path = !saveAs && doc.filePath?.toLowerCase().endsWith('.json') ? doc.filePath : null;
   if (!path) {
     const { project, prefix } = packContext(doc.filePath);
-    const suggestion = project ? absolutePath(project.path, prefix + itemFilePath(item)) : `${item.id.split('/').pop()}.json`;
+    // Namespace and id come from the document: each part of them stays one folder or file name.
+    const safe = { namespace: safeFileName(item.namespace), id: item.id.split('/').map(safeFileName).join('/') };
+    const suggestion = project ? absolutePath(project.path, prefix + itemFilePath(safe)) : suggestedFileName(item.id.split('/').pop()!, 'json');
     const chosen = await save({ defaultPath: suggestion, filters: [{ name: getT().files.formats.json, extensions: ['json'] }] });
     if (!chosen) return false;
     path = chosen.toLowerCase().endsWith('.json') ? chosen : `${chosen}.json`;

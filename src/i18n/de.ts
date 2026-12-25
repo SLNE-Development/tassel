@@ -2248,6 +2248,7 @@ export const de = {
     delete: 'Löschen',
     unlink: 'Verknüpfung lösen',
     reloaded: (n: number) => (n === 1 ? 'Asset neu geladen' : `${num(n)} Assets neu geladen`),
+    linkRefused: (path: string, more: number) => `Tessel öffnet „${path}“${more > 0 ? ` und ${num(more)} weitere verknüpfte ${more === 1 ? 'Datei' : 'Dateien'}` : ''} wegen des Netzwerkpfads nicht von selbst. Zum erneuten Verknüpfen die Datei über „Asset aus Datei …“ an diesem Netzwerkpfad noch einmal auswählen (nicht über einen Laufwerksbuchstaben). Die Verknüpfung bleibt im Dokument erhalten.`,
     asset: 'Asset',
     pickAsset: 'Asset wählen',
     overrides: 'Material pro Teil',
