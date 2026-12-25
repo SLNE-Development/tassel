@@ -19,6 +19,8 @@ export interface Rect {
 
 /** Relative depth tolerance of the occlusion test. */
 const DEPTH_EPSILON = 2e-3;
+/** A pixel centre this close to the outline of a face (in pixels) lies on it, up to rounding. */
+const OUTLINE_PX = 0.01;
 /** Floor of the orthographic depth extent, so that a flat mesh facing the camera still has a tolerance (in view units). */
 const ORTHO_MIN_SPREAD = 0.05;
 
@@ -38,6 +40,8 @@ export class ElementPicker {
   private readonly depthSpread: number;
   private readonly depth: Float32Array | null = null;
   private readonly ids: Int32Array | null = null;
+  /** Per pixel: 1 if its centre lies inside the face in `ids`, not just on the face's outline. */
+  private readonly inside: Uint8Array | null = null;
 
   constructor(
     private readonly target: PickMesh,
@@ -90,6 +94,7 @@ export class ElementPicker {
     if (occlusion) {
       this.depth = new Float32Array(width * height).fill(-Infinity);
       this.ids = new Int32Array(width * height).fill(-1);
+      this.inside = new Uint8Array(width * height);
       this.rasterise();
     }
   }
@@ -99,7 +104,8 @@ export class ElementPicker {
     const { screen, valid, width, height } = this;
     const depth = this.depth!;
     const ids = this.ids!;
-    const { cornerVertex, triToFace } = this.target;
+    const inside = this.inside!;
+    const { cornerVertex, triToFace, mesh } = this.target;
     for (let t = 0; t < triToFace.length; t++) {
       const a = cornerVertex[t * 3] * 3;
       const b = cornerVertex[t * 3 + 1] * 3;
@@ -122,6 +128,17 @@ export class ElementPicker {
       const minY = Math.max(0, Math.floor(Math.min(ay, by, cy)));
       const maxY = Math.min(height - 1, Math.floor(Math.max(ay, by, cy)));
       const face = triToFace[t];
+      // How far a pixel centre must be from each side (opposite a, b, c) to count as inside the face.
+      // Zero for the diagonals that triangulation adds: those are no outline.
+      const loop = mesh.faces[face];
+      const margin = (u: number, v: number): number => {
+        const apart = Math.abs(loop.indexOf(cornerVertex[u]) - loop.indexOf(cornerVertex[v]));
+        if (apart !== 1 && apart !== loop.length - 1) return -Infinity;
+        return (OUTLINE_PX * Math.hypot(screen[cornerVertex[u] * 3] - screen[cornerVertex[v] * 3], screen[cornerVertex[u] * 3 + 1] - screen[cornerVertex[v] * 3 + 1])) / Math.abs(area);
+      };
+      const ma = margin(t * 3 + 1, t * 3 + 2);
+      const mb = margin(t * 3 + 2, t * 3);
+      const mc = margin(t * 3, t * 3 + 1);
       for (let y = minY; y <= maxY; y++) {
         const py = y + 0.5;
         for (let x = minX; x <= maxX; x++) {
@@ -136,6 +153,7 @@ export class ElementPicker {
           if (inverseW > depth[i]) {
             depth[i] = inverseW;
             ids[i] = face;
+            inside[i] = wa > ma && wb > mb && wc > mc ? 1 : 0;
           }
         }
       }
@@ -272,10 +290,11 @@ export class ElementPicker {
 
   /**
    * Faces in the rectangle: with occlusion every face that is seen inside it, without (wireframe)
-   * every face whose centre is inside it.
+   * every face whose centre is inside it. A pixel on the outline of a face does not count as seeing it:
+   * on a silhouette the hidden face behind it can own that pixel.
    */
   boxFaces(rect: Rect): number[] {
-    const { ids, width, height, screen: s } = this;
+    const { ids, inside, width, height, screen: s } = this;
     if (ids) {
       const found = new Set<number>();
       const x0 = Math.max(0, Math.floor(rect.x0));
@@ -285,7 +304,7 @@ export class ElementPicker {
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
           const id = ids[y * width + x];
-          if (id >= 0) found.add(id);
+          if (id >= 0 && inside![y * width + x]) found.add(id);
         }
       }
       return [...found];

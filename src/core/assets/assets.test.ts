@@ -3,7 +3,7 @@ import { commandsById } from '../commands/index';
 import { runCommand, type CommandContext } from '../commands/registry';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
-import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
+import type { AppState, Cuboid, CuboidFace, DocState, ExportService, Material, SceneObject } from '../types';
 import { flattenAssets, installAsset, subMesh } from './model';
 
 let app: AppState;
@@ -248,6 +248,14 @@ describe('installAsset keeps what other assets use', () => {
   it('keeps a material and its texture that a part of another asset definition refers to', () => {
     const after = reloadB(document(undefined, [null, 'b~m']));
     expect(Object.keys(after.materials)).toEqual(['b~m']);
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('keeps a texture that a cuboid face shows directly', () => {
+    const before = document(undefined, [null, null]);
+    const face = { texture: 'b~t' } as CuboidFace;
+    const cuboid = { faces: { north: face } } as unknown as Cuboid;
+    const after = reloadB({ ...before, objects: { ...before.objects, box: { ...instance(), id: 'box', asset: undefined, cuboid } } });
     expect(Object.keys(after.textures)).toEqual(['b~t']);
   });
 

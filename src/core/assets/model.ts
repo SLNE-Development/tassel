@@ -234,9 +234,11 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
   Object.assign(materials, loaded.materials);
-  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) still maps them.
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) or cuboid face uses them.
   const mapped = new Set<string>();
   for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  // Cuboid faces show textures without a material.
+  for (const obj of Object.values(state.objects)) for (const face of Object.values(obj.cuboid?.faces ?? {})) if (face.texture) mapped.add(face.texture);
   for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;

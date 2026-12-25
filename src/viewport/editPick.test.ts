@@ -156,3 +156,48 @@ describe('ElementPicker with the orthographic camera of the viewport', () => {
     expect(wrong).toEqual([]);
   });
 });
+
+describe('box selection of faces over a whole cube', () => {
+  // A preset frames the object: the camera looks at its centre, so silhouette edges run through pixel centres.
+  const direction = viewDirection('iso');
+
+  function cameraMatrix(kind: 'orthographic' | 'perspective', distance: number, aspect: number): Matrix4 {
+    const user = new PerspectiveCamera(50, aspect, 0.1, 1000);
+    user.position.copy(direction).multiplyScalar(distance);
+    user.lookAt(0, 0, 0);
+    const camera = kind === 'orthographic' ? new OrthographicCamera() : user;
+    camera.coordinateSystem = WebGPUCoordinateSystem;
+    (camera as unknown as { _reversedDepth: boolean })._reversedDepth = true;
+    if (camera !== user) poseOrthographic(camera as OrthographicCamera, user, new Vector3());
+    else camera.updateProjectionMatrix();
+    return matrix(camera);
+  }
+
+  it.each(['orthographic', 'perspective'] as const)('%s: selects exactly the three visible faces at any canvas size and distance', (kind) => {
+    const wrong: string[] = [];
+    for (const [width, height] of [[400, 300], [500, 500], [640, 480], [800, 600], [801, 601], [1024, 768]]) {
+      for (let distance = 5; distance <= 17; distance += 0.5) {
+        const picker = new ElementPicker(cube(), cameraMatrix(kind, distance, width / height), width, height, true, kind === 'orthographic');
+        const faces = picker.boxFaces({ x0: 0, y0: 0, x1: width, y1: height }).sort().join();
+        if (faces !== '0,2,4') wrong.push(`${width}x${height} at ${distance}: ${faces}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('selects a face that is only a few pixels wide, and one along its inner diagonal', () => {
+    const quad = (positions: number[]): PickMesh => ({
+      mesh: { positions, faces: [[0, 1, 2, 3]] },
+      vertexPositions: new Float32Array(positions),
+      edgeVertices: new Uint32Array([0, 1, 1, 2, 2, 3, 3, 0]),
+      cornerVertex: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      triToFace: new Uint32Array([0, 0]),
+    });
+    const faces = (positions: number[], box: { x0: number; y0: number; x1: number; y1: number }) =>
+      new ElementPicker(quad(positions), matrix(orthographic(10)), SIZE, SIZE, true, true).boxFaces(box);
+    // 0.06 units are 1.5 pixels of the 200.
+    expect(faces([-1, -0.03, 0, 1, -0.03, 0, 1, 0.03, 0, -1, 0.03, 0], ALL)).toEqual([0]);
+    // The pixel in the middle of this square lies on the diagonal its two triangles share.
+    expect(faces([-1.02, -1.02, 0, 1, -1.02, 0, 1, 1, 0, -1.02, 1, 0], { x0: 99, y0: 100, x1: 99, y1: 100 })).toEqual([0]);
+  });
+});

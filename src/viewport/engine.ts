@@ -370,6 +370,8 @@ export class ViewportEngine {
       // Lets the UI (and tests) see which backend is in use.
       this.container.dataset.backend = this.backend;
       this.surfaces.init(this.renderer);
+      // A camera call may have synced already, without the environment the renderer has only now.
+      this.needsSync = true;
       this.resize();
     });
     this.ready.catch((error) => {

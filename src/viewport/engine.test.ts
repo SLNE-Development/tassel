@@ -389,3 +389,73 @@ describe('a lost graphics device', () => {
     expect(unavailable).not.toHaveBeenCalled();
   });
 });
+
+describe('a camera call before the renderer is ready', () => {
+  it.each(['active', 'given'])('does not leave material shading without its environment (%s document)', async (which) => {
+    engine.dispose();
+    await run('view.set_shading', { shading: 'material' });
+    engine = new ViewportEngine(document.createElement('div') as unknown as HTMLElement);
+    inside = engine;
+    engine.service.getCamera(which === 'given' ? { id: useApp.getState().activeDocId, state: state() } : undefined);
+    await inside.ready;
+
+    expect(inside.scene.environment).not.toBeNull();
+  });
+});
+
+describe('edit mode picking through the orthographic camera', () => {
+  it('does not select the hidden vertex of a cube', async () => {
+    await run('view.set_tool', { tool: 'select' });
+    useApp.setState((app) => ({ preferences: { ...app.preferences, viewportProjection: 'orthographic' } }));
+    await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    engine.service.setView('iso');
+    inside.syncIfNeeded();
+
+    // A box over the whole viewport.
+    inside.onPointerDown({ button: 0, clientX: 0, clientY: 0 });
+    inside.onPointerMove({ clientX: 799, clientY: 599 });
+    inside.onPointerUp({ button: 0, clientX: 799, clientY: 599, shiftKey: false });
+    await settle();
+
+    expect(state().edit?.vertices).toHaveLength(7);
+  });
+});
+
+describe('the preview of an edit mode drag that was committed to a document in the background', () => {
+  it('is taken back, as nothing rebuilds it for that document', async () => {
+    const first = useApp.getState().activeDocId;
+    const { id } = await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    await run('mesh.select', { indices: [0] });
+    startDrag();
+    const view = inside.entries.get(id).edit;
+    const x = view.vertexPositions[0];
+    moveGizmo(1);
+    expect(view.vertexPositions[0]).toBeCloseTo(x + 1);
+    await run('document.new', {});
+    await release();
+
+    expect(state(first).objects[id].mesh.positions[0]).toBeCloseTo(x + 1);
+    expect(view.vertexPositions[0]).toBe(x);
+  });
+});
+
+describe('a picture of the studio view during a drag', () => {
+  it('is drawn with the materials, as the screen shows them', async () => {
+    const { id } = await run('scene.add_primitive', { type: 'cube' });
+    await run('material.create', { name: 'Stone', assignTo: [id] });
+    useApp.setState({ renderer: 'studio' });
+    startDrag();
+    const drawn: unknown[] = [];
+    inside.renderer.render.mockImplementation((scene: any) => {
+      if (scene !== inside.backStage?.scene) return;
+      scene.traverse((object: any) => object.userData.id === id && drawn.push(object.material));
+    });
+    await engine.service.screenshot({ width: 64, height: 64, view: 'current', fit: false });
+
+    expect(drawn).toHaveLength(1);
+    expect(inside.clay).not.toContain(drawn[0]);
+    await release();
+  });
+});
