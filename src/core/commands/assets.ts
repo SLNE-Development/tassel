@@ -352,7 +352,7 @@ export const assetCommands = [
     description:
       'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). ' +
       'An asset with several parts becomes one object per part (named `<object>/<part>`, with the material that part was drawn with) in a new group named after the object, inside the group the object was in. ' +
-      'The first part keeps the object\'s id; every part keeps its transform, visibility, modifiers, metadata and animation. A boolean modifier that used the object as its target now uses the first part only (named in `warnings`). ' +
+      'The first part keeps the object\'s id; every part keeps its transform, visibility, modifiers, metadata and animation. A boolean modifier that used the object as its target (difference or union) becomes one modifier per part, at the same place in the stack; an intersect cannot be split like that and uses the first part only (named in `warnings`). ' +
       'Returns `unlinked` (the given objects) and `objects` (the ids of all resulting objects). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
     params: z.object({ ids: z.array(z.string()).optional() }),
     run(ctx, p) {
@@ -394,7 +394,22 @@ export const assetCommands = [
         split.set(id, partIds);
       }
       const all = (id: string) => split.get(id) ?? [id];
-      const users = state.order.filter((id) => state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && split.has(m.targetId)));
+      // A boolean that cut with a split object does so with each part in turn, which gives the same result for
+      // difference and union. Intersecting with one part after the other would not, so that keeps the first part.
+      const narrowed = new Set<string>();
+      for (const id of state.order.flatMap(all)) {
+        const obj = objects[id] ?? state.objects[id];
+        if (!obj.modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && split.has(m.targetId))) continue;
+        const modifiers = obj.modifiers.flatMap((m) => {
+          const parts = m.type === 'boolean' && m.targetId !== null ? split.get(m.targetId) : undefined;
+          if (m.type !== 'boolean' || !parts) return [m];
+          if (m.operation !== 'intersect') return parts.map((targetId, n) => ({ ...m, id: n === 0 ? m.id : newId(), targetId }));
+          // Its target is the first part already: that one kept the object's id.
+          narrowed.add(obj.name);
+          return [m];
+        });
+        objects[id] = { ...obj, modifiers };
+      }
       const animation = duplicateTracks(state.animation, [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const)));
       updateDocState(ctx, (s) => ({
         ...s,
@@ -405,8 +420,8 @@ export const assetCommands = [
         groupOrder: [...s.groupOrder, ...Object.keys(groups)],
         ...(animation ? { animation } : {}),
       }));
-      const warnings = users.length
-        ? [`The boolean modifiers of ${users.map((id) => JSON.stringify(state.objects[id].name)).join(', ')} used an object that was split into parts: their target is now only its first part.`]
+      const warnings = narrowed.size
+        ? [`The intersect modifiers of ${[...narrowed].map((name) => JSON.stringify(name)).join(', ')} used an object that was split into parts: their target is now only its first part.`]
         : [];
       return { unlinked: ids, objects: ids.flatMap(all), ...(warnings.length ? { warnings } : {}) };
     },

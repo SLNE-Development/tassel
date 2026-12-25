@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_KEYS } from '../animation';
 import { worldBounds } from '../bounds';
+import { evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { volume } from '../modifiers/testing';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, withDoc } from '../state';
 import type { AppState, DocState, Vec3 } from '../types';
@@ -102,7 +104,7 @@ describe('asset.unlink', () => {
     expect(state().groups[obj(first).groupId!].parentId).toBe(outer);
   });
 
-  it('copies the animation to every part and warns about boolean modifiers that used the object', async () => {
+  it('copies the animation to every part and lets boolean modifiers that used the object use every part', async () => {
     const { asset } = await redBlue();
     const { id: placed } = await run('asset.place', { asset });
     await run('anim.set_key', { ids: [placed], frame: 10, position: [0, 4, 0] });
@@ -113,9 +115,8 @@ describe('asset.unlink', () => {
 
     const [first, second] = result.objects;
     expect(state().animation!.tracks[second]).toEqual(state().animation!.tracks[first]);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain('"Würfel"');
-    expect(obj(cutter).modifiers[0]).toMatchObject({ targetId: first });
+    expect(result.warnings).toBeUndefined();
+    expect(obj(cutter).modifiers).toMatchObject([{ targetId: first }, { targetId: second }]);
   });
 
   describe('at the key limit of the document', () => {
@@ -144,6 +145,105 @@ describe('asset.unlink', () => {
       expect(opened.animation!.tracks[first].position).toHaveLength(MAX_KEYS / 2);
       expect(opened.animation!.tracks[second].position).toHaveLength(MAX_KEYS / 2);
     });
+  });
+});
+
+describe('asset.unlink of a cutter with several parts', () => {
+  beforeAll(initModifiers);
+
+  const evaluated = (id: string) => volume(evaluateObject(state(), id).mesh);
+
+  /**
+   * An asset of two cubes of volume 1 placed half above a 5 x 2 x 2 wall: each cube shares 0.5 with the wall,
+   * so difference leaves 19, union gives 21 and intersect 1.
+   */
+  async function wallAndCutter(operation: string) {
+    const a = (await run('scene.add_primitive', { type: 'cube', size: 1, materialId: (await run('material.create', { name: 'A' })).id })).id;
+    const b = (await run('scene.add_primitive', { type: 'cube', size: 1, position: [2, 0, 0], materialId: (await run('material.create', { name: 'B' })).id })).id;
+    const asset = (await run('asset.define', { fromIds: [a, b], name: 'Schneider' })).id;
+    await run('scene.delete_objects', { ids: [a, b] });
+    const cutter = (await run('asset.place', { asset })).id;
+    const bounds = worldBounds(state(), [cutter])!;
+    const [x, y, z] = [(bounds.min[0] + bounds.max[0]) / 2, bounds.min[1] - 0.5, (bounds.min[2] + bounds.max[2]) / 2];
+    const wall = (await run('scene.add_primitive', { type: 'cube', dimensions: [5, 2, 2], position: [x, y, z], name: 'Wand' })).id;
+    const modifier = (await run('modifier.add', { objectId: wall, type: 'boolean', operation, targetId: cutter })).id;
+    return { asset, cutter, wall, modifier };
+  }
+
+  it.each([
+    ['difference', 19],
+    ['union', 21],
+  ])('%s: one modifier per part keeps the result, without a warning', async (operation, expected) => {
+    const { cutter, wall, modifier } = await wallAndCutter(operation);
+    expect(evaluated(wall)).toBeCloseTo(expected, 4);
+
+    const result = await run('asset.unlink', { ids: [cutter] });
+
+    expect(evaluated(wall)).toBeCloseTo(expected, 4);
+    expect(result.warnings).toBeUndefined();
+    const modifiers = obj(wall).modifiers;
+    expect(modifiers).toMatchObject(result.objects.map((targetId: string) => ({ type: 'boolean', operation, targetId, enabled: true })));
+    expect(modifiers[0].id).toBe(modifier);
+    expect(modifiers[1].id).not.toBe(modifier);
+  });
+
+  it('keeps the place in the stack, and a disabled modifier stays disabled', async () => {
+    const { cutter, wall, modifier } = await wallAndCutter('difference');
+    const before = (await run('modifier.add', { objectId: wall, type: 'boolean', targetId: null })).id;
+    await run('modifier.move', { objectId: wall, modifierId: before, index: 0 });
+    const after = (await run('modifier.add', { objectId: wall, type: 'boolean', targetId: null })).id;
+    await run('modifier.update', { objectId: wall, modifierId: modifier, enabled: false });
+
+    const [first, second] = (await run('asset.unlink', { ids: [cutter] })).objects;
+
+    const modifiers = obj(wall).modifiers;
+    expect(modifiers.map((m) => m.type === 'boolean' && [m.targetId, m.enabled])).toEqual([[null, true], [first, false], [second, false], [null, true]]);
+    expect([modifiers[0].id, modifiers[1].id, modifiers[3].id]).toEqual([before, modifier, after]);
+    expect(evaluated(wall)).toBeCloseTo(20, 4);
+    for (const m of [modifiers[1], modifiers[2]]) await run('modifier.update', { objectId: wall, modifierId: m.id, enabled: true });
+    expect(evaluated(wall)).toBeCloseTo(19, 4);
+  });
+
+  it('intersect: keeps one modifier on the first part and warns, as parts cannot be intersected one by one', async () => {
+    const { cutter, wall, modifier } = await wallAndCutter('intersect');
+    expect(evaluated(wall)).toBeCloseTo(1, 4);
+
+    const result = await run('asset.unlink', { ids: [cutter] });
+
+    expect(obj(wall).modifiers).toMatchObject([{ id: modifier, operation: 'intersect', targetId: result.objects[0] }]);
+    expect(evaluated(wall)).toBeCloseTo(0.5, 4);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('"Wand"');
+  });
+
+  it.each([
+    ['the user first', false],
+    ['the cutter first', true],
+  ])('gives every part of a user that is unlinked too the modifiers (%s)', async (_, reverse) => {
+    const { asset, cutter } = await wallAndCutter('difference');
+    const user = (await run('asset.place', { asset })).id;
+    await run('scene.set_transform', { items: [{ id: user, position: obj(cutter).transform.position.map((v, i) => (i === 1 ? v - 0.5 : v)) }] });
+    await run('modifier.add', { objectId: user, type: 'boolean', targetId: cutter });
+    expect(evaluated(user)).toBeCloseTo(1, 4);
+
+    const ids = reverse ? [cutter, user] : [user, cutter];
+    const result = await run('asset.unlink', { ids });
+
+    const userParts = result.objects.slice(reverse ? 2 : 0, reverse ? 4 : 2) as string[];
+    const cutterParts = result.objects.slice(reverse ? 0 : 2, reverse ? 2 : 4) as string[];
+    for (const id of userParts) {
+      expect(obj(id).modifiers).toMatchObject(cutterParts.map((targetId) => ({ targetId })));
+      expect(new Set(obj(id).modifiers.map((m) => m.id)).size).toBe(2);
+    }
+    expect(userParts.reduce((sum, id) => sum + evaluated(id), 0)).toBeCloseTo(1, 4);
+  });
+
+  it('is one undo step', async () => {
+    const { cutter } = await wallAndCutter('difference');
+    const before = state();
+    await run('asset.unlink', { ids: [cutter] });
+    await run('history.undo');
+    expect(state()).toBe(before);
   });
 });
 

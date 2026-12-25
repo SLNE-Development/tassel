@@ -407,6 +407,13 @@ export function dispatch(id: string, params?: unknown): Promise<unknown> {
   return execute(id, params).catch(notifyError);
 }
 
+/** Unlinks a placed asset (the properties panel's button). */
+export async function unlinkAsset(id: string): Promise<void> {
+  const result = (await dispatch('asset.unlink', { ids: [id] })) as { warnings?: string[] } | undefined;
+  // The texts come from the command, like error messages.
+  if (result?.warnings) notifyInfo(getT().prefabs.unlink, result.warnings.join(' '));
+}
+
 // --- Shortcuts -------------------------------------------------------------------------------
 
 interface Combo {
