@@ -1,4 +1,5 @@
 // Export of Minecraft cuboid elements through the general (mesh) formats.
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { addTexture, minecraftApp, testApp } from '../core/minecraft/testing';
 import { fromBase64 } from './bytes';
@@ -149,6 +150,29 @@ describe('sidedness of exported faces', () => {
     // In each element the two quads lie back to back.
     expect(pairs).toHaveLength(2);
     expect(pairs.flat()).not.toContain(true);
+  });
+
+  it('winds element faces so that their front is outside', async () => {
+    const t = await minecraftApp();
+    await t.run('cuboid.add', {});
+    const { json, bin } = await glbParts(t.state());
+    const read = (index: number) => {
+      const accessor = json.accessors[index];
+      const view = json.bufferViews[accessor.bufferView];
+      const data = bin.slice(view.byteOffset, view.byteOffset + view.byteLength);
+      return accessor.componentType === 5126 ? new Float32Array(data.buffer) : new Uint16Array(data.buffer);
+    };
+    const [primitive] = json.meshes[0].primitives;
+    const { min, max } = json.accessors[primitive.attributes.POSITION];
+    const positions = read(primitive.attributes.POSITION);
+    const indices = read(primitive.indices);
+    expect(indices).toHaveLength(36);
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromArray(positions, indices[i + k] * 3));
+      const outwards = a.clone().add(b).add(c).divideScalar(3).sub(new Vector3().fromArray(min).add(new Vector3().fromArray(max)).divideScalar(2));
+      // Counter-clockwise seen from the front, as glTF wants it.
+      expect(b.clone().sub(a).cross(c.clone().sub(a)).dot(outwards)).toBeGreaterThan(0);
+    }
   });
 
   it('does the same for faces without a texture, which stay without a material', async () => {
