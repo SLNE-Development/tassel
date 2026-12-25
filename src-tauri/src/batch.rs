@@ -936,7 +936,7 @@ async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Op
   frontend.call(command, Value::Object(params), crate::bridge::UNLIMITED).await
 }
 
-/// The documents a rollback could not put back because they were closed meanwhile (`notRestored` of its reply), if any.
+/// The documents a rollback could not put back because they were closed, by the batch or by somebody else (`notRestored` of its reply, each with `closedBy`), if any.
 fn not_restored_of(reply: &Value) -> Option<Value> {
   reply.get("notRestored").filter(|list| list.as_array().is_some_and(|list| !list.is_empty())).cloned()
 }

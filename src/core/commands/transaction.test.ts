@@ -305,8 +305,38 @@ describe('a rollback tells what it could not put back (#123)', () => {
     await agent('scene.add_primitive', { type: 'cube' }, other);
     await run('document.close', { id: other });
     const result = await agent('history.rollback_transaction', { label: 'tx' });
-    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei' }] });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'other' }] });
     expect(result.reason).toMatch(/closed/);
+  });
+
+  it('says so when the batch itself closed a document it had edited', async () => {
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' }, other);
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
+    expect(result.reason).toMatch(/batch itself/);
+  });
+
+  it('lists a document the batch only closed, next to the ones put back', async () => {
+    const first = doc().id;
+    const before = doc().state;
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: true, restored: 1, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
+    expect(app.docs[first].state).toBe(before);
+  });
+
+  it('is not a rollback when the batch only closed a document', async () => {
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
   });
 
   it('is rolled back, with the closed document listed, when others were put back', async () => {
@@ -318,7 +348,7 @@ describe('a rollback tells what it could not put back (#123)', () => {
     await agent('scene.add_primitive', { type: 'cube' }, other);
     await run('document.close', { id: other });
     const result = await agent('history.rollback_transaction', { label: 'tx' });
-    expect(result).toMatchObject({ rolledBack: true, restored: 1, notRestored: [{ id: other, name: 'Zwei' }] });
+    expect(result).toMatchObject({ rolledBack: true, restored: 1, notRestored: [{ id: other, name: 'Zwei', closedBy: 'other' }] });
     expect(app.docs[first].state).toBe(before);
   });
 

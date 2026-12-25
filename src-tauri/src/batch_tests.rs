@@ -1193,8 +1193,8 @@ fn a_transaction_that_could_not_be_undone_or_recorded_says_so() {
 
 #[test]
 fn a_rollback_names_the_documents_it_could_not_put_back() {
-  let closed = json!([{ "id": "d1", "name": "Chair" }]);
-  let reason = "the documents the batch changed were closed meanwhile: \"Chair\"";
+  let closed = json!([{ "id": "d1", "name": "Chair", "closedBy": "batch" }]);
+  let reason = "the documents the batch changed are gone, nothing could be undone (closed by the batch itself: \"Chair\")";
   for (answer, expected) in [
     (json!({ "rolledBack": true, "restored": 1, "closed": 0, "notRestored": closed }), json!("rolledBack")),
     (json!({ "rolledBack": false, "reason": reason, "notRestored": closed }), json!(format!("not rolled back: {reason}"))),
