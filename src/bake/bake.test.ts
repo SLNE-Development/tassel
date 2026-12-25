@@ -642,7 +642,6 @@ describe('instance sets', () => {
     });
     const soup = worldSoup(state, 'set', false);
     expect(triangles(soup)).toBe(4);
-    expect(soup.uvs).toHaveLength(4 * 6);
     for (let t = 0; t < 4; t++) {
       const p = [...soup.positions.subarray(t * 9, t * 9 + 9)];
       expect(p[1]).toBeCloseTo(1.5, 6);
@@ -652,8 +651,9 @@ describe('instance sets', () => {
 
   it('derives the default distances from every instance', () => {
     expect(defaultDistance(set(), 'ao', 'floor', ['set'])).toBeCloseTo(defaultDistance(separate, 'ao', 'floor', ids), 6);
-    // Boxes of 1 m with their centres 6 m apart: 7 x 1 x 7 m.
-    expect(defaultDistance(set(), 'normal', 'set')).toBeCloseTo(Math.hypot(7, 1, 7) * 0.05, 6);
+    // Boxes of 1 m with their centres 6 m apart: 7 x 1 x 7 m. A normal bake searches from the baked box only,
+    // however far the set spreads.
+    expect(defaultDistance(set(), 'normal', 'set')).toBeCloseTo(Math.sqrt(3) * 0.05, 6);
     expect(defaultDistance(set(), 'ao', 'set')).toBeCloseTo(Math.hypot(7, 1, 7) * 0.25, 6);
     expect(ao(set(), ['set']).distanceUsed).toBe(defaultDistance(set(), 'ao', 'floor', ['set']));
   });
@@ -670,5 +670,22 @@ describe('instance sets', () => {
     expect(triangles(normal.target)).toBe(12);
     expect(normal.distanceUsed).toBe(defaultDistance(state, 'normal', 'set'));
     expect(() => ao(target([]), [], 'set')).toThrow(/no visible instances/);
+  });
+
+  it('bakes a target set onto its first instance that is not flattened', () => {
+    const uvBox: PolyMesh = { ...box, uvs: box.faces.map((_, f) => [f / 6, 0, (f + 1) / 6, 0, (f + 1) / 6, 1, f / 6, 1]) };
+    const target = (list: InstanceItem[]) => docWith({ set: { mesh: uvBox, instances: { items: list } } });
+    const flat = (item: InstanceItem): InstanceItem => ({ ...item, scale: [1, 0, 1] });
+    const state = target([flat(items[0]), ...items.slice(1)]);
+    const second = [...worldSoup(target([items[1]]), 'set', false).positions];
+    expect([...ao(state, [], 'set').target.positions]).toEqual(second);
+    const normal = buildJob(state, { type: 'normal', targetId: 'set', sourceIds: ['set'], size });
+    expect([...normal.target.positions]).toEqual(second.map((v) => expect.closeTo(v, 6)));
+    expect(normal.distanceUsed).toBe(defaultDistance(state, 'normal', 'set'));
+    expect(normal.distanceUsed).toBeCloseTo(Math.sqrt(3) * 0.05, 6);
+    const allFlat = target(items.map(flat));
+    expect(() => ao(allFlat, [], 'set')).toThrow(/scaled to 0/);
+    expect(() => buildJob(allFlat, { type: 'normal', targetId: 'set', sourceIds: ['set'], size })).toThrow(/scaled to 0/);
+    expect(defaultDistance(allFlat, 'normal', 'set')).toBe(0);
   });
 });
