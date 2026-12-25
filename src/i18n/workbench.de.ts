@@ -45,6 +45,7 @@ export const workbenchDe = {
     object: 'Objekt',
     mesh: 'Netz',
     material: 'Material',
+    render: 'Render',
     materials: 'Materialien',
     surface: 'Oberfläche',
     noMesh: 'Das aktive Objekt hat kein Netz.',
@@ -61,6 +62,20 @@ export const workbenchDe = {
     swatchTip: (name: string) => `${name}: Klick zeigt es im Material-Tab, Doppelklick weist es der Auswahl zu, ziehen weist es einem Objekt zu`,
     assignToSelection: (name: string) => `„${name}“ der Auswahl zuweisen`,
     noSelection: 'Wähle zuerst ein Objekt aus',
+  },
+  /** The render settings panel (the settings of the render dialog, docked). */
+  renderPanel: {
+    renderImage: 'Bild rendern',
+    renderImageTip: 'Öffnet das Renderfenster und startet das Bild',
+  },
+  /** The switch in the timeline's header: which objects get a row. */
+  timelineRows: {
+    label: 'Zeilen',
+    all: 'Alle animierten',
+    selection: 'Auswahl',
+    allTip: 'Alle Objekte mit Keys, dazu die Auswahl und die Kamera',
+    selectionTip: 'Nur die ausgewählten Objekte und die Kamera',
+    preference: 'Zeitleiste: Zeilen',
   },
   /** The head over the viewport: the mode switch on the left, the display on the right. */
   head: {

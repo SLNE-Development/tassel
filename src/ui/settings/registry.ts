@@ -1,6 +1,6 @@
 import { densities, densityLimits, densityPresets, densityValues, fontFamilies, motions, type DensityValues } from '../../core/appearance';
 import { defaultLocal, parentModes, type LocalField, type LocalSettings } from '../../app/localSettings';
-import { defaultPreferences, languages, toolRailPositions, type Preferences } from '../../core/preferences';
+import { defaultPreferences, languages, timelineRowModes, toolRailPositions, type Preferences } from '../../core/preferences';
 import type { Dictionary } from '../../i18n';
 import { de } from '../../i18n/de';
 import { en } from '../../i18n/en';
@@ -219,6 +219,15 @@ export const settings: readonly SettingDef[] = [
     store: 'preferences',
     field: 'colouredAxes',
     control: { type: 'switch' },
+  },
+  {
+    id: 'timelineRows',
+    category: 'layout',
+    label: (t) => t.workbench.timelineRows.preference,
+    keywords: 'timeline rows animated selection keys zeitleiste zeilen animierte auswahl',
+    store: 'preferences',
+    field: 'timelineRows',
+    control: { type: 'segmented', options: timelineRowModes.map((value) => ({ value, title: (t: Dictionary) => t.workbench.timelineRows[value] })) },
   },
   {
     id: 'layouts',

@@ -38,6 +38,8 @@ export class ElementPicker {
   private readonly valid: Uint8Array;
   /** Depth extent of an orthographic mesh, the unit of its occlusion tolerance. */
   private readonly depthSpread: number;
+  /** The matrix (column-major), for the clip-space w of single vertices. */
+  private readonly elements: number[];
   private readonly depth: Float32Array | null = null;
   private readonly ids: Int32Array | null = null;
   /** Per pixel: 1 if its centre lies inside the face in `ids`, not just on the face's outline. */
@@ -63,6 +65,7 @@ export class ElementPicker {
   ) {
     const p = target.vertexPositions;
     const e = matrix.elements;
+    this.elements = [...e];
     const count = p.length / 3;
     this.screen = new Float32Array(count * 3);
     this.valid = new Uint8Array(count);
@@ -240,6 +243,27 @@ export class ElementPicker {
     return best.index < 0 ? null : [e[best.index], e[best.index + 1]];
   }
 
+  /**
+   * Where along the edge a-b (0 at `a`, 1 at `b`, in the mesh itself, not on the screen) the screen point (x, y) is
+   * closest to the edge: the nearest point of the projected edge, mapped back through the perspective. null if the
+   * edge reaches behind the camera.
+   */
+  edgeParameter(a: number, b: number, x: number, y: number): number | null {
+    const s = this.screen;
+    if (!this.valid[a] || !this.valid[b]) return null;
+    const dx = s[b * 3] - s[a * 3];
+    const dy = s[b * 3 + 1] - s[a * 3 + 1];
+    const lengthSq = dx * dx + dy * dy;
+    const onScreen = lengthSq > 0 ? Math.min(1, Math.max(0, ((x - s[a * 3]) * dx + (y - s[a * 3 + 1]) * dy) / lengthSq)) : 0;
+    return meshParameter(onScreen, this.clipW(a), this.clipW(b));
+  }
+
+  private clipW(v: number): number {
+    const p = this.target.vertexPositions;
+    const e = this.elements;
+    return e[3] * p[v * 3] + e[7] * p[v * 3 + 1] + e[11] * p[v * 3 + 2] + e[15];
+  }
+
   /** Visible vertices inside the rectangle. */
   boxVertices(rect: Rect): number[] {
     const s = this.screen;
@@ -322,6 +346,17 @@ export class ElementPicker {
     });
     return out;
   }
+}
+
+/**
+ * The parameter along an edge (0 at a, 1 at b) of the point at parameter `onScreen` of the edge's projection, for the
+ * clip-space w of its ends: depth shortens the far half of an edge on the screen. An orthographic view has w = 1 at both
+ * ends, where the two parameters are the same.
+ */
+export function meshParameter(onScreen: number, wa: number, wb: number): number {
+  const near = onScreen * wa;
+  const far = (1 - onScreen) * wb;
+  return near + far > 0 ? near / (near + far) : onScreen;
 }
 
 /** Best candidate so far: the nearest in pixels; among (almost) equally near ones the one closest to the camera. */

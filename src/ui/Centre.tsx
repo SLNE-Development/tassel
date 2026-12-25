@@ -1,4 +1,5 @@
 import { isMinecraftFormat } from '../core/formats';
+import { showsScene } from '../core/workspace';
 import { memo } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { useT } from '../i18n';
@@ -74,7 +75,7 @@ export function Centre() {
         {/* The viewport stays mounted in every workspace so its camera and the screenshot service survive. */}
         <ViewportHost />
         <CameraViewBadge />
-        {workspace === 'modeling' && <EmptyHint />}
+        {showsScene(workspace) && <EmptyHint />}
         {workspace === 'display' && minecraft ? (
           // The display workspace draws its own reference scenes over the (still mounted) modelling view.
           <DisplayViewport />
@@ -89,7 +90,7 @@ export function Centre() {
         ) : (
           <>
             {/* Modes, shading, render and preview options; Minecraft documents have no edit mode and no studio renderer. */}
-            <ViewportHead variant={minecraft ? 'compact' : workspace === 'modeling' ? 'full' : 'uv'} />
+            <ViewportHead variant={minecraft ? 'compact' : showsScene(workspace) ? 'full' : 'uv'} />
             {!minecraft && <LastOpPanel />}
           </>
         )}

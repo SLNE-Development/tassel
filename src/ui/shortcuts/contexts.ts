@@ -16,6 +16,8 @@ interface Context {
 const workspace = () => useApp.getState().workspace;
 const editing = () => selectDocState(useApp.getState()).edit !== null;
 
+// The Animation and Render work areas have no context of their own: they show the modelling view, so
+// every key of modelling (object, edit, everywhere) works in them the same way.
 export const contexts = {
   pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },

@@ -109,12 +109,18 @@ function MeshItems() {
       <ActionItem id="mesh.inset" icon={meshToolIcons['mesh.inset']} />
       <ActionItem id="mesh.bevel" icon={meshToolIcons['mesh.bevel']} />
       <ActionItem id="mesh.loop_cut" icon={meshToolIcons['mesh.loop_cut']} />
+      <ActionItem id="mesh.knife" icon={meshToolIcons['mesh.knife']} />
+      <ActionItem id="mesh.slide" icon={meshToolIcons['mesh.slide']} />
       <ActionItem id="mesh.subdivide" icon={meshToolIcons['mesh.subdivide']} />
+      <ActionItem id="mesh.connect" icon={meshToolIcons['mesh.connect']} />
+      <ActionItem id="mesh.bridge" icon={meshToolIcons['mesh.bridge']} />
+      <ActionItem id="mesh.rip" icon={meshToolIcons['mesh.rip']} />
       <Submenu title={t.menu.merge} icon={meshToolIcons['mesh.merge_menu']} shortcut={shortcutLabel('mesh.merge_menu')}>
         <MergeItems />
       </Submenu>
       <ActionItem id="mesh.fill" icon={meshToolIcons['mesh.fill']} />
       <ActionItem id="mesh.flip_normals" icon={meshToolIcons['mesh.flip_normals']} />
+      <ActionItem id="mesh.dissolve" icon={meshToolIcons['mesh.dissolve']} />
       <ActionItem id="mesh.delete" icon={meshToolIcons['mesh.delete']} />
       <MenuSeparator />
       <Menu.Group>

@@ -1,6 +1,7 @@
 import { InheritedView } from './inheritedView';
 import {
   Box3,
+  Color,
   DoubleSide,
   Line2NodeMaterial,
   LineBasicMaterial,
@@ -29,6 +30,7 @@ import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
+import { showsScene } from '../core/workspace';
 import type { Preferences } from '../core/preferences';
 import type {
   AppState,
@@ -50,6 +52,7 @@ import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
+import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
@@ -96,6 +99,11 @@ const CLICK_TOLERANCE_PX = 4;
 const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
+
+/** How much the accent glows on the clay of [not selected, selected, active] objects (dark themes). */
+const GLOW = [0, 0.06, 0.1];
+/** How far the clay is mixed towards the accent for [not selected, selected, active] objects (light themes). */
+const LIGHT_SELECTION_MIX = [0, 0.35, 0.55];
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
@@ -191,6 +199,9 @@ export class ViewportEngine {
   private readonly pixelPaintView: PixelPaintView;
   /** Rectangle of a box selection in progress. */
   private readonly boxElement = document.createElement('div');
+  private readonly tools: EditTools;
+  /** Whether the knife / slide tools leave the gizmo switched on (it goes off after a running drag). */
+  private gizmoWanted = true;
 
   private initialised = false;
   private disposed = false;
@@ -240,7 +251,7 @@ export class ViewportEngine {
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       });
-    this.clay = [0, 0.06, 0.1].map(clay);
+    this.clay = GLOW.map(clay);
     this.clayDim = clay(0);
     this.outlineMaterials = [0, 1].map(() => {
       const material = new Line2NodeMaterial({ linewidth: 2, worldUnits: false });
@@ -290,6 +301,32 @@ export class ViewportEngine {
     this.gizmo.addEventListener('objectChange', this.onGizmoChange);
     this.gizmo.addEventListener('dragging-changed', this.onGizmoDragging);
 
+    // The knife and slide tools take the pointer first (their listeners go in ahead of the ones below).
+    this.tools = new EditTools({
+      container,
+      canvas: this.canvas,
+      frame: () => this.editFrame(),
+      context: () => this.editContext(),
+      camera: () => this.viewCamera,
+      raycaster: this.raycaster,
+      onGizmo: () => this.gizmo.enabled && this.gizmo.object !== undefined && this.gizmo.axis !== null,
+      gizmoEnabled: (on) => {
+        // A drag that is running ends first (disabling the controls under it would leave the camera controls off).
+        this.gizmoWanted = on;
+        if (!on && this.gizmo.dragging) {
+          const apply = (event: { value: unknown }) => {
+            if (event.value) return;
+            this.gizmo.removeEventListener('dragging-changed', apply);
+            this.setGizmoEnabled(this.gizmoWanted);
+          };
+          this.gizmo.addEventListener('dragging-changed', apply);
+          return;
+        }
+        this.setGizmoEnabled(on);
+      },
+      sync: () => this.syncIfNeeded(),
+      invalidate: this.invalidate,
+    });
     // Registered after the controls so that the gizmo has already updated its hover state.
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
@@ -399,6 +436,7 @@ export class ViewportEngine {
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
     this.areaOverlay.dispose();
+    this.tools.dispose();
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onModifierKey);
     window.removeEventListener('keyup', this.onModifierKey);
@@ -455,6 +493,7 @@ export class ViewportEngine {
   private renderNow(): void {
     if (!this.initialised || this.disposed) return;
     this.syncIfNeeded();
+    this.tools.refresh();
     const target = this.previewing ? this.animTarget : this.orbit.target;
     if (this.studioOnScreen()) return this.renderStudio(target);
     const camera = this.viewCamera;
@@ -484,12 +523,12 @@ export class ViewportEngine {
   /** Whether the viewport draws the visible document with the studio renderer (view.set_renderer). */
   private studioOnScreen(): boolean {
     const app = useApp.getState();
-    return app.renderer === 'studio' && app.workspace === 'modeling' && !isMinecraft(selectDocState(app));
+    return app.renderer === 'studio' && showsScene(app.workspace) && !isMinecraft(selectDocState(app));
   }
 
   /** The look the visible document is synced in: the studio always shows the materials. */
   private screenLook(app: AppState): AppState {
-    return app.renderer === 'studio' && app.workspace === 'modeling' && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
+    return app.renderer === 'studio' && showsScene(app.workspace) && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
   }
 
   /** Draws the visible document with the studio renderer, then the gizmo on top; refines a still view over a few frames. */
@@ -597,10 +636,16 @@ export class ViewportEngine {
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
     this.preview.setPalette(palette);
-    for (const material of this.clay) {
+    // Selected and active objects: on a dark theme the accent glows on the clay; a glow barely shows on the bright clay
+    // of a light theme, so there the clay itself is mixed towards the accent, and the outline is a little thicker.
+    const light = appearance.base === 'light';
+    this.clay.forEach((material, i) => {
       material.color.set(palette.clay);
+      if (light && i > 0) material.color.lerp(new Color(accent), LIGHT_SELECTION_MIX[i]);
       material.emissive.set(accent);
-    }
+      material.emissiveIntensity = light ? 0 : GLOW[i];
+    });
+    for (const material of this.outlineMaterials) material.linewidth = light ? 3 : 2;
     this.clayDim.color.set(palette.clayDim);
     this.wireDim.color.set(palette.wireDim);
     [palette.wire, accent, accentActive].forEach((color, i) => this.wireMaterials[i].color.set(color));
@@ -864,7 +909,7 @@ export class ViewportEngine {
   // ---------------------------------------------------------------- edit mode picking
 
   /** The edit state, the view that shows it and a picker for the current camera; null if not ready. */
-  private editContext() {
+  private editFrame() {
     const edit = this.docState()?.edit;
     const entry = edit ? this.entries.get(edit.objectId) : undefined;
     const view = entry?.edit;
@@ -876,12 +921,19 @@ export class ViewportEngine {
     const matrix = new Matrix4()
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       .multiply(entry.group.matrixWorld);
+    return { edit, entry, view, rect, camera, matrix };
+  }
+
+  private editContext() {
+    const frame = this.editFrame();
+    if (!frame) return null;
+    const { edit, entry, view, rect, camera, matrix } = frame;
     // In wireframe shading the elements behind faces are visible, so they can be picked.
     const occlusion = useApp.getState().shading !== 'wireframe';
     // The projection matrix is built for the depth range the camera was last rendered with.
     const orthographic = (camera as OrthographicCamera).isOrthographicCamera === true;
     const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, orthographic, camera.reversedDepth);
-    return { edit, view, rect, picker };
+    return { edit, view, rect, picker, matrix, group: entry.group };
   }
 
   private select(command: string, params: object): void {
@@ -1024,6 +1076,12 @@ export class ViewportEngine {
   }
 
   // ---------------------------------------------------------------- gizmo
+
+  /** Switches the gizmo on or off. A disabled gizmo no longer updates its hover, so it must not keep the axis it had. */
+  private setGizmoEnabled(on: boolean): void {
+    this.gizmo.enabled = on;
+    if (!on) this.gizmo.axis = null;
+  }
 
   private readonly onGizmoDragging = (event: { value: unknown }): void => {
     const dragging = event.value === true;

@@ -27,7 +27,7 @@ describe('the default layout', () => {
   it('has the scene over the materials and assets on the left and the properties as tabs on the right', () => {
     const layout = model.defaultLayout(defs);
     expect(layout.left.map((c) => c.groups.map((g) => g.panels))).toEqual([[['outliner'], ['materials', 'assets']]]);
-    expect(layout.right.map((c) => c.groups.map((g) => g.panels))).toEqual([[['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]]);
+    expect(layout.right.map((c) => c.groups.map((g) => g.panels))).toEqual([[['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
     expect(layout.bottom.groups.map((g) => g.panels)).toEqual([['timeline']]);
     // The front tabs.
     expect(model.locatePanel(layout, 'materials')?.group.active).toBe('materials');
@@ -50,7 +50,7 @@ describe('the default layout', () => {
 
 /** The layout the dock PR's default produced: the panels as they were registered then. */
 function dockDefaults(): PanelDefaults[] {
-  const old = defs.filter((d) => !['mesh', 'material', 'materials'].includes(d.id));
+  const old = defs.filter((d) => !['mesh', 'material', 'materials', 'render'].includes(d.id));
   const sidebar = { side: 'right', column: 'sidebar', width: 272 } as const;
   return old.map((d) => {
     if (d.id === 'outliner') return { ...d, ...sidebar, group: 'top', weight: 2, order: 30 };
@@ -107,7 +107,7 @@ describe('layouts from before the workbench', () => {
     };
     const layout = migrateCurrentV1(parseLayoutV1(raw)!, true, defs)!;
     expect(layout.right[0].width).toBe(300);
-    expect(layout.right[0].groups.map((g) => g.panels)).toEqual([['outliner'], ['library'], ['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]);
+    expect(layout.right[0].groups.map((g) => g.panels)).toEqual([['outliner'], ['library'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]);
     // Assets were never opened in this layout and the materials panel follows them: closed.
     expect(sideOf(layout, 'materials')).toBe('closed');
   });
@@ -115,7 +115,7 @@ describe('layouts from before the workbench', () => {
   it('gain mesh and material as tabs of a version 2 layout of the dock default, materials beside assets', () => {
     // What a user of the dock default who changed something (a width, the front tab) has stored.
     const layout = model.reconcile(model.defaultLayout(dockDefaults()), defs);
-    expect(layout.right.map((c) => c.groups.map((g) => g.panels))).toEqual([[['outliner'], ['properties', 'mesh', 'material', 'paint', 'pixel', 'display']]]);
+    expect(layout.right.map((c) => c.groups.map((g) => g.panels))).toEqual([[['outliner'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
     // Assets are closed in that layout, so the materials panel is, with the same place.
     expect(sideOf(layout, 'materials')).toBe('closed');
     expect(layout.closed.materials).toEqual(layout.closed.assets);

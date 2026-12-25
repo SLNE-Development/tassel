@@ -1,5 +1,5 @@
 import { isMinecraftFormat } from '../../core/formats';
-import { Box, CircleDot, Clapperboard, FolderTree, History, Images, ListTree, Palette, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
+import { Aperture, Box, CircleDot, Clapperboard, FolderTree, History, Images, ListTree, Palette, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
 import { Activity } from 'lucide-react';
 import { ActivityPanel } from '../activity/ActivityPanel';
 import { setActivityPanelOpen, useActivityUi } from '../activity/activityUi';
@@ -9,6 +9,7 @@ import { setHistoryPanelOpen, useHistoryUi } from '../history/historyUi';
 import { TextureLibraryPanel } from '../library/TextureLibraryPanel';
 import { setLibraryPanelOpen, useLibraryUi } from '../library/libraryUi';
 import { Outliner } from '../Outliner';
+import { RenderPanel } from '../render/RenderPanel';
 import { PaintPanel } from '../paint/PaintPanel';
 import { PixelPanel } from '../pixel/PixelPanel';
 import { ProjectsPanel } from '../projects/ProjectsPanel';
@@ -28,6 +29,9 @@ import { registerScenePanels } from '../scene/register';
 // the left (both closed until opened), the Outliner over the Materials and Assets next to them, the
 // Properties as tabs (Object, Mesh, Material) on the right, in their place whatever the workspace and
 // format edit instead (paint layers, pixel art, display transforms), and the timeline under the views.
+
+/** Height of the bottom zone in the Animation work area: about 40 % of the centre at a 1440 x 900 window. */
+export const ANIMATION_TIMELINE_HEIGHT = 320;
 
 const minecraft = (c: PanelContext) => isMinecraftFormat(c.format);
 const free = (c: PanelContext) => c.format === 'free';
@@ -111,6 +115,19 @@ export function registerBuiltInPanels(): void {
   // Mesh and material exist in free documents only (a Minecraft block has Element, Model and Textures inside Properties).
   registerPanel({ ...right, id: 'mesh', order: 41, beside: 'properties', title: (t) => t.workbench.panels.mesh, icon: Box, component: MeshPanel, when: (c) => free(c) && inspecting(c) });
   registerPanel({ ...right, id: MATERIAL_PANEL, order: 42, beside: 'mesh', title: (t) => t.workbench.panels.material, icon: CircleDot, component: MaterialPanel, when: (c) => free(c) && inspecting(c) });
+  // The render settings: a tab behind the others, in front in the Render work area.
+  registerPanel({
+    ...right,
+    id: 'render',
+    order: 42.5,
+    beside: MATERIAL_PANEL,
+    title: (t) => t.workbench.panels.render,
+    icon: Aperture,
+    component: RenderPanel,
+    when: (c) => free(c) && inspecting(c),
+    // The settings need room; the column is wider in the Render work area.
+    areas: { render: { active: true, width: 360 } },
+  });
   registerPanel({ ...right, id: 'paint', order: 43, title: (t) => t.paint.panel, icon: Paintbrush, component: PaintPanel, when: (c) => c.workspace === 'paint' && !minecraft(c) });
   registerPanel({ ...right, id: 'pixel', order: 44, title: (t) => t.pixel.panel.title, icon: Grid3x3, component: PixelPanel, when: (c) => c.workspace === 'paint' && minecraft(c) });
   registerPanel({ ...right, id: 'display', order: 45, title: (t) => t.display.panel, icon: View, component: DisplayPanel, when: (c) => c.workspace === 'display' && minecraft(c) });
@@ -142,6 +159,8 @@ export function registerBuiltInPanels(): void {
     group: TIMELINE_PANEL,
     order: 15,
     shortcutAction: 'timeline.toggle',
+    // The Animation work area gives the timeline about 40 % of the centre.
+    areas: { animation: { open: true, height: ANIMATION_TIMELINE_HEIGHT } },
     // Keyframe animation exists in free documents only.
     when: (c) => c.format === 'free',
     binding: {

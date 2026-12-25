@@ -27,6 +27,7 @@ import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
 import { droppedNotice } from './ui/droppedNotice';
+import { initAreaEffects } from './app/areaEffects';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
 import { notifyError } from './ui/toast';
@@ -65,6 +66,7 @@ registerBuiltInPanels();
 installAgentTools();
 registerStudioPanels();
 initLayout();
+initAreaEffects();
 // Boolean modifiers need their WASM kernel; everything else works without waiting for it.
 // Once it is loaded, notify the store's subscribers so the viewport re-evaluates objects with booleans.
 initModifiers().then(() => useApp.setState((app) => ({ ...app })), notifyError);

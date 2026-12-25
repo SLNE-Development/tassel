@@ -1,7 +1,8 @@
-import { Box, LayoutGrid, Paintbrush, Search, View, type LucideIcon } from 'lucide-react';
+import { Aperture, Box, Clapperboard, LayoutGrid, Paintbrush, Search, View, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useApp } from '../app/store';
 import { workspaces, type Workspace } from '../core/types';
+import { workspaceAvailable } from '../core/workspace';
 import { useT } from '../i18n';
 import { dispatch, runAction } from './actions';
 import { useShortcutLabel } from './useShortcutLabel';
@@ -22,15 +23,15 @@ function Mark() {
   );
 }
 
-const workspaceIcons: Record<Workspace, LucideIcon> = { modeling: Box, uv: LayoutGrid, paint: Paintbrush, display: View };
+const workspaceIcons: Record<Workspace, LucideIcon> = { modeling: Box, uv: LayoutGrid, paint: Paintbrush, display: View, animation: Clapperboard, render: Aperture };
 
 /** The work areas, centred in the bar: with names, or (`icons`, when the bar is narrow) as icons whose names are tooltip and label. */
 function WorkAreas({ icons }: { icons: boolean }) {
   const workspace = useApp((s) => s.workspace);
   const t = useT();
-  // Minecraft documents paint pixel art in the paint workspace; only they have the display workspace.
+  // Minecraft documents paint pixel art in the paint workspace; only they have the display workspace, only free documents animation and render.
   const minecraft = useIsMinecraft();
-  const shown = workspaces.filter((w) => minecraft || w !== 'display');
+  const shown = workspaces.filter((w) => workspaceAvailable(w, minecraft ? 'minecraft_java' : 'free'));
   return (
     <div role="radiogroup" aria-label={t.topBar.workspace} className="flex shrink-0 items-center gap-1">
       {shown.map((w) => {

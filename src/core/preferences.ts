@@ -13,6 +13,10 @@ export type Language = (typeof languages)[number];
 export const toolRailPositions = ['left', 'top', 'right'] as const;
 export type ToolRailPosition = (typeof toolRailPositions)[number];
 
+/** Which objects the timeline has a row for: every animated one (plus the selection), or the selection only. */
+export const timelineRowModes = ['all', 'selection'] as const;
+export type TimelineRowMode = (typeof timelineRowModes)[number];
+
 /** A theme by name; `extra` are the words accepted besides the built-ins and own themes. */
 function themeChoice(extra: readonly string[]) {
   const words = [...extra, ...builtInThemeIds].join('|');
@@ -41,6 +45,7 @@ export const preferencesSchema = z.object({
   toolRail: z.enum(toolRailPositions).default('left').describe('Where the tool rail sits: left or right of the panels, or as a strip above them.'),
   toolLabels: z.boolean().default(false).describe('Show the name of each tool next to its icon in the tool rail.'),
   statusBar: z.boolean().default(true).describe('Show the status bar at the bottom of the window.'),
+  timelineRows: z.enum(timelineRowModes).default('all').describe('Rows of the timeline: "all" = every object with keys plus the selected ones and the camera, "selection" = the selected objects and the camera.'),
   colouredAxes: z.boolean().default(true).describe('Mark the X, Y and Z number fields with a coloured left edge in the axis colours.'),
   showGrid: z.boolean().default(true).describe('Show the ground grid in the viewport.'),
   showAxes: z.boolean().default(true).describe('Show the X / Z axis lines in the viewport.'),

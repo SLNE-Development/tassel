@@ -1,6 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
-import { Plus } from 'lucide-react';
+import { Diamond, DiamondMinus, DiamondPlus, Plus, Video } from 'lucide-react';
 import { useMemo } from 'react';
+import { usePlayback } from '../app/playback';
 import { selectDocState, useApp } from '../app/store';
 import { tools } from '../core/types';
 import { useT } from '../i18n';
@@ -58,7 +59,7 @@ function AddButton() {
   );
 }
 
-const meshTools = ['mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge_menu', 'mesh.fill', 'mesh.flip_normals', 'mesh.delete'];
+const meshTools = ['mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.knife', 'mesh.slide', 'mesh.subdivide', 'mesh.merge_menu', 'mesh.fill', 'mesh.flip_normals', 'mesh.delete'];
 
 /** The mesh operations of edit mode. Each runs at once; its parameters follow in the "Letzte Aktion" panel. */
 function MeshTools() {
@@ -96,6 +97,35 @@ function MeshTools() {
   );
 }
 
+/** The keyframe actions of the timeline, for the Animation work area (the same actions as in the timeline's header). */
+const keyframeTools = [
+  { id: 'timeline.set_key', icon: DiamondPlus },
+  { id: 'timeline.delete_key', icon: DiamondMinus },
+  { id: 'timeline.set_camera_key', icon: Diamond },
+  { id: 'timeline.camera_view', icon: Video },
+] as const;
+
+function KeyframeTools() {
+  const look = useRailLook();
+  const t = useT();
+  const cameraView = usePlayback((s) => s.cameraView);
+  return (
+    <RailGroup label={t.toolRail.keyframes}>
+      {keyframeTools.map(({ id, icon }) => {
+        const title = getAction(id).title;
+        const active = id === 'timeline.camera_view' && cameraView;
+        return (
+          <Tip key={id} label={title} shortcut={shortcutLabel(id)} side={look.side}>
+            <button aria-label={title} aria-pressed={id === 'timeline.camera_view' ? cameraView : undefined} className={railButtonClass(active, look)} onClick={() => void runAction(id)}>
+              <RailContent icon={icon} label={title} size={16} />
+            </button>
+          </Tip>
+        );
+      })}
+    </RailGroup>
+  );
+}
+
 /**
  * The tool rail: a surface beside the panels (left or right) or a strip above them. It scrolls when
  * its tools do not fit, whichever way it runs.
@@ -105,6 +135,7 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
   const painting = useApp((s) => s.workspace === 'paint');
   // The display workspace poses the model with its own gizmo; nothing here applies to it.
   const displaying = useApp((s) => s.workspace === 'display');
+  const animating = useApp((s) => s.workspace === 'animation');
   const labels = useApp((s) => s.preferences.toolLabels);
   const minecraft = useIsMinecraft();
   const t = useT();
@@ -129,6 +160,12 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
             <RailSeparator />
             {/* Adding an object would leave edit mode, so the rail offers the mesh tools instead. */}
             {editing ? <MeshTools /> : <AddButton />}
+            {animating && !editing && (
+              <>
+                <RailSeparator />
+                <KeyframeTools />
+              </>
+            )}
           </>
         )}
       </nav>

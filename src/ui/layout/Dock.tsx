@@ -417,6 +417,11 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
   useKeymap((s) => s.overrides);
   useKeymap((s) => s.preset);
   const slot = useRef<HTMLElement | null>(null);
+  // Where the tabs do not all fit, the one in front is scrolled into view (switching the work area can bring a tab that is out of sight to the front).
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabs.current?.querySelector?.<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active.id, panels.length]);
   // Controls in the slot are not React children of the strip, so their right click is caught on the element: it opens the panel menu, as the old header did.
   useEffect(() => {
     const element = slot.current;
@@ -436,7 +441,7 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
       onDoubleClick={() => setCollapsed(group.id, !group.collapsed)}
       onContextMenu={(e) => openMenu(e, active.id, group.id)}
     >
-      <div role="tablist" aria-label={t.layout.tabs} className="no-scrollbar flex min-w-0 shrink items-stretch overflow-x-auto pl-1">
+      <div ref={tabs} role="tablist" aria-label={t.layout.tabs} className="no-scrollbar flex min-w-0 shrink items-stretch overflow-x-auto pl-1">
         {panels.map((panel, index) => {
           const selected = panel.id === active.id;
           const Icon = panel.icon;
