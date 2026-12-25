@@ -1,6 +1,7 @@
 // Channel packing for glTF: the document keeps roughness, metallic and occlusion as separate greyscale
 // images, glTF wants roughness in G and metallic in B of one image. The pixel work is pure; decoding and
 // encoding images needs the browser.
+import { alphaTestFor } from '../core/materials';
 import type { Texture } from '../core/types';
 import { toBase64 } from './bytes';
 import { imageSize } from './imageInfo';
@@ -20,6 +21,8 @@ export interface ImageOps {
   packMetallicRoughness(roughness: Texture | null, metallic: Texture | null): Promise<PackedImage>;
   /** One greyscale image per requested channel, or null for a channel that is white everywhere (= no map). */
   splitChannels(image: { mimeType: string; bytes: Uint8Array<ArrayBuffer> }, channels: readonly Channel[]): Promise<(PackedImage | null)[]>;
+  /** The image's alpha as a greyscale image (see `alphaPixels`), or null if that would be white everywhere. */
+  alphaMap(texture: Texture, threshold: number | null): Promise<PackedImage | null>;
 }
 
 const luminance = (p: Uint8ClampedArray, i: number) => Math.round(0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2]);
@@ -41,6 +44,25 @@ export function channelPixels(rgba: Uint8ClampedArray, channel: Channel): Uint8C
   let white = true;
   for (let i = 0; i < rgba.length; i += 4) {
     const value = rgba[i + offset];
+    if (value !== 255) white = false;
+    out[i] = out[i + 1] = out[i + 2] = value;
+    out[i + 3] = 255;
+  }
+  return white ? null : out;
+}
+
+/**
+ * Opaque grey RGBA pixels holding the alpha, or null if they would be 255 everywhere. With a `threshold`
+ * (see `materialAlpha`) each is 255 where a cutout shows the point and 0 where it does not.
+ */
+export function alphaPixels(rgba: Uint8ClampedArray, threshold: number | null): Uint8ClampedArray<ArrayBuffer> | null {
+  // The same test as the renderers', which forgives the rounding of the threshold's division.
+  const test = threshold === null ? null : alphaTestFor(threshold);
+  const out = new Uint8ClampedArray(rgba.length);
+  let white = true;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const alpha = rgba[i + 3];
+    const value = test === null ? alpha : alpha / 255 > test ? 255 : 0;
     if (value !== 255) white = false;
     out[i] = out[i + 1] = out[i + 2] = value;
     out[i + 3] = 255;
@@ -99,5 +121,10 @@ export const browserImageOps: ImageOps = {
         return pixels && encode(pixels, decoded.width, decoded.height);
       }),
     );
+  },
+  async alphaMap(texture, threshold) {
+    const decoded = await decode(textureBytes(texture), texture.mimeType);
+    const pixels = alphaPixels(decoded.data, threshold);
+    return pixels && encode(pixels, decoded.width, decoded.height);
   },
 };

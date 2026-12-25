@@ -60,7 +60,9 @@ export function sameMaterial(a: Material, b: Material, textures: Readonly<Record
   const x = materialAlpha(a);
   const y = materialAlpha(b);
   if (x.mode !== y.mode || x.doubleSided !== y.doubleSided) return false;
-  if (!(Math.abs(x.opacity - y.opacity) <= 1e-6 && Math.abs(x.cutoff - y.cutoff) <= 1e-6)) return false;
+  if (!(Math.abs(x.opacity - y.opacity) <= 1e-6)) return false;
+  // Only a cutout uses its cutoff, and glTF drops it in the other modes.
+  if (x.mode === 'mask' && !(Math.abs(x.cutoff - y.cutoff) <= 1e-6)) return false;
   return textureSlots.every((slot) => {
     const ta = a.maps[slot];
     const tb = b.maps[slot];
