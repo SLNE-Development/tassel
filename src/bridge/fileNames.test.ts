@@ -10,6 +10,22 @@ describe('file names suggested from document content', () => {
     }
   });
 
+  it('are the last part of a name with folders', () => {
+    for (const name of ['block/stone', String.raw`block\stone`, String.raw`\\server\share\stone`, String.raw`C:\packs/stone`]) {
+      expect(suggestedFileName(name, 'png'), name).toBe('stone.png');
+    }
+    expect(suggestedFileName('block/', 'png')).toBe(suggestedFileName('', 'png'));
+    expect(suggestedFileName('a/C:x', 'png')).toBe('C_x.png');
+  });
+
+  it('are not a device name and have no trailing dot or space', () => {
+    expect(safeFileName('block/con')).toBe('_con');
+    expect(safeFileName('NUL.txt')).toBe('_NUL.txt');
+    expect(safeFileName('lpt1')).toBe('_lpt1');
+    expect(safeFileName('console')).toBe('console');
+    expect(safeFileName('stone. .')).toBe('stone');
+  });
+
   it('keep an ordinary name', () => {
     expect(suggestedFileName('Stadt 2.1', 'png')).toBe('Stadt 2.1.png');
   });
