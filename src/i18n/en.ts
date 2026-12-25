@@ -1161,6 +1161,7 @@ export const en: Dictionary = {
     unsavedBeforeGit: (names) =>
       `Unsaved changes: ${names.join(', ')}. If the file of one of these documents changes, the document is detached from it and you choose a location when you save.`,
     proceed: 'Continue',
+    rewriting: 'A pull or branch switch is running in this project. Save again when it has finished, or save outside the project.',
     unlinkedTitle: 'Document detached from its file',
     unlinkedText: (names) => `The file was changed or removed: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
     replacedText: (names) => `The file was overwritten with another document: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
