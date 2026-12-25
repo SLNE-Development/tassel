@@ -519,6 +519,21 @@ mod tests {
   }
 
   #[test]
+  fn palette_files_are_written_and_other_files_refused() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-palette-{}", std::process::id()));
+      let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+      write_palette_file(path("a.gpl"), "GIMP Palette\n".into()).await.unwrap();
+      assert_eq!(std::fs::read_to_string(dir.join("a.gpl")).unwrap(), "GIMP Palette\n");
+      assert!(write_palette_file(path("a.tessel"), "x".into()).await.is_err());
+      assert!(!dir.join("a.tessel").exists());
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
+  }
+
+  #[test]
   fn java_textures_are_looked_up_in_the_resource_pack() {
     let model = Path::new("/packs/p/assets/mymod/models/block/gear.json");
     assert_eq!(
