@@ -96,7 +96,7 @@ export function triangleTree(minU: number, maxU: number, minV: number, maxV: num
       cut = { axis, at, low, high };
     };
     // A cut through the middle of the cell halves it, however the triangles are spread: cells stay balanced
-    // also when the triangles arrive in order. One side may get all of them, as long as the other gets none.
+    // also when the triangles arrive in order. One side may get all of them: MAX_BOTH alone limits these cuts.
     const longer = node.maxU - node.minU >= node.maxV - node.minV ? 0 : 1;
     for (const axis of [longer, 1 - longer]) attempt(axis, axis === 0 ? (node.minU + node.maxU) / 2 : (node.minV + node.maxV) / 2, 1);
     // Where the middle parts nothing: a quarter, half or three quarters of the centres of what lies in the cell.
