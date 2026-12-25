@@ -249,7 +249,10 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const usedElsewhere = new Set<string>();
   for (const obj of Object.values(state.objects)) {
     // Every override counts, also one that is shadowed by a part override; the `materialId` of an instance of this asset only follows from the old parts.
-    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    // Instances of this asset lose the overrides for parts the new revision does not have (withoutStaleOverrides).
+    for (const [part, id] of Object.entries(obj.asset?.overrides ?? {})) {
+      if (obj.asset?.id !== asset.id || part === '*' || asset.parts.some((p) => p.name === part)) usedElsewhere.add(id);
+    }
     if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
   }
   for (const other of Object.values(state.assets ?? {})) {
@@ -257,9 +260,11 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
     for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
-  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
   Object.assign(materials, loaded.materials);
   Object.assign(textures, loaded.textures);
+  // A texture of the old revision stays while a remaining (kept) material still has it in a map.
+  const mapped = new Set(Object.values(materials).flatMap((m) => Object.values(m.maps)));
+  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   let objects: Record<string, SceneObject> | null = null;
   for (const id of state.order) {
     const obj = state.objects[id];

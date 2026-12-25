@@ -3,7 +3,7 @@ import { commandsById } from '../commands/index';
 import { runCommand, type CommandContext } from '../commands/registry';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
-import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
+import type { AppState, DocState, ExportService, Material, SceneObject, Texture } from '../types';
 import { flattenAssets, subMesh } from './model';
 
 let app: AppState;
@@ -142,18 +142,58 @@ describe('assets (prefabs)', () => {
     expect(state().materials[glass]).toBeDefined();
     const cube = (await run('scene.add_primitive', { type: 'cube' })).id as string;
     const other = (await run('asset.define', { name: 'Kiste', fromIds: [cube] })).id as string;
-    // An override of another object (shadowed by a part override) names the glass; another asset has a part with the frame material.
+    // An override of another object (shadowed by a part override) names the glass, which the new revision drops.
     const placed = (await run('asset.place', { asset: other, overrides: { '*': glass } })).id as string;
-    await run('asset.set_overrides', { ids: [placed], overrides: { '*': glass, [state().assets![other].parts[0].name]: glass } });
+    await run('asset.set_overrides', { ids: [placed], overrides: { '*': glass, [state().assets![other].parts[0].name]: frame } });
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeDefined();
+  });
+
+  it('reload keeps a dropped material that a part of another asset uses, with its textures', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const tex = `${assetId}~tx`;
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id as string;
+    const other = (await run('asset.define', { name: 'Kiste', fromIds: [cube] })).id as string;
     const def = state().assets![other];
+    const texture = { id: tex, name: 'tx', mimeType: 'image/png', data: '', width: 1, height: 1 } as unknown as Texture;
     app = {
       ...app,
-      docs: { ...app.docs, [activeDoc(app).id]: { ...activeDoc(app), state: { ...state(), assets: { ...state().assets, [other]: { ...def, parts: [{ ...def.parts[0], materialId: frame }] } } } } },
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: {
+            ...state(),
+            textures: { ...state().textures, [tex]: texture },
+            materials: { ...state().materials, [glass]: { ...state().materials[glass], maps: { baseColor: tex } } },
+            assets: { ...state().assets, [other]: { ...def, parts: [{ ...def.parts[0], materialId: glass }] } },
+          },
+        },
+      },
     };
     files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
     await run('asset.reload', { asset: assetId });
     expect(state().materials[glass]).toBeDefined();
-    expect(state().materials[frame]).toBeDefined();
+    expect(state().textures[tex]).toBeDefined();
+    // Nothing uses the glass any more: it and its texture go.
+    const gone = { ...state(), assets: { ...state().assets, [other]: { ...state().assets![other], parts: [{ ...state().assets![other].parts[0], materialId: null }] } } };
+    app = { ...app, docs: { ...app.docs, [activeDoc(app).id]: { ...activeDoc(app), state: gone } } };
+    files['C:/assets/fenster.tessel'] = windowFile(0.02, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeUndefined();
+    expect(state().textures[tex]).toBeUndefined();
+  });
+
+  it('reload does not keep a material for an override of a part the new revision lacks', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const placed = (await run('asset.place', { asset: assetId, overrides: { Glas: glass } })).id as string;
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().objects[placed].asset).not.toHaveProperty('overrides');
+    expect(state().materials[glass]).toBeUndefined();
   });
 
   it('loading a file drops overrides of missing materials and clears missing part materials', async () => {
