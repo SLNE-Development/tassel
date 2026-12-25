@@ -676,6 +676,7 @@ Objects:  {
 		Properties70:  {
 			P: "DiffuseColor", "Color", "", "A",0,0,1
 			P: "Shininess", "double", "Number", "",30
+			P: "Opacity", "double", "Number", "",0.5
 		}
 	}
 }
@@ -700,6 +701,7 @@ Connections:  {
     expect(material.name).toBe('Blau');
     expect(material.baseColor).toBe('#0000ff');
     expect(material.roughness).toBeCloseTo(0.25);
+    expect(material).toMatchObject({ alphaMode: 'blend', opacity: 0.5 });
     expect(result.warnings.join(' ')).toContain('1 cm per unit');
   });
 
