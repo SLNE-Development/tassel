@@ -222,10 +222,15 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const materials = { ...state.materials };
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
+  // An override can name the material of any object, also one that only a later part of another asset shows.
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    // An instance of this asset shows what the new revision says.
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
   Object.assign(materials, loaded.materials);
