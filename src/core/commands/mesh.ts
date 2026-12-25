@@ -9,6 +9,7 @@ import { extrudeFaces, insetFaces } from '../mesh/ops/extrude';
 import { fillFace } from '../mesh/ops/fill';
 import { flipFaces } from '../mesh/ops/flip';
 import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
+import { connectVertices, knifeCut } from '../mesh/ops/knife';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
 import { ripEdges } from '../mesh/ops/rip';
 import { slideEdges, slideVertex } from '../mesh/ops/slide';
@@ -582,6 +583,54 @@ export const meshCommands = [
             ? dissolveEdges(mesh, selected as Edge[], p)
             : dissolveFaces(mesh, selected as number[]);
       return { ...applyOp(ctx, result), skipped: result.skipped };
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.connect',
+    title: 'Scheitelpunkte verbinden',
+    description:
+      'Connect vertices with new edges that split the faces between them: each vertex is joined to the next one in order, like Blender\'s "connect vertex path" (J). ' +
+      '`vertices` defaults to the selected vertices in selection order (mesh.select remembers it). Each consecutive pair has to lie on a common face ' +
+      '(two opposite corners of a quad give two triangles); a pair that already is an edge is left as it is, and nothing to connect at all is an error. ' +
+      `${afterwards} the connected vertices (the new edges in edge mode, the split faces in face mode). ${addsFaces}`,
+    params: z.object({ vertices: z.array(index).min(2).optional().describe('Vertex indices in the order to join them. Default: the selected vertices.') }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      const vertices = p.vertices ?? selectedVertices(mesh, edit);
+      if (vertices.length < 2) throw new Error(`mesh.connect needs at least two vertices (${vertices.length} selected)`);
+      return applyOp(ctx, connectVertices(mesh, vertices));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.knife',
+    title: 'Messer',
+    description:
+      'Cut new edges into the mesh along a path of points, like the knife tool. `points` (at least 2) are given in the LOCAL space of the object; each is one of ' +
+      '{ vertex: index } (an existing vertex), { edge: [a, b], t } (a point on an existing edge, t from a to b, 0 < t < 1; the new vertex is inserted into both faces of the edge) or ' +
+      '{ face: index, position: [x, y, z] } (a point inside a face; one on a corner or an edge of the face is snapped to that vertex / edge). ' +
+      'Indices come from mesh.get_elements. The path is cut into runs between points on an outline (vertex or edge point) with any face points of ONE face in between; ' +
+      'each run splits the face that holds both ends, so a cut across several faces needs a point on every edge it crosses. ' +
+      'The path has to start and end on a vertex or an edge point, and every segment stays inside one face; runs along existing edges are skipped. ' +
+      'Returns `newVertices` (the vertices created on edges and inside faces). ' +
+      `${afterwards} the new vertices (vertex mode), the cut edges (edge mode) or the split faces (face mode). ${addsFaces} Halves of a marked edge stay marked, the cut edges are not.`,
+    params: z.object({
+      points: z
+        .array(
+          z.union([
+            z.object({ vertex: index }),
+            z.object({ edge: edgeParam, t: z.number().min(0).max(1) }),
+            z.object({ face: index, position: vec3 }),
+          ]),
+        )
+        .min(2)
+        .max(1000),
+    }),
+    run(ctx, p) {
+      const { mesh } = requireEdit(docState(ctx));
+      const result = knifeCut(mesh, p.points);
+      return { ...applyOp(ctx, result), newVertices: result.newVertices };
     },
   }),
 

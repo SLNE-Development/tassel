@@ -144,6 +144,14 @@ const rows: Row[] = [
   // The loose face keeps its marked edges, and so does the face it came loose from.
   { command: 'mesh.rip', carries: true, apply: edit('face', [4], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
   { command: 'mesh.rip', carries: true, note: 'a vertex', apply: edit('vertex', [6], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
+  // The edges 4-5 (sharp) and 6-7 (seam) are cut in the middle: both halves keep their mark, the cut edge has none.
+  {
+    command: 'mesh.knife', carries: true, linear: true,
+    apply: edit('vertex', [], 'mesh.knife', { points: [{ edge: [4, 5], t: 0.5 }, { edge: [7, 6], t: 0.5 }] }),
+    seams: 3,
+    sharp: 3,
+  },
+  { command: 'mesh.connect', carries: true, linear: true, apply: edit('vertex', [4, 6], 'mesh.connect'), seams: 2, sharp: 2 },
   {
     command: 'mesh.bridge', carries: true, linear: true,
     note: 'two cubes, the rims of the top and the bottom',
