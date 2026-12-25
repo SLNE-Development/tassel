@@ -54,8 +54,11 @@ class FakeLibrary implements TextureLibraryService {
   async entries() {
     return [...this.files.keys()].map((l) => this.entry(l));
   }
+  /** Locations whose file cannot be read. */
+  broken = new Set<string>();
   async read(link: TextureLink) {
     const location = linkLocation(link);
+    if (this.broken.has(location)) throw new Error(`${location}: access denied`);
     const file = this.files.get(location);
     if (!file) return null;
     this.baselines.set(location, file.data);
@@ -751,6 +754,69 @@ describe('painted textures and images older than their file', () => {
     await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
     expect(await save(t)).toEqual([]);
     expect(file()).toBe(newImage);
+  });
+
+  it.each([
+    ['an import over the file', async (t: TestApp) => void (await t.run('library.import', { name: 'rock', data: newImage, overwrite: true }))],
+    ['another document saving it', async (t: TestApp) => {
+      const painted = activeDoc(t).id;
+      await t.run('document.new', { name: 'Writer', format: 'minecraft_java' });
+      const id = (await t.run('texture.add_from_library', { location })).id as string;
+      await paint(t, id, newImage);
+      await save(t);
+      await t.run('document.switch', { id: painted });
+    }],
+  ])('keep unsaved painting a local change through %s, also after an unrelated edit', async (_, change) => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    // The history now holds the image the texture still shows.
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
+    await change(t);
+    expect((await t.run('library.refresh', {})).outdated).toEqual([]);
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+  });
+
+  it('keep unsaved painting in the history a local change when the file of a kept image changes again', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    lib.put(location, newImage);
+    await t.run('library.refresh', {});
+    await paint(t, id, PAINTED);
+    await paint(t, id, ROCK); // back to the kept image, the painting is now one step back
+    lib.put(location, ROCK_V2);
+    await t.run('library.refresh', {});
+    await t.run('history.undo', {});
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(PAINTED);
+  });
+
+  it('are written by library.save_texture after a reopen, and by later saves as usual', async () => {
+    const t = await mcApp();
+    const { id } = await layered(t);
+    await paint(t, id, PAINTED);
+    // Reopened with the painting unsaved: the file never changed, but that cannot be told.
+    await reopen(t, t.state().textures[id]);
+    expect((await t.run('library.refresh', {})).outdated).toHaveLength(1);
+    expect(await save(t)).toEqual([]);
+    await t.run('library.save_texture', { id });
+    expect(file()).toBe(PAINTED);
+    expect((await t.run('library.refresh', {})).outdated).toEqual([]);
+    await paint(t, id, newImage);
+    expect(await save(t)).toHaveLength(1);
+    expect(file()).toBe(newImage);
+  });
+
+  it('are still checked when another file cannot be read, and the error is reported', async () => {
+    lib.put('surf_textures:block/locked', PAINTED);
+    const t = await mcApp();
+    await t.run('texture.add_from_library', { location: 'surf_textures:block/locked' });
+    const { id } = await layered(t);
+    lib.broken.add('surf_textures:block/locked');
+    lib.put(location, newImage);
+    await expect(t.run('library.refresh', {})).rejects.toThrow(/block\/locked: access denied/);
+    expect(lib.isMarkedOutdated(activeDoc(t).id, id, ROCK)).toBe(true);
   });
 
   it('are written as before when the painting is unsaved in a document with history', async () => {

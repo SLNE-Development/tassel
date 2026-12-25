@@ -300,7 +300,7 @@ export function syncDecision(textureData: string, fileData: string, baseline: st
 }
 
 /**
- * Whether a linked texture still holds an image that was kept although its file has a newer one: it has
+ * Whether a linked texture holds an image that was kept although its file has a different one: it has
  * paint layers, which are never replaced automatically. Saving the document does not write it.
  */
 export function isOutdated(library: Pick<TextureLibraryService, 'baseline' | 'isMarkedOutdated'>, documentId: string, texture: Pick<Texture, 'id' | 'data' | 'link'>): boolean {
@@ -409,7 +409,7 @@ export interface TextureLibraryService {
   /** The content this session last read or wrote for a location. */
   baseline(location: string): string | undefined;
   /**
-   * Remembers an image a document's texture was left with although its file has a newer one. Per
+   * Remembers an image a document's texture was left with although its file has a different one. Per
    * document: in another one the same pixels may be an undo of its own painting, which is written.
    */
   markOutdated(documentId: string, textureId: string, data: string): void;
