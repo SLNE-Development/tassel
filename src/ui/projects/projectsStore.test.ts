@@ -4,6 +4,7 @@ import { execute, useApp } from '../../app/store';
 import { createAppState, withDoc } from '../../core/state';
 import { getT } from '../../i18n';
 import { toastManager } from '../toast';
+import { filesForCommit } from './projectModel';
 
 const ROOT = 'C:\\Teams\\survival';
 let files: Record<string, string>;
@@ -512,14 +513,15 @@ describe('projects panel', () => {
     expect(calls.find((c) => c.command === 'project_move')!.args).toMatchObject({ from: 'models/chair.tessel', to: 'models/stool.tessel' });
   });
 
-  it('commits all files without a list and only the chosen ones with one', async () => {
-    await store.commit('Add chair', undefined, false);
-    await store.commit('Some', ['models/chair.tessel'], false);
+  it('commits exactly the files of the list, also when it holds every known change', async () => {
+    changed = [{ path: 'models/chair.tessel', status: 'modified', staged: false }];
+    await store.refreshTree();
+    const shown = filesForCommit(useProjects.getState().status!.files);
+    // Another program writes a file after the list was shown.
+    changed = [...changed, { path: 'secret.json', status: 'new', staged: false }];
+    await store.commit('Everything', shown, false);
     const commits = calls.filter((c) => c.command === 'git_commit').map((c) => c.args);
-    expect(commits).toEqual([
-      { projectId: 'p1', message: 'Add chair', files: undefined },
-      { projectId: 'p1', message: 'Some', files: ['models/chair.tessel'] },
-    ]);
+    expect(commits).toEqual([{ projectId: 'p1', message: 'Everything', files: ['models/chair.tessel'] }]);
   });
 
   it('never sends or receives a token', () => {

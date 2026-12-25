@@ -6,7 +6,7 @@ import { selectActiveDoc, useApp } from '../../app/store';
 import { gitApi, type Branches } from '../../bridge/projects';
 import { notifyError } from '../toast';
 import { inputClass, labelClass, outlineButton, primaryButton, ProjectDialog, quietButton, dangerButton } from './dialogParts';
-import { nameProblem, stemOf } from './projectModel';
+import { filesForCommit, nameProblem, stemOf } from './projectModel';
 import { activeProject, commit, confirmReplace, continueGit, createFolder, dirtyProjectDocs, renameEntry, saveIntoProject, switchBranch, trashEntry, useProjects } from './projectsStore';
 
 /** New folder, rename and "save into project": one name field. */
@@ -168,18 +168,20 @@ function CommitDialog() {
   const close = () => useProjects.setState({ commitOpen: false });
 
   useEffect(() => {
-    if (open) setChosen(new Set(useProjects.getState().status?.files.map((f) => f.path) ?? []));
+    if (open) setChosen(new Set(filesForCommit(useProjects.getState().status?.files ?? [])));
   }, [open]);
 
-  const all = files.length > 0 && files.every((f) => chosen.has(f.path));
+  const committable = filesForCommit(files);
+  // The list may have been refreshed since the ticks were set: only what it shows now counts.
+  const list = filesForCommit(files, chosen);
+  const all = list.length > 0 && list.length === committable.length;
   const run = async (andPush: boolean) => {
-    const list = all ? undefined : files.filter((f) => chosen.has(f.path)).map((f) => f.path);
     if (await commit(message, list, andPush)) {
       setMessage('');
       close();
     }
   };
-  const canCommit = message.trim().length > 0 && chosen.size > 0 && busy === null;
+  const canCommit = message.trim().length > 0 && list.length > 0 && busy === null;
   const toggle = (path: string) => {
     const next = new Set(chosen);
     if (next.has(path)) next.delete(path);
@@ -208,6 +210,7 @@ function CommitDialog() {
       }
     >
       {dirty.length > 0 && <p className="rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-danger">{texts.unsavedDocs(dirty)}</p>}
+      {committable.length < files.length && <p className="rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-danger">{texts.conflictsLeftOut}</p>}
       <label className="flex flex-col gap-1.5">
         <span className={labelClass}>{texts.message}</span>
         <textarea
@@ -223,8 +226,8 @@ function CommitDialog() {
         />
       </label>
       <div className="flex items-center justify-between">
-        <span className={labelClass}>{texts.filesToCommit(chosen.size, files.length)}</span>
-        <button className="text-[calc(12.5px*var(--font-scale))] text-accent hover:underline" onClick={() => setChosen(all ? new Set() : new Set(files.map((f) => f.path)))}>
+        <span className={labelClass}>{texts.filesToCommit(list.length, files.length)}</span>
+        <button className="text-[calc(12.5px*var(--font-scale))] text-accent hover:underline" onClick={() => setChosen(new Set(all ? [] : committable))}>
           {all ? texts.selectNone : texts.selectAll}
         </button>
       </div>
@@ -232,7 +235,7 @@ function CommitDialog() {
         {files.map((file) => (
           <li key={file.path}>
             <label className="flex h-7 cursor-pointer items-center gap-2 rounded-[5px] px-2 text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text">
-              <input type="checkbox" className="accent-[var(--accent)]" checked={chosen.has(file.path)} onChange={() => toggle(file.path)} />
+              <input type="checkbox" className="accent-[var(--accent)]" checked={file.status !== 'conflicted' && chosen.has(file.path)} disabled={file.status === 'conflicted'} onChange={() => toggle(file.path)} />
               <span className="min-w-0 flex-1 truncate" title={file.path}>
                 {file.path}
               </span>

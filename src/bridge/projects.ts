@@ -124,7 +124,7 @@ export const gitApi = {
   status: (projectId: string) => invoke<RepoStatus>('git_status', { projectId }),
   branches: (projectId: string, fetch = false) => invoke<Branches>('git_branches', { projectId, fetch }),
   switchBranch: (projectId: string, branch: string) => invoke<string>('git_switch_branch', { projectId, branch }),
-  commit: (projectId: string, message: string, files?: string[]) => invoke<CommitResult>('git_commit', { projectId, message, files }),
+  commit: (projectId: string, message: string, files: string[]) => invoke<CommitResult>('git_commit', { projectId, message, files }),
   pull: (projectId: string) => invoke<PullResult>('git_pull', { projectId }),
   push: (projectId: string) => invoke<string>('git_push', { projectId }),
 };

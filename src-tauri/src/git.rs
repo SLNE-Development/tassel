@@ -352,11 +352,13 @@ fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[
   let index = repo.index().map_err(describe)?;
   let untracked_on_purpose = |file: &str| {
     head.is_some_and(|tree| tree.get_path(Path::new(file)).is_ok())
-      // Stages 1 to 3 are the sides of a conflict: such a file is still tracked.
-      && (0..=3).all(|stage| index.get_path(Path::new(file), stage).is_none())
+      && index.get_path(Path::new(file), 0).is_none()
       && repo.is_path_ignored(file).unwrap_or(false)
   };
-  let on_disk = |file: &str| root.join(file).exists() && !untracked_on_purpose(file);
+  // A folder is there instead of the file (its files are listed themselves), unless it is a repository of
+  // its own. Links count as they are, also when their target is missing.
+  let is_file = |path: &Path| path.symlink_metadata().is_ok_and(|found| !found.is_dir() || path.join(".git").exists());
+  let on_disk = |file: &str| is_file(&root.join(file)) && !untracked_on_purpose(file);
   let statuses = repo.statuses(Some(&mut status_options())).map_err(describe)?;
   let renames: Vec<(String, String)> = statuses
     .iter()
@@ -383,6 +385,32 @@ fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[
     }
   }
   Ok(changes.into_iter().collect())
+}
+
+/// Files with an unresolved conflict hold conflict markers or only one side. Stages 1 to 3 in the index
+/// are the sides of a conflict; `git add` replaces them. Without chosen files every conflict counts.
+fn refuse_conflicts(index: &Index, chosen: Option<&[(String, bool)]>) -> Result<(), String> {
+  let mut files: Vec<String> = match chosen {
+    Some(changes) => changes
+      .iter()
+      .filter(|(path, _)| (1..=3).any(|stage| index.get_path(Path::new(path), stage).is_some()))
+      .map(|(path, _)| path.clone())
+      .collect(),
+    None => index
+      .iter()
+      .filter(|entry| (entry.flags >> 12) & 3 != 0)
+      .map(|entry| String::from_utf8_lossy(&entry.path).into_owned())
+      .collect(),
+  };
+  files.dedup();
+  if files.is_empty() {
+    return Ok(());
+  }
+  Err(format!(
+    "Nothing was committed: {} still in conflict. Resolve the conflict with another git tool and mark it as resolved \
+     (`git add`), or leave it out of the commit.",
+    if files.len() == 1 { format!("{} is", files[0]) } else { format!("{} are", files.join(", ")) }
+  ))
 }
 
 /// Removals first: an index that ignores letter case would otherwise drop a file just added.
@@ -442,6 +470,7 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   // The index of the repository is changed in memory only, until the commit exists.
   let changes = match files {
     None => {
+      refuse_conflicts(&index, None)?;
       index.add_all(["*"], IndexAddOption::DEFAULT, None).map_err(describe)?;
       index.update_all(["*"], None).map_err(describe)?;
       None
@@ -449,6 +478,7 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
     Some(files) => {
       let head = parent.as_ref().map(git2::Commit::tree).transpose().map_err(describe)?;
       let changes = chosen_changes(&repo, head.as_ref(), path, files)?;
+      refuse_conflicts(&index, Some(&changes))?;
       match &head {
         Some(tree) => index.read_tree(tree).map_err(describe)?,
         None => index.clear().map_err(describe)?,

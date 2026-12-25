@@ -1155,6 +1155,7 @@ export const en: Dictionary = {
     filesToCommit: (chosen, total) => `${num(chosen)} of ${num(total)} ${total === 1 ? 'file' : 'files'}`,
     selectAll: 'Select all',
     selectNone: 'Select none',
+    conflictsLeftOut: 'Files in conflict cannot be committed. Resolve them with another git tool and mark them as resolved (git add).',
     unsavedDocs: (names) =>
       names.length === 1
         ? `“${names[0]}” has unsaved changes that will not be in the commit. Save first.`

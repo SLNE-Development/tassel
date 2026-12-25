@@ -489,7 +489,8 @@ export async function push(): Promise<void> {
   if (branch) notifySuccess(getT().projects.pushed, branch);
 }
 
-export async function commit(message: string, files: string[] | undefined, andPush: boolean): Promise<boolean> {
+/** Commits exactly these files, so that nothing the user has not seen in the list gets in. */
+export async function commit(message: string, files: string[], andPush: boolean): Promise<boolean> {
   const result = await gitOperation('commit', (project) => gitApi.commit(project.id, message, files));
   if (!result) return false;
   notifySuccess(getT().projects.committed(result.files), message.split('\n')[0]);

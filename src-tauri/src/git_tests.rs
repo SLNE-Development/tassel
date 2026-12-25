@@ -477,10 +477,11 @@ fn repairing_the_index_after_chosen_files_keeps_other_staged_files() {
 }
 
 #[test]
-fn an_ignored_file_in_conflict_is_committed_from_disk() {
-  let team = team("git-conflicted-ignored");
+fn files_in_conflict_are_not_committed() {
+  let team = team("git-conflicted");
   write(&team.alice, "secret.txt", "base");
   commit(&team.alice, "Secret", None, Some(&identity())).unwrap();
+  // Ignored but tracked, so that it is not mistaken for a file untracked on purpose either.
   write(&team.alice, ".gitignore", "secret.txt\n");
   // What `git stash pop` leaves after a conflict: stages 1 to 3 and no stage 0, in a clean repository.
   let repo = Repository::open(&team.alice).unwrap();
@@ -493,9 +494,34 @@ fn an_ignored_file_in_conflict_is_committed_from_disk() {
     index.add(&side).unwrap();
   }
   index.write().unwrap();
-  write(&team.alice, "secret.txt", "resolved");
+  write(&team.alice, "secret.txt", "<<<<<<< Updated upstream\nours\n=======\ntheirs\n>>>>>>> Stashed changes\n");
+  assert!(changes(&team.alice).contains(&("secret.txt".to_string(), "conflicted", false)));
 
+  let head = repo.head().unwrap().target();
+  for files in [Some(chosen(&["secret.txt", ".gitignore"])), None] {
+    let error = commit(&team.alice, "Markers", files.as_deref(), Some(&identity())).unwrap_err();
+    assert!(error.contains("secret.txt is still in conflict") && error.contains("`git add`"), "{error}");
+    assert_eq!(repo.head().unwrap().target(), head);
+  }
+  // Without the file the commit works and the conflict stays.
+  commit(&team.alice, "Ignore", Some(&chosen(&[".gitignore"])), Some(&identity())).unwrap();
+  assert!(Repository::open(&team.alice).unwrap().index().unwrap().has_conflicts());
+
+  write(&team.alice, "secret.txt", "resolved");
+  stage(&team.alice, "secret.txt");
   commit(&team.alice, "Resolve", Some(&chosen(&["secret.txt"])), Some(&identity())).unwrap();
-  assert_eq!(committed(&team.alice), ["chair.tessel", "secret.txt"]);
-  assert!(!Repository::open(&team.alice).unwrap().index().unwrap().has_conflicts());
+  assert_eq!(committed(&team.alice), [".gitignore", "chair.tessel", "secret.txt"]);
+  assert!(changes(&team.alice).is_empty());
+}
+
+#[test]
+fn a_file_replaced_by_a_folder_can_be_chosen() {
+  let team = team("git-file-to-folder");
+  std::fs::remove_file(team.alice.join("chair.tessel")).unwrap();
+  std::fs::create_dir(team.alice.join("chair.tessel")).unwrap();
+  write(&team.alice, "chair.tessel/leg.tessel", "leg");
+  let listed: Vec<String> = changes(&team.alice).into_iter().map(|(path, ..)| path).collect();
+  commit(&team.alice, "Split", Some(&listed), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["chair.tessel/leg.tessel"]);
+  assert!(changes(&team.alice).is_empty());
 }

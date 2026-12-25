@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectEntry } from '../../bridge/projects';
-import { absolutePath, fileKind, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, samePath, stemOf, treeRows, withExtension, withGitStatus } from './projectModel';
+import { absolutePath, fileKind, filesForCommit, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, samePath, stemOf, treeRows, withExtension, withGitStatus } from './projectModel';
 
 const entry = (path: string, kind: 'dir' | 'file' = 'file'): ProjectEntry => ({ name: path.split('/').pop()!, path, kind, size: 0, modified: 0 });
 
@@ -95,5 +95,21 @@ describe('git status in the tree', () => {
   it('removes marks of changes that are gone', () => {
     const marked = withGitStatus(entries, [file('chair.tessel', 'new')]);
     expect(marks(withGitStatus(marked, []))['chair.tessel']).toBeUndefined();
+  });
+});
+
+describe('files for a commit', () => {
+  const files = [
+    { path: 'chair.tessel', status: 'modified' as const, staged: false },
+    { path: 'table.tessel', status: 'conflicted' as const, staged: false },
+    { path: 'lamp.tessel', status: 'new' as const, staged: false },
+  ];
+
+  it('takes every listed file except those in conflict', () => {
+    expect(filesForCommit(files)).toEqual(['chair.tessel', 'lamp.tessel']);
+  });
+
+  it('takes only ticked files that are still listed and not in conflict', () => {
+    expect(filesForCommit(files, new Set(['lamp.tessel', 'table.tessel', 'gone.tessel']))).toEqual(['lamp.tessel']);
   });
 });

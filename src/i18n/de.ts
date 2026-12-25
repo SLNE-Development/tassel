@@ -1233,6 +1233,7 @@ export const de = {
     filesToCommit: (chosen: number, total: number) => `${num(chosen)} von ${num(total)} ${total === 1 ? 'Datei' : 'Dateien'}`,
     selectAll: 'Alle wählen',
     selectNone: 'Keine wählen',
+    conflictsLeftOut: 'Dateien mit Konflikt lassen sich nicht übernehmen. Löse sie mit einem anderen Git-Programm und markiere sie als gelöst (git add).',
     unsavedDocs: (names: readonly string[]) =>
       names.length === 1
         ? `„${names[0]}“ hat ungespeicherte Änderungen, die nicht im Commit landen. Speichere zuerst.`

@@ -108,6 +108,14 @@ export function withGitStatus(entries: Record<string, ProjectEntry[]>, files: Re
   return Object.fromEntries(Object.entries(entries).map(([dir, list]) => [dir, list.map((entry) => ({ ...entry, git: marks.get(entry.path) }))]));
 }
 
+/**
+ * The files a commit takes: the listed ones that are ticked (without `ticked` all of them), except
+ * those in conflict, which hold conflict markers or only one side.
+ */
+export function filesForCommit(files: RepoStatus['files'], ticked?: ReadonlySet<string>): string[] {
+  return files.filter((file) => file.status !== 'conflicted' && (ticked?.has(file.path) ?? true)).map((file) => file.path);
+}
+
 export interface TreeRow {
   entry: ProjectEntry;
   depth: number;
