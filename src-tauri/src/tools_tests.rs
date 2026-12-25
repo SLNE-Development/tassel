@@ -202,6 +202,23 @@ fn file_save_reports_the_rename_and_the_object_count() {
   });
   assert_eq!(call(&saved, "file_save", json!({})).value["path"], json!(same));
 
+  // The revision of what was written goes back to the editor.
+  let revised = Mock::with(|command, _| {
+    (command == "document.serialize").then(|| Ok(json!({ "id": "doc1", "name": "Model", "filePath": null, "json": "{}", "revision": "r1" })))
+  });
+  call(&revised, "file_save", json!({ "path": same }));
+  assert_eq!(params_of(&revised, "document.mark_saved")["revision"], "r1");
+
+  // The document's own path must be a project file too: nothing is written over another one.
+  let model = dir.path("block.json");
+  std::fs::write(&model, "model").unwrap();
+  let own_model = model.clone();
+  let foreign = Mock::with(move |command, _| {
+    (command == "document.serialize").then(|| Ok(json!({ "id": "doc1", "name": "Model", "filePath": own_model, "json": "{}" })))
+  });
+  assert!(error_of(&call(&foreign, "file_save", json!({}))).contains("must end in .tessel"));
+  assert_eq!(std::fs::read_to_string(&model).unwrap(), "model");
+
   let run = |args: Value| error_of(&call(&mock, "file_save", args));
   assert!(run(json!({ "path": "Chair.tessel" })).contains("not an absolute path"));
   assert!(run(json!({ "path": dir.path("Chair.json") })).contains("must end in .tessel"));

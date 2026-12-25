@@ -76,17 +76,22 @@ function pngSize(data: string): { width: number; height: number } {
 /**
  * Replaces a texture's image in a document's current state AND in its undo history wherever the
  * texture still had `oldData`, so undo does not bring back pixels the file no longer has. Not an undo
- * step of its own and does not make the document dirty.
+ * step of its own and does not make the document dirty (its saved state is changed the same way).
  */
 function replaceImage(app: AppState, docId: string, textureId: string, oldData: string, image: { data: string; width: number; height: number }): AppState {
   const doc = app.docs[docId];
+  // Snapshots that shared their textures still do afterwards: `sameFileContent` compares by reference.
+  const swapped = new Map<DocState['textures'], DocState['textures']>();
   const swap = (state: DocState): DocState => {
     const texture = own(state.textures, textureId);
     if (!texture || texture.data !== oldData) return state;
     const { layers: _dropped, ...rest } = texture;
-    return { ...state, textures: { ...state.textures, [textureId]: { ...rest, ...image } } };
+    const textures = swapped.get(state.textures) ?? { ...state.textures, [textureId]: { ...rest, ...image } };
+    swapped.set(state.textures, textures);
+    return { ...state, textures };
   };
-  return withDoc(app, { ...doc, state: swap(doc.state), past: doc.past.map(swap), future: doc.future.map(swap) });
+  const savedState = doc.savedState ? { savedState: swap(doc.savedState) } : {};
+  return withDoc(app, { ...doc, ...savedState, state: swap(doc.state), past: doc.past.map(swap), future: doc.future.map(swap) });
 }
 
 export interface SyncReport {
@@ -162,17 +167,24 @@ export async function writeLinkedTextures(
     try {
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
       const before = lib.baseline(location);
+      // `doc` may be the state a project file was written from. If the library file got newer pixels of this
+      // texture since then (saved or synced meanwhile), they stay.
+      const now = own(ctx.get().docs[doc.id]?.state.textures ?? {}, texture.id);
+      if (now && now.data !== texture.data && now.data === before) continue;
       const entry = await lib.write(texture.link, texture.data);
       written.push({ textureId: texture.id, location, file: entry.file });
-      // Other open textures linked to the same file that showed it unchanged now show the new pixels,
-      // so that saving them later does not write the old image back.
+      // Wherever another open texture linked to the same file still shows the old pixels (now or in its
+      // undo history), it gets the new ones, so that saving it later does not write the old image back.
       if (before !== undefined) {
         const image = { data: texture.data, width: texture.width, height: texture.height };
         ctx.set((app) => {
           let next = app;
           for (const other of Object.values(app.docs)) {
-            for (const t of Object.values(other.state.textures)) {
-              if (sameLink(t.link, texture.link) && t.data === before && !(other.id === doc.id && t.id === texture.id)) next = replaceImage(next, other.id, t.id, before, image);
+            // Also a texture that has unsaved paint or was deleted: its history may still hold the old pixels.
+            const snapshots = [other.state, ...other.past, ...other.future];
+            const linked = new Set(snapshots.flatMap((s) => Object.values(s.textures).filter((t) => sameLink(t.link, texture.link)).map((t) => t.id)));
+            for (const id of linked) {
+              if (!(other.id === doc.id && id === texture.id)) next = replaceImage(next, other.id, id, before, image);
             }
           }
           return next;

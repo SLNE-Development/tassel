@@ -18,7 +18,8 @@ async function saveAll(): Promise<boolean> {
   for (const id of app.docOrder) {
     if (!useApp.getState().docs[id]?.dirty) continue;
     await execute('document.switch', { id });
-    if (!(await saveActiveDoc())) return false;
+    // Still dirty: it changed while its file was written, so restarting would lose that.
+    if (!(await saveActiveDoc()) || useApp.getState().docs[id]?.dirty) return false;
   }
   if (useApp.getState().docs[previous]) await execute('document.switch', { id: previous });
   return true;

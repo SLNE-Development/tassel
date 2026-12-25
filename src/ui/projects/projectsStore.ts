@@ -336,9 +336,9 @@ export async function saveIntoProject(dir: string, name: string): Promise<boolea
   const path = joinPath(dir, withExtension(name.trim(), 'tessel'));
   try {
     const current = selectActiveDoc(useApp.getState());
-    const doc = (await execute('document.serialize', { id: current.id })) as { id: string; json: string };
+    const doc = (await execute('document.serialize', { id: current.id })) as { id: string; json: string; revision: string };
     const filePath = await projectsApi.writeText(project.id, path, doc.json);
-    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
+    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision });
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
     set({ selected: path });
     await refreshTree();

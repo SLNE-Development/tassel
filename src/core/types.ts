@@ -522,6 +522,8 @@ export interface Doc {
   readonly filePath: string | null;
   readonly dirty: boolean;
   readonly state: DocState;
+  /** The state whose content is in the document's file (core/savedState.ts); absent if not known. */
+  readonly savedState?: DocState;
   readonly past: readonly DocState[];
   readonly future: readonly DocState[];
   /** What produced `state`. */

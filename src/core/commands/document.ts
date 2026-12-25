@@ -5,6 +5,7 @@ import { writeLinkedTextures } from './library';
 import { docFormat } from '../formats';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
+import { rememberRevision, revisionState, sameFileContent } from '../savedState';
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
@@ -174,14 +175,15 @@ export const documentCommands = [
     id: 'document.serialize',
     title: 'Dokument serialisieren',
     description:
-      'Return a document as Tessel project JSON text. Usually you want the file_save tool instead, which writes it to disk.',
+      'Return a document as Tessel project JSON text, with a revision token for exactly this state: pass it to document_mark_saved after writing the text to a file. Usually you want the file_save tool instead, which does all of this.',
     params: z.object({
       id: docIdParam,
       compact: z.boolean().default(false).describe('Meshes and instance transforms as base64 typed arrays (what saved files use; much smaller). document.load reads both forms.'),
     }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
-      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc, { compact: p.compact }) };
+      const json = serializeProject(doc, { compact: p.compact });
+      return { id: doc.id, name: doc.name, filePath: doc.filePath, json, revision: rememberRevision(doc.id, doc.state) };
     },
   }),
 
@@ -193,7 +195,8 @@ export const documentCommands = [
     params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      const opened = open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      const doc = createDoc(p.name ?? project.name, project.state, p.filePath ?? null);
+      const opened = open(ctx, p.filePath ? { ...doc, savedState: doc.state } : doc, p.activate, p.locked);
       return { ...opened, ...reportDropped(ctx.services, project.dropped, { name: opened.name, rewritesFile: true }) };
     },
   }),
@@ -220,17 +223,28 @@ export const documentCommands = [
     id: 'document.mark_saved',
     title: 'Als gespeichert markieren',
     description:
-      'Mark a document as saved and remember its file path. Called after the project file was written. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed }.',
-    params: z.object({ id: docIdParam, filePath: z.string().optional(), name: z.string().min(1).optional() }),
+      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed }.',
+    params: z.object({
+      id: docIdParam,
+      filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .tessel; for any other it asks for a new one.'),
+      name: z.string().min(1).optional(),
+      revision: z.string().optional().describe('The revision document_serialize returned with the text that was written.'),
+    }),
+    history: false,
     async run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
+      // What is in the file. Undefined for a revision that is not known (any more): then nothing counts as saved.
+      const saved = p.revision === undefined ? doc.state : revisionState(p.revision, doc.id);
       // Saving a document also saves the library files of its linked textures (e.g. after painting).
-      const library = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, doc) : null;
+      const library = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, saved ? { ...doc, state: saved } : doc) : null;
       ctx.set((app) => {
-        const current = app.docs[doc.id];
+        const current = own(app.docs, doc.id);
+        if (!current) return app;
         return withDoc(app, {
           ...current,
-          dirty: false,
+          // Compared now: the document may have changed since serializing, also while the textures were written.
+          dirty: !saved || !sameFileContent(saved, current.state),
+          savedState: saved,
           filePath: p.filePath ?? current.filePath,
           name: p.name ?? current.name,
         });

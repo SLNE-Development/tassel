@@ -852,6 +852,10 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   }
   mark.insert("filePath".into(), json!(path));
   mark.insert("name".into(), json!(name));
+  // Which state was written: what changed in the meantime stays unsaved.
+  if let Some(revision) = doc.get("revision") {
+    mark.insert("revision".into(), revision.clone());
+  }
   frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
 
   let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
