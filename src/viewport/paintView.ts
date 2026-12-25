@@ -141,6 +141,7 @@ export class PaintView {
     canvas.removeEventListener('pointercancel', this.onPointerUp);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.unsubscribe.forEach((off) => off());
+    this.endStroke();
     this.ringFrame.cancel();
     this.gpu.srgb?.dispose();
     this.gpu.linear?.dispose();
@@ -371,12 +372,17 @@ export class PaintView {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (!this.painting || (event.type === 'pointerup' && event.button !== 0)) return;
+    if (event.type === 'pointerup' && event.button !== 0) return;
+    this.endStroke();
+  };
+
+  private endStroke(): void {
+    if (!this.painting) return;
     this.painting = false;
     this.strokeHasPoints = false;
     this.last = null;
     paintSession.end();
-  };
+  }
 
   private readonly onPointerLeave = (): void => {
     this.pointer = null;

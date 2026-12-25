@@ -6,6 +6,7 @@ import { selectInstances } from '../../core/instances/model';
 import { getT, useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { notifyError } from '../toast';
+import { NumberField } from './NumberField';
 import { activeInstanceSet, setTool, useSceneUi, viewportTools } from './sceneUi';
 
 type Point2 = [number, number];
@@ -13,6 +14,13 @@ type Point2 = [number, number];
 const inputClass =
   'h-7 min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';
 const buttonClass = 'h-7 rounded-md px-2.5 text-[calc(12.5px*var(--font-scale))] font-medium';
+
+const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
+/**
+ * The toolbars are children of the drawing layer: their pointer and mouse events must not reach it, or it captures
+ * the pointer (so the button's click never fires) and draws a point / dab / double-click finish through them.
+ */
+export const panelEventGuards = { onPointerDown: stop, onPointerMove: stop, onPointerUp: stop, onDoubleClick: stop, onContextMenu: stop } as const;
 
 /** Points spread around `center` within `radius` (golden-angle spiral), for one brush dab. */
 function dab(center: Point2, radius: number, spacing: number): Point2[] {
@@ -28,12 +36,12 @@ function dab(center: Point2, radius: number, spacing: number): Point2[] {
   return out;
 }
 
-function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish(): void; onCancel(): void }) {
+export function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish(): void; onCancel(): void }) {
   const name = useSceneUi((s) => s.areaName);
   const kind = useSceneUi((s) => s.areaKind);
   const t = useT();
   return (
-    <div className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 shadow-pop">
+    <div {...panelEventGuards} className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 shadow-pop">
       <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.prefabs.areaPoints(points)}</span>
       <input aria-label={t.prefabs.areaName} placeholder={t.prefabs.areaName} className={`${inputClass} w-36`} value={name} onChange={(e) => useSceneUi.setState({ areaName: e.currentTarget.value })} />
       <select aria-label={t.prefabs.areaKind} className={`${inputClass} w-28`} value={kind} onChange={(e) => useSceneUi.setState({ areaKind: e.currentTarget.value })}>
@@ -53,25 +61,25 @@ function AreaPanel({ points, onFinish, onCancel }: { points: number; onFinish():
   );
 }
 
-function BrushPanel() {
+export function BrushPanel() {
   const tool = useSceneUi((s) => s.tool);
   const radius = useSceneUi((s) => s.brushRadius);
   const spacing = useSceneUi((s) => s.brushSpacing);
   const t = useT();
   return (
-    <div className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 text-[calc(12.5px*var(--font-scale))] shadow-pop">
+    <div {...panelEventGuards} className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 text-[calc(12.5px*var(--font-scale))] shadow-pop">
       <span className="font-medium text-text">{tool === 'erase' ? t.prefabs.erase : tool === 'lasso' ? t.prefabs.lasso : t.prefabs.brush}</span>
       <span className="text-faint">{tool === 'lasso' ? t.prefabs.lassoHint : t.prefabs.brushHint}</span>
       {tool !== 'lasso' && (
         <>
           <label className="flex items-center gap-1 text-dim">
             {t.prefabs.radius}
-            <input type="number" min={0.5} step={0.5} className={`${inputClass} w-16`} value={radius} onChange={(e) => useSceneUi.setState({ brushRadius: Math.max(0.1, Number(e.currentTarget.value) || 1) })} />
+            <NumberField min={0.1} step={0.5} className={`${inputClass} w-16`} value={radius} onCommit={(brushRadius) => useSceneUi.setState({ brushRadius: brushRadius ?? 1 })} />
           </label>
           {tool === 'brush' && (
             <label className="flex items-center gap-1 text-dim">
               {t.prefabs.spacing}
-              <input type="number" min={0.1} step={0.5} className={`${inputClass} w-16`} value={spacing} onChange={(e) => useSceneUi.setState({ brushSpacing: Math.max(0.05, Number(e.currentTarget.value) || 1) })} />
+              <NumberField min={0.05} step={0.5} className={`${inputClass} w-16`} value={spacing} onCommit={(brushSpacing) => useSceneUi.setState({ brushSpacing: brushSpacing ?? 1 })} />
             </label>
           )}
         </>

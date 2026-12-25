@@ -3,6 +3,7 @@ import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { workbenchCommandTitles, workbenchEn } from './workbench.en';
+import { viewportNoticesEn } from './viewportNotices.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1882,6 +1883,9 @@ export const en: Dictionary = {
     actionViewport: 'Renderer: Viewport',
     actionStudio: 'Renderer: Studio',
   },
+
+  // Messages of the 3D viewport (viewport/engine.ts, viewport/Viewport.tsx).
+  viewportNotices: viewportNoticesEn,
 };
 
 /**
