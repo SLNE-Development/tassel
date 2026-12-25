@@ -12,6 +12,7 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::bridge::{Bridge, Frontend};
+use crate::shares;
 use crate::tools;
 
 /// Event the frontend listens to for native jobs: `{ jobId, phase: "start" | "progress" | "end", ... }`.
@@ -56,12 +57,14 @@ pub fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
   app.opener().reveal_item_in_dir(&path).map_err(|e| format!("Could not show the file: {e}"))
 }
 
-/// Opens a file with the program the system uses for it.
+/// Opens a file with the program the system uses for it. Not on a refused network path: that program may be
+/// Tessel itself, which takes what it is started with as the user's choice (`shares`).
 #[tauri::command]
 pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
   if !Path::new(&path).is_absolute() {
     return Err(format!("\"{}\" is not an absolute path", tools::short(&path)));
   }
+  shares::chosen().check(&path)?;
   app.opener().open_path(&path, None::<&str>).map_err(|e| format!("Could not open the file: {e}"))
 }
 

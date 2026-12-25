@@ -4,6 +4,8 @@ use std::path::Path;
 
 use base64::Engine;
 
+use crate::shares;
+
 pub async fn read_text(path: &str) -> Result<String, String> {
   let bytes = tokio::fs::read(path)
     .await
@@ -413,15 +415,11 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
 }
 
 /// `read_text_file` for a path the user did not pick but that stands in a file (linked assets, sets): it
-/// refuses network and device paths (`is_remote_path`).
+/// refuses network and device paths (`is_remote_path`) outside the shares the user chose (`shares`).
 #[tauri::command]
 pub async fn read_linked_text_file(path: String) -> Result<String, String> {
   require_extension(&path, &TEXT_READ_EXTENSIONS)?;
-  if is_remote_path(&path) {
-    return Err(format!(
-      "\"{path}\" is a network or device path. Tessel does not open such paths when they come from a file; copy the file to a local drive."
-    ));
-  }
+  shares::chosen().check(&path)?;
   read_text(&path).await
 }
 
@@ -442,15 +440,23 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
   write_bytes(&path, contents.as_bytes()).await
 }
 
+/// Which of these linked paths `read_linked_text_file` and `project_file_times` leave alone, so that the editor
+/// can say why an asset does not reload. Looks at the text only.
+#[tauri::command]
+pub fn refused_paths(paths: Vec<String>) -> Vec<bool> {
+  let shares = shares::chosen();
+  paths.iter().map(|path| shares.refuses(path)).collect()
+}
+
 /// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable, or on a
-/// network or device path (not looked at, see `is_remote_path`). The editor polls them to reload linked assets
-/// when their file changes.
+/// refused network or device path (not looked at, see `refused_paths`). The editor polls them to reload linked
+/// assets when their file changes.
 #[tauri::command]
 pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
   let mut times = Vec::with_capacity(paths.len());
   for path in &paths {
     require_extension(path, &["tessel"])?;
-    if is_remote_path(path) {
+    if shares::chosen().refuses(path) {
       times.push(None);
       continue;
     }
@@ -601,6 +607,7 @@ mod tests {
       let refused = refused_spelling(&path);
       assert!(read_linked_text_file(refused.clone()).await.unwrap_err().contains("network"));
       assert_eq!(project_file_times(vec![refused.clone()]).await.unwrap(), [None]);
+      assert_eq!(refused_paths(vec![refused.clone(), path.clone()]), [true, false]);
       // A file the user picked is read as before.
       assert_eq!(read_text_file(refused).await.unwrap(), "{}");
       std::fs::remove_dir_all(&dir).unwrap();

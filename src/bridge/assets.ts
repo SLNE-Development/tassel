@@ -28,6 +28,27 @@ function linkedAssets(app: AppState): Map<string, { docId: string; assetId: stri
   return byPath;
 }
 
+/** `${docId}\n${path}` of the links already reported as refused. */
+const reported = new Set<string>();
+
+/** Says once per document and path why a linked asset on a network location does not reload: the backend leaves
+ * such a path alone unless the user chose a file from its share in this session (src-tauri/src/shares.rs). */
+async function reportRefused(paths: readonly string[], byPath: Map<string, { docId: string; assetId: string }[]>): Promise<void> {
+  const unreported = paths.flatMap((path) => {
+    const keys = byPath.get(path)!.map((use) => `${use.docId}\n${path}`).filter((key) => !reported.has(key));
+    return keys.length > 0 ? [{ path, keys: new Set(keys) }] : [];
+  });
+  if (unreported.length === 0) return;
+  const refused = await invoke<boolean[]>('refused_paths', { paths: unreported.map((u) => u.path) });
+  unreported.forEach(({ path, keys }, i) => {
+    if (!refused[i]) return;
+    for (const key of keys) {
+      reported.add(key);
+      notifyError(getT().prefabs.linkRefused(path));
+    }
+  });
+}
+
 /** Modification time per asset file the last time it was polled. */
 const seen = new Map<string, number | null>();
 let busy = false;
@@ -62,6 +83,8 @@ async function poll(): Promise<void> {
       seen.set(path, times[i]);
       if (before !== undefined && before !== times[i] && times[i] !== null) changed.push(path);
     });
+    // No time: the file is missing, or the path is refused.
+    await reportRefused(paths.filter((_, i) => times[i] === null), byPath);
     if (changed.length > 0) await reload(changed, byPath);
   } catch {
     // The backend is not there (plain browser) or a path is not allowed: nothing to watch.

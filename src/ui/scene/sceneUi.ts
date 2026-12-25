@@ -97,7 +97,9 @@ export async function defineAssetFromFile(): Promise<void> {
   const { open } = await import('@tauri-apps/plugin-dialog');
   const path = await open({ multiple: false, directory: false, filters: [{ name: getT().files.project, extensions: ['tessel'] }] });
   if (!path) return;
-  const asset = (await execute('asset.define', { path })) as { id: string };
+  // Choosing a linked file again reads it again: that is how a refused network link is relinked.
+  const linked = Object.values(selectDocState(useApp.getState()).assets ?? {}).find((a) => a.path === path);
+  const asset = (await (linked ? execute('asset.reload', { asset: linked.id }) : execute('asset.define', { path }))) as { id: string };
   useSceneUi.setState({ browserAsset: asset.id, browserOpen: true });
 }
 
