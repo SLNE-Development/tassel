@@ -26,7 +26,7 @@ const checker = {
 
 function Thumb({ url, size = 'size-7' }: { url: string | null; size?: string }) {
   return (
-    <span aria-hidden className={`${size} shrink-0 overflow-hidden rounded-[5px] ring-1 ring-line-strong ring-inset`} style={checker}>
+    <span aria-hidden className={`${size} shrink-0 overflow-hidden rounded-md ring-1 ring-line-strong ring-inset`} style={checker}>
       {url && <img src={url} alt="" draggable={false} className="size-full object-contain" style={{ imageRendering: 'pixelated' }} />}
     </span>
   );

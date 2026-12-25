@@ -79,7 +79,7 @@ function ThemePicker({ value }: { value: PreferenceValues['theme'] }) {
             }`}
             onClick={() => !active && set({ theme: tile.value })}
           >
-            <span className="m-px mb-0 flex h-8 overflow-hidden rounded-t-[5px]">
+            <span className="m-px mb-0 flex h-8 overflow-hidden rounded-t-md">
               {tile.value === 'system' ? (
                 <>
                   <ThemeMiniature {...themeTiles[0]} />

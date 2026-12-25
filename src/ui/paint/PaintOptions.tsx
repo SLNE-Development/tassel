@@ -29,7 +29,7 @@ function Color() {
               <button
                 aria-label={t.useColor(c)}
                 aria-pressed={c === color}
-                className="size-4.5 rounded-[5px] ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
+                className="size-4.5 rounded-md ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
                 style={{ background: c }}
                 onClick={() => void set({ color: c })}
               />

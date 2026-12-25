@@ -36,7 +36,7 @@ async function assigning(run: () => Promise<unknown>): Promise<void> {
 }
 
 function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
+  return <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
 }
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
@@ -208,7 +208,7 @@ function NameField({ material }: { material: Material }) {
 function Thumbnail({ texture }: { texture: Texture | undefined }) {
   const url = useThumbnail(texture);
   return (
-    <span className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-ink ring-1 ring-line ring-inset">
+    <span className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink ring-1 ring-line ring-inset">
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
       {texture && <LinkBadge texture={texture} />}
     </span>

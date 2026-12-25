@@ -1,15 +1,55 @@
 @import 'tailwindcss';
 
+/* IBM Plex Sans, unmodified from the @ibm/plex-sans package; licence next to the files. */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-weight: 500;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans/IBMPlexSans-Medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.woff2') format('woff2');
+}
+
+/* Animations and transitions obey the preference (html[data-motion]), "system" the operating system. */
+@custom-variant motion-reduce {
+  html[data-motion='off'] & {
+    @slot;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html:not([data-motion='on']) & {
+      @slot;
+    }
+  }
+}
+
 /*
- * Tessel design tokens.
- * Slate with a slight green-grey cast ("Schiefer") and one brass accent ("Messing").
- * Surfaces step towards the light as they rise in both themes: --ink is the recessed base (wells,
- * tracks), --panel the shell, --raised hovered and active controls, --overlay menus and dialogs.
- * --font-scale, --accent and --accent-ink are set from the preferences (src/app/preferences.ts);
- * the values here are what applies until then. The viewport palette lives in src/viewport/theme.ts.
+ * Tessel design tokens. The colours of the current theme (src/core/themes.ts), the density and the font
+ * are set on <html> from the preferences (src/app/preferences.ts); the values here are those of the
+ * Schiefer theme at normal density and only apply until then. --ink is the recessed base (wells, tracks),
+ * --panel the shell, --raised hovered and active controls, --overlay menus and dialogs. Scrim and shadow
+ * follow the base of the theme (data-theme).
  */
 :root {
   --font-scale: 1;
+  --font-ui: 'IBM Plex Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-heading: var(--font-ui);
+
+  --pad-scale: 1;
+  --panel-gap: 6px;
+  --row-height: 28px;
+  /* Never less than a line of text needs. */
+  --row-h: max(var(--row-height), calc(13px * var(--font-scale) * 1.35 + 4px));
+  --corner: 5px;
 
   --accent: #e9b949;
   --accent-ink: #1b1604;
@@ -30,6 +70,9 @@
   --axis-z: #5b9be6;
   --danger: #e8695e;
   --ok: #6fc28b;
+  --selection: #564a24;
+  --selection-ink: #ffffff;
+  --highlight: #ffb84d;
 
   --scrim: rgb(0 0 0 / 0.42);
   --pop-shadow: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -8px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.3);
@@ -37,31 +80,7 @@
   color-scheme: dark;
 }
 
-/*
- * Light theme: the same slate as worn, warm paper-grey stone. The brass darkens to an aged
- * tone so that it still reads as text and outline on the pale surfaces.
- */
 [data-theme='light'] {
-  --accent: #8c6f2c;
-  --accent-ink: #ffffff;
-
-  --ink: #d9d8cf;
-  --panel: #e8e7e0;
-  --raised: #f6f5f0;
-  --overlay: #fbfaf6;
-  --line: #cfcec4;
-  --line-strong: #b3b2a6;
-
-  --text: #1c2123;
-  --dim: #4a5456;
-  --faint: #687173;
-
-  --axis-x: #c4443a;
-  --axis-y: #4a8a2a;
-  --axis-z: #2c6fc4;
-  --danger: #c0392d;
-  --ok: #2c8451;
-
   --scrim: rgb(40 42 36 / 0.28);
   --pop-shadow: 0 1px 0 0 rgb(255 255 255 / 0.7) inset, 0 14px 34px -10px rgb(48 46 36 / 0.32), 0 2px 6px rgb(48 46 36 / 0.14);
 
@@ -85,13 +104,74 @@
   --color-axis-z: var(--axis-z);
   --color-danger: var(--danger);
   --color-ok: var(--ok);
+  --color-selection: var(--selection);
+  --color-selection-ink: var(--selection-ink);
 
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+  --font-sans: var(--font-ui);
+  --font-display: var(--font-heading);
 
   --color-scrim: var(--scrim);
 
   --shadow-pop: var(--pop-shadow);
+}
+
+/*
+ * Density. Padding and gaps of the steps 0.5 to 6 follow the inner padding, heights and square sizes of
+ * the steps 5 to 9 the row height (normal: exactly the usual pixels), radii the corner radius. Widths and
+ * margins stay on --spacing.
+ */
+@theme {
+  --padding-0_5: calc(var(--spacing) * 0.5 * var(--pad-scale));
+  --padding-1: calc(var(--spacing) * 1 * var(--pad-scale));
+  --padding-1_5: calc(var(--spacing) * 1.5 * var(--pad-scale));
+  --padding-2: calc(var(--spacing) * 2 * var(--pad-scale));
+  --padding-2_5: calc(var(--spacing) * 2.5 * var(--pad-scale));
+  --padding-3: calc(var(--spacing) * 3 * var(--pad-scale));
+  --padding-3_5: calc(var(--spacing) * 3.5 * var(--pad-scale));
+  --padding-4: calc(var(--spacing) * 4 * var(--pad-scale));
+  --padding-4_5: calc(var(--spacing) * 4.5 * var(--pad-scale));
+  --padding-5: calc(var(--spacing) * 5 * var(--pad-scale));
+  --padding-5_5: calc(var(--spacing) * 5.5 * var(--pad-scale));
+  --padding-6: calc(var(--spacing) * 6 * var(--pad-scale));
+  --gap-0_5: calc(var(--spacing) * 0.5 * var(--pad-scale));
+  --gap-1: calc(var(--spacing) * 1 * var(--pad-scale));
+  --gap-1_5: calc(var(--spacing) * 1.5 * var(--pad-scale));
+  --gap-2: calc(var(--spacing) * 2 * var(--pad-scale));
+  --gap-2_5: calc(var(--spacing) * 2.5 * var(--pad-scale));
+  --gap-3: calc(var(--spacing) * 3 * var(--pad-scale));
+  --gap-3_5: calc(var(--spacing) * 3.5 * var(--pad-scale));
+  --gap-4: calc(var(--spacing) * 4 * var(--pad-scale));
+  --gap-4_5: calc(var(--spacing) * 4.5 * var(--pad-scale));
+  --gap-5: calc(var(--spacing) * 5 * var(--pad-scale));
+  --gap-5_5: calc(var(--spacing) * 5.5 * var(--pad-scale));
+  --gap-6: calc(var(--spacing) * 6 * var(--pad-scale));
+  --height-5: calc(var(--row-h) - 8px);
+  --height-5_5: calc(var(--row-h) - 6px);
+  --height-6: calc(var(--row-h) - 4px);
+  --height-6_5: calc(var(--row-h) - 2px);
+  --height-7: var(--row-h);
+  --height-8: calc(var(--row-h) + 4px);
+  --height-9: calc(var(--row-h) + 8px);
+  --size-5: calc(var(--row-h) - 8px);
+  --size-5_5: calc(var(--row-h) - 6px);
+  --size-6: calc(var(--row-h) - 4px);
+  --size-6_5: calc(var(--row-h) - 2px);
+  --size-7: var(--row-h);
+  --size-8: calc(var(--row-h) + 4px);
+  --size-9: calc(var(--row-h) + 8px);
+  --min-height-5: calc(var(--row-h) - 8px);
+  --min-height-5_5: calc(var(--row-h) - 6px);
+  --min-height-6: calc(var(--row-h) - 4px);
+  --min-height-6_5: calc(var(--row-h) - 2px);
+  --min-height-7: var(--row-h);
+  --min-height-8: calc(var(--row-h) + 4px);
+  --min-height-9: calc(var(--row-h) + 8px);
+  --radius-xs: calc(var(--corner) * 0.6);
+  --radius: calc(var(--corner) * 0.8);
+  --radius-sm: calc(var(--corner) * 0.8);
+  --radius-md: var(--corner);
+  --radius-lg: calc(var(--corner) * 1.6);
+  --radius-xl: calc(var(--corner) * 2.4);
 }
 
 @layer base {
@@ -170,8 +250,8 @@ label[for],
 
 /* Tool rail buttons shrink on short windows so the edit-mode tools fit without scrolling. */
 .rail-button {
-  width: 2rem;
-  height: 2rem;
+  width: calc(var(--row-h) + 4px);
+  height: calc(var(--row-h) + 4px);
 }
 
 .rail-group {
@@ -180,8 +260,8 @@ label[for],
 
 @media (max-height: 720px) {
   .rail-button {
-    width: 1.75rem;
-    height: 1.75rem;
+    width: var(--row-h);
+    height: var(--row-h);
   }
 
   .rail-group {
@@ -230,11 +310,19 @@ label[for],
   animation: agent-breathe 1.8s ease-in-out infinite;
 }
 
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .anim-pop,
-  .anim-toast,
-  .anim-agent {
-    animation: none;
+  html:not([data-motion='on']) *,
+  html:not([data-motion='on']) *::before,
+  html:not([data-motion='on']) *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 

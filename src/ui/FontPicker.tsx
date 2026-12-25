@@ -116,7 +116,7 @@ export function FontPicker({ label, value, onChange }: { label: string; value: s
                   id={`font-picker-${index}`}
                   role="option"
                   aria-selected={isCurrent(row)}
-                  className={`flex h-7 cursor-default items-center gap-2 rounded-[5px] pr-2 pl-1.5 text-[calc(12.5px*var(--font-scale))] ${
+                  className={`flex h-7 cursor-default items-center gap-2 rounded-md pr-2 pl-1.5 text-[calc(12.5px*var(--font-scale))] ${
                     index === active ? 'bg-accent text-accent-ink' : 'text-text'
                   }`}
                   onPointerMove={() => index !== active && setActive(index)}

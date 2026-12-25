@@ -124,7 +124,7 @@ export function OutlinerFilter() {
         type="text"
         aria-label={t.prefabs.filter}
         placeholder={t.prefabs.filter}
-        className="h-6.5 w-full min-w-0 rounded-md bg-ink pr-6 pl-6.5 text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent"
+        className="h-6.5 w-full min-w-0 rounded-md bg-ink pr-[24px] pl-[26px] text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent"
         value={filter}
         onChange={(e) => useSceneUi.setState({ outlinerFilter: e.currentTarget.value })}
         onKeyDown={(e) => {
