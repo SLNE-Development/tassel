@@ -224,14 +224,24 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const materials = { ...state.materials };
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
+  // An override can name the material of any object, also one that only a later part of another asset shows.
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    // An instance of this asset shows what the new revision says.
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
-  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
   Object.assign(materials, loaded.materials);
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) or cuboid face uses them.
+  const mapped = new Set<string>();
+  for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  // Cuboid faces show textures without a material.
+  for (const obj of Object.values(state.objects)) for (const face of Object.values(obj.cuboid?.faces ?? {})) if (face.texture) mapped.add(face.texture);
+  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;
   for (const id of state.order) {

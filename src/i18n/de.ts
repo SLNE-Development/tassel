@@ -4,6 +4,7 @@
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { studioDe } from './studio.de';
+import { viewportNoticesDe } from './viewportNotices.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1965,6 +1966,9 @@ export const de = {
     actionViewport: 'Renderer: Ansicht',
     actionStudio: 'Renderer: Studio',
   },
+
+  // Messages of the 3D viewport (viewport/engine.ts, viewport/Viewport.tsx).
+  viewportNotices: viewportNoticesDe,
 } as const;
 
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */
