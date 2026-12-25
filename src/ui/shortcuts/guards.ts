@@ -4,7 +4,7 @@
 import { execute, selectDocState, useApp } from '../../app/store';
 import { commandsById } from '../../core/commands';
 import { objectsInGroup } from '../../core/groups';
-import { resolveMaterialId } from '../../core/refs';
+import { resolveGroupId, resolveMaterialId } from '../../core/refs';
 import { commandTitle, getT } from '../../i18n';
 import { requestCloseDoc } from '../actions';
 import { requestConfirm, type PendingConfirm } from '../confirmPending';
@@ -26,13 +26,13 @@ export async function performCommand(commandId: string, params: Params): Promise
 export function genericConfirm(commandId: string, params: Params, run: () => unknown): PendingConfirm {
   const t = getT().shortcuts.confirm;
   const def = commandsById.get(commandId);
-  const json = JSON.stringify(params);
-  const shown = json.length > 300 ? `${json.slice(0, 297)}...` : json;
+  // Each long string by itself, keeping its end (a file name), so that no other value gets cut off.
+  const shown = JSON.stringify(params, (_key, value: unknown) => (typeof value === 'string' && value.length > 200 ? `${value.slice(0, 120)}...${value.slice(-60)}` : value));
   return { title: t.title(def ? commandTitle(def) : commandId), text: t.text(commandId, shown), confirmLabel: t.run, run };
 }
 
 /** `run` performs the command; the guard decides whether to ask first, or does the whole thing the UI's way. */
-type Guard = (params: Params, run: () => Promise<void>, ask: (confirm?: PendingConfirm) => void) => unknown;
+type Guard = (params: Params, run: () => Promise<void>, ask: (confirm?: PendingConfirm) => void, done: () => void) => unknown;
 
 const generic: Guard = (_params, _run, ask) => ask();
 const onlyWith =
@@ -43,11 +43,13 @@ const onlyWith =
 const docState = () => selectDocState(useApp.getState());
 
 export const guards: Readonly<Record<string, Guard>> = {
-  'document.close': (params, run) => {
+  'document.close': (params, run, _ask, done) => {
     const app = useApp.getState();
     const id = typeof params.id === 'string' ? params.id : app.activeDocId;
     // For an id that is not open the command names what is wrong.
-    return Object.hasOwn(app.docs, id) ? requestCloseDoc(id) : run();
+    if (!Object.hasOwn(app.docs, id)) return run();
+    requestCloseDoc(id);
+    done();
   },
   'preferences.reset': (_params, run, ask) => {
     const t = getT().paletteConfirm;
@@ -64,9 +66,12 @@ export const guards: Readonly<Record<string, Guard>> = {
   // As the outliner: only a group with objects in it asks.
   'group.delete': (params, run, ask) => {
     const state = docState();
-    const ref = String(params.id);
-    const group = state.groups[ref] ?? Object.values(state.groups).find((g) => g.name === ref);
-    if (!group) return ask();
+    let group;
+    try {
+      group = state.groups[resolveGroupId(state, String(params.id))];
+    } catch {
+      return run(); // The command names what is wrong.
+    }
     const count = objectsInGroup(state, group.id).length;
     if (count === 0) return run();
     const t = getT().grouping;
@@ -88,6 +93,10 @@ export const guards: Readonly<Record<string, Guard>> = {
   },
   'asset.delete': generic,
   'document.load': generic,
+  // Saved settings that no undo brings back.
+  'display.delete_preset': generic,
+  'view.delete_angle': generic,
+  'library.remove_folder': generic,
   'document.convert_models': generic,
   'library.import': generic,
   'library.move': generic,
@@ -99,10 +108,11 @@ export const guards: Readonly<Record<string, Guard>> = {
   'view.survey': onlyWith('saveTo'),
 };
 
-/** Runs a command the way the UI may: through its guard. */
-export async function runGuarded(commandId: string, params: Params): Promise<void> {
-  const run = () => performCommand(commandId, params).catch(notifyError);
+/** Runs a command the way the UI may: through its guard. `done` is called once it has succeeded. */
+export async function runGuarded(commandId: string, params: Params, done: () => void = () => {}): Promise<void> {
+  const perform = () => performCommand(commandId, params).then(done);
   const guard = Object.hasOwn(guards, commandId) ? guards[commandId] : undefined;
-  if (!guard) return performCommand(commandId, params);
-  await guard(params, run, (confirm) => requestConfirm(confirm ?? genericConfirm(commandId, params, run)));
+  if (!guard) return perform();
+  const run = () => perform().catch(notifyError);
+  await guard(params, run, (confirm) => requestConfirm(confirm ?? genericConfirm(commandId, params, run)), done);
 }

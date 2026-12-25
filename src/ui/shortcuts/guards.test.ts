@@ -134,3 +134,52 @@ describe('own commands', () => {
     expect(actions.matchShortcut(press('Test'))).toBeUndefined();
   });
 });
+
+describe('the plain confirmation', () => {
+  it('shortens each long string by itself, so that every value stays visible', () => {
+    const long = `${'a'.repeat(5000)}/end.png`;
+    const { text } = guards.genericConfirm('library.set_config', { minecraftAssets: long, namespace: 'lowpo', overwrite: true }, () => {});
+    expect(text).toContain('"namespace":"lowpo"');
+    expect(text).toContain('"overwrite":true');
+    expect(text).toContain('/end.png');
+    expect(text.length).toBeLessThan(600);
+  });
+
+  it('stands before deleting saved settings', async () => {
+    for (const [id, params] of [['display.delete_preset', { name: 'x' }], ['view.delete_angle', { name: 'x' }], ['library.remove_folder', { id: 'folder:x' }]] as const) {
+      confirm.cancelPending();
+      await guards.runGuarded(id, params);
+      expect(pending()?.text, id).toContain(id);
+    }
+  });
+});
+
+describe('group.delete', () => {
+  it('finds the group the way the command does', async () => {
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('group.create', { name: 'Boxes' });
+    await guards.runGuarded('group.delete', { id: 'Box*' });
+    expect(pending()?.title).toContain('Boxes');
+    expect(Object.keys(state().groups)).toHaveLength(1);
+  });
+});
+
+describe('done', () => {
+  it('is called after success only', async () => {
+    const done = vi.fn();
+    await expect(guards.runGuarded('scene.rename_object', { id: 'nobody', name: 'x' }, done)).rejects.toThrow();
+    expect(done).not.toHaveBeenCalled();
+    await guards.runGuarded('scene.add_primitive', { type: 'cube' }, done);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the confirmation of a guarded command', async () => {
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('group.create', { name: 'Box' });
+    const done = vi.fn();
+    await guards.runGuarded('group.delete', { id: 'Box' }, done);
+    expect(done).not.toHaveBeenCalled();
+    await confirm.confirmPending();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+});

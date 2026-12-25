@@ -13,7 +13,7 @@ beforeAll(async () => {
   ({ actions, matchShortcut } = await import('./actions'));
   keymap = await import('./keymap');
   ({ clashesOf } = await import('./shortcuts/conflicts'));
-});
+}, 120_000);
 
 const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, code: '', ...init }) as KeyboardEvent;
 

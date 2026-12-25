@@ -134,10 +134,27 @@ export function triggerShortcut(trigger: TriggerEvent, target: TargetLike | null
   return true;
 }
 
+/** Runs a shortcut's action. A command that is still running is not started again. */
+export function createShortcutRunner(run: (id: string) => Promise<void>): (id: string) => void {
+  const running = new Set<string>();
+  return (id) => {
+    if (!id.startsWith('cmd:') && !id.startsWith('own:')) return void run(id);
+    if (running.has(id)) return;
+    running.add(id);
+    void run(id).finally(() => running.delete(id));
+  };
+}
+
+/** A click or the wheel leaves the focus where it is: a field that is being typed in commits first. */
+export function commitField(focused: { matches?(selector: string): boolean; blur?(): void } | null): void {
+  if (focused?.matches?.(typingSelector)) focused.blur?.();
+}
+
 /** Global keyboard, mouse button and wheel shortcuts. The bindings themselves live in `actions.ts`. */
 export function useShortcuts(): void {
   useEffect(() => {
     const tracker = createInputTracker();
+    const start = createShortcutRunner(runAction);
     const onPointerDown = () => tracker.pointerDown();
     const onFocusIn = () => tracker.focusIn();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -152,14 +169,17 @@ export function useShortcuts(): void {
           return;
         }
         event.preventDefault();
-        void runAction(action.id);
+        start(action.id);
       } finally {
         tracker.keyHandled();
       }
     };
     const elementOf = (event: Event) => (event.target instanceof Element ? event.target : null);
     const env = () => currentEnv(tracker);
-    const run = (id: string) => void runAction(id);
+    const run = (id: string) => {
+      commitField(document.activeElement);
+      start(id);
+    };
     /** A button whose press was taken: its release must not navigate back or forward either. */
     let taken: number | null = null;
     const onMouseDown = (event: MouseEvent) => {

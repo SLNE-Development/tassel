@@ -36,6 +36,7 @@ export const shortcutsEn: typeof shortcutsDe = {
     save: 'Save as own command',
     saved: 'Own command saved',
     savedHint: 'Give it a key in the list of keyboard shortcuts.',
+    none: 'none',
     unset: '—',
     yes: 'Yes',
     no: 'No',

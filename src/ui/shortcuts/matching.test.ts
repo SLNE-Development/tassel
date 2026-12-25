@@ -120,3 +120,30 @@ describe('mouse and wheel triggers', () => {
     expect([30, -30].map((deltaY) => step({ deltaX: 0, deltaY }))).toEqual([false, false]);
   });
 });
+
+describe('running a shortcut', () => {
+  it('does not start a command again while it is still running, but does actions', async () => {
+    const finish: (() => void)[] = [];
+    const run = vi.fn(() => new Promise<void>((resolve) => void finish.push(resolve)));
+    const start = shortcuts.createShortcutRunner(run);
+    start('cmd:bake.normal');
+    start('cmd:bake.normal');
+    start('own:a');
+    start('edit.undo');
+    start('edit.undo');
+    expect(run.mock.calls.map((c) => (c as unknown as string[])[0])).toEqual(['cmd:bake.normal', 'own:a', 'edit.undo', 'edit.undo']);
+    finish.forEach((f) => f());
+    await new Promise((resolve) => setTimeout(resolve));
+    start('cmd:bake.normal');
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it('lets a field that is typed in commit before a mouse trigger runs', () => {
+    const blur = vi.fn();
+    shortcuts.commitField({ matches: (s: string) => s.includes('input'), blur });
+    expect(blur).toHaveBeenCalledTimes(1);
+    shortcuts.commitField({ matches: () => false, blur });
+    shortcuts.commitField(null);
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
+});

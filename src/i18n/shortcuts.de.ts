@@ -36,6 +36,7 @@ export const shortcutsDe = {
     save: 'Als eigenen Befehl speichern',
     saved: 'Eigener Befehl gespeichert',
     savedHint: 'Er bekommt in der Liste der Tastenkürzel eine Taste.',
+    none: 'keins',
     unset: '—',
     yes: 'Ja',
     no: 'Nein',

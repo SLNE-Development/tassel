@@ -50,7 +50,8 @@ export function takesFilePath(commandId: string): boolean {
 // --- the form ----------------------------------------------------------------------------------
 
 export type Field = { name: string; required: boolean; description?: string; nullable: boolean } & (
-  | { kind: 'string' | 'boolean' | 'json' }
+  | { kind: 'boolean' | 'json' }
+  | { kind: 'string'; multiline: boolean }
   | { kind: 'number'; integer: boolean; min?: number; max?: number }
   | { kind: 'enum'; options: readonly (string | number)[] }
   | { kind: 'vec3' }
@@ -69,11 +70,15 @@ type Schema = {
   minimum?: number;
   maximum?: number;
   default?: unknown;
+  maxLength?: number;
   description?: string;
   additionalProperties?: unknown;
 };
 
 const SAFE = Number.MAX_SAFE_INTEGER;
+
+/** Text that runs over several lines: code, SVG and file contents. */
+const LONG_TEXT = /^(code|text|svg|data|description)$/;
 
 function fieldOf(name: string, schema: Schema, required: boolean): Field {
   // "a string or null" is a string field that may stay empty.
@@ -83,7 +88,7 @@ function fieldOf(name: string, schema: Schema, required: boolean): Field {
   const s: Schema = types?.length === 1 ? { ...schema, type: types[0] } : options?.length === 1 ? options[0] : schema;
   const base = { name, required, nullable, description: schema.description ?? s.description };
   if (s.enum) return { ...base, kind: 'enum', options: s.enum };
-  if (s.type === 'string') return { ...base, kind: 'string' };
+  if (s.type === 'string') return { ...base, kind: 'string', multiline: LONG_TEXT.test(name) || (s.maxLength ?? 0) >= 1000 };
   if (s.type === 'boolean') return { ...base, kind: 'boolean' };
   if (s.type === 'number' || s.type === 'integer') {
     const bound = (n: number | undefined) => (n === undefined || Math.abs(n) >= SAFE ? undefined : n);
@@ -111,12 +116,13 @@ export function fieldsOf(commandId: string): Field[] {
   return fieldsFrom(z.toJSONSchema(def.params, { io: 'input', unrepresentable: 'any' }) as Schema);
 }
 
-/** What the form holds: text as typed, a list per row, a record per object field. */
-export type Draft = string | Draft[] | { [name: string]: Draft };
+/** What the form holds: text as typed, a list per row, a record per object field; null is the choice "none". */
+export type Draft = null | string | Draft[] | { [name: string]: Draft };
 
 /** The value a draft stands for, or undefined when nothing was entered. Throws on text that is not JSON. */
 function valueOf(field: Field, draft: Draft | undefined): unknown {
-  const empty = field.required && field.nullable ? null : undefined;
+  // Null is only sent when chosen: an empty field is a missing one, and "no material" is not "nothing typed".
+  if (draft === null) return field.nullable ? null : undefined;
   if (field.kind === 'object') {
     const record = buildParams(field.fields, (draft ?? {}) as Record<string, Draft>);
     return Object.keys(record).length > 0 || field.required ? record : undefined;
@@ -127,11 +133,11 @@ function valueOf(field: Field, draft: Draft | undefined): unknown {
   }
   if (field.kind === 'vec3') {
     const parts = (draft ?? []) as string[];
-    if (!parts.some((p) => p?.trim())) return empty;
+    if (!parts.some((p) => p?.trim())) return undefined;
     return [0, 1, 2].map((i) => toNumber(parts[i] ?? ''));
   }
   const text = (draft ?? '') as string;
-  if (text.trim() === '') return empty;
+  if (text.trim() === '') return undefined;
   if (field.kind === 'number') return toNumber(text);
   if (field.kind === 'boolean') return text === 'true';
   if (field.kind === 'enum') return field.options.find((o) => String(o) === text) ?? text;

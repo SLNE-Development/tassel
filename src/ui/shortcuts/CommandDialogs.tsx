@@ -52,27 +52,19 @@ function Control({ field, label, draft, onChange }: { field: Field; label: strin
       </select>
     );
   }
+  if (field.kind === 'string' && field.multiline) {
+    return <textarea aria-label={label} rows={5} spellCheck={false} className={`${input} h-auto py-1.5 font-mono`} value={(draft as string) ?? ''} onChange={(e) => onChange(e.target.value)} />;
+  }
   if (field.kind === 'number' || field.kind === 'string') {
-    const number = field.kind === 'number';
-    return (
-      <input
-        aria-label={label}
-        className={input}
-        type={number ? 'number' : 'text'}
-        step={number ? (field.integer ? 1 : 'any') : undefined}
-        min={number ? field.min : undefined}
-        max={number ? field.max : undefined}
-        value={(draft as string) ?? ''}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    );
+    // Not type="number": the browser hands unreadable text on as empty, which would count as left out.
+    return <input aria-label={label} className={input} type="text" inputMode={field.kind === 'number' ? 'decimal' : undefined} value={(draft as string) ?? ''} onChange={(e) => onChange(e.target.value)} />;
   }
   if (field.kind === 'vec3') {
     const parts = (draft as string[]) ?? ['', '', ''];
     return (
       <span className="flex gap-1">
         {['X', 'Y', 'Z'].map((axis, i) => (
-          <input key={axis} aria-label={`${label} ${axis}`} placeholder={axis} className={input} type="number" step="any" value={parts[i] ?? ''} onChange={(e) => onChange(parts.map((p, j) => (j === i ? e.target.value : p)))} />
+          <input key={axis} aria-label={`${label} ${axis}`} placeholder={axis} className={input} type="text" inputMode="decimal" value={parts[i] ?? ''} onChange={(e) => onChange(parts.map((p, j) => (j === i ? e.target.value : p)))} />
         ))}
       </span>
     );
@@ -123,7 +115,13 @@ function Row({ field, draft, onChange, issues = [] }: { field: Field; draft: Dra
         )}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <Control field={field} label={field.name} draft={draft} onChange={onChange} />
+        {draft === null ? null : <Control field={field} label={field.name} draft={draft} onChange={onChange} />}
+        {field.nullable && (
+          <label className="flex items-center gap-1.5 py-1 text-[calc(12px*var(--font-scale))] text-dim">
+            <input type="checkbox" aria-label={`${field.name}: ${t.none}`} checked={draft === null} onChange={(e) => onChange(e.target.checked ? null : undefined!)} />
+            {t.none}
+          </label>
+        )}
         {issues.map((issue) => (
           <span key={`${issue.path} ${issue.message}`} role="alert" className="text-[calc(11.5px*var(--font-scale))] text-danger">
             {issue.path !== field.name && `${issue.path}: `}
@@ -142,6 +140,7 @@ function FormDialog({ request }: { request: FormRequest }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [name, setName] = useState(() => commandTitle(def));
   const [issues, setIssues] = useState<ParamIssue[]>([]);
+  const [busy, setBusy] = useState(false);
 
   const close = () => {
     useCommandDialogs.setState({ form: null });
@@ -166,9 +165,14 @@ function FormDialog({ request }: { request: FormRequest }) {
     event.preventDefault();
     const params = collect();
     if (!params) return;
-    useCommandDialogs.setState({ form: null });
-    // After the dialog has closed, so that what the command opens can take the focus.
-    setTimeout(() => void runGuarded(request.commandId, params).catch(notifyError), 0);
+    setBusy(true);
+    // The form keeps what was entered until the command has succeeded.
+    const done = () => {
+      if (useCommandDialogs.getState().form === request) useCommandDialogs.setState({ form: null });
+    };
+    void runGuarded(request.commandId, params, done)
+      .catch(notifyError)
+      .finally(() => setBusy(false));
   };
 
   const save = () => {
@@ -219,7 +223,7 @@ function FormDialog({ request }: { request: FormRequest }) {
             <button type="button" className={`${button} mr-auto text-dim hover:bg-raised hover:text-text`} onClick={close}>
               {t.dialogs.cancel}
             </button>
-            <button type="submit" className={primary}>
+            <button type="submit" disabled={busy} className={`${primary} disabled:opacity-50`}>
               {t.shortcuts.form.run}
             </button>
           </div>
