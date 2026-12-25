@@ -27,6 +27,15 @@ const removedObjectKinds = [
   { field: 'setRef', one: 'set inclusion', many: 'set inclusions', feature: 'sets' },
 ] as const;
 
+const hasItems = (value: unknown) => Array.isArray(value) && value.length > 0;
+
+/** Whether the `world` field of a file holds anything of the world tools. */
+function hasWorldData(world: unknown): boolean {
+  if (!isRecord(world)) return false;
+  const { roads, terrain, water, buildingBlocks } = world;
+  return (isRecord(roads) && (hasItems(roads.nodes) || hasItems(roads.edges))) || (isRecord(terrain) && Object.keys(terrain).length > 0) || hasItems(water) || hasItems(buildingBlocks);
+}
+
 /** Most object names one warning lists. */
 const MAX_NAMES = 5;
 
@@ -67,6 +76,8 @@ export function dropRemovedData(raw: unknown): { raw: unknown; warnings: string[
     warnings.push(`The set shots (${setShots.length === 1 ? '1 shot' : `${setShots.length} shots`}) were dropped: Tessel no longer supports sets.`);
   }
   if (isRecord(raw.zoomChain)) warnings.push('The zoom chain was dropped: Tessel no longer supports zoom chains.');
+  // The project schema does not read `world`; the generated objects are ordinary objects.
+  if (hasWorldData(raw.world)) warnings.push('The source data of the world tools (roads, terrain, water, building blocks) was dropped: Tessel no longer supports them. The objects they generated are kept as ordinary objects.');
   // The rigs themselves need no filtering: the project schema does not read them.
   const figures = raw.figures;
   if (Array.isArray(figures) && figures.length > 0) {

@@ -13,7 +13,6 @@ import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
-import type { WorldState } from './world/types';
 
 export type Vec3 = [number, number, number];
 
@@ -174,9 +173,8 @@ export interface SceneObject {
    */
   readonly cuboid?: Cuboid;
   /**
-   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. World tools tag what they
-   * generate with `kind` ('road' | 'water' | 'terrain' | 'building' | 'bridge'). Selectable as `@meta:key=value`;
-   * also used by scene checks.
+   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. Selectable as `@meta:key=value`;
+   * scene checks and scatter read `kind` (e.g. 'road', 'water', 'terrain', 'building', 'bridge').
    */
   readonly meta?: Readonly<Record<string, MetaValue>>;
   /**
@@ -426,8 +424,6 @@ export interface DocState {
   readonly factory?: FactoryMachine;
   /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
   readonly item?: ItemDocSettings;
-  /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
-  readonly world?: WorldState;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */

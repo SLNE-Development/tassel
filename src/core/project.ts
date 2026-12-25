@@ -16,7 +16,6 @@ import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
-import { parseWorld } from './world/types';
 import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
@@ -216,8 +215,6 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
-  // World tool source data (core/world): roads, terrain, water, building blocks. Read leniently: invalid data is dropped.
-  world: z.unknown().optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -260,7 +257,6 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
-    ...(doc.state.world ? { world: doc.state.world } : {}),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -345,7 +341,6 @@ export function parseProject(json: string): { name: string; state: DocState; war
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const world = parseWorld(parsed.data.world);
   return {
     name: parsed.data.name,
     warnings: kept.warnings,
@@ -364,7 +359,6 @@ export function parseProject(json: string): { name: string; state: DocState; war
       ...(factory ? { factory } : {}),
       ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
-      ...(world ? { world } : {}),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },

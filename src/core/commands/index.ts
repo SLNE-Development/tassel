@@ -38,7 +38,6 @@ import { appInfoCommands } from './appInfo';
 import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
 import { viewCommands } from './view';
-import { worldCommands } from './world';
 import { generatorCommands } from './generators';
 import { metaCommands } from './meta';
 import { assetCommands } from './assets';
@@ -87,7 +86,6 @@ export const commands: readonly AnyCommand[] = [
   ...agentSceneCommands,
   ...agentViewCommands,
   ...createScriptCommands(() => commands),
-  ...worldCommands,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   ...metaCommands,
   ...assetCommands,
