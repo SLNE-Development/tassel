@@ -44,6 +44,10 @@ jobs:
             id=$(gh api -X POST "repos/${{ github.repository }}/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="Tessel $tag" \
               -F draft=true -F generate_release_notes=true --jq .id)
+          else
+            # The tag is created from the draft's target when it is published: move it to the commit built now.
+            gh api -X PATCH "repos/${{ github.repository }}/releases/$id" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" --silent
           fi
           test -n "$id"
           echo "release_id=$id" >> "$GITHUB_OUTPUT"
