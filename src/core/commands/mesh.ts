@@ -337,8 +337,10 @@ export const meshCommands = [
     history: false,
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
-      const edges = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
-      return select(ctx, selectionFromElements(mesh, edit.elementMode, { edges }), p.action);
+      const { edges, faces } = edgeRing(mesh, requireMeshEdge(mesh, p.edge));
+      // In face mode the quads of the ring, not every face whose corners happen to lie on its edges (a cylinder's caps).
+      const elements = edit.elementMode === 'face' ? { faces } : { edges };
+      return select(ctx, selectionFromElements(mesh, edit.elementMode, elements), p.action);
     },
   }),
 
@@ -473,7 +475,7 @@ export const meshCommands = [
     title: 'Unterteilen',
     description:
       'Subdivide the selected faces with `cuts` cuts per edge: a quad becomes (cuts+1)^2 quads, a triangle (cuts+1)^2 triangles, ' +
-      'a face with more than 4 vertices a fan of triangles around its centre. The shape does not change. ' +
+      'a face with more than 4 vertices a fan of triangles around its centre. Concave faces are split into triangles first. The shape does not change. ' +
       'Unselected neighbouring faces receive the new edge vertices (they become n-gons), so the mesh stays closed. ' +
       `${afterwards} the new faces. ${dropsUvs}`,
     params: z.object({ cuts: z.number().int().min(1).max(10).default(1) }),
