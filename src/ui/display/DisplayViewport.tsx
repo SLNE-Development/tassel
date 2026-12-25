@@ -53,8 +53,12 @@ export function DisplayViewport() {
   }, [generation, rebuilds]);
 
   useEffect(() => view.current?.setGizmoMode(gizmo, showGizmo), [gizmo, showGizmo]);
+  // The counter outlives the workspace: only a click while mounted resets, not the old count on a remount.
+  const handledReset = useRef(cameraReset);
   useEffect(() => {
-    if (cameraReset > 0) view.current?.resetCamera();
+    if (cameraReset === handledReset.current) return;
+    handledReset.current = cameraReset;
+    view.current?.resetCamera();
   }, [cameraReset]);
 
   const crop = overlay.crop;

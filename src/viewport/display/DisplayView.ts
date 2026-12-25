@@ -657,6 +657,8 @@ export class DisplayView {
 
   /** Resets the camera of the current slot to its start. */
   resetCamera(): void {
+    // No document synced yet (a view that was just rebuilt): it starts at the default camera anyway.
+    if (!this.prefs) return;
     this.cameraByKind.delete(this.cameraKey());
     this.cameraReady = false;
     this.lastCameraKey = '';

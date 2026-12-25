@@ -90,6 +90,11 @@ describe('Display renderer', () => {
     expect(onUnavailable.mock.calls).toMatchObject([[{ reason: 'init-failed', detail: 'no adapter' }]]);
   });
 
+  it('ignores a camera reset before the first document sync (a view that was just remounted)', () => {
+    make();
+    expect(() => view.resetCamera()).not.toThrow();
+  });
+
   it('says nothing about a device that is lost by disposing', () => {
     const renderer = make();
     view.dispose();
