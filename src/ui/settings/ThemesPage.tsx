@@ -83,7 +83,9 @@ const hexValue = /^#[0-9a-fA-F]{6}$/;
 /** One colour: a picker and the hex value, which can be typed. */
 function ColorField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange(value: string): void }) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  useEffect(() => {
+    setText(value);
+  }, [value]);
   const commit = () => {
     const next = text.startsWith('#') ? text : `#${text}`;
     if (hexValue.test(next)) next.toLowerCase() !== value.toLowerCase() && onChange(next.toLowerCase());
@@ -119,6 +121,7 @@ function ContrastWarning({ theme }: { theme: Theme }) {
   const language = useApp((state) => state.preferences.language);
   const issues = contrastIssues(theme);
   if (issues.length === 0) return null;
+  const number = (value: number) => value.toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 2 });
   const name = (key: string) => (key in t.colors ? t.colors[key as keyof typeof t.colors] : (t.derivedColors[key as keyof typeof t.derivedColors] ?? key));
   return (
     <div role="alert" className="flex gap-2.5 rounded-md bg-danger/10 px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-danger/40 ring-inset">
@@ -128,7 +131,7 @@ function ContrastWarning({ theme }: { theme: Theme }) {
         <ul className="mt-1 text-dim">
           {issues.map((issue) => (
             <li key={`${issue.text}-${issue.on}`} className="tnum">
-              {t.contrastIssue(name(issue.text), name(issue.on), issue.ratio.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), issue.minimum)}
+              {t.contrastIssue(name(issue.text), name(issue.on), number(issue.ratio), number(issue.minimum))}
             </li>
           ))}
         </ul>
@@ -141,7 +144,9 @@ function ContrastWarning({ theme }: { theme: Theme }) {
 function ThemeEditor({ theme }: { theme: Theme }) {
   const t = useT().settings;
   const [name, setName] = useState(theme.name);
-  useEffect(() => setName(theme.name), [theme.name, theme.id]);
+  useEffect(() => {
+    setName(theme.name);
+  }, [theme.name, theme.id]);
   const save = (changes: { name?: string; base?: Theme['base']; colors?: Partial<Theme['colors']> }) => dispatch('preferences.theme_save', { id: theme.id, ...changes }).catch(notifyError);
   const rename = () => {
     const next = name.trim();
@@ -157,15 +162,17 @@ function ThemeEditor({ theme }: { theme: Theme }) {
         </label>
         <div className="flex items-center gap-2 text-[calc(12.5px*var(--font-scale))] text-dim">
           {t.themeBase}
-          <Segmented
-            label={t.themeBase}
-            value={theme.base}
-            options={[
-              { value: 'dark' as const, title: t.baseDark },
-              { value: 'light' as const, title: t.baseLight },
-            ]}
-            onChange={(base) => void save({ base })}
-          />
+          <div className="w-[calc(11rem*var(--font-scale))]">
+            <Segmented
+              label={t.themeBase}
+              value={theme.base}
+              options={[
+                { value: 'dark' as const, title: t.baseDark },
+                { value: 'light' as const, title: t.baseLight },
+              ]}
+              onChange={(base) => void save({ base })}
+            />
+          </div>
         </div>
       </div>
       <ContrastWarning theme={theme} />

@@ -78,10 +78,15 @@ export const settingsDe = {
   noteIgnored: (names: string) => `Unbekannt, ignoriert: ${names}`,
   notePaths: (names: string) => `Pfade werden nicht importiert: ${names}`,
   noteAdded: (name: string, count: number) => `${count} ${name} werden hinzugefügt`,
-  noteCommands: (count: number) => (count === 0 ? 'Keine eigenen Befehle' : `${count} eigene Befehle kommen deaktiviert und ohne Taste an, bis du sie einzeln bestätigst`),
+  noteCommands: (count: number) =>
+    count === 0
+      ? 'Keine eigenen Befehle'
+      : count === 1
+        ? '1 eigener Befehl kommt deaktiviert und ohne Taste an, bis du ihn bestätigst'
+        : `${count} eigene Befehle kommen deaktiviert und ohne Taste an, bis du sie einzeln bestätigst`,
   noteSkippedCommands: (names: string) => `Übersprungen: ${names}`,
   skipReasons: { invalid: 'ungültig', unknown: 'unbekannter Befehl', files: 'Datei oder Skript' },
-  noteKeys: (count: number, preset: string | null) => `${count} Belegungen ändern sich${preset ? `, Voreinstellung „${preset}“` : ''}`,
+  noteKeys: (count: number, preset: string | null) => `${count === 1 ? '1 Belegung ändert sich' : `${count} Belegungen ändern sich`}${preset ? `, Voreinstellung „${preset}“` : ''}`,
   noteSkippedKeys: (names: string) => `Nicht übernommen: ${names}`,
   noteLayouts: (saved: readonly string[], areas: number) =>
     `${saved.length === 0 ? 'Keine gespeicherten Layouts' : `Gespeicherte Layouts: ${list(saved)}`}; Anordnung von ${areas} Arbeitsbereichen`,
@@ -125,5 +130,5 @@ export const settingsDe = {
   },
   derivedColors: { selectionInk: 'Text auf Auswahl', accentInk: 'Text auf Akzent' },
   contrastTitle: 'Teilweise schlecht lesbar',
-  contrastIssue: (text: string, on: string, ratio: string, minimum: number) => `${text} auf ${on}: ${ratio} : 1 (mindestens ${minimum} : 1)`,
+  contrastIssue: (text: string, on: string, ratio: string, minimum: string) => `${text} auf ${on}: ${ratio} : 1 (mindestens ${minimum} : 1)`,
 };

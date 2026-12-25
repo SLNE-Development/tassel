@@ -184,7 +184,9 @@ function SettingsBody() {
     setQuery('');
     useUi.setState({ settingsCategory: next });
   };
-  useEffect(() => main.current?.scrollTo({ top: 0 }), [current, searching]);
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 });
+  }, [current, searching]);
   const fullBleed = !searching && current === 'shortcuts';
 
   const doExport = async () => {

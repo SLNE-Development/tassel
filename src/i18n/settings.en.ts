@@ -75,10 +75,15 @@ export const settingsEn: typeof settingsDe = {
   noteIgnored: (names: string) => `Unknown, ignored: ${names}`,
   notePaths: (names: string) => `Paths are not imported: ${names}`,
   noteAdded: (name: string, count: number) => `${count} ${name} will be added`,
-  noteCommands: (count: number) => (count === 0 ? 'No own commands' : `${count} own commands arrive disabled and without keys until you confirm them one by one`),
+  noteCommands: (count: number) =>
+    count === 0
+      ? 'No own commands'
+      : count === 1
+        ? '1 own command arrives disabled and without keys until you confirm it'
+        : `${count} own commands arrive disabled and without keys until you confirm them one by one`,
   noteSkippedCommands: (names: string) => `Skipped: ${names}`,
   skipReasons: { invalid: 'invalid', unknown: 'unknown command', files: 'file or script' },
-  noteKeys: (count: number, preset: string | null) => `${count} bindings change${preset ? `, preset “${preset}”` : ''}`,
+  noteKeys: (count: number, preset: string | null) => `${count === 1 ? '1 binding changes' : `${count} bindings change`}${preset ? `, preset “${preset}”` : ''}`,
   noteSkippedKeys: (names: string) => `Not taken over: ${names}`,
   noteLayouts: (saved: readonly string[], areas: number) =>
     `${saved.length === 0 ? 'No saved layouts' : `Saved layouts: ${list(saved)}`}; arrangement of ${areas} work areas`,
@@ -121,5 +126,5 @@ export const settingsEn: typeof settingsDe = {
   },
   derivedColors: { selectionInk: 'Text on selection', accentInk: 'Text on accent' },
   contrastTitle: 'Hard to read in places',
-  contrastIssue: (text: string, on: string, ratio: string, minimum: number) => `${text} on ${on}: ${ratio} : 1 (at least ${minimum} : 1)`,
+  contrastIssue: (text: string, on: string, ratio: string, minimum: string) => `${text} on ${on}: ${ratio} : 1 (at least ${minimum} : 1)`,
 };
