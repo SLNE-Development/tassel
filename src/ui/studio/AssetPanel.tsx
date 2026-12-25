@@ -51,7 +51,11 @@ export function AssetPanel() {
                   max={param.max}
                   step={param.step}
                   value={v}
-                  onChange={(e) => setValues((s) => ({ ...s, [param.key]: Number(e.currentTarget.value) }))}
+                  onChange={(e) => {
+                    // Read before the updater: React may run it after currentTarget is cleared.
+                    const next = Number(e.currentTarget.value);
+                    setValues((s) => ({ ...s, [param.key]: next }));
+                  }}
                 />
                 <span className="tnum w-10 shrink-0 text-right text-[calc(11.5px*var(--font-scale))] text-dim">{Number.isInteger(v) ? v : v.toFixed(2)}</span>
               </div>

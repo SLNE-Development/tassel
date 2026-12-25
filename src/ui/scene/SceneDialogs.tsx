@@ -8,6 +8,7 @@ import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { notifyError, notifySuccess } from '../toast';
+import { NumberField } from './NumberField';
 import { setTool, useSceneUi, viewportTools } from './sceneUi';
 
 const labelClass = 'text-[calc(12.5px*var(--font-scale))] text-dim';
@@ -151,15 +152,14 @@ function ScatterBody({ onDone }: { onDone(): void }) {
               <div className="min-w-0 flex-1">
                 <PickMenu label={t.prefabs.asset} value={entry.asset} options={assets} placeholder={t.prefabs.pickAsset} onChange={(asset) => set({ assets: form.assets.map((a, n) => (n === i ? { ...a, asset } : a)) })} />
               </div>
-              <input
-                type="number"
+              <NumberField
                 min={0}
                 step={0.5}
                 aria-label={t.prefabs.weight}
                 title={t.prefabs.weight}
                 className={`${inputClass} w-16`}
                 value={entry.weight}
-                onChange={(e) => set({ assets: form.assets.map((a, n) => (n === i ? { ...a, weight: Math.max(0, Number(e.currentTarget.value) || 0) } : a)) })}
+                onCommit={(weight) => set({ assets: form.assets.map((a, n) => (n === i ? { ...a, weight: weight ?? 0 } : a)) })}
               />
               <button aria-label={t.prefabs.delete} className={iconButton} onClick={() => set({ assets: form.assets.filter((_, n) => n !== i) })}>
                 <Trash2 size={14} />
@@ -198,27 +198,18 @@ function ScatterBody({ onDone }: { onDone(): void }) {
             onChange={(mode) => set({ mode })}
           />
           {form.mode === 'count' ? (
-            <input type="number" min={1} aria-label={t.prefabs.count} className={`${inputClass} w-24`} value={form.count} onChange={(e) => set({ count: Number(e.currentTarget.value) || 1 })} />
+            <NumberField min={1} normalize={Math.round} aria-label={t.prefabs.count} className={`${inputClass} w-24`} value={form.count} onCommit={(count) => set({ count: count ?? 1 })} />
           ) : (
-            <input type="number" min={0.0001} step={0.01} aria-label={t.prefabs.density} className={`${inputClass} w-24`} value={form.density} onChange={(e) => set({ density: Number(e.currentTarget.value) || 0.01 })} />
+            <NumberField min={0.0001} step={0.01} aria-label={t.prefabs.density} className={`${inputClass} w-24`} value={form.density} onCommit={(density) => set({ density: density ?? 0.01 })} />
           )}
         </Row>
         <Row label={t.prefabs.minDistance}>
-          <input
-            type="number"
-            min={0}
-            step={0.5}
-            placeholder={t.prefabs.auto}
-            aria-label={t.prefabs.minDistance}
-            className={`${inputClass} w-24`}
-            value={form.minDistance ?? ''}
-            onChange={(e) => set({ minDistance: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })}
-          />
+          <NumberField allowEmpty min={0} step={0.5} placeholder={t.prefabs.auto} aria-label={t.prefabs.minDistance} className={`${inputClass} w-24`} value={form.minDistance} onCommit={(minDistance) => set({ minDistance })} />
         </Row>
         <Row label={t.prefabs.scale}>
-          <input type="number" min={0.01} step={0.1} aria-label={t.prefabs.scaleMin} className={`${inputClass} w-20`} value={form.scaleMin} onChange={(e) => set({ scaleMin: Number(e.currentTarget.value) || 1 })} />
+          <NumberField min={0.01} step={0.1} aria-label={t.prefabs.scaleMin} className={`${inputClass} w-20`} value={form.scaleMin} onCommit={(scaleMin) => set({ scaleMin: scaleMin ?? 1 })} />
           <span className="text-faint">–</span>
-          <input type="number" min={0.01} step={0.1} aria-label={t.prefabs.scaleMax} className={`${inputClass} w-20`} value={form.scaleMax} onChange={(e) => set({ scaleMax: Number(e.currentTarget.value) || 1 })} />
+          <NumberField min={0.01} step={0.1} aria-label={t.prefabs.scaleMax} className={`${inputClass} w-20`} value={form.scaleMax} onCommit={(scaleMax) => set({ scaleMax: scaleMax ?? 1 })} />
         </Row>
         <Row label={t.prefabs.randomRotation}>
           <Switch label={t.prefabs.randomRotation} checked={form.randomRotation} onChange={(randomRotation) => set({ randomRotation })} />
@@ -236,7 +227,7 @@ function ScatterBody({ onDone }: { onDone(): void }) {
           <input aria-label={t.prefabs.excludeMore} placeholder={t.prefabs.excludeMore} className={inputClass} value={form.extraExclude} onChange={(e) => set({ extraExclude: e.currentTarget.value })} />
         </div>
         <Row label={t.prefabs.seed}>
-          <input type="number" aria-label={t.prefabs.seed} className={`${inputClass} w-28`} value={form.seed} onChange={(e) => set({ seed: Number(e.currentTarget.value) || 0 })} />
+          <NumberField normalize={Math.round} aria-label={t.prefabs.seed}className={`${inputClass} w-28`} value={form.seed} onCommit={(seed) => set({ seed: seed ?? 0 })} />
           <button aria-label={t.prefabs.dice} title={t.prefabs.dice} className={iconButton} onClick={() => set({ seed: newSeed() })}>
             <Dices size={15} />
           </button>
