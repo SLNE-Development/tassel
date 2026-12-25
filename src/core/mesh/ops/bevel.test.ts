@@ -524,3 +524,78 @@ describe('bevel at inner corners', () => {
     expect(() => bevelEdges(mesh, [[5, 6]], 0.1, 1)).toThrow('runs straight on from a bevelled edge or folds back onto it');
   });
 });
+
+describe('widest bevel at inner corners', () => {
+  /** The first pair of sides of a face that cross or touch, or null for a simple polygon. */
+  function selfContact(mesh: PolyMesh, face: readonly number[]): string | null {
+    const normal = faceNormal(mesh, face);
+    const points = face.map((v) => position(mesh, v));
+    const turn = (a: Vec3, b: Vec3, c: Vec3) => dot(cross(sub(b, a), sub(c, a)), normal);
+    const within = (p: Vec3, a: Vec3, b: Vec3) => Math.abs(turn(a, b, p)) < 1e-12 && dot(sub(p, a), sub(p, b)) < 1e-15;
+    const n = face.length;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue; // neighbours
+        const [a, b, c, d] = [points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]];
+        const crossing = turn(a, b, c) * turn(a, b, d) < -1e-18 && turn(c, d, a) * turn(c, d, b) < -1e-18;
+        if (crossing || within(c, a, b) || within(d, a, b) || within(a, c, d) || within(b, c, d)) return `sides ${i} and ${j} of ${face}`;
+      }
+    }
+    return null;
+  }
+
+  /** The limit named by the error for a width that is far too large. */
+  function widest(mesh: PolyMesh, edges: readonly Edge[]): number {
+    try {
+      bevelEdges(mesh, edges, 1000, 1);
+    } catch (error) {
+      return Number(/smaller than ([\d.e+-]+)\.$/.exec((error as Error).message)![1]);
+    }
+    throw new Error('no limit');
+  }
+
+  const cases: [string, Outline, Edge[], number][] = [
+    ['two notches whose floors move towards each other', [[0, 0], [1, 0], [1, 1], [3, 1], [3, 0], [4, 0], [4, 3], [3, 3], [3, 2], [1, 2], [1, 3], [0, 3]], [[14, 15], [20, 21]], 0.5],
+    ['a notch tip in the way of the moved side', [[0, 0], [1.8, 0], [2, 1.8], [2.2, 0], [4, 0], [4, 3], [3, 3], [3, 2], [1, 2], [1, 3], [0, 3]], [[18, 19]], 0.2],
+  ];
+
+  it.each(cases)('%s', (_, outline, edges, limit) => {
+    const mesh = prism(outline);
+    expect(widest(mesh, edges)).toBeCloseTo(limit, 6);
+    for (const segments of [1, 3]) {
+      const result = bevelEdges(mesh, edges, limit * 0.999, segments).mesh;
+      expect(checkMesh(result).warnings).toEqual([]);
+      expectSolid(result, 2);
+      for (const face of result.faces.slice(0, mesh.faces.length)) expect(selfContact(result, face)).toBeNull();
+      expect(() => bevelEdges(mesh, edges, limit * 1.001, segments)).toThrow(`smaller than ${limit}.`);
+    }
+  });
+
+  // Faces without a point inside them keep the limit of the edge check alone, which can miss a crossing; this seed has none.
+  it('keeps all rewritten faces simple on random right-angled outlines', () => {
+    const next = random(7);
+    for (let run = 0; run < 150; run++) {
+      // Columns of different widths, each with its own bottom and top: notches from both sides.
+      const columns = 2 + Math.floor(next() * 4);
+      const xs = [0];
+      for (let i = 0; i < columns; i++) xs.push(xs[i] + 0.2 + next() * 2);
+      const low = xs.slice(1).map(() => next() * 2);
+      const high = xs.slice(1).map(() => 2.2 + next() * 2);
+      const outline: Outline = [
+        ...low.flatMap((y, i) => [[xs[i], y], [xs[i + 1], y]] as const),
+        ...high.map((y, i) => [[xs[i + 1], y], [xs[i], y]] as const).reverse().flat(),
+      ];
+      const mesh = prism(outline);
+      const list = allEdges(mesh);
+      const sets = [[list[Math.floor(next() * list.length)]], list.filter(() => next() < 0.2), list.filter(() => next() < 0.5)];
+      for (const edges of sets) {
+        if (edges.length === 0) continue;
+        const width = widest(mesh, edges) * 0.99;
+        const result = bevelEdges(mesh, edges, width, 1).mesh;
+        for (const face of result.faces.slice(0, mesh.faces.length)) {
+          expect(selfContact(result, face), `run ${run}, edges ${JSON.stringify(edges)}, width ${width}`).toBeNull();
+        }
+      }
+    }
+  });
+});

@@ -58,6 +58,53 @@ function arcWeights(phi: number, t: number): [number, number] {
   return [a + centre, b + centre];
 }
 
+/** The real roots of c0 + c1 x + c2 x^2; coefficients that are 0 are expected to be passed as 0. */
+function roots(c0: number, c1: number, c2: number): number[] {
+  if (c2 === 0) return c1 === 0 ? [] : [-c0 / c1];
+  const discriminant = c1 * c1 - 4 * c2 * c0;
+  if (discriminant < -1e-10 * (c1 * c1 + Math.abs(4 * c2 * c0))) return []; // a touch may round to just below 0
+  const q = -(c1 + (c1 < 0 ? -1 : 1) * Math.sqrt(Math.max(0, discriminant))) / 2;
+  return q === 0 ? [0] : [q / c2, c0 / q];
+}
+
+/**
+ * The smallest width above 0 at which the outline of a flat face touches itself, when its corner i is at
+ * `from + width * by`: a corner c lies on a side a-b that it does not belong to. Whether the three are on
+ * one line is a quadratic in the width.
+ */
+function firstContact(corners: readonly { from: Vec3; by: Vec3 }[], normal: Vec3): number {
+  const flat = (a: Vec3) => sub(a, scale(normal, dot(a, normal)));
+  const loop = corners.map((c) => ({ from: flat(c.from), by: flat(c.by) }));
+  const size = Math.max(...loop.map((c) => Math.hypot(...sub(c.from, loop[0].from))));
+  const tiny = 1e-7 * size;
+  const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+  const snap = (value: number, magnitude: number) => (Math.abs(value) <= 1e-10 * magnitude ? 0 : value);
+  let first = Infinity;
+  loop.forEach((a, i) => {
+    const j = (i + 1) % loop.length;
+    const b = loop[j];
+    loop.forEach((c, k) => {
+      if (k === i || k === j) return;
+      const u0 = sub(b.from, a.from);
+      const u1 = sub(b.by, a.by);
+      const v0 = sub(c.from, a.from);
+      const v1 = sub(c.by, a.by);
+      const c0 = snap(dot(cross(u0, v0), normal), length(u0) * length(v0));
+      const c1 = snap(dot(add(cross(u0, v1), cross(u1, v0)), normal), length(u0) * length(v1) + length(u1) * length(v0));
+      const c2 = snap(dot(cross(u1, v1), normal), length(u1) * length(v1));
+      for (const width of roots(c0, c1, c2)) {
+        // Corners that start in the same vertex coincide at width 0; only a later contact counts.
+        if (!(width > tiny && width < first)) continue;
+        const side = add(u0, scale(u1, width));
+        const to = add(v0, scale(v1, width));
+        const t = Math.max(0, Math.min(1, dot(to, side) / (dot(side, side) || 1)));
+        if (length(sub(to, scale(side, t))) < tiny) first = width;
+      }
+    });
+  });
+  return first;
+}
+
 /** Bevels the given edges. `width` is the offset along the adjacent faces, `segments` >= 1. Selects the new faces. */
 export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number, segments: number): MeshOpResult {
   if (!Number.isFinite(width) || width <= 0) throw new Error('Bevel width must be greater than 0.');
@@ -106,26 +153,8 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
   /** Per face: the replacement for each corner (sparse, by position in the face loop). */
   const replacements = new Map<number, number[][]>();
 
-  // Largest width: where the first edge of a face would collapse or flip, or a point inside a face would leave it.
-  let limit = Infinity;
-  /** How far one can go from vertex v into face f in the unit direction d before reaching its outline. */
-  const room = (v: number, f: number, d: Vec3): number => {
-    const face = mesh.faces[f];
-    const side = cross(normalOf(f), d);
-    let nearest = Infinity;
-    face.forEach((a, i) => {
-      const b = face[(i + 1) % face.length];
-      if (a === v || b === v) return;
-      const ra = sub(point(a), point(v));
-      const rb = sub(point(b), point(v));
-      const ya = dot(ra, side);
-      const yb = dot(rb, side);
-      if (ya * yb > 0 || ya === yb) return;
-      const x = dot(ra, d) + ((dot(rb, d) - dot(ra, d)) * ya) / (ya - yb);
-      if (x > 0) nearest = Math.min(nearest, x);
-    });
-    return nearest;
-  };
+  /** Faces that got a point inside them (at an inner corner). */
+  const innerFaces = new Set<number>();
 
   const plans: VertexPlan[] = [];
   for (const [v, list] of [...corners].sort(([a], [b]) => a - b)) {
@@ -151,7 +180,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
         throw new Error(`Cannot bevel at vertex ${v}: a neighbouring edge runs straight on from a bevelled edge or folds back onto it.`);
       }
       const inner = sine < 0;
-      if (inner) limit = Math.min(limit, room(v, fan[i].face, perp));
+      if (inner) innerFaces.add(fan[i].face);
       return { inner, distance: 1 / sine, offset: inner ? perp : scale(along, 1 / sine) };
     };
 
@@ -227,6 +256,7 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
 
   // Rewrite the faces and find the width at which the first edge of a face would collapse or flip.
   const faces: number[][] = mesh.faces.map((f) => [...f]);
+  let limit = Infinity;
   for (const [fi, perFace] of replacements) {
     const face = mesh.faces[fi];
     faces[fi] = face.flatMap((v, i) => perFace[i] ?? [v]);
@@ -238,6 +268,11 @@ export function bevelEdges(mesh: PolyMesh, edges: readonly Edge[], width: number
       const change = dot(sub(offset[to], offset[from]), edge);
       if (change < 0) limit = Math.min(limit, dot(edge, edge) / -change);
     });
+  }
+  // A point inside a face can run into any side of it, and moved sides into each other: check the whole outline.
+  for (const fi of innerFaces) {
+    const path = (i: number) => ({ from: point(base[i]), by: offset[i] });
+    limit = Math.min(limit, firstContact(faces[fi].map(path), normalOf(fi)));
   }
   if (width > limit * (1 - 1e-9)) {
     throw new Error(
