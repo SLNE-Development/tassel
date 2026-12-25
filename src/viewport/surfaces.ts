@@ -10,13 +10,18 @@ import {
   SRGBColorSpace,
   Texture as GpuTexture,
   type HemisphereLight,
+  type Intersection,
+  type Node,
   type Scene,
   type WebGPURenderer,
 } from 'three/webgpu';
+import { interleavedGradientNoise, reference, screenCoordinate } from 'three/tsl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { alphaTestFor, materialAlpha } from '../core/materials';
 import { cuboidFaces, textureSlots } from '../core/types';
 import type { AppState, Cuboid, DocState, Material, SceneObject, Texture, TextureSlot } from '../core/types';
 import { textureBlob } from './textureImage';
+import { firstShownHit, texelAlpha, type AlphaReader, type SurfaceAlpha } from './surfacePick';
 import { frameCount } from '../core/minecraft/paintRegions';
 import type { PixelTextures } from './pixelPaintView';
 
@@ -34,6 +39,11 @@ const ANISOTROPY = 4;
  * about as much diffuse light as that did, so colours come out as bright as in solid shading.
  */
 const ENVIRONMENT_INTENSITY = 0.25;
+/**
+ * A blended surface still discards its empty texels: the studio's normals, roughness and velocity are not
+ * blended, so those would overwrite what lies behind.
+ */
+const BLEND_ALPHA_TEST = 1 / 512;
 
 type MapProperty = 'map' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'emissiveMap' | 'aoMap';
 
@@ -69,9 +79,50 @@ interface Decoded {
 }
 
 interface Variant {
-  material: MeshStandardMaterial;
+  /** `maskShadowNode` is read by three's shadow pass from any material. */
+  material: MeshStandardMaterial & { maskShadowNode?: Node | null };
   /** The document material whose values `material` currently shows. */
   source: Material | null;
+  /** Whether `material.maskShadowNode` was built with the map. */
+  shadowMap?: boolean;
+}
+
+/**
+ * The shadow of a blended surface: a shadow-map texel is kept when the alpha is above a noise value, which the
+ * shadow blur turns into a lighter shadow. It reads the values of `material` itself (`materialOpacity` would
+ * read those of the material all shadows are drawn with).
+ */
+function ditheredShadow(material: MeshStandardMaterial, withMap: boolean): Node {
+  const opacity = reference('opacity', 'float', material);
+  // three's types do not know the channels of a referenced texture.
+  const map = reference('map', 'texture', material) as unknown as Node<'vec4'>;
+  const alpha = withMap ? opacity.mul(map.a) : opacity;
+  return alpha.greaterThan(interleavedGradientNoise(screenCoordinate.xy));
+}
+
+/**
+ * Sets up `variant` for the transparency of `source`; `preview`: its image is replaced by a height texture and
+ * it is drawn opaque. An opaque material keeps three's defaults. `image`: the base colour texture it shows.
+ */
+function showAlpha(variant: Variant, source: Material, image: Texture | null, preview: boolean): void {
+  const { material } = variant;
+  const { mode, opacity, threshold } = materialAlpha(source);
+  const drawn = preview ? 'opaque' : mode;
+  const blend = drawn === 'blend';
+  if (material.transparent !== blend) material.needsUpdate = true;
+  material.transparent = blend;
+  // The opacity of a mask is part of its threshold.
+  material.opacity = blend ? opacity : 1;
+  material.depthWrite = !blend;
+  material.alphaTest = drawn === 'mask' ? alphaTestFor(threshold) : blend ? BLEND_ALPHA_TEST : 0;
+  const withMap = material.map !== null;
+  if (blend ? !material.maskShadowNode || variant.shadowMap !== withMap : !!material.maskShadowNode) {
+    material.maskShadowNode = blend ? ditheredShadow(material, withMap) : null;
+    variant.shadowMap = withMap;
+    material.needsUpdate = true;
+  }
+  if (drawn === 'opaque') delete material.userData.alpha;
+  else material.userData.alpha = { mode: drawn, threshold, image } satisfies SurfaceAlpha;
 }
 
 function configure<T extends GpuTexture>(texture: T, color: boolean): T {
@@ -286,6 +337,7 @@ export class SurfaceMaterials {
     if (!entry) this.materials.set(source.id, (entry = { plain: null, mapped: null }));
     const variant = (entry[textures ? 'mapped' : 'plain'] ??= { material: surface(), source: null });
     const material = variant.material;
+    let preview = false;
     if (variant.source !== source) {
       variant.source = source;
       material.color.set(source.baseColor);
@@ -307,6 +359,7 @@ export class SurfaceMaterials {
           if (height) {
             // Shown untinted; the material's own values come back with the next sync after the preview.
             next = height;
+            preview = true;
             material.color.set('#ffffff');
             variant.source = null;
           }
@@ -318,8 +371,20 @@ export class SurfaceMaterials {
         material[property] = next;
       }
     }
+    const baseColor = textures?.[source.maps.baseColor ?? ''] ?? null;
+    showAlpha(variant, source, baseColor, preview);
     return material;
   }
+
+  /** The first of a ray's hits that shows something: cut-out points of a surface are clicked through (surfacePick.ts). */
+  firstShown<T extends Intersection>(hits: readonly T[]): T | undefined {
+    return firstShownHit(hits, this.alphaAt);
+  }
+
+  private readonly alphaAt: AlphaReader = (texture, u, v) => {
+    const bitmap = this.textures.get(texture)?.bitmap;
+    return bitmap ? texelAlpha(bitmap, u, v) : null;
+  };
 
   /** The GPU texture for a document texture, or null while its image is still being decoded. */
   private gpuTexture(texture: Texture, color: boolean, pixelated = false): GpuTexture | null {

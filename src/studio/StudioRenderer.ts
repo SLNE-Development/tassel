@@ -78,6 +78,7 @@ import { computeClipPlanes, type ClipPlanes } from '../core/clipPlanes';
 import { sunDirection, type RenderSettings, type ToneMapping as ToneMappingName } from '../core/render';
 import { shadowBlurRadius, shadowDistance, studioEffects, studioPipelineKey, type StudioEffects } from '../core/studio';
 import type { Vec3 } from '../core/types';
+import { orderBlended } from '../viewport/docScene';
 import { buildSkyImage, skyKey, studioSunColor } from './sky';
 import { applyCascadeShadows, createSunRig, disposeSunRig, sunRigKey, type SunRig } from './sunRig';
 
@@ -445,6 +446,8 @@ export class StudioRenderer {
     const pipeline = this.pipelineFor(effects);
     const moved = [content, ...(options.overlays ?? [])].map((object) => ({ object, parent: object.parent }));
     for (const { object } of moved) this.scene.add(object);
+    // The ground is see-through at its edge: it has to come before blended surfaces, and only then.
+    this.ground.renderOrder = orderBlended(content, camera) ? -1 : 0;
     const renderer = this.renderer;
     const toneMapping = renderer.toneMapping;
     const exposure = renderer.toneMappingExposure;
