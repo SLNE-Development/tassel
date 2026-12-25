@@ -8,6 +8,7 @@ import { saveImage } from '../bridge/files';
 import { documentName, getT, type Dictionary } from '../i18n';
 import { toggleActivityPanel } from './activity/activityUi';
 import type { Action } from './actions';
+import { revealGroup } from './groupActions';
 import { copySelection, cycleTab, gotoTab, pasteClipboard, reopenClosed } from './shellState';
 import { notifyInfo, notifySuccess } from './toast';
 import { useUi } from './uiStore';
@@ -19,6 +20,9 @@ type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: k
 function renameActive(): void {
   const state = selectDocState(useApp.getState());
   if (!state.activeId) return notifyInfo(getT().toasts.noActiveObject);
+  // A row inside a collapsed group is not rendered: open the groups first so the name field appears now.
+  const groupId = state.objects[state.activeId]?.groupId;
+  if (groupId) revealGroup(groupId);
   useUi.setState({ renamingId: state.activeId });
 }
 

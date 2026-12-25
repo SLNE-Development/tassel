@@ -20,7 +20,15 @@ interface Entry {
   run(): unknown;
 }
 
-function buildEntries(): Entry[] {
+/**
+ * Commands that only return information (`jobs.list`, `app.version`, `item.validate`, `scene.raycast`...):
+ * running them from the palette shows nothing, because the palette discards the result.
+ */
+const QUERY_NAME =
+  /^(get|list|status|version|capabilities|validate|sources|query|visible_objects|timeline|check|check_overlaps|raycast|screenshot|detect_minecraft|evaluate)(_|$)|^export_/;
+const isQuery = (id: string) => QUERY_NAME.test(id.slice(id.lastIndexOf('.') + 1));
+
+export function buildEntries(): Entry[] {
   const edit = inEditMode();
   const format = activeFormat();
   const fromActions = actions
@@ -36,7 +44,7 @@ function buildEntries(): Entry[] {
   // Registry commands that need no parameters and are not already offered as a UI action.
   const covered = new Set(actions.map((a) => a.command).filter(Boolean));
   const fromRegistry = commands
-    .filter((c) => !covered.has(c.id) && commandAllowedIn(c.id, c.formats, format) && c.params.safeParse({}).success)
+    .filter((c) => !c.internal && !isQuery(c.id) && !covered.has(c.id) && commandAllowedIn(c.id, c.formats, format) && c.params.safeParse({}).success)
     .map((c): Entry => {
       const title = commandTitle(c);
       return {
