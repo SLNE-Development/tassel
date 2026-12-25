@@ -120,6 +120,14 @@ describe('factory sidecars', () => {
   const byName = (path: string) => `"${path}" is ${reason}. Open the model "gear.json" instead.`;
   const byContent = `This file is ${reason}. Open the model .json it belongs to instead.`;
 
+  it('does not convert a model onto the machine data of a factory model', async () => {
+    const { service, written } = folderService({ '/m/gear.factory.bbmodel': javaBlock });
+    const t = testApp({ modelFiles: service });
+    const result = await t.run('document.convert_models', { folder: '/m', target: 'json', overwrite: true });
+    expect(written).toEqual({});
+    expect(result).toMatchObject({ converted: [], skipped: [{ source: '/m/gear.factory.bbmodel', reason: 'the output would be a .factory.json file, the machine data of a factory model, which Tessel no longer supports and does not overwrite' }] });
+  });
+
   it('opens the model that has a sidecar next to it as a plain model', async () => {
     const { service } = folderService({ '/m/gear.json': model, '/m/gear.factory.json': sidecar });
     const t = testApp({ modelFiles: service });

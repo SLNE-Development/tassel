@@ -25,6 +25,7 @@ import { App } from './ui/App';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
+import { droppedNotice } from './ui/droppedNotice';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
 import { notifyError } from './ui/toast';
@@ -41,6 +42,8 @@ services.renderer = createRenderer();
 services.fonts = createFontService();
 services.modelFiles = createModelFileService();
 services.assetFiles = createAssetFileService();
+// Before anything opens files (startup files, MCP).
+services.notices = droppedNotice;
 startAssetWatch();
 registerModelFileOpeners();
 installModelDrop();

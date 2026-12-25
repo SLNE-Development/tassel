@@ -3,7 +3,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { execute, useApp } from '../app/store';
-import { loadDocument } from '../ui/loadDocument';
 import { notifyError } from '../ui/toast';
 
 function fileStem(path: string): string {
@@ -21,7 +20,7 @@ async function openFile(path: string): Promise<void> {
     return;
   }
   const json = await invoke<string>('read_text_file', { path });
-  await loadDocument({ json, filePath: path, name: fileStem(path) });
+  await execute('document.load', { json, filePath: path, name: fileStem(path) });
 }
 
 async function openFiles(paths: readonly string[]): Promise<void> {
