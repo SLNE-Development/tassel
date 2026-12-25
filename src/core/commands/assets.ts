@@ -122,7 +122,7 @@ export const assetCommands = [
       'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
       'Returns the asset summary (id, name, parts, vertices, faces, bounds).',
     params: z.object({
-      name: z.string().min(1).optional().describe('Asset name; default: the file name or the first object name.'),
+      name: z.string().min(1).optional().describe('Asset name; default: the file name, or the name of the first object that becomes part of the asset.'),
       path: z.string().min(1).optional().describe('Absolute path of a .tessel file.'),
       fromIds: z.array(z.string()).optional().describe(`Objects to make the asset of: ${REFS_HINT}.`),
       replace: z.boolean().default(false).describe('With fromIds: replace the objects by one instance of the new asset.'),
