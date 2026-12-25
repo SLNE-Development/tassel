@@ -7,6 +7,7 @@ import { activeDoc } from '../state';
 import type { DocState } from '../types';
 import type { AnyCommand, CommandContext } from '../commands/registry';
 import { updateDocState } from '../commands/registry';
+import { withRollback } from '../commands/rollback';
 import { resolveObjectId } from '../refs';
 import { addMeshes, meshSpecSchema } from './meshes';
 import { emitAgentEvent } from './events';
@@ -95,7 +96,15 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         if (!commandAllowedIn(def.id, def.formats, docFormat(doc.state))) throw new Error(`${def.id} is not available in this document`);
         const params = def.params.parse(request.params ?? {});
         const before = activeDoc(ctx.get()).state.order.length;
-        const result = await def.run(ctx, params);
+        // A script may catch the error and go on: the failed command must leave nothing behind.
+        const attempt = withRollback(def, ctx);
+        let result: unknown;
+        try {
+          result = await def.run(attempt.ctx, params);
+        } catch (error) {
+          attempt.rollback();
+          throw error;
+        }
         stats.commands++;
         stats.objectsAdded += Math.max(0, activeDoc(ctx.get()).state.order.length - before);
         return result ?? { ok: true };

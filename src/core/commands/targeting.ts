@@ -72,6 +72,7 @@ export function targetContext(ctx: CommandContext, documentId: string): CommandC
   const closed = () => new Error(`Document "${documentId}" was closed while the command was running`);
   return {
     services: ctx.services,
+    root: ctx.root ?? ctx,
     get() {
       const app = ctx.get();
       if (app.activeDocId === documentId) return app;
