@@ -925,7 +925,8 @@ export class ViewportEngine {
       .multiply(entry.group.matrixWorld);
     // In wireframe shading the elements behind faces are visible, so they can be picked.
     const occlusion = useApp.getState().shading !== 'wireframe';
-    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion);
+    // The projection matrix is built for the depth range the camera was last rendered with.
+    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, camera.reversedDepth);
     return { edit, view, rect, picker };
   }
 
