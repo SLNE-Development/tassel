@@ -20,6 +20,7 @@ import { notifyError, notifyInfo, notifySuccess } from './toast';
 import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
+import { notifyNotWritten } from './library/libraryNotices';
 import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
@@ -170,7 +171,7 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 export async function saveActiveDoc(saveAs = false, onNotWritten?: (textures: string[]) => void, onSavedAsCopy?: (path: string) => void): Promise<boolean> {
   const id = useApp.getState().activeDocId;
   let failed: { textureId: string; location: string }[] = [];
-  const saved = await saveProject({ saveAs, onSavedAsCopy, onLibraryFailed: (list) => (failed = list) });
+  const saved = await saveProject({ saveAs, onSavedAsCopy, onLibraryFailed: (list) => (failed = list), onLibraryNotWritten: notifyNotWritten });
   const doc = useApp.getState().docs[id];
   const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
   if (notWritten.length > 0) {

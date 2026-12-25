@@ -1,10 +1,11 @@
-import { execute, services, useApp } from '../app/store';
+import { execute, useApp } from '../app/store';
 import type { SyncReport } from '../core/commands/library';
-import { isOutdated, linkLocation } from '../core/textureLibrary';
+import { linkLocation } from '../core/textureLibrary';
 import type { AppState } from '../core/types';
 import { getT } from '../i18n';
+import { notifyDiffers } from '../ui/library/libraryNotices';
 import { notifyError, notifyInfo } from '../ui/toast';
-import { onOutdatedMark, resolveCached, statFiles } from './service';
+import { resolveCached, statFiles } from './service';
 
 // Keeps linked textures in step with their files: a document that opens is synced right away, the
 // window getting focus rescans, and while it is focused the linked files are polled for changes.
@@ -24,16 +25,9 @@ let queue: Promise<void> = Promise.resolve();
 
 /** What a refresh changed, or could not change. */
 export function notifySync(report: SyncReport): void {
-  const t = getT().library;
-  // Sorted and kept open: the same conflicts, found again, are the same notice.
-  if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).sort().join(', ')), 0);
-  else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
-}
-
-/** Textures that were left as they are although their file differs. */
-export function notifyKept(locations: string[]): void {
-  const t = getT().library;
-  notifyInfo(t.outdatedTitle, t.outdatedKept([...locations].sort().join(', ')), 0);
+  // Textures that keep their image although the file differs: a lasting notice, once per document, texture and file content.
+  notifyDiffers(report.differs);
+  if (report.updated.length > 0) notifyInfo(getT().library.updated(report.updated.length));
 }
 
 /** Runs `library.refresh` and tells the user what changed. */
@@ -83,31 +77,8 @@ async function poll(): Promise<void> {
   if (changed.length > 0) await sync({ locations: changed });
 }
 
-/**
- * Turns marks of outdated textures into one `notify` per batch, for every path that leaves one behind
- * (refresh, import over a file, saving another document). It waits for the running command first: an
- * import that links marks the texture and then gives it the new image.
- */
-export function outdatedNotifier(notify: (locations: string[]) => void): (documentId: string, textureId: string, data: string) => void {
-  let marks: { documentId: string; textureId: string; data: string }[] = [];
-  const flush = () => {
-    const locations = new Set<string>();
-    for (const { documentId, textureId, data } of marks) {
-      const texture = useApp.getState().docs[documentId]?.state.textures[textureId];
-      if (texture?.link && texture.data === data && isOutdated(services.textureLibrary!, documentId, texture)) locations.add(linkLocation(texture.link));
-    }
-    marks = [];
-    if (locations.size > 0) notify([...locations]);
-  };
-  return (documentId, textureId, data) => {
-    // A read-only command queued behind the running one; asked for after it was queued, hence the microtask.
-    if (marks.push({ documentId, textureId, data }) === 1) queueMicrotask(() => void execute('document.list').then(flush).catch(notifyError));
-  };
-}
-
 /** Starts watching (desktop app only; call once). */
 export function startLibraryWatch(): void {
-  onOutdatedMark(outdatedNotifier(notifyKept));
   const synced = new Set<string>();
   const syncNewDocs = (app: AppState) => {
     const fresh = Object.values(app.docs).filter((doc) => !synced.has(doc.id));

@@ -10,6 +10,7 @@ import {
   fileTextureLink,
   linkLocation,
   parseMcmeta,
+  LibraryMemory,
   parseProjectConfig,
   resolveLink,
   rewriteModelTextures,
@@ -113,28 +114,19 @@ let scanning: Promise<SourceScan[]> | null = null;
 /** The scan that starts when `scanning` is done, shared by every refresh asked for in the meantime. */
 let queued: Promise<SourceScan[]> | null = null;
 let vanillaCache: { key: string; entries: LibraryEntry[] } | null = null;
-const baselines = new Map<string, string>();
 const listeners = new Set<() => void>();
-/** Images marked as outdated, per document and texture. */
-const outdated = new Map<string, Set<string>>();
-const outdatedKey = (documentId: string, textureId: string) => `${documentId}\n${textureId}`;
-type OutdatedListener = (documentId: string, textureId: string, data: string) => void;
-const outdatedListeners = new Set<OutdatedListener>();
 
 function changed(): void {
   for (const listener of listeners) listener();
 }
 
-/** Calls `listener` when the library's entries or sources change. */
+/** What the documents know of the library files (the statuses shown depend on it). */
+const memory = new LibraryMemory(changed);
+
+/** Calls `listener` when the library's entries, sources or what the documents know of them change. */
 export function onLibraryChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
-}
-
-/** Calls `listener` for every image newly marked as outdated. */
-export function onOutdatedMark(listener: OutdatedListener): () => void {
-  outdatedListeners.add(listener);
-  return () => outdatedListeners.delete(listener);
 }
 
 /** The scans as last loaded (sources with their entries and problems), for the panel. */
@@ -329,6 +321,8 @@ export async function trashLibraryTexture(entry: LibraryEntry): Promise<void> {
 }
 
 export const textureLibrary: TextureLibraryService = {
+  memory,
+
   async sources() {
     return (await ensureScans()).map((s) => s.source);
   },
@@ -349,7 +343,6 @@ export const textureLibrary: TextureLibraryService = {
     if (!entry) return null;
     const data = await readEntry(entry);
     if (data === null) return null;
-    baselines.set(entry.location, data);
     if (entry.sourceKind === 'vanilla' && entry.animation) entry = { ...entry, animation: await vanillaAnimation(entry.location, data) };
     return { entry, data };
   },
@@ -374,7 +367,6 @@ export const textureLibrary: TextureLibraryService = {
       animation: opts?.mcmeta !== undefined ? parseMcmeta(opts.mcmeta, size.width, size.height) : (previous?.animation ?? null),
       readOnly: false,
     };
-    baselines.set(entry.location, data);
     remember(scan, entry);
     return entry;
   },
@@ -388,8 +380,8 @@ export const textureLibrary: TextureLibraryService = {
     if (scan.entries.some((e) => e.location === linkLocation(to))) throw new Error(`${linkLocation(to)} already exists in ${scan.source.name}`);
     const target = textureFilePath(to, scan.assets);
     await api.move(scan.source.id, entry.file, target);
-    const baseline = baselines.get(entry.location);
-    if (baseline !== undefined) baselines.set(linkLocation(to), baseline);
+    // The documents keep what they knew of the file.
+    memory.move(entry.location, linkLocation(to));
     const rewritten = opts?.rewrite === false || scan.source.kind !== 'project' ? [] : await rewriteReferences(scan, from, to);
     await ensureScans(true);
     const moved = resolveLink(allEntries(), to, scan.source.id);
@@ -437,26 +429,6 @@ export const textureLibrary: TextureLibraryService = {
     await ensureScans(true);
   },
 
-  baseline(location) {
-    return baselines.get(location);
-  },
-
-  markOutdated(documentId, textureId, data) {
-    const key = outdatedKey(documentId, textureId);
-    const marked = outdated.get(key) ?? new Set<string>();
-    if (marked.has(data)) return;
-    outdated.set(key, marked.add(data));
-    for (const listener of outdatedListeners) listener(documentId, textureId, data);
-    changed();
-  },
-
-  isMarkedOutdated(documentId, textureId, data) {
-    return outdated.get(outdatedKey(documentId, textureId))?.has(data) ?? false;
-  },
-
-  clearOutdated(documentId, textureId) {
-    if (outdated.delete(outdatedKey(documentId, textureId))) changed();
-  },
 };
 
 /** Where the backend cuts off a recursive listing (MAX_LISTED_ENTRIES), without saying so here. */

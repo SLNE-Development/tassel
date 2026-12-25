@@ -40,29 +40,20 @@ export function revertedDoc(before: Doc, now: Doc): Doc {
 /** How many serialized states are remembered; agents also serialize without ever saving. */
 export const MAX_REVISIONS = 16;
 
-/** What the library file of each linked texture held (by location), as far as this session knew. */
-export type Baselines = ReadonlyMap<string, string | undefined>;
-
 export interface Revision {
   readonly docId: string;
   readonly state: DocState;
-  readonly baselines: Baselines;
 }
 
 /** Oldest first (Map keeps insertion order). */
 const revisions = new Map<string, Revision>();
 
-const sameBaselines = (a: Baselines, b: Baselines): boolean => a.size === b.size && [...a].every(([location, data]) => b.has(location) && b.get(location) === data);
-
-/**
- * Remembers a serialized state and returns its token. The same content of a document keeps its token, unless a
- * linked library file changed in between: a save still on its way must go on seeing the files as they were.
- */
-export function rememberRevision(docId: string, state: DocState, baselines: Baselines): string {
-  const known = [...revisions].find(([, r]) => r.docId === docId && sameFileContent(r.state, state) && sameBaselines(r.baselines, baselines));
+/** Remembers a serialized state and returns its token. The same content of a document keeps its token. */
+export function rememberRevision(docId: string, state: DocState): string {
+  const known = [...revisions].find(([, r]) => r.docId === docId && sameFileContent(r.state, state));
   const token = known?.[0] ?? newId();
   revisions.delete(token);
-  revisions.set(token, { docId, state, baselines });
+  revisions.set(token, { docId, state });
   if (revisions.size > MAX_REVISIONS) revisions.delete(revisions.keys().next().value!);
   return token;
 }
