@@ -183,13 +183,23 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
   };
 
   let lineStart = 0;
-  let lineNumber = 0;
-  while (lineStart < text.length) {
+  let linesRead = 0;
+  const readLine = () => {
     let lineEnd = text.indexOf('\n', lineStart);
     if (lineEnd === -1) lineEnd = text.length;
     const line = text.slice(lineStart, lineEnd).trim();
     lineStart = lineEnd + 1;
-    lineNumber++;
+    linesRead++;
+    return line;
+  };
+  while (lineStart < text.length) {
+    let line = readLine();
+    // The line the statement starts on, for error messages.
+    const lineNumber = linesRead;
+    // A trailing backslash continues the statement. Comments and names may just end in one.
+    if (!/^(#|(o|g|usemtl)\s)/.test(line)) {
+      while (line.endsWith('\\')) line = `${line.slice(0, -1)} ${lineStart < text.length ? readLine() : ''}`.trim();
+    }
     if (line.startsWith('# tessel:material ')) {
       // Written by Tessel's exporter: the material's real name for the space-free one in `usemtl`.
       const [written, ...real] = line.slice('# tessel:material '.length).trim().split(/\s+/);
