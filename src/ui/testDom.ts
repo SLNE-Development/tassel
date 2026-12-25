@@ -17,6 +17,15 @@ class FakeNode {
   get tagName() {
     return this.nodeName;
   }
+  get parentElement() {
+    return this.parentNode;
+  }
+  get children() {
+    return this.childNodes.filter((c) => c.nodeType === 1);
+  }
+  contains(node: unknown): boolean {
+    return node === this || this.childNodes.some((c) => c.contains(node));
+  }
   get firstChild(): FakeNode | null {
     return this.childNodes[0] ?? null;
   }

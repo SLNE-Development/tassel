@@ -115,6 +115,29 @@ describe('bevel', () => {
     for (const count of [1, 2]) expectLoops(carried(mesh, bevelEdges(mesh, top, 0.2, count)), 'seams', 1);
   });
 
+  it('takes a seam loop of thousands of edges along the bevel', () => {
+    const [around, tube] = [20000, 3];
+    const at = (i: number, j: number) => (i % around) * tube + (j % tube);
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let i = 0; i < around; i++) {
+      for (let j = 0; j < tube; j++) {
+        const [u, v] = [(i / around) * 2 * Math.PI, (j / tube) * 2 * Math.PI];
+        const radius = 100 + 0.5 * Math.cos(v);
+        positions.push(radius * Math.cos(u), 0.5 * Math.sin(v), radius * Math.sin(u));
+        faces.push([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)]);
+      }
+    }
+    const ring = Array.from({ length: around }, (_, i): Edge => [at(i, 0), at(i + 1, 0)]);
+    const seams = ring.map(([a, b]): Edge => (a < b ? [a, b] : [b, a]));
+    const mesh = marked({ positions, faces }, seams);
+    const result = carried(mesh, bevelEdges(mesh, ring, 0.02, 1));
+    // One closed rail of the strip, all on the same side.
+    expect(result.seams).toHaveLength(around);
+    expectLoops(result, 'seams', 1);
+    expect(new Set(result.seams!.flat().map((v) => Math.sign(point(result, v)[1]))).size).toBe(1);
+  });
+
   it('a seam and a sharp loop crossing the bevel continue over the strip', () => {
     const fine = subdivideFaces(cube, [0, 1, 2, 3, 4, 5], 1).mesh;
     const loopAt = (axis: number) => {
@@ -167,7 +190,86 @@ describe('boolean', () => {
     const result = boolean(cube, cutter, [move([-0.5, 1, 0]), move([0.5, 1, 0], [-1, 1, 1])], 'union');
     expect(segments(result)).toEqual(['-0.25,1.25,0.25 - -0.75,1.25,0.25', '0.25,1.25,0.25 - 0.75,1.25,0.25']);
   });
+
+  // Where both shapes share a surface, the faces there come from one of them only; the marks must not.
+  const all = meshEdges(cube).map(([a, b]): Edge => (a < b ? [a, b] : [b, a]));
+  /** Every third edge from `from` on: a subset in which most faces have marked and unmarked edges. */
+  const some = (from: number) => all.filter((_, i) => i % 3 === from);
+  const shared: [string, Vec3, 'union' | 'difference' | 'intersect'][] = [
+    ['intersect', [0.5, 0, 0], 'intersect'],
+    ['intersect', [1, 0, 0], 'intersect'],
+    ['intersect', [0, 0, 0.5], 'intersect'],
+    ['union', [0.5, 0.5, 0], 'union'],
+  ];
+  it.each(shared)('marks of the second shape survive on a shared surface: %s at %s', (_, offset, operation) => {
+    const matrix = move(offset);
+    const result = boolean(cube, marked(cube, undefined, all), [matrix], operation);
+    expect(wrongMarks(result, [cube, marked(cube, undefined, all)], [matrix])).toEqual([]);
+    expect(result.sharp!.length).toBeGreaterThan(0);
+  });
+
+  it('marks exactly the result edges that lie on a marked edge of any shape (aligned placements)', () => {
+    const placements = [
+      ...[-1, 0, 0.5, 1].flatMap((x) => [0, 0.5, 2].flatMap((y) => [0, -0.5, 1].map((z) => [move([x, y, z])]))),
+      [move([0.5, 0, 0], [-1, 1, 1])],
+      [move([0, 0.5, 1], [1, -1, -1])],
+      [move([-1, 0, 0]), move([1, 0, 0], [-1, 1, 1])],
+      [move([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]), move([-0.5, -0.5, -0.5], [-1, 1, 1])],
+    ];
+    const operands: [PolyMesh, PolyMesh][] = [
+      [marked(cube, some(0), some(1)), cube],
+      [cube, marked(cube, some(2), all)],
+      [marked(cube, some(1), some(0)), marked(cube, some(0), some(2))],
+    ];
+    const failures: string[] = [];
+    const textured = unwrap(cube, { method: 'box' }).mesh;
+    for (const [i, matrices] of placements.entries()) {
+      for (const operation of ['union', 'difference', 'intersect'] as const) {
+        for (const [j, [a, b]] of operands.entries()) {
+          const result = boolean(a, b, matrices, operation);
+          const wrong = wrongMarks(result, [a, b], matrices);
+          if (wrong.length > 0) failures.push(`${operation} placement ${i} operands ${j}: ${wrong.join('; ')}`);
+        }
+        // The marks do not touch the geometry: it is that of the same boolean with other data.
+        const [a, b] = operands[2];
+        const withMarks = boolean(a, b, matrices, operation);
+        const without = boolean(textured, cube, matrices, operation);
+        expect([withMarks.positions, withMarks.faces]).toEqual([without.positions, without.faces]);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
 });
+
+/** Distance from p to the segment a-b. */
+function distanceTo(p: Vec3, a: Vec3, b: Vec3): number {
+  const side = b.map((x, k) => x - a[k]);
+  const to = p.map((x, k) => x - a[k]);
+  const t = Math.max(0, Math.min(1, side.reduce((s, x, k) => s + x * to[k], 0) / (side.reduce((s, x) => s + x * x, 0) || 1)));
+  return Math.hypot(...to.map((x, k) => x - side[k] * t));
+}
+
+/** By trying every edge against every marked edge: the result edges that are marked wrongly or not at all. */
+function wrongMarks(result: PolyMesh, [mesh, target]: PolyMesh[], matrices: readonly (readonly number[])[]): string[] {
+  const placed = matrices.map((m): PolyMesh => {
+    const at = target.positions.map((_, i) => {
+      const [r, v] = [i % 3, i - (i % 3)];
+      return m[r * 4] * target.positions[v] + m[r * 4 + 1] * target.positions[v + 1] + m[r * 4 + 2] * target.positions[v + 2] + m[r * 4 + 3];
+    });
+    return { ...target, positions: at };
+  });
+  const wrong: string[] = [];
+  for (const name of ['seams', 'sharp'] as const) {
+    const lines = [mesh, ...placed].flatMap((s) => (s[name] ?? []).map(([a, b]) => [point(s, a), point(s, b)]));
+    const found = new Set((result[name] ?? []).map(([a, b]) => `${a}:${b}`));
+    for (const [u, v] of meshEdges(result)) {
+      const [p, q] = [point(result, u), point(result, v)];
+      const expected = lines.some(([a, b]) => distanceTo(p, a, b) < 1e-4 && distanceTo(q, a, b) < 1e-4);
+      if (expected !== found.has(u < v ? `${u}:${v}` : `${v}:${u}`)) wrong.push(`${name} ${round(p)} - ${round(q)} ${expected ? 'missing' : 'extra'}`);
+    }
+  }
+  return wrong;
+}
 
 /** The texture on the surface is what it was: at every corner and triangle centre the UV that belongs there. */
 function expectSameTexture(before: PolyMesh, after: PolyMesh): void {

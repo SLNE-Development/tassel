@@ -70,8 +70,6 @@ export function mixWeights(weights: Weights, from: Blend): number[] {
 
 // ---- A point of a face ---------------------------------------------------------------------------
 
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const at = (p: readonly number[], v: number): Vec3 => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
 
 /**
@@ -90,39 +88,65 @@ export function locate(mesh: PolyMesh, face: readonly number[], point: Vec3): Bl
   const tolerance = 1e-5 * size + 5e-7 * far;
   // Most points are corners: found before anything is built.
   for (const v of face) if (Math.hypot(point[0] - p[v * 3], point[1] - p[v * 3 + 1], point[2] - p[v * 3 + 2]) <= tolerance) return [[v, 1]];
-  const corners = face.map((v) => at(p, v));
+  // Plain numbers from here on: a face with thousands of corners is walked once for every point inside it.
+  const [x, y, z] = point;
   for (let i = 0; i < face.length; i++) {
     const j = (i + 1) % face.length;
-    const side = sub(corners[j], corners[i]);
-    const to = sub(point, corners[i]);
-    const t = dot(to, side) / (dot(side, side) || 1);
-    if (t > 0 && t < 1 && Math.hypot(to[0] - side[0] * t, to[1] - side[1] * t, to[2] - side[2] * t) <= tolerance) {
+    const a = face[i] * 3;
+    const b = face[j] * 3;
+    const sx = p[b] - p[a];
+    const sy = p[b + 1] - p[a + 1];
+    const sz = p[b + 2] - p[a + 2];
+    const tx = x - p[a];
+    const ty = y - p[a + 1];
+    const tz = z - p[a + 2];
+    const t = (tx * sx + ty * sy + tz * sz) / (sx * sx + sy * sy + sz * sz || 1);
+    if (t > 0 && t < 1 && (tx - sx * t) ** 2 + (ty - sy * t) ** 2 + (tz - sz * t) ** 2 <= tolerance * tolerance) {
       return [[face[i], 1 - t], [face[j], t]];
     }
   }
   const triangles: number[] = [];
   triangulateFace(mesh, face, triangles);
-  let best: Blend = [[face[0], 1]];
+  let best = -1;
+  let bestS = 0;
+  let bestT = 0;
   let distance = Infinity;
   for (let i = 0; i < triangles.length; i += 3) {
-    const [a, b, c] = [triangles[i], triangles[i + 1], triangles[i + 2]];
-    const u = sub(at(mesh.positions, b), at(mesh.positions, a));
-    const v = sub(at(mesh.positions, c), at(mesh.positions, a));
-    const w = sub(point, at(mesh.positions, a));
-    const [uu, uv, vv] = [dot(u, u), dot(u, v), dot(v, v)];
+    const a = triangles[i] * 3;
+    const b = triangles[i + 1] * 3;
+    const c = triangles[i + 2] * 3;
+    const ux = p[b] - p[a];
+    const uy = p[b + 1] - p[a + 1];
+    const uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a];
+    const vy = p[c + 1] - p[a + 1];
+    const vz = p[c + 2] - p[a + 2];
+    const wx = x - p[a];
+    const wy = y - p[a + 1];
+    const wz = z - p[a + 2];
+    const uu = ux * ux + uy * uy + uz * uz;
+    const uv = ux * vx + uy * vy + uz * vz;
+    const vv = vx * vx + vy * vy + vz * vz;
     const det = uu * vv - uv * uv;
     if (!(det > 1e-12 * uu * vv)) continue;
-    const s = (vv * dot(w, u) - uv * dot(w, v)) / det;
-    const t = (uu * dot(w, v) - uv * dot(w, u)) / det;
-    // How far the point is from the triangle: off its plane, or outside its outline.
-    const off = Math.hypot(w[0] - u[0] * s - v[0] * t, w[1] - u[1] * s - v[1] * t, w[2] - u[2] * s - v[2] * t);
-    const away = off + Math.max(0, -s, -t, s + t - 1) * size;
+    const wu = wx * ux + wy * uy + wz * uz;
+    const wv = wx * vx + wy * vy + wz * vz;
+    const s = (vv * wu - uv * wv) / det;
+    const t = (uu * wv - uv * wu) / det;
+    // How far the point is from the triangle: outside its outline, or off its plane.
+    const outside = Math.max(0, -s, -t, s + t - 1) * size;
+    // The distance off the plane only adds to it.
+    if (outside >= distance) continue;
+    const away = outside + Math.hypot(wx - ux * s - vx * t, wy - uy * s - vy * t, wz - uz * s - vz * t);
     if (away < distance) {
       distance = away;
-      best = [[a, 1 - s - t], [b, s], [c, t]];
+      best = i;
+      bestS = s;
+      bestT = t;
     }
   }
-  return best;
+  if (best === -1) return [[face[0], 1]];
+  return [[triangles[best], 1 - bestS - bestT], [triangles[best + 1], bestS], [triangles[best + 2], bestT]];
 }
 
 // ---- carry ---------------------------------------------------------------------------------------
@@ -276,6 +300,12 @@ function neighbourhood(before: PolyMesh, result: PolyMesh) {
   return { facesAt, resultFaces: (a: number, b: number) => edges.get(key(a, b)) ?? [] };
 }
 
+/** `{ newUvFaces }` for the faces of a boolean result that have no UVs of their own (cut from a shape without any). */
+export function newUvFaces(mesh: PolyMesh): { newUvFaces?: number[] } {
+  const faces = mesh.uvs?.flatMap((uv, f) => (uv.every((v) => v === 0) ? [f] : [])) ?? [];
+  return faces.length > 0 ? { newUvFaces: faces } : {};
+}
+
 // ---- Whole meshes --------------------------------------------------------------------------------
 
 /** Concatenates meshes (vertex indices shifted); UVs are kept when any mesh has them (others get zeros), marked edges of all. */
@@ -306,6 +336,12 @@ export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
 }
 
 /**
+ * Whether two coordinates are the same once stored: compact project files keep 7 significant digits, so
+ * the difference a save and reload makes grows with the value.
+ */
+const sameStored = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a));
+
+/**
  * A mesh that replaces `old` as a whole and does not say which edges are marked (mesh data from a
  * script or an agent): while faces and positions are the same, marked edges stay, and UVs if it brings none.
  */
@@ -314,7 +350,7 @@ export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
   const same =
     old.positions.length === next.positions.length &&
     old.faces.length === next.faces.length &&
-    old.positions.every((v, i) => Math.abs(v - next.positions[i]) <= 1e-6) &&
+    old.positions.every((v, i) => sameStored(v, next.positions[i])) &&
     old.faces.every((face, f) => face.length === next.faces[f].length && face.every((v, c) => v === next.faces[f][c]));
   if (!same) return next;
   const uvs = next.uvs ?? old.uvs;

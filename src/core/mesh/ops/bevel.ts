@@ -431,15 +431,24 @@ function bevelMarks(
       }
       // Walk every chain in one direction, so that consecutive edges take the rail on the same side.
       const done = new Set<string>();
-      const walk = (u: number): void => {
-        for (const w of chains.get(u)!) {
+      // Depth first with a stack of its own: a chain can be longer than the call stack is deep.
+      const walk = (start: number): void => {
+        const open = [{ u: start, next: 0 }];
+        while (open.length > 0) {
+          const from = open[open.length - 1];
+          const { u } = from;
+          const w = chains.get(u)![from.next++];
+          if (w === undefined) {
+            open.pop();
+            continue;
+          }
           if (done.has(edgeKey(u, w))) continue;
           done.add(edgeKey(u, w));
           const rail: Edge = [profiles.get(`${u}>${w}`)![0], profiles.get(`${w}>${u}`)![segments]];
           out.seams.push(rail);
           arrive(u, rail[0]);
           arrive(w, rail[1]);
-          walk(w);
+          open.push({ u: w, next: 0 });
         }
       };
       // Open chains from one of their ends, then the closed loops.

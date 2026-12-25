@@ -17,10 +17,11 @@ let pickerDoc: string | null = null;
 
 export const pointerIsDown = (): boolean => pressedDoc !== null;
 
+const isColorInput = (e: Event) => (e.target as Partial<HTMLInputElement> | null)?.type === 'color';
+
 if (typeof window !== 'undefined') {
   const release = () => (pressedDoc = null);
   const closePicker = () => (pickerDoc = null);
-  const isColorInput = (e: Event) => (e.target as Partial<HTMLInputElement> | null)?.type === 'color';
   window.addEventListener('pointerdown', () => (pressedDoc = useApp.getState().activeDocId), true);
   // Closing a picker without a change fires no event: the next press or key ends it as well.
   window.addEventListener('pointerdown', closePicker, true);
@@ -156,7 +157,8 @@ export class LiveEdit {
 
 /**
  * Holds the `LiveEdit` of the drag in progress. Every press and release settles it, so an edit whose control
- * vanished (a tab switch unmounts it) is never carried into the next drag or key step.
+ * vanished (a tab switch unmounts it) is never carried into the next drag or key step. Opening a colour picker
+ * settles it too: by keyboard that is a click without a press.
  */
 export function useDragEdit(): { current: LiveEdit | null } {
   const edit = useRef<LiveEdit | null>(null);
@@ -167,7 +169,10 @@ export function useDragEdit(): { current: LiveEdit | null } {
     };
     const events = ['pointerdown', 'pointerup', 'pointercancel'];
     events.forEach((type) => window.addEventListener(type, settle, true));
+    const opened = (e: Event) => isColorInput(e) && settle();
+    window.addEventListener('click', opened, true);
     return () => {
+      window.removeEventListener('click', opened, true);
       events.forEach((type) => window.removeEventListener(type, settle, true));
       settle();
     };

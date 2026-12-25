@@ -926,6 +926,7 @@ export const de = {
       resizeMode: 'Art',
       resizeModes: { canvas: 'Arbeitsfläche', scale: 'Skalieren' },
       onSelection: 'Wirkt nur auf die Auswahl.',
+      allFrames: 'Alle Bilder',
       nothingSelected: 'Nichts ausgewählt',
       nothingSelectedHint: 'Wähle zuerst einen Bereich der Textur aus.',
       noTexture: 'Keine Textur',

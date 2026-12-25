@@ -7,7 +7,7 @@ import { commands } from '../core/commands';
 import { commandAllowedIn } from '../core/formats';
 import { commandTitle, getT, useT } from '../i18n';
 import { actions, comboLabel, inEditMode, isAvailable } from './actions';
-import { cancelPending, confirmPending, requestConfirm, usePendingConfirm } from './confirmPending';
+import { cancelPending, confirmPending, confirmPreferencesReset, usePendingConfirm } from './confirmPending';
 import { activeFormat } from './format';
 import { notifyError, notifyInfo } from './toast';
 import { useUi } from './uiStore';
@@ -67,13 +67,7 @@ export function buildEntries(): Entry[] {
 function withConfirmation(entry: Entry): Entry {
   if (entry.id !== 'preferences.reset') return entry;
   const run = entry.run;
-  return {
-    ...entry,
-    run() {
-      const t = getT().paletteConfirm;
-      requestConfirm({ title: t.resetPreferencesTitle, text: t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
-    },
-  };
+  return { ...entry, run: () => confirmPreferencesReset(run) };
 }
 
 const confirmButtonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
