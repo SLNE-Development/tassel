@@ -80,13 +80,47 @@ describe.each([
     expect(kinds(dropped)).toEqual(['lost_layers']);
   });
 
-  it.each([
-    ['unreadable', 'not base64!'],
-    ['no PNG', JPEG],
-  ])('takes the image from a paint layer when it is %s', async (_, data) => {
+  it('takes the image from the topmost visible paint layer when it is unreadable', async () => {
     const layers = [layer('a', png(16, 16, 1)), layer('b', png(16, 16, 2), false)];
-    const { texture, dropped } = await open({ data, layers });
+    const { texture, dropped } = await open({ data: 'not base64!', layers });
     expect(texture).toMatchObject({ data: png(16, 16, 1), mimeType: 'image/png', layers });
     expect(kinds(dropped)).toEqual(['rebuilt_images']);
+  });
+
+  it('takes a paint layer of the size of a JPEG instead of it', async () => {
+    const layers = [layer('a', png(8, 8, 1))];
+    const { texture, dropped } = await open({ data: JPEG, width: 8, height: 8, layers });
+    expect(texture).toMatchObject({ data: png(8, 8, 1), mimeType: 'image/png', layers });
+    expect(kinds(dropped)).toEqual(['rebuilt_images']);
+  });
+
+  it('keeps a readable JPEG when no paint layer has its size, and drops the layers', async () => {
+    const { texture, dropped } = await open({ data: JPEG, layers: [layer('a', png(16, 16, 1))] });
+    expect(texture).toMatchObject({ data: JPEG, mimeType: 'image/jpeg', width: 8, height: 8 });
+    expect(texture.layers).toBeUndefined();
+    expect(kinds(dropped)).toEqual(['image_sizes', 'image_types', 'lost_layers']);
+  });
+
+  it('takes the header size of a PNG even when it only swaps the declared sides', async () => {
+    const layers = [layer('a', png(32, 16, 1))];
+    const { texture, dropped } = await open({ data: png(32, 16), width: 16, height: 32, layers });
+    expect(texture).toMatchObject({ width: 32, height: 16, data: png(32, 16), layers });
+    expect(kinds(dropped)).toEqual(['image_sizes']);
+  });
+
+  it.each([
+    ['a data: prefix', (d: string) => `data:image/png;base64,${d}`],
+    ['line breaks', (d: string) => d.replace(/(.{20})/g, '$1\n')],
+    ['no padding', (d: string) => d.replace(/=+$/, '')],
+  ])('keeps an image that only has %s', async (_, damage) => {
+    const { texture, dropped } = await open({ data: damage(JPEG), width: 8, height: 8 });
+    expect(texture).toMatchObject({ data: JPEG, mimeType: 'image/jpeg' });
+    expect(dropped.every((d) => !('what' in d) || d.what !== 'placeholders')).toBe(true);
+  });
+
+  it('takes the size from the image header when width and height are not numbers', async () => {
+    const { texture, dropped } = await open({ data: png(32, 16), width: null, height: null });
+    expect(texture).toMatchObject({ width: 32, height: 16, data: png(32, 16) });
+    expect(kinds(dropped)).toEqual(['image_sizes']);
   });
 });

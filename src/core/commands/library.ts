@@ -373,6 +373,7 @@ export async function writeLinkedTextures(
     const location = linkLocation(texture.link);
     try {
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
+      if (texture.data === MISSING_TEXTURE_PNG) throw new Error(`Texture "${texture.name}" only holds the missing-texture placeholder: it is not written over the library file`);
       const before = lib.baseline(location);
       // `doc` may be the state a project file was written from: saved or synced since then, the file stays.
       if (before !== expected.get(location)) {

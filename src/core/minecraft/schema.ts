@@ -35,6 +35,12 @@ export const cuboidSchema = z.object({
   faces: z.object(Object.fromEntries(cuboidFaces.map((f) => [f, cuboidFaceSchema])) as Record<(typeof cuboidFaces)[number], typeof cuboidFaceSchema>),
 }) satisfies z.ZodType<Cuboid, unknown>;
 
+/**
+ * An image handed to an import. Not limited here: one the file format could not hold (empty, huge, wrong size)
+ * becomes the placeholder with a warning, and must not refuse the whole import.
+ */
+export const importedImageSchema = z.object({ data: z.string(), width: z.number().int(), height: z.number().int() });
+
 export const textureSizeSchema = z.tuple([z.number().int().min(1).max(4096), z.number().int().min(1).max(4096)]);
 
 export const javaSettingsSchema = z.object({

@@ -92,6 +92,16 @@ function keyValues(track: Json, repairs: Repairs, zeroScale?: number): void {
   }
 }
 
+/**
+ * Image data that is base64 but not in the padded form the schema takes (a `data:` prefix, white space, no padding,
+ * the URL-safe alphabet), as the plain text, or null if it is no base64 at all.
+ */
+function normalisedBase64(data: string): string | null {
+  const text = data.replace(/^\s*data:[^,]*,/i, '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  if (text.length === 0 || text.length % 4 === 1 || !/^[A-Za-z0-9+/]*$/.test(text)) return null;
+  return text + '='.repeat((4 - (text.length % 4)) % 4);
+}
+
 const fits = (size: { width: number; height: number }) => [size.width, size.height].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE);
 
 /**
@@ -101,15 +111,27 @@ const fits = (size: { width: number; height: number }) => [size.width, size.heig
  * stays refused.
  */
 function repairImage(texture: Json, repairs: Repairs): void {
-  const { data, width, height, name } = texture;
+  const { width, height, name } = texture;
   const mimeType = texture.mimeType as Texture['mimeType'];
-  if (typeof data !== 'string' || typeof width !== 'number' || typeof height !== 'number' || !textureMimeTypes.includes(mimeType)) return;
-  const problem = textureDataProblem(mimeType, data);
+  // A size of null is a NaN or infinity written to JSON: it is taken from the image header instead.
+  const sizeOk = (n: unknown) => typeof n === 'number' || n === null;
+  if (typeof texture.data !== 'string' || !sizeOk(width) || !sizeOk(height) || !textureMimeTypes.includes(mimeType)) return;
+  let data = texture.data;
+  let problem = textureDataProblem(mimeType, data);
   if (problem === 'tooLarge') return;
+  if (problem === 'notBase64') {
+    const fixed = normalisedBase64(data);
+    if (fixed !== null) {
+      data = fixed;
+      problem = textureDataProblem(mimeType, data);
+      texture.data = data;
+    }
+  }
   const type = problem === null ? mimeType : problem === 'signature' ? textureMimeTypes.find((other) => !textureDataProblem(other, data)) : undefined;
   const header = type ? base64ImageSize(data) : null;
+  const declared = typeof width === 'number' && typeof height === 'number' ? { width, height } : null;
   // A header that cannot be read is let through by the loader, with a usable size.
-  const readable = type !== undefined && fits(header ?? { width, height });
+  const readable = type !== undefined && fits(header ?? declared ?? { width: 0, height: 0 });
 
   // Layers are only touched when each has image data at all; anything else is rejected as before.
   const layers = Array.isArray(texture.layers) && texture.layers.every((l) => isRecord(l) && typeof l.data === 'string') ? (texture.layers as Json[]) : null;
@@ -118,11 +140,14 @@ function repairImage(texture: Json, repairs: Repairs): void {
     const size = layerSize(layer);
     return size && fits(size) ? [{ layer, size }] : [];
   });
-  const shown = readable ? (header && textureSizeProblem(data, width, height) ? header : { width, height }) : null;
+  // A PNG has no EXIF rotation: its header size is the size, swapped sides included. Photos may be shown rotated.
+  const shown = !readable ? null : header && (!declared || type === 'image/png' || textureSizeProblem(data, declared.width, declared.height)) ? header : declared;
   const matches = (size: { width: number; height: number }) => shown !== null && size.width === shown.width && size.height === shown.height;
-  // Paint layers need a PNG: without one, the topmost visible layer is the image (matching its size, if there is one).
-  const needsLayer = !readable || (type !== 'image/png' && sized.length > 0);
-  const candidates = sized.some((s) => matches(s.size)) ? sized.filter((s) => matches(s.size)) : sized;
+  const matching = sized.filter((s) => matches(s.size));
+  // Paint layers need a PNG: a JPEG or WebP is replaced by a layer of its size, if there is one (else it stays and the
+  // layers go). An unreadable image is replaced by the topmost visible layer, which is all of the picture that is left.
+  const needsLayer = !readable || (type !== 'image/png' && matching.length > 0);
+  const candidates = readable ? matching : sized;
   const base = needsLayer ? (candidates.findLast((s) => s.layer.visible !== false) ?? candidates.at(-1)) : undefined;
 
   if (base) {

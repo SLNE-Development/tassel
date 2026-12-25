@@ -295,6 +295,8 @@ export function libraryTree(entries: readonly LibraryEntry[]): { namespace: stri
  */
 export function syncDecision(textureData: string, fileData: string, baseline: string | undefined): 'same' | 'update' | 'local' | 'conflict' {
   if (fileData === textureData) return 'same';
+  // The placeholder stands for an image that could not be read: it is never a change of the document's own.
+  if (textureData === MISSING_TEXTURE_PNG) return 'update';
   if (baseline === undefined || textureData === baseline) return 'update';
   if (fileData === baseline) return 'local';
   return 'conflict';

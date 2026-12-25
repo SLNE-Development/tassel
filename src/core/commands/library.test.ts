@@ -1169,4 +1169,16 @@ describe('a linked texture that became the placeholder on opening', () => {
     await t.run('document.mark_saved', {});
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
   });
+
+  it('takes the file when the baseline is already set by another document, and library.save_texture refuses to write it', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    patchTexture(t, id, { data: MISSING_TEXTURE_PNG });
+    expect(lib.baseline('surf_textures:block/rock')).toBe(ROCK);
+    await expect(t.run('library.save_texture', { id })).rejects.toThrow('placeholder');
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+    const report = await t.run('library.refresh', {});
+    expect(report.updated).toHaveLength(1);
+    expect(t.state().textures[id].data).toBe(ROCK);
+  });
 });

@@ -340,3 +340,24 @@ describe('item definitions', () => {
     expect(Object.keys(written).sort()).toEqual(['/out/models/item/gear.tessel', '/out/models/item/stick.tessel']);
   });
 });
+
+describe('images an import is given that no file could hold', () => {
+  const java = JSON.stringify({ textures: { all: 'block/x' }, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { up: { texture: '#all' } } }] });
+
+  it.each([
+    ['empty', { data: '', width: 16, height: 16 }],
+    ['larger than 8192', { data: MISSING_TEXTURE_PNG, width: 10000, height: 16 }],
+    ['of a size no texture has', { data: MISSING_TEXTURE_PNG, width: 0, height: -5 }],
+  ])('become the placeholder in a Java model when %s, instead of refusing it', async (_, image) => {
+    const t = testApp();
+    const result = await t.run('document.import_java', { json: java, images: { 'block/x': image } });
+    expect(Object.values(t.state().textures).map((x) => x.data)).toEqual([MISSING_TEXTURE_PNG]);
+    expect(result.id).toBeDefined();
+  });
+
+  it('are accepted by the Blockbench import too', async () => {
+    const t = testApp();
+    await t.run('document.import_bbmodel', { text: javaBlock, name: 'lamp', images: { 0: { data: '', width: 10000, height: 16 } } });
+    expect(Object.values(t.state().textures).length).toBeGreaterThan(0);
+  });
+});

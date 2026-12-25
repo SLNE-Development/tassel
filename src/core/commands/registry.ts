@@ -90,8 +90,10 @@ function checkNewImages(before: Readonly<Record<string, Doc>>, after: Readonly<R
     const old = before[doc.id]?.state.textures;
     if (doc.state.textures === old) continue;
     for (const texture of Object.values(doc.state.textures)) {
-      if (texture === (old && own(old, texture.id))) continue;
-      const problem = textureProblem(texture);
+      const earlier = old && own(old, texture.id);
+      if (texture === earlier) continue;
+      // Only what differs from the texture's previous state is scanned (a paint stroke changes one layer).
+      const problem = textureProblem(texture, earlier);
       if (problem) throw new Error(`Texture "${texture.name}": ${problem}, so nothing was changed.`);
     }
   }

@@ -81,7 +81,7 @@ export function describeDropped(entry: DroppedData): string {
         flipbooks: `${n} texture ${n === 1 ? 'animation was' : 'animations were'} dropped: the image is no strip of square frames.`,
         image_sizes: `${n} texture ${n === 1 ? 'size was' : 'sizes were'} corrected to the size of the image.`,
         image_types: `${n} texture image ${n === 1 ? 'type was' : 'types were'} corrected to what the data is.`,
-        rebuilt_images: `${n} texture ${n === 1 ? 'image was' : 'images were'} taken from a paint layer, as the stored image could not be used.`,
+        rebuilt_images: `${n} texture ${n === 1 ? 'image was' : 'images were'} taken from the topmost visible paint layer (the other layers are not blended in), as the stored image could not be used.`,
         lost_layers: `${n} paint ${n === 1 ? 'layer was' : 'layers were'} dropped: unreadable or of another size than the texture.`,
         placeholders: `${n} texture ${n === 1 ? 'image' : 'images'} could not be read and became a placeholder (${(entry.names ?? []).map((name) => `"${name}"`).join(', ')}${n > (entry.names?.length ?? 0) ? ` and ${n - (entry.names?.length ?? 0)} more` : ''}).`,
         texts: `${n} too long ${n === 1 ? 'text' : 'texts'} of the change log ${n === 1 ? 'was' : 'were'} shortened.`,

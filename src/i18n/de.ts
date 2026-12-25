@@ -27,7 +27,7 @@ function describeDroppedDe(entry: DroppedData): string {
         flipbooks: `${n} ${one ? 'Texturanimation wurde' : 'Texturanimationen wurden'} verworfen: Das Bild ist kein Streifen quadratischer Frames.`,
         image_sizes: `${n} ${one ? 'Texturgröße wurde' : 'Texturgrößen wurden'} an die Größe des Bildes angepasst.`,
         image_types: `${n} ${one ? 'Bildtyp wurde' : 'Bildtypen wurden'} an die tatsächlichen Daten angepasst.`,
-        rebuilt_images: `${n} ${one ? 'Texturbild wurde' : 'Texturbilder wurden'} aus einer Malebene übernommen, weil das gespeicherte Bild nicht verwendbar war.`,
+        rebuilt_images: `${n} ${one ? 'Texturbild wurde' : 'Texturbilder wurden'} aus der obersten sichtbaren Malebene übernommen (die anderen Ebenen sind nicht eingerechnet), weil das gespeicherte Bild nicht verwendbar war.`,
         lost_layers: `${n} ${one ? 'Malebene wurde' : 'Malebenen wurden'} verworfen: nicht lesbar oder anders groß als die Textur.`,
         placeholders: `${n} ${one ? 'Texturbild war' : 'Texturbilder waren'} nicht lesbar und ${one ? 'wurde' : 'wurden'} durch einen Platzhalter ersetzt (${(entry.names ?? []).map((name) => `„${name}“`).join(', ')}${entry.count > (entry.names?.length ?? 0) ? ` und ${num(entry.count - (entry.names?.length ?? 0))} weitere` : ''}).`,
         texts: `${n} ${one ? 'zu langer Text des Änderungsprotokolls wurde' : 'zu lange Texte des Änderungsprotokolls wurden'} gekürzt.`,

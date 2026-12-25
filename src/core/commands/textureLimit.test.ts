@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_TEXTURE_BASE64 } from '../materials';
+import { MAX_TEXTURE_BASE64, textureProblem } from '../materials';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { addTexture, testApp } from '../minecraft/testing';
 import { parseProject, serializeProject } from '../project';
@@ -124,5 +124,22 @@ describe('an import that states another size than its image has', () => {
     const json = JSON.stringify({ textures: { '0': 'block/x' }, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { north: { texture: '#0' } } }] });
     await t.run('document.import_java', { json, images: { 'block/x': { data: png(16, 16), width: 64, height: 64 } } });
     expect(reopened(t)).toMatchObject([{ width: 16, height: 16 }]);
+  });
+});
+
+describe('textureProblem with the texture as it was before', () => {
+  const layer = (id: string, data: string) => ({ id, name: id, visible: true, opacity: 1, blend: 'normal' as const, data });
+  const base = { mimeType: 'image/png' as const, data: MISSING_TEXTURE_PNG, width: 16, height: 16 };
+
+  it('does not scan the layers and the image that did not change, but does scan the ones that did', () => {
+    // Unchanged data is not looked at again, so a damaged layer that was there before stays unnoticed (it was checked then).
+    const before = { ...base, layers: [layer('a', MISSING_TEXTURE_PNG), layer('b', 'damaged')] };
+    const painted = { ...base, layers: [layer('a', MISSING_TEXTURE_PNG), layer('b', 'damaged')] };
+    expect(textureProblem(painted)).toContain('paint layer "b"');
+    expect(textureProblem(painted, before)).toBeNull();
+    const changed = { ...base, layers: [layer('a', 'damaged too'), layer('b', 'damaged')] };
+    expect(textureProblem(changed, before)).toContain('paint layer "a"');
+    // Another size is checked in full.
+    expect(textureProblem({ ...painted, width: 8, height: 8 }, before)).toContain('is 16 x 16 pixels');
   });
 });
