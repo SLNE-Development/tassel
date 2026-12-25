@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PolyMesh, Vec3 } from '../types';
+import { markedEdges } from './topology';
 
 /** Validates untrusted mesh data (project files, MCP input). */
 export const polyMeshSchema = z
@@ -7,6 +8,8 @@ export const polyMeshSchema = z
     positions: z.array(z.number().finite()),
     faces: z.array(z.array(z.number().int().nonnegative()).min(3)),
     uvs: z.array(z.array(z.number().finite())).optional(),
+    seams: z.array(z.tuple([z.number(), z.number()])).optional(),
+    sharp: z.array(z.tuple([z.number(), z.number()])).optional(),
   })
   .superRefine((m, ctx) => {
     if (m.positions.length % 3 !== 0) {
@@ -29,6 +32,12 @@ export const polyMeshSchema = z
         ctx.addIssue({ code: 'custom', message: 'uvs must hold two numbers per face corner' });
       }
     }
+  })
+  // Marked edges that are none are dropped rather than refusing the file.
+  .transform((m) => {
+    if (!m.seams && !m.sharp) return m;
+    const { seams, sharp, ...mesh } = m;
+    return { ...mesh, ...markedEdges(mesh.faces, { seams, sharp }) };
   });
 
 /** Unit face normal via Newell's method (robust for n-gons). */
