@@ -63,7 +63,7 @@ export function WindowControls() {
         {maximized ? <Copy size={12.5} strokeWidth={1.5} className="-scale-x-100" /> : <Square size={12} strokeWidth={1.5} />}
       </button>
       {/* close() goes through the close guard, so unsaved changes still ask first. */}
-      <button className={`${buttonClass} hover:bg-danger hover:text-white`} aria-label={t.common.close} onClick={() => win.close().catch(notifyError)}>
+      <button className={`${buttonClass} hover:bg-danger hover:text-danger-ink`} aria-label={t.common.close} onClick={() => win.close().catch(notifyError)}>
         <X size={15} strokeWidth={1.5} />
       </button>
     </div>

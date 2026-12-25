@@ -64,10 +64,10 @@ function ObjectList({ label, ids, checked, disabled, onToggle }: { label: string
               role="checkbox"
               aria-checked={on}
               disabled={disabled}
-              className="flex h-6.5 w-full items-center gap-2 rounded-[4px] px-1.5 text-left text-[calc(12.5px*var(--font-scale))] hover:bg-raised disabled:opacity-60"
+              className="flex h-6.5 w-full items-center gap-2 rounded px-1.5 text-left text-[calc(12.5px*var(--font-scale))] hover:bg-raised disabled:opacity-60"
               onClick={() => onToggle(id)}
             >
-              <span className={`flex size-3.5 shrink-0 items-center justify-center rounded-[3px] ring-1 ring-inset ${on ? 'bg-accent text-accent-ink ring-accent' : 'ring-line-strong'}`}>
+              <span className={`flex size-3.5 shrink-0 items-center justify-center rounded-xs ring-1 ring-inset ${on ? 'bg-accent text-accent-ink ring-accent' : 'ring-line-strong'}`}>
                 {on && <Check size={11} strokeWidth={3} />}
               </span>
               <span className={`truncate ${on ? 'text-text' : 'text-dim'}`}>{objects[id]?.name}</span>

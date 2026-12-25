@@ -43,8 +43,7 @@ const pending = () => confirm.usePendingConfirm.getState().pending;
 describe('guards', () => {
   it('are keyed by commands of the registry', async () => {
     const { commandsById } = await import('../../core/commands');
-    // theme_delete comes with the theme work.
-    expect(Object.keys(guards.guards).filter((id) => !commandsById.has(id) && id !== 'preferences.theme_delete')).toEqual([]);
+    expect(Object.keys(guards.guards).filter((id) => !commandsById.has(id))).toEqual([]);
   });
 
   it('guard the own command, the command entry and the palette entry alike', async () => {
@@ -151,6 +150,16 @@ describe('the plain confirmation', () => {
       await guards.runGuarded(id, params);
       expect(pending()?.text, id).toContain(id);
     }
+  });
+});
+
+describe('the theme commands', () => {
+  it('can be bound, and deleting a theme asks first', async () => {
+    const { bindables } = await import('./bindables');
+    const ids = bindables().map((b) => b.id);
+    for (const id of ['preferences.theme_list', 'preferences.theme_save', 'preferences.theme_delete']) expect(ids, id).toContain(`cmd:${id}`);
+    await guards.runGuarded('preferences.theme_delete', { id: 'x' });
+    expect(pending()?.text).toContain('preferences.theme_delete');
   });
 });
 

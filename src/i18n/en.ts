@@ -3,6 +3,7 @@ import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { shortcutsEn } from './shortcuts.en';
 import { studioCommandTitles, studioEn } from './studio.en';
+import { workbenchCommandTitles, workbenchEn } from './workbench.en';
 import { viewportNoticesEn } from './viewportNotices.en';
 
 const locale = 'en-US';
@@ -340,12 +341,6 @@ export const en: Dictionary = {
     title: 'Preferences',
     reset: 'Reset to defaults',
     appearance: 'Appearance',
-    theme: 'Theme',
-    themes: {
-      dark: 'Dark',
-      light: 'Light',
-      system: 'System',
-    },
     accent: 'Accent color',
     accents: {
       brass: 'Brass',
@@ -1748,6 +1743,8 @@ export const en: Dictionary = {
   studio: studioEn,
   /** Triggers, own commands and command dialogs (shortcuts.en.ts). */
   shortcuts: shortcutsEn,
+  /** Themes and appearance (workbench.en.ts). */
+  workbench: workbenchEn,
   prefabs: {
     menu: 'Assets & Instances',
     browser: 'Assets',
@@ -2141,6 +2138,7 @@ export const commandTitles: Record<string, string> = {
   'app.version': 'Show Version',
   ...agentToolCommandTitles,
   ...studioCommandTitles,
+  ...workbenchCommandTitles,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   'scene.set_meta': 'Set Metadata',
   'scene.list_meta': 'List Metadata',

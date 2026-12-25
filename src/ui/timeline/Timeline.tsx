@@ -21,7 +21,8 @@ import { Tip } from '../Tip';
 import { notifyError } from '../toast';
 import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
-import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
+import { trackRowHeight } from '../density';
+import { PAD, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
 const LABEL_WIDTH = 132;
 /** Rows drawn before the list is measured. */
@@ -86,7 +87,7 @@ function Readout() {
       <div className="w-[6.25rem]">
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
-      <span className="tnum w-[4.25rem] shrink-0 text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
+      <span className="tnum min-w-[4.25rem] shrink-0 whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
         {formatSeconds(frame / fps, t.locale)} s
       </span>
     </div>
@@ -201,6 +202,7 @@ function Tracks() {
   const frame = usePlayback((s) => frameOf(docId, s));
   const fontScale = useApp((s) => s.preferences.fontScale ?? 1);
   const picked = useTimeline((s) => s.selectedKey);
+  const rowHeight = useApp((s) => trackRowHeight(s.preferences));
   const { animation, selection, objects } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
@@ -249,8 +251,8 @@ function Tracks() {
   useEffect(() => {
     if (!palette || size.width === 0) return;
     if (ruler.current) drawRuler(ruler.current, scale, frameCount, frame, fontScale, palette);
-    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
-  }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, picked, drag]);
+    if (canvas.current) drawRows(canvas.current, scale, { rows, rowHeight, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
+  }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, rowHeight, picked, drag]);
 
   // Ctrl + wheel (or the wheel over the ruler) zooms about the pointer, Shift + wheel moves along the time.
   const scaleRef = useRef(scale);
@@ -306,7 +308,7 @@ function Tracks() {
     if (event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const rect = event.currentTarget.getBoundingClientRect();
-    const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+    const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / rowHeight)];
     const key = row ? keyNear(row, scale, event.clientX - rect.left, 7) : null;
     if (row && key !== null) {
       // A key: pick it, show its frame, and let it be dragged to another one.
@@ -352,12 +354,12 @@ function Tracks() {
       .catch(notifyError);
   };
 
-  const firstRow = Math.floor(scrollTop / ROW_HEIGHT);
-  const visible = rows.slice(firstRow, firstRow + Math.ceil((size.height || VISIBLE_ROWS * ROW_HEIGHT) / ROW_HEIGHT) + 1);
+  const firstRow = Math.floor(scrollTop / rowHeight);
+  const visible = rows.slice(firstRow, firstRow + Math.ceil((size.height || VISIBLE_ROWS * rowHeight) / rowHeight) + 1);
 
   return (
     // Keeps the ruler and two rows; in a lower place the panel scrolls.
-    <div className="relative flex flex-1 flex-col" style={{ minHeight: RULER_HEIGHT + 2 * ROW_HEIGHT }}>
+    <div className="relative flex flex-1 flex-col" style={{ minHeight: RULER_HEIGHT + 2 * rowHeight }}>
       <div className="flex shrink-0 border-b border-line" style={{ height: RULER_HEIGHT }}>
         <div className="flex shrink-0 items-center justify-end pr-1" style={{ width: LABEL_WIDTH }}>
           {zoom && (
@@ -382,7 +384,7 @@ function Tracks() {
         />
       </div>
       <div ref={scroller} className="relative min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
-        <div className="relative" style={{ height: Math.max(rows.length * ROW_HEIGHT, size.height) }}>
+        <div className="relative" style={{ height: Math.max(rows.length * rowHeight, size.height) }}>
           <canvas
             ref={canvas}
             role="img"
@@ -407,7 +409,7 @@ function Tracks() {
               if (!preset) return;
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
-              const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+              const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / rowHeight)];
               const at = Math.max(0, Math.round(xFrame(scale, event.clientX - rect.left)));
               void applyPresetTo(preset, row && row.id !== CAMERA_ROW ? [row.id] : undefined, at);
             }}
@@ -416,7 +418,7 @@ function Tracks() {
             <div
               key={row.id}
               className="absolute left-0 flex items-center gap-1.5 border-b border-line pr-2 pl-2.5 text-[calc(12px*var(--font-scale))] text-dim"
-              style={{ top: (firstRow + i) * ROW_HEIGHT, height: ROW_HEIGHT, width: LABEL_WIDTH }}
+              style={{ top: (firstRow + i) * rowHeight, height: rowHeight, width: LABEL_WIDTH }}
             >
               {row.id === CAMERA_ROW && <Video size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
               <span className={`min-w-0 truncate ${row.lists.length > 0 ? 'text-text' : ''}`}>{row.label}</span>

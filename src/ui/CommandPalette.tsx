@@ -44,7 +44,7 @@ function PaletteConfirmDialog() {
   return (
     <AlertDialog.Root open={pending !== null} onOpenChange={(next) => !next && cancelPending()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 flex max-h-[calc(76vh-1rem)] w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 flex-col rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{pending?.title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 min-h-0 overflow-y-auto break-words text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{pending?.text}</AlertDialog.Description>
@@ -191,7 +191,7 @@ export function CommandPalette() {
       <PaletteConfirmDialog />
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/35" />
+          <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
           <Dialog.Popup
             aria-label={t.palette.title}
             className="anim-pop fixed top-[16vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none"

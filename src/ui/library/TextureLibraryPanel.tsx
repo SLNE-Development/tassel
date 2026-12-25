@@ -406,7 +406,7 @@ export function TextureLibraryPanel() {
             placeholder={t.search}
             value={search}
             spellCheck={false}
-            className={`${fieldClass} pl-6`}
+            className={`${fieldClass} pl-[24px]`}
             onChange={(e) => useLibraryUi.setState({ search: e.currentTarget.value })}
           />
         </label>

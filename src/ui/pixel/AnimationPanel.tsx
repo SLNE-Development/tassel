@@ -158,7 +158,7 @@ export function AnimationPanel() {
                   role="option"
                   aria-selected={i === frame}
                   aria-label={t.frameLabel(i + 1)}
-                  className="relative size-10 shrink-0 overflow-hidden rounded-[5px] ring-1 ring-line-strong ring-inset hover:ring-faint aria-selected:ring-2 aria-selected:ring-accent"
+                  className="relative size-10 shrink-0 overflow-hidden rounded-item ring-1 ring-line-strong ring-inset hover:ring-faint aria-selected:ring-2 aria-selected:ring-accent"
                   style={checker}
                   onClick={() => usePixel.setState({ frame: i, playing: false })}
                 >

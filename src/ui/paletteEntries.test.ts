@@ -18,7 +18,7 @@ describe('command palette entries', () => {
   });
 
   it('offers queries and commands with parameters, which show their result or their form', () => {
-    for (const id of ['app.capabilities', 'jobs.list', 'scene.query', 'scene.add_text', 'document.rename']) {
+    for (const id of ['app.capabilities', 'jobs.list', 'scene.query', 'scene.add_text', 'document.rename', 'preferences.theme_save']) {
       expect(ids.has(`cmd:${id}`), id).toBe(true);
     }
   });

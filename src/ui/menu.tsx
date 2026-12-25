@@ -11,7 +11,7 @@ export const popupClass =
   'anim-pop min-w-52 rounded-lg border border-line-strong bg-overlay p-1 text-[calc(13px*var(--font-scale))] text-text shadow-pop outline-none';
 
 export const itemClass =
-  'flex h-7 items-center gap-2.5 rounded-[5px] pr-2 pl-2 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-ink data-[disabled]:text-faint data-[popup-open]:not-data-[highlighted]:bg-raised';
+  'flex h-7 items-center gap-2.5 rounded-item pr-2 pl-2 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-ink data-[disabled]:text-faint data-[popup-open]:not-data-[highlighted]:bg-raised';
 
 export function MenuPopup({ children, side = 'bottom' }: { children: ReactNode; side?: 'bottom' | 'right' }) {
   return (

@@ -248,7 +248,7 @@ function Palette({ current }: { current: string }) {
             <button
               aria-label={t.useColor(color)}
               aria-pressed={color === primary}
-              className="size-4.5 rounded-[4px] ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
+              className="size-4.5 rounded ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
               style={{ background: color }}
               onClick={(e) => {
                 if (e.altKey) setPalette(palette.filter((c) => c !== color));
