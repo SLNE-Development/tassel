@@ -13,6 +13,7 @@ export const uvRotation = z.union(uvRotations.map((r) => z.literal(r)) as unknow
 export const cuboidFaceSchema = z.object({
   enabled: z.boolean().default(true),
   texture: z.string().nullable().default(null),
+  variable: z.string().optional(),
   uv: uvRect,
   rotation: uvRotation.default(0),
   tintIndex: z.number().int().min(0).nullable().default(null),

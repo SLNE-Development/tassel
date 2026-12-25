@@ -71,7 +71,7 @@ type TreeNode =
   | { kind: 'group'; name: string; origin: Vec3; rotation: Vec3; visible: boolean; children: TreeNode[] };
 
 /** What a face's texture reference points at. */
-type FaceTexture = { kind: 'disabled' } | { kind: 'blank' } | { kind: 'texture'; index: number };
+type FaceTexture = { kind: 'disabled' } | { kind: 'blank'; variable?: string } | { kind: 'texture'; index: number };
 
 const MIME_BY_TYPE: Record<string, Texture['mimeType']> = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp' };
 
@@ -128,7 +128,7 @@ function readTextures(raw: unknown, images: BbImportImages, warnings: string[]):
   });
 }
 
-function resolveFaceTexture(face: unknown, textures: readonly BbTexture[], warn: (message: string) => void): FaceTexture {
+function resolveFaceTexture(face: unknown, textures: readonly BbTexture[], warn: (message: string) => void, keepVariables = false): FaceTexture {
   if (!isObject(face)) return { kind: 'disabled' };
   const ref = face.texture;
   if (ref === null) return { kind: 'disabled' };
@@ -141,6 +141,8 @@ function resolveFaceTexture(face: unknown, textures: readonly BbTexture[], warn:
     if (!found && /^\d+$/.test(key)) found = textures[Number(key)];
   }
   if (!found) {
+    // A Java model may leave a variable to its child models; the Java importer keeps it and warns.
+    if (keepVariables && typeof ref === 'string' && ref.startsWith('#')) return { kind: 'blank', variable: ref };
     warn(`A face refers to the texture ${JSON.stringify(ref)}, which does not exist`);
     return { kind: 'blank' };
   }
@@ -344,7 +346,7 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
     const outFaces: Json = {};
     for (const name of cuboidFaces) {
       const face = faces[name];
-      const tex = resolveFaceTexture(face, textures, warnOnce);
+      const tex = resolveFaceTexture(face, textures, warnOnce, true);
       if (tex.kind === 'disabled' || !isObject(face)) continue;
       const out: Json = {};
       const uv = uvs[name];
@@ -352,6 +354,7 @@ function buildJava(ctx: Ctx): { state: DocState; count: number } {
       const turn = boxUv ? 0 : faceRotation(face);
       if (turn !== 0) out.rotation = turn;
       if (tex.kind === 'texture') out.texture = `#${keys[tex.index]}`;
+      else if (tex.kind === 'blank') out.texture = tex.variable;
       if (typeof face.cullface === 'string' && (cuboidFaces as readonly string[]).includes(face.cullface)) out.cullface = face.cullface;
       if (isNumber(face.tint) && face.tint >= 0) out.tintindex = Math.floor(face.tint);
       outFaces[name] = out;

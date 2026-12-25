@@ -57,7 +57,7 @@ interface ReadContext {
   readonly textureSize: readonly [number, number];
   /** Texture variable -> texture id. */
   readonly textureIds: ReadonlyMap<string, string>;
-  /** Variables the parent chain defines (no warning when a face uses one of them). */
+  /** Variables the parent chain defines or "textures" already warns about (no warning when a face uses one). */
   readonly inherited?: ReadonlySet<string>;
 }
 
@@ -110,11 +110,17 @@ function readFace(raw: unknown, name: CuboidFaceName, draft: ElementDraft, ctx: 
   const uv: [number, number, number, number] = [tidy((uv16[0] * w) / 16), tidy((uv16[1] * h) / 16), tidy((uv16[2] * w) / 16), tidy((uv16[3] * h) / 16)];
   const variable = typeof raw.texture === 'string' ? raw.texture.replace(/^#/, '') : null;
   const texture = variable === null ? null : (ctx.textureIds.get(variable) ?? null);
-  if (variable !== null && variable !== 'missing' && texture === null && !ctx.inherited?.has(variable)) ctx.warnings.push(`Face texture "#${variable}" is not defined in "textures"`);
+  // A variable the model does not define (a template's) is kept, so that export can write it back.
+  const undefinedVariable = texture === null && variable && variable !== 'missing' ? variable : null;
+  if (undefinedVariable !== null && !ctx.inherited?.has(undefinedVariable)) {
+    const warning = `Face texture "#${undefinedVariable}" is not defined in "textures"; the reference is kept`;
+    if (!ctx.warnings.includes(warning)) ctx.warnings.push(warning);
+  }
   const rotation = raw.rotation === 90 || raw.rotation === 180 || raw.rotation === 270 ? raw.rotation : 0;
   return {
     enabled: true,
     texture,
+    ...(undefinedVariable !== null ? { variable: undefinedVariable } : {}),
     uv,
     rotation,
     tintIndex: Number.isInteger(raw.tintindex) && (raw.tintindex as number) >= 0 ? (raw.tintindex as number) : null,
@@ -348,7 +354,8 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
   if (particle && textures[particle].java!.key.startsWith('particle_')) textures[particle] = { ...textures[particle], java: { ...textures[particle].java!, key: 'particle_texture' } };
 
   warnings.push(...displayIssues(raw.display, version));
-  const ctx: ReadContext = { version, warnings, textureSize, textureIds, inherited: opts.inheritedVariables };
+  const quiet = new Set([...(opts.inheritedVariables ?? []), ...Object.keys(textureRefs)]);
+  const ctx: ReadContext = { version, warnings, textureSize, textureIds, inherited: quiet };
   const { groups, elementGroup } = readGroups(raw.groups, warnings);
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];

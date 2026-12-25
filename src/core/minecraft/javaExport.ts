@@ -28,7 +28,8 @@ interface Rule<I> extends Ranged {
 }
 
 /** The texture variable as faces refer to it. */
-function textureVar(state: DocState, id: string | null): string {
+function textureVar(state: DocState, { texture: id, variable }: CuboidFace): string {
+  if (id === null && variable !== undefined) return `#${variable}`;
   const texture = id === null ? undefined : (Object.hasOwn(state.textures, id) ? state.textures[id] : undefined);
   return texture?.java ? `#${texture.java.key}` : '#missing';
 }
@@ -54,7 +55,7 @@ function faceJson(face: CuboidFace, state: DocState, java: JavaModelSettings): J
   const [w, h] = uvSize({ java });
   const out: Json = { uv: [r((face.uv[0] * 16) / w), r((face.uv[1] * 16) / h), r((face.uv[2] * 16) / w), r((face.uv[3] * 16) / h)] };
   if (face.rotation !== 0) out.rotation = face.rotation;
-  out.texture = textureVar(state, face.texture);
+  out.texture = textureVar(state, face);
   if (face.cullface) out.cullface = face.cullface;
   if (face.tintIndex !== null) out.tintindex = face.tintIndex;
   return out;
