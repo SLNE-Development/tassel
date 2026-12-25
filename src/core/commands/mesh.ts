@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { assertOwnMesh } from '../assets/refs';
 import { bevelEdges } from '../mesh/ops/bevel';
 import { deleteElements } from '../mesh/ops/delete';
+import { dissolveEdges, dissolveFaces, dissolveVertices } from '../mesh/ops/dissolve';
 import { extrudeFaces, insetFaces } from '../mesh/ops/extrude';
 import { fillFace } from '../mesh/ops/fill';
 import { flipFaces } from '../mesh/ops/flip';
@@ -547,6 +548,36 @@ export const meshCommands = [
             : { faces: selectedFaces(mesh, edit) };
       if (Object.values(elements)[0].length === 0) throw new Error(`mesh.delete: no ${kind} are selected`);
       return applyOp(ctx, deleteElements(mesh, elements));
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.dissolve',
+    title: 'Auflösen',
+    description:
+      'Remove the selected elements without leaving a hole: dissolving an edge merges the two faces it separates into one face; ' +
+      'dissolving a vertex merges the faces around it (a vertex between exactly two edges is just removed from its faces); ' +
+      'dissolving faces merges each connected region of selected faces into one face. ' +
+      '`kind` defaults to the current element mode. `cleanup` also removes vertices that are left between exactly two edges. ' +
+      'Edges on the outline of the mesh, or that would leave a face with a hole, are skipped; the result lists them as `skipped`, and fails if nothing could be dissolved. ' +
+      'Use it to clean up triangulated boolean results (select the coplanar faces, dissolve faces). Unlike mesh.delete nothing opens. ' +
+      `${afterwards} the merged faces. ${addsFaces}`,
+    params: z.object({
+      kind: z.enum(['vertices', 'edges', 'faces']).optional(),
+      cleanup: z.boolean().default(true).describe('Also remove vertices that are left between exactly two edges.'),
+    }),
+    run(ctx, p) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      const kind = p.kind ?? (edit.elementMode === 'vertex' ? 'vertices' : edit.elementMode === 'edge' ? 'edges' : 'faces');
+      const selected = kind === 'vertices' ? selectedVertices(mesh, edit) : kind === 'edges' ? selectedEdges(mesh, edit) : selectedFaces(mesh, edit);
+      if (selected.length === 0) throw new Error(`mesh.dissolve: no ${kind} are selected`);
+      const result =
+        kind === 'vertices'
+          ? dissolveVertices(mesh, selected as number[])
+          : kind === 'edges'
+            ? dissolveEdges(mesh, selected as Edge[], p)
+            : dissolveFaces(mesh, selected as number[]);
+      return { ...applyOp(ctx, result), skipped: result.skipped };
     },
   }),
 

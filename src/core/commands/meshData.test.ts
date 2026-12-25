@@ -139,6 +139,8 @@ const rows: Row[] = [
   { command: 'mesh.merge', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge'), seams: 1, sharp: 2, linear: true },
   { command: 'mesh.merge_by_distance', carries: true, apply: edit('vertex', [6, 7], 'mesh.merge_by_distance', { distance: 2.5 }), seams: 1, sharp: 2, linear: true },
   { command: 'mesh.delete', carries: true, apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
+  { command: 'mesh.dissolve', carries: true, apply: edit('edge', [[6, 7]], 'mesh.dissolve'), seams: 0, sharp: 1 },
+  { command: 'mesh.dissolve', carries: true, note: 'without cleanup', apply: edit('edge', [[6, 7]], 'mesh.dissolve', { cleanup: false }), seams: 1, sharp: 2 },
   { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
   { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {

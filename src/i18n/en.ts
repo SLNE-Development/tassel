@@ -2087,6 +2087,7 @@ export const commandTitles: Record<string, string> = {
   'mesh.transform': 'Transform Elements',
   'mesh.flip_normals': 'Flip Normals',
   'mesh.fill': 'Fill Face',
+  'mesh.dissolve': 'Dissolve',
 
   'uv.unwrap': 'Unwrap UVs',
   'uv.clear': 'Clear UVs',

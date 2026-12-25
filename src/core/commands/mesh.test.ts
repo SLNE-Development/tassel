@@ -170,6 +170,7 @@ describe('everything else requires edit mode', () => {
         'mesh.select_less', 'mesh.select_loop', 'mesh.select_ring', 'mesh.select_by', 'mesh.get_elements',
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
+        'mesh.dissolve',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -179,7 +180,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
@@ -195,6 +196,8 @@ describe('everything else requires edit mode', () => {
       'mesh.select_ring': { edge: [0, 1] },
       'mesh.select_by': { normal: [0, 1, 0] },
       'mesh.transform': { translate: [1, 0, 0] },
+      'mesh.knife': { points: [{ vertex: 0 }, { vertex: 2 }] },
+      'mesh.slide': { factor: 0.5 },
     };
     await expect(run(id, params[id] ?? {})).rejects.toThrow('Not in edit mode. Call edit.enter first');
     expect(app).toBe(before);
@@ -735,5 +738,53 @@ describe('mesh.transform with objectId and vertices', () => {
     expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
     expect(app.activeDocId).toBe(second);
     expect(mesh()).toBe(untouched);
+  });
+});
+
+describe('mesh.dissolve', () => {
+  it('merges the two faces of a selected edge into one face and leaves the mesh closed', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = mesh();
+    const result = await run('mesh.dissolve', { cleanup: false });
+    expect(result).toMatchObject({ faces: 5, vertices: 8, skipped: [], elementMode: 'edge', selected: 6 });
+    expect(mesh().faces.filter((f) => f.length === 6)).toHaveLength(1);
+    expect(meshProblems(mesh())).toEqual([]);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().edges).toEqual([[6, 7]]);
+  });
+
+  it('removes the vertices that are left between two edges by default', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 5, vertices: 6 });
+    expect(meshProblems(mesh())).toEqual([]);
+  });
+
+  it('dissolves faces and vertices, by element mode or by kind', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0, 4] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 5, elementMode: 'face', selected: 1 });
+    await run('history.undo');
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [6] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 4 });
+    await run('history.undo');
+    await run('mesh.select', { indices: [6, 7], action: 'add' });
+    expect(await run('mesh.dissolve', { kind: 'edges', cleanup: false })).toMatchObject({ faces: 5 });
+  });
+
+  it('reports skipped edges, and fails when nothing can be dissolved', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [4] });
+    await run('mesh.delete');
+    await run('edit.set_element_mode', { mode: 'edge' });
+    // The edge around the hole now has one face.
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = app;
+    await expect(run('mesh.dissolve')).rejects.toThrow('Nothing to dissolve');
+    await expect(run('mesh.dissolve', { kind: 'faces' })).rejects.toThrow('no faces are selected');
+    expect(app).toBe(before);
   });
 });
