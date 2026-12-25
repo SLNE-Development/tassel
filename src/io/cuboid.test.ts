@@ -204,6 +204,27 @@ describe('sidedness of exported faces', () => {
   });
 });
 
+describe('flat elements', () => {
+  const flat = { from: [0, 0, 8], to: [16, 16, 8] };
+
+  it('leave out the edge faces, which have no area and no normal', async () => {
+    const t = await minecraftApp();
+    await t.run('cuboid.add', flat);
+    const [item] = collectItems(t.state());
+    expect(item.mesh.faces).toHaveLength(2);
+    expect(triangles(await glb(t.state()))).toBe(4);
+  });
+
+  it('are nothing to export with only an edge face enabled', async () => {
+    const t = await minecraftApp();
+    const { id } = await t.run('cuboid.add', flat);
+    await t.run('cuboid.set_face', { ids: [id], enabled: false });
+    await t.run('cuboid.set_face', { ids: [id], faces: ['up'], enabled: true });
+    expect(collectItems(t.state())).toEqual([]);
+    await expect(exporter.export(t.state(), { format: 'glb' })).rejects.toThrow('Nothing to export');
+  });
+});
+
 describe('exports without a single face', () => {
   const formats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz'] as const;
 
@@ -212,7 +233,7 @@ describe('exports without a single face', () => {
     const { id } = await t.run('cuboid.add', {});
     await t.run('cuboid.set_face', { ids: [id], faces: ['north', 'south', 'east', 'west', 'up', 'down'], enabled: false });
     for (const format of formats) {
-      await expect(exporter.export(t.state(), { format }), format).rejects.toThrow('Nothing to export: none of the visible objects has a face to write');
+      await expect(exporter.export(t.state(), { format }), format).rejects.toThrow('Nothing to export: none of the objects to export is visible and has a face');
     }
     const model = (await exporter.export(t.state(), { format: 'json' })) as { text: string };
     // The element has no face left, so the model has no elements.

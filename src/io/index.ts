@@ -17,7 +17,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
     async export(state, { format, ids, name = 'model' }) {
       const items = collectItems(state, ids);
       // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
-      if (items.length === 0 && format !== 'json') throw new Error('Nothing to export: none of the visible objects has a face to write');
+      if (items.length === 0 && format !== 'json') throw new Error('Nothing to export: none of the objects to export is visible and has a face');
       switch (format) {
         case 'glb':
           return { base64: toBase64(await writeGlb(state, items, ops)) };
