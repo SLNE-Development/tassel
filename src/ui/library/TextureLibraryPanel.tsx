@@ -258,6 +258,9 @@ async function addFolder(title: string): Promise<void> {
   }
 }
 
+/** Whether a `dragleave` means the drag left the element, not just moved between its children. */
+export const dragLeft = (element: Pick<Node, 'contains'>, to: Node | null): boolean => !element.contains(to);
+
 /** The Textures library: resource-pack textures of the project, library folders and vanilla. */
 export function TextureLibraryPanel() {
   const t = useT().library;
@@ -304,7 +307,7 @@ export function TextureLibraryPanel() {
         e.dataTransfer.dropEffect = 'copy';
         setDropping(true);
       }}
-      onDragLeave={(e) => e.currentTarget === e.target && setDropping(false)}
+      onDragLeave={(e) => dragLeft(e.currentTarget, e.relatedTarget as Node | null) && setDropping(false)}
       onDrop={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
