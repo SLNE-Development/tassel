@@ -1,7 +1,7 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Transform, Vec3 } from '../core/types';
-import { rotateAbout, scaleAbout } from './groupTransform';
+import { isUnmoved, rotateAbout, scaleAbout } from './groupTransform';
 
 const at = (position: Vec3, rotation: Vec3 = [0, 0, 0], scale: Vec3 = [1, 1, 1]): Transform => ({ position, rotation, scale });
 const aboutAxis = (axis: Vec3, degrees: number) => new Quaternion().setFromAxisAngle(new Vector3(...axis), MathUtils.degToRad(degrees));
@@ -73,5 +73,19 @@ describe('scaleAbout', () => {
     const r = scaleAbout(at([1, 0, 0]), new Vector3(), new Vector3(-1, 1, 1));
     expect(r.position).toEqual([-1, 0, 0]);
     expect(r.scale).toEqual([-1, 1, 1]);
+  });
+});
+
+describe('isUnmoved', () => {
+  const one = new Vector3(1, 1, 1);
+
+  it('is true for the pivot as it starts', () => {
+    expect(isUnmoved('rotate', new Quaternion(), one)).toBe(true);
+    expect(isUnmoved('scale', new Quaternion(), one)).toBe(true);
+  });
+
+  it('is false for a small rotation or scale', () => {
+    expect(isUnmoved('rotate', aboutAxis([0, 1, 0], 0.1), one)).toBe(false);
+    expect(isUnmoved('scale', new Quaternion(), new Vector3(1, 1.001, 1))).toBe(false);
   });
 });

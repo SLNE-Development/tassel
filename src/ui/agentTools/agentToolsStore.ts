@@ -35,6 +35,8 @@ interface AgentToolsUi {
   rules: CheckRule[];
   checking: boolean;
   findings: Finding[] | null;
+  /** The document the findings belong to. */
+  findingsDocId: string | null;
   total: number;
   // Survey dialog and gallery
   surveyOpen: boolean;
@@ -54,6 +56,7 @@ export const useAgentToolsUi = create<AgentToolsUi>(() => ({
   rules: [...checkRules],
   checking: false,
   findings: null,
+  findingsDocId: null,
   total: 0,
   surveyOpen: false,
   galleryOpen: false,
@@ -67,4 +70,19 @@ export function appendConsole(...lines: ConsoleLine[]): void {
 
 export function showGallery(title: string, images: GalleryImage[]): void {
   useAgentToolsUi.setState({ galleryOpen: true, galleryTitle: title, images });
+}
+
+/** Stores the findings of a scene check together with the document they were found in. */
+export function setCheckResult(documentId: string, findings: Finding[], total: number): void {
+  useAgentToolsUi.setState({ findings, findingsDocId: documentId, total });
+}
+
+/** The findings to show for the active document: none when the last check ran on another document. */
+export function findingsFor(ui: Pick<AgentToolsUi, 'findings' | 'findingsDocId' | 'total'>, activeDocId: string): { findings: Finding[] | null; total: number } {
+  return ui.findingsDocId === activeDocId ? { findings: ui.findings, total: ui.total } : { findings: null, total: 0 };
+}
+
+/** The zoomed gallery image, or null when none is zoomed or its index no longer exists. */
+export function validZoom(zoomed: number | null, count: number): number | null {
+  return zoomed !== null && zoomed >= 0 && zoomed < count ? zoomed : null;
 }

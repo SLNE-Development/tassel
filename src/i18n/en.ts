@@ -2,6 +2,7 @@ import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { studioCommandTitles, studioEn } from './studio.en';
+import { viewportNoticesEn } from './viewportNotices.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -646,8 +647,8 @@ export const en: Dictionary = {
     lostUvs: (name) => `“${name}” lost its UVs`,
     unwrapHint: 'Adjust method, angle and margin afterwards under “Last Operation”.',
     noUvsChip: 'No UVs',
-    dropped: 'UVs removed by a mesh edit',
-    droppedTip: 'A mesh operation changed the topology, which discarded the UVs. Unwrap the mesh again.',
+    dropped: 'UVs removed with the old mesh',
+    droppedTip: 'The mesh was replaced by one without UVs. Unwrap the mesh again.',
     charts: (n) => `${num(n)} ${n === 1 ? 'island' : 'islands'}`,
     coverage: (percent) => `${num(percent)}% used`,
     clickToEdit: 'Click a face to select it',
@@ -845,6 +846,7 @@ export const en: Dictionary = {
       resizeMode: 'Type',
       resizeModes: { canvas: 'Canvas size', scale: 'Scale' },
       onSelection: 'Only affects the selection.',
+      allFrames: 'All frames',
       nothingSelected: 'Nothing selected',
       nothingSelectedHint: 'Select an area of the texture first.',
       noTexture: 'No texture',
@@ -886,6 +888,13 @@ export const en: Dictionary = {
     executed: 'Done',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Reset all preferences?',
+    resetPreferencesText:
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+    resetPreferencesConfirm: 'Reset preferences',
+  },
+
   dialogs: {
     cancel: 'Cancel',
     unsavedTitle: 'Save changes?',
@@ -900,6 +909,30 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+  },
+
+  /** Error boundaries: what is shown when part of the interface fails. */
+  crash: {
+    panelTitle: (panel: string) => `The “${panel}” panel failed`,
+    closePanel: 'Close Panel',
+    dialogTitle: 'A dialog failed',
+    retry: 'Try Again',
+    dismiss: 'Dismiss',
+    quitWithoutSaving: 'Quit Without Saving',
+    saveCancelled: 'Saving was cancelled.',
+    saveError: (message: string) => `Saving failed: ${message}`,
+    appTitle: 'Something went wrong',
+    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload.',
+    saveAll: 'Save All',
+    saved: 'All documents are saved.',
+    reload: 'Reload',
+    unknownError: 'Unknown error',
+    unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
+    closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
+    reloadConfirm: 'Reload and discard changes?',
+    quitConfirm: 'Quit and discard changes?',
+    reloadCancel: 'Cancel',
+    unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
   files: {
@@ -1850,6 +1883,9 @@ export const en: Dictionary = {
     actionViewport: 'Renderer: Viewport',
     actionStudio: 'Renderer: Studio',
   },
+
+  // Messages of the 3D viewport (viewport/engine.ts, viewport/Viewport.tsx).
+  viewportNotices: viewportNoticesEn,
 };
 
 /**

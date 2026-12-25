@@ -168,15 +168,10 @@ export function buildEnvironment(environment: RenderSettings['environment'], sun
   const sinR = Math.sin(rotation);
   // The sky itself knows where the sun is, in its own (unrotated) frame.
   const sunInSky: Vec3 | null = toSun && [toSun[0] * cosR - toSun[2] * sinR, toSun[1], toSun[0] * sinR + toSun[2] * cosR];
-  const radius = sun.softness * DEG;
   // One pixel of soft edge, so that a small disc is not a staircase.
   const edge = (Math.PI / height) * 0.75;
-  const cosOuter = Math.cos(radius + edge);
-  const disc = new Float32Array(toSun ? width * height : 0);
-  let discEnergy = 0;
 
   for (let y = 0; y < height; y++) {
-    const pixelSolidAngle = (2 * Math.PI) / width * (Math.PI / height) * Math.cos(((y + 0.5) / height - 0.5) * Math.PI);
     for (let x = 0; x < width; x++) {
       const d = equirectDirection(x, y, width, height);
       // Positive rotation turns the surroundings counter-clockwise seen from above: look up where this direction was.
@@ -187,29 +182,50 @@ export function buildEnvironment(environment: RenderSettings['environment'], sun
       data[i + 1] = rgb[1];
       data[i + 2] = rgb[2];
       data[i + 3] = 1;
-      if (toSun) {
-        const cosAngle = dot(d, toSun);
-        if (cosAngle > cosOuter) {
-          const coverage = 1 - smoothstep(radius - edge, radius + edge, Math.acos(Math.min(1, cosAngle)));
-          disc[y * width + x] = coverage;
-          discEnergy += coverage * pixelSolidAngle;
-        }
-      }
     }
   }
 
-  if (toSun && discEnergy > 0) {
-    const color = sunColor[environment.preset];
-    // Irradiance on a surface facing the sun = radiance x solid angle (the disc is small).
-    const radiance = Math.min(sun.intensity / discEnergy, MAX_RADIANCE);
-    for (let p = 0; p < disc.length; p++) {
-      if (disc[p] === 0) continue;
-      data[p * 4] += color[0] * radiance * disc[p];
-      data[p * 4 + 1] += color[1] * radiance * disc[p];
-      data[p * 4 + 2] += color[2] * radiance * disc[p];
+  if (toSun) {
+    // The disc as pixel coverage and its solid angle, for the given angular radius.
+    const paint = (radius: number) => {
+      const cosOuter = Math.cos(radius + edge);
+      const coverages = new Float32Array(width * height);
+      let energy = 0;
+      for (let y = 0; y < height; y++) {
+        const pixelSolidAngle = (2 * Math.PI) / width * (Math.PI / height) * Math.cos(((y + 0.5) / height - 0.5) * Math.PI);
+        for (let x = 0; x < width; x++) {
+          const cosAngle = dot(equirectDirection(x, y, width, height), toSun);
+          if (cosAngle <= cosOuter) continue;
+          const coverage = 1 - smoothstep(radius - edge, radius + edge, Math.acos(Math.min(1, cosAngle)));
+          coverages[y * width + x] = coverage;
+          energy += coverage * pixelSolidAngle;
+        }
+      }
+      return { coverages, energy };
+    };
+    let radius = sun.softness * DEG;
+    let { coverages: disc, energy: discEnergy } = paint(radius);
+    // A small disc would need more radiance than the half-float image holds for a strong sun:
+    // make it just large enough instead of letting the brightness saturate.
+    const minEnergy = sun.intensity / MAX_RADIANCE;
+    for (let attempt = 0; attempt < 4 && discEnergy < minEnergy; attempt++) {
+      radius = Math.max(radius, 1e-3) * Math.sqrt(minEnergy / Math.max(discEnergy, 1e-12)) * 1.02;
+      ({ coverages: disc, energy: discEnergy } = paint(radius));
     }
+    if (discEnergy > 0) addSun(data, disc, sun.intensity / discEnergy, sunColor[environment.preset]);
   }
   return { width, height, data };
+}
+
+/** Adds the sun disc to the image. Irradiance on a surface facing the sun = radiance x solid angle (the disc is small). */
+function addSun(data: Float32Array, disc: Float32Array, wanted: number, color: Rgb): void {
+  const radiance = Math.min(wanted, MAX_RADIANCE);
+  for (let p = 0; p < disc.length; p++) {
+    if (disc[p] === 0) continue;
+    data[p * 4] += color[0] * radiance * disc[p];
+    data[p * 4 + 1] += color[1] * radiance * disc[p];
+    data[p * 4 + 2] += color[2] * radiance * disc[p];
+  }
 }
 
 /** The ideal solid angle of the sun disc; exported for tests of the rasterised one. */

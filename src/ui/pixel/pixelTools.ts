@@ -73,7 +73,7 @@ export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.ge
 }
 
 /** The shown frame of an animated texture; undefined for a still one. */
-const shownWithin = (): PixelRect | undefined => (pixelSession.texture?.animation ? frameRect()! : undefined);
+const shownWithin = (texture: Texture | null | undefined = pixelSession.texture): PixelRect | undefined => (texture?.animation ? frameRect(texture)! : undefined);
 
 function insideFrame(selection: SelectionShape[] | undefined, within: PixelRect | undefined): SelectionShape[] | undefined {
   if (!within) return selection;
@@ -84,6 +84,11 @@ function insideFrame(selection: SelectionShape[] | undefined, within: PixelRect 
 /** What the tools are limited to: the selection, and on an animated texture only ever the shown frame of it. */
 export function toolSelection(ui: Pick<PixelUiState, 'selection'> = usePixel.getState()): SelectionShape[] | undefined {
   return insideFrame(selectionParam(ui), shownWithin());
+}
+
+/** What an image adjustment works on: like the tools, but of the chosen texture, which may still be loading. */
+export function adjustSelection(ui: Pick<PixelUiState, 'selection'>, texture: Texture | null | undefined): SelectionShape[] | undefined {
+  return insideFrame(selectionParam(ui, texture), shownWithin(texture));
 }
 
 /** The mirror parameter of the commands, from the store (undefined when off). */
@@ -470,8 +475,7 @@ export function selectNone(): void {
 }
 
 /** The pixel rectangle of the shown frame of the texture (the whole texture when it is not animated). */
-export function frameRect(): PixelRect | null {
-  const texture = pixelSession.texture;
+export function frameRect(texture: Texture | null | undefined = pixelSession.texture): PixelRect | null {
   if (!texture) return null;
   const h = frameHeight(texture);
   return { x: 0, y: shownFrame(texture) * h, width: texture.width, height: h };

@@ -115,7 +115,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     positions[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
     positions[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
   }
-  if (matrix.determinant() >= 0) return mesh.uvs ? { positions, faces: mesh.faces, uvs: mesh.uvs } : { positions, faces: mesh.faces };
+  if (matrix.determinant() >= 0) return { ...mesh, positions };
   // Keep the first corner, reverse the rest.
   const faces = mesh.faces.map((face) => [face[0], ...face.slice(1).reverse()]);
   const uvs = mesh.uvs?.map((uv) => {
@@ -123,7 +123,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /** The item's mesh in world space. */

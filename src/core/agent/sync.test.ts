@@ -28,6 +28,12 @@ describe('content hash', () => {
     expect(contentHash({ ...content, meta: { a: 1, b: 2 } })).toBe(contentHash({ ...content, meta: { b: 2, a: 1 } }));
   });
 
+  it('changes with the marked edges, and tells seams from sharp edges', () => {
+    const edge: [number, number][] = [[0, 1]];
+    const hashes = [content, { ...content, seams: edge }, { ...content, sharp: edge }, { ...content, seams: edge, sharp: edge }, { ...content, seams: [[1, 2]] as [number, number][] }].map(contentHash);
+    expect(new Set(hashes).size).toBe(hashes.length);
+  });
+
   it('hashes an object like the spec that made it', () => {
     const { state, objects } = addMeshes(stateOf([]), [spec('Haus', { position: [1, 2, 3] })]);
     expect(state.order).toHaveLength(1);

@@ -1,5 +1,8 @@
 import { useRef, useState, type PointerEvent } from 'react';
+import { useApp } from '../app/store';
 import { useT } from '../i18n';
+import { matchShortcut, runAction } from './actions';
+import { modalDialogOpen } from './useShortcuts';
 
 function formatNumber(value: number, locale: string): string {
   // Three decimals, or six for tiny values such as a merge distance of 0.0001.
@@ -14,6 +17,24 @@ function parse(text: string): number | null {
   if (trimmed === '') return null;
   const value = Number(trimmed);
   return Number.isFinite(value) ? value : null;
+}
+
+/** Which history action a key press is bound to (the user's keymap included), if any. */
+export function historyAction(event: KeyboardEvent): 'edit.undo' | 'edit.redo' | null {
+  const id = matchShortcut(event)?.id;
+  return id === 'edit.undo' || id === 'edit.redo' ? id : null;
+}
+
+/**
+ * The history action a key press in the field hands to the document, or null when the field keeps the key.
+ * With a draft open the input's own native undo applies; behind a modal dialog the document is not the
+ * dialog's to undo, so the browser handles the key.
+ */
+export function fieldHistoryAction(draft: string | null, event: KeyboardEvent, modalOpen: boolean | (() => boolean)): 'edit.undo' | 'edit.redo' | null {
+  if (draft !== null) return null;
+  const action = historyAction(event);
+  if (!action) return null;
+  return (typeof modalOpen === 'function' ? modalOpen() : modalOpen) ? null : action;
 }
 
 /**
@@ -59,7 +80,7 @@ export function ScrubField({
   const [draft, setDraft] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const reverting = useRef(false);
-  const scrub = useRef<{ x: number; start: number; current: number; moved: boolean } | null>(null);
+  const scrub = useRef<{ x: number; start: number; current: number; moved: boolean; docId: string } | null>(null);
 
   // A scrub ends with a click on the label, which would focus the field and swallow the next shortcut (undo!).
   const scrubbed = useRef(false);
@@ -79,12 +100,13 @@ export function ScrubField({
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    scrub.current = { x: e.clientX, start: value, current: value, moved: false };
+    scrub.current = { x: e.clientX, start: value, current: value, moved: false, docId: useApp.getState().activeDocId };
   };
 
   const onPointerMove = (e: PointerEvent<HTMLSpanElement>) => {
     const s = scrub.current;
-    if (!s) return;
+    // After a tab switch the field shows another document: the drag is not for that one.
+    if (!s || s.docId !== useApp.getState().activeDocId) return;
     const dx = e.clientX - s.x;
     if (!s.moved && Math.abs(dx) < 3) return;
     s.moved = true;
@@ -104,7 +126,7 @@ export function ScrubField({
     else if (onScrub) {
       setDraft(null);
       onScrubEnd?.();
-    } else commit(format(s.current));
+    } else commit(s.docId === useApp.getState().activeDocId ? format(s.current) : null);
   };
 
   return (
@@ -145,7 +167,12 @@ export function ScrubField({
           reverting.current = false;
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // With no draft the field holds nothing of its own to undo: the shortcut is the document's.
+          const history = fieldHistoryAction(draft, e.nativeEvent, modalDialogOpen);
+          if (history) {
+            e.preventDefault();
+            void runAction(history);
+          } else if (e.key === 'Enter') {
             commit(draft);
             e.currentTarget.select();
           } else if (e.key === 'Escape') {

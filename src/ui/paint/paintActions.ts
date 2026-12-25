@@ -98,9 +98,24 @@ export const addLayer = onTexture((texture) =>
   }),
 );
 
+let removals = 0;
+
+function dropLayer(textureId: string, layerId: string): Promise<void> {
+  removals++;
+  return run(() => execute('paint.remove_layer', { textureId, layerId })).finally(() => removals--);
+}
+
 export const removeLayer = onTexture((texture, layer) => {
-  if (layer && (texture.layers?.length ?? 0) > 1) return run(() => execute('paint.remove_layer', { textureId: texture.id, layerId: layer.id }));
+  if (layer && (texture.layers?.length ?? 0) > 1) return dropLayer(texture.id, layer.id);
 });
+
+/** Whether a key on a layer row may delete now: not while the last removal still has its row on screen. */
+export const canRemoveLayer = (layers: number): boolean => layers > 1 && removals === 0;
+
+/** Delete on a focused layer row, which need not be the active layer: that one stays active. */
+export function removeFocusedLayer(textureId: string, layerId: string): void {
+  void dropLayer(textureId, layerId);
+}
 
 export const mergeDown = onTexture((texture, layer) => {
   const index = layer ? (texture.layers?.indexOf(layer) ?? -1) : -1;

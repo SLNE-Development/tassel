@@ -79,14 +79,14 @@ export function bakeMatrix(mesh: PolyMesh, m: Mat): PolyMesh {
     positions[i + 1] = round(m[4] * x + m[5] * y + m[6] * z + m[7], 9);
     positions[i + 2] = round(m[8] * x + m[9] * y + m[10] * z + m[11], 9);
   }
-  if (determinant(m) >= 0) return mesh.uvs ? { positions, faces: mesh.faces, uvs: mesh.uvs } : { positions, faces: mesh.faces };
+  if (determinant(m) >= 0) return { ...mesh, positions };
   const faces = mesh.faces.map((face) => [face[0], ...face.slice(1).reverse()]);
   const uvs = mesh.uvs?.map((uv) => {
     const out = [uv[0], uv[1]];
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /**

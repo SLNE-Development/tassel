@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { notifyError } from '../ui/toast';
 import { services } from '../app/store';
 import { cuboidFaces } from '../core/types';
 import { dispatch } from '../ui/actions';
@@ -6,27 +7,44 @@ import { addLibraryTexture, droppedTexture, isTextureDrag } from '../ui/library/
 import { applyPresetTo, droppedPreset, isPresetDrag } from '../ui/animation/animToolsUi';
 import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
+import { getT } from '../i18n';
 import { ViewportEngine } from './engine';
+import { HEALTHY_AFTER_MS, MAX_REBUILDS, RebuildCounter, unavailableNotice } from './rendererGuard';
 
 /** The 3D viewport of the active document. Fills its parent. */
 export function Viewport() {
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<ViewportEngine | null>(null);
 
+  // Bumped to build a new engine after the graphics device was lost.
+  const [generation, setGeneration] = useState(0);
+  const [rebuilds] = useState(() => new RebuildCounter(MAX_REBUILDS, HEALTHY_AFTER_MS));
+  const cameras = useRef<ReturnType<ViewportEngine['exportCameras']> | null>(null);
+
   useEffect(() => {
     if (!container.current) return;
-    const created = new ViewportEngine(container.current);
+    const created: ViewportEngine = new ViewportEngine(container.current, (state) => {
+      const step = rebuilds.next(state);
+      notifyError(new Error(unavailableNotice(state, step, MAX_REBUILDS, getT().viewportNotices)));
+      if (step === 'rebuilding') setGeneration((n) => n + 1);
+    });
+    // An engine that has run for a while counts as healthy: a later loss gets the full number of rebuilds again.
+    const stopped = rebuilds.engineStarted();
+    // A rebuilt engine keeps every document's camera.
+    if (cameras.current) created.importCameras(cameras.current);
     engine.current = created;
     services.viewport = created.service;
     // The asset / instance / area tools (ui/scene) draw and pick through the engine.
     setViewportTools(created);
     return () => {
+      stopped();
       if (services.viewport === created.service) services.viewport = null;
       setViewportTools(null);
       engine.current = null;
+      cameras.current = created.exportCameras();
       created.dispose();
     };
-  }, []);
+  }, [generation, rebuilds]);
 
   return (
     <div

@@ -11,7 +11,6 @@ import {
   Color,
   DataTexture,
   DataUtils,
-  DirectionalLight,
   EquirectangularReflectionMapping,
   HalfFloatType,
   LinearFilter,
@@ -75,12 +74,12 @@ import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
-import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { computeClipPlanes, type ClipPlanes } from '../core/clipPlanes';
 import { sunDirection, type RenderSettings, type ToneMapping as ToneMappingName } from '../core/render';
 import { shadowBlurRadius, shadowDistance, studioEffects, studioPipelineKey, type StudioEffects } from '../core/studio';
 import type { Vec3 } from '../core/types';
 import { buildSkyImage, skyKey, studioSunColor } from './sky';
+import { applyCascadeShadows, createSunRig, disposeSunRig, sunRigKey, type SunRig } from './sunRig';
 
 // TSL nodes are loosely typed here: the node graph is checked by three when it is built.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -101,17 +100,30 @@ export interface StudioDrawOptions {
   overlays?: readonly Object3D[];
 }
 
+/** three's node frame, which only its animation loop counts up and which it offers no public way to. */
+type NodeFrames = { _nodes?: { nodeFrame?: { frameId: number; update?(): void } } };
+
+/**
+ * three draws a post-processing pass (and AO, reflections, temporal anti-aliasing) once per node frame, so every
+ * further render within one animation frame would repeat the first one's picture: several pictures taken by one
+ * script, the views of a sheet, the passes that settle temporal anti-aliasing. Call the returned function before
+ * each render: it counts the frame up unless it is a new one already (as between the screen's own renders, whose
+ * temporal pattern so stays as it is). A three without these fields just behaves as before.
+ */
+export function frameCounter(renderer: WebGPURenderer): () => void {
+  let last: number | undefined;
+  return () => {
+    const frame = (renderer as unknown as NodeFrames)._nodes?.nodeFrame;
+    if (!frame) return;
+    if (frame.frameId === last) frame.update?.();
+    last = frame.frameId;
+  };
+}
+
 interface Pipeline {
   key: string;
   pipeline: RenderPipeline;
   dispose(): void;
-}
-
-/** The sun and its cascaded shadow maps; rebuilt when the shadow map size or the cascade count changes. */
-interface SunRig {
-  key: string;
-  light: DirectionalLight;
-  csm: CSMShadowNode;
 }
 
 export class StudioRenderer {
@@ -125,6 +137,7 @@ export class StudioRenderer {
   private readonly pmrem: PMREMGenerator;
   private sun: SunRig | null = null;
   private pipeline: Pipeline | null = null;
+  private readonly nextFrame: () => void;
   private readonly u: Record<string, N> = {
     envIntensity: uniform(1),
     sunDir: uniform(new Vector3(0, 1, 0)),
@@ -161,6 +174,7 @@ export class StudioRenderer {
 
   constructor(private readonly renderer: WebGPURenderer) {
     renderer.shadowMap.enabled = true;
+    this.nextFrame = frameCounter(renderer);
     this.pmrem = new PMREMGenerator(renderer);
     this.sky = new DataTexture(new Uint16Array(4 * 4 * 2 * 4), 4, 2, RGBAFormat, HalfFloatType);
     this.sky.mapping = EquirectangularReflectionMapping;
@@ -232,29 +246,11 @@ export class StudioRenderer {
     this.scene.environment = this.environment.texture;
   }
 
-  private ensureSun(effects: StudioEffects): SunRig {
-    const key = `${effects.shadowMapSize}|${effects.cascades}`;
-    if (this.sun?.key === key) return this.sun;
-    if (this.sun) {
-      this.sun.light.removeFromParent();
-      this.sun.light.target.removeFromParent();
-      for (const light of this.sun.csm.lights) {
-        light.removeFromParent();
-        light.target.removeFromParent();
-      }
-      this.sun.csm.dispose();
-      this.sun.light.dispose();
-    }
-    const light = new DirectionalLight(0xffffff, 1);
-    light.castShadow = true;
-    light.shadow.mapSize.set(effects.shadowMapSize, effects.shadowMapSize);
-    light.shadow.bias = -0.00008;
-    light.shadow.normalBias = 0.02;
-    const csm = new CSMShadowNode(light, { cascades: effects.cascades, maxFar: effects.maxShadowDistance, mode: 'practical', lightMargin: 400 });
-    csm.fade = true;
-    (light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm;
-    this.scene.add(light, light.target);
-    this.sun = { key, light, csm };
+  private ensureSun(effects: StudioEffects, blur: number): SunRig {
+    if (this.sun?.key === sunRigKey(effects)) return this.sun;
+    if (this.sun) disposeSunRig(this.sun);
+    this.sun = createSunRig(effects, blur, this.camera, this.renderer);
+    this.scene.add(this.sun.light, this.sun.light.target);
     return this.sun;
   }
 
@@ -393,7 +389,8 @@ export class StudioRenderer {
     u.dofBokeh.value = Math.min(6, Math.max(0.5, 5.6 / depthOfField.fStop));
 
     // The sun and its shadow cascades.
-    const rig = this.ensureSun(effects);
+    const blur = shadowBlurRadius(sun.softness);
+    const rig = this.ensureSun(effects, blur);
     const sphere = bounds && !bounds.isEmpty() ? bounds.getBoundingSphere(new Sphere()) : null;
     const centre = sphere?.center ?? target;
     rig.light.intensity = on ? sun.intensity : 0;
@@ -404,18 +401,7 @@ export class StudioRenderer {
     rig.light.target.updateMatrixWorld();
     const csm = rig.csm;
     csm.maxFar = Math.min(planes.far, shadowDistance(this.camera.position.distanceTo(centre), sphere?.radius ?? 10, effects));
-    const blur = shadowBlurRadius(sun.softness);
-    if (csm.camera) {
-      csm.updateFrustums();
-      csm.lights.forEach((light, i) => {
-        if (!light.shadow) return;
-        light.shadow.radius = blur;
-        // Normal offset of about one shadow-map texel of the cascade, so that surfaces do not shadow themselves.
-        const far = csm.frustums[i]?.vertices.far;
-        const width = far ? far[0].distanceTo(far[2]) : 1;
-        light.shadow.normalBias = (width / effects.shadowMapSize) * 1.5;
-      });
-    }
+    applyCascadeShadows(csm, blur, effects.shadowMapSize);
   }
 
   /** Places the ground plane under the scene (or hides it). Returns the box of the scene including it. */
@@ -488,7 +474,10 @@ export class StudioRenderer {
     renderer.toneMappingExposure = 2 ** settings.output.exposure;
     try {
       const times = Math.max(1, Math.round(options.accumulate));
-      for (let i = 0; i < times; i++) pipeline.render();
+      for (let i = 0; i < times; i++) {
+        this.nextFrame();
+        pipeline.render();
+      }
     } finally {
       renderer.toneMapping = toneMapping;
       renderer.toneMappingExposure = exposure;
@@ -512,7 +501,8 @@ export class StudioRenderer {
   dispose(): void {
     this.pipeline?.dispose();
     this.pipeline = null;
-    this.sun?.csm.dispose();
+    if (this.sun) disposeSunRig(this.sun);
+    this.sun = null;
     this.environment?.dispose();
     this.pmrem.dispose();
     this.sky.dispose();

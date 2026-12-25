@@ -4,6 +4,7 @@
 // places the asset (`SceneObject.asset`) holds exactly that mesh object, so all instances share it in memory and
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
+import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { own } from '../state';
@@ -44,25 +45,7 @@ export function bakeTransform(mesh: PolyMesh, transform: Transform): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 0; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
-}
-
-/** Concatenates meshes (vertex indices shifted); UVs are kept when any mesh has them (others get zeros). */
-export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
-  if (meshes.length === 1) return meshes[0];
-  const positions: number[] = [];
-  const faces: number[][] = [];
-  const anyUvs = meshes.some((m) => m.uvs);
-  const uvs: number[][] = [];
-  for (const mesh of meshes) {
-    const base = positions.length / 3;
-    for (const v of mesh.positions) positions.push(v);
-    mesh.faces.forEach((face, f) => {
-      faces.push(face.map((i) => i + base));
-      if (anyUvs) uvs.push(mesh.uvs ? [...mesh.uvs[f]] : new Array<number>(face.length * 2).fill(0));
-    });
-  }
-  return anyUvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /** The faces `start .. start + count - 1` of a mesh as a mesh of their own (unused vertices dropped). */
@@ -80,7 +63,8 @@ export function subMesh(mesh: PolyMesh, start: number, count: number): PolyMesh 
       return n;
     }),
   );
-  return mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  const part = mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  return carry(mesh, part, () => copiedSources([...remap.keys()], faces.map((_, f) => start + f)));
 }
 
 /**
@@ -224,14 +208,24 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const materials = { ...state.materials };
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
+  // An override can name the material of any object, also one that only a later part of another asset shows.
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    for (const id of Object.values(obj.asset?.overrides ?? {})) usedElsewhere.add(id);
+    // An instance of this asset shows what the new revision says.
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
-  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
   Object.assign(materials, loaded.materials);
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) or cuboid face uses them.
+  const mapped = new Set<string>();
+  for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  // Cuboid faces show textures without a material.
+  for (const obj of Object.values(state.objects)) for (const face of Object.values(obj.cuboid?.faces ?? {})) if (face.texture) mapped.add(face.texture);
+  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;
   for (const id of state.order) {

@@ -3,8 +3,8 @@ import { commandsById } from '../commands/index';
 import { runCommand, type CommandContext } from '../commands/registry';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
-import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
-import { flattenAssets, subMesh } from './model';
+import type { AppState, Cuboid, CuboidFace, DocState, ExportService, Material, SceneObject } from '../types';
+import { flattenAssets, installAsset, subMesh } from './model';
 
 let app: AppState;
 const files: Record<string, string> = {};
@@ -215,5 +215,63 @@ describe('assets (prefabs)', () => {
   it('only works in free documents', async () => {
     expect(commandsById.get('asset.place')!.formats).toEqual(['free']);
     expect(commandsById.get('scatter')!.formats).toEqual(['free']);
+  });
+});
+
+describe('installAsset textures', () => {
+  it('keeps a texture that a kept material still maps', () => {
+    const tex = { id: 'a~t', name: 't', mimeType: 'image/png', data: '', width: 1, height: 1 } as DocState['textures'][string];
+    const mat = (id: string, maps: Material['maps']): Material => ({ id, name: id, baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps });
+    const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: { positions: [], faces: [] }, smooth: false, parts: [], revision: 2 };
+    const other: SceneObject = { id: 'o', name: 'o', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: 'a~m' };
+    const before: DocState = { ...emptyDocState, objects: { o: other }, order: ['o'], materials: { 'a~m': mat('a~m', { baseColor: 'a~t' }) }, textures: { 'a~t': tex } };
+    const after = installAsset(before, { asset, materials: {}, textures: {} });
+    expect(after.materials['a~m']).toBeDefined();
+    expect(after.textures['a~t']).toBeDefined();
+    const free = installAsset({ ...before, objects: {}, order: [] }, { asset, materials: {}, textures: {} });
+    expect(free.textures['a~t']).toBeUndefined();
+  });
+});
+
+describe('installAsset keeps what other assets use', () => {
+  const tex = { id: 'b~t', name: 't', mimeType: 'image/png', data: '', width: 1, height: 1 } as DocState['textures'][string];
+  const material: Material = { id: 'b~m', name: 'm', baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: { baseColor: 'b~t' } };
+  const asset = (id: string, materials: (string | null)[]) => ({ id, name: id, path: null, tags: [], mesh: { positions: [], faces: [] }, smooth: false, parts: materials.map((materialId, i) => ({ name: `part${i}`, materialId, faceStart: 0, faceCount: 0 })), revision: 1 });
+  const instance = (overrides?: Record<string, string>): SceneObject => ({ id: 'o', name: 'o', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: null, asset: { id: 'a', ...(overrides ? { overrides } : {}) } });
+  /** Asset b is reloaded and no longer brings its material and texture. */
+  const reloadB = (before: DocState) => installAsset(before, { asset: { ...asset('b', []), revision: 2 }, materials: {}, textures: {} });
+  const document = (overrides: Record<string, string> | undefined, parts: (string | null)[]): DocState => ({
+    ...emptyDocState,
+    objects: { o: instance(overrides) },
+    order: ['o'],
+    assets: { a: asset('a', parts), b: asset('b', ['b~m']) },
+    materials: { 'b~m': material },
+    textures: { 'b~t': tex },
+  });
+
+  it('keeps a material and its texture that an instance uses only as an override of a later part', () => {
+    const after = reloadB(document({ part1: 'b~m' }, [null, null]));
+    expect(Object.keys(after.materials)).toEqual(['b~m']);
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('keeps a material and its texture that a part of another asset definition refers to', () => {
+    const after = reloadB(document(undefined, [null, 'b~m']));
+    expect(Object.keys(after.materials)).toEqual(['b~m']);
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('keeps a texture that a cuboid face shows directly', () => {
+    const before = document(undefined, [null, null]);
+    const face = { texture: 'b~t' } as CuboidFace;
+    const cuboid = { faces: { north: face } } as unknown as Cuboid;
+    const after = reloadB({ ...before, objects: { ...before.objects, box: { ...instance(), id: 'box', asset: undefined, cuboid } } });
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('removes them when nothing else uses them', () => {
+    const after = reloadB(document(undefined, [null, null]));
+    expect(after.materials).toEqual({});
+    expect(after.textures).toEqual({});
   });
 });
