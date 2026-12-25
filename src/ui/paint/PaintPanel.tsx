@@ -1,5 +1,5 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
@@ -8,7 +8,8 @@ import { PickMenu, Segmented } from '../controls';
 import { LayerNameField } from '../LayerNameField';
 import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
-import { layerRowKeyDown } from '../rowKeys';
+import { keepObject } from '../keepObject';
+import { handOverFocus, layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
@@ -250,23 +251,31 @@ function LayerRow({
 }) {
   const thumbnail = useLayerThumbnail(layer, texture);
   const [renaming, setRenaming] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  // The cleanup of a layout effect runs while the row is still in the list.
+  useLayoutEffect(() => {
+    const element = row.current!;
+    return () => handOverFocus(element);
+  }, []);
   const t = useT().paint;
   const toggle = layer.visible ? t.hideLayer(layer.name) : t.showLayer(layer.name);
   return (
     <li
+      ref={row}
       draggable={!renaming}
       aria-current={active}
       tabIndex={tabStop ? 0 : -1}
       className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
-      onKeyDown={(e) =>
+      onKeyDown={(e) => {
+        keepObject(e);
         layerRowKeyDown(e, {
           select: () => selectLayer(texture.id, layer.id),
           rename: () => setRenaming(true),
           move: (by) => void stepLayer(texture.id, layer.id, by),
           remove: { enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
-        })
-      }
+        });
+      }}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', layer.name);

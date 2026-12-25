@@ -1,10 +1,10 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
-import { matchShortcut } from '../actions';
 import { PickMenu } from '../controls';
+import { keepObject } from '../keepObject';
 import { LayerNameField } from '../LayerNameField';
 import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
@@ -82,14 +82,6 @@ function Textures({ current }: { current: Texture | undefined }) {
 
 // ------------------------------------------------------------------ layers
 
-/**
- * Delete clears pixels and X swaps colours here. Should a key on a layer row still mean "delete the object"
- * (changed shortcuts), it does nothing.
- */
-export function keepObject(e: KeyboardEvent<HTMLElement>): void {
-  if (matchShortcut(e.nativeEvent)?.id === 'edit.delete') e.preventDefault();
-}
-
 function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer: PaintLayer; active: boolean; tabStop: boolean }) {
   // The layer's image as a texture of its own: the thumbnail cache follows the object, which changes with the layer.
   const asTexture = useMemo<Texture>(() => ({ ...texture, id: layer.id, data: layer.data, mimeType: 'image/png', layers: undefined, animation: undefined }), [layer.data, layer.id, texture.width, texture.height]);
@@ -104,7 +96,8 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
       className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectPixelLayer(texture.id, layer.id)}
       onKeyDown={(e) => {
-        if (e.target === e.currentTarget) keepObject(e);
+        // Delete clears pixels and X swaps colours here: they go on to the global shortcuts.
+        keepObject(e);
         layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id), rename: () => setRenaming(true) });
       }}
     >

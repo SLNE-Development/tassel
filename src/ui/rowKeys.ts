@@ -60,6 +60,17 @@ export const tabStop = (keys: readonly string[], preferred: readonly string[]): 
 /** Focuses a row among its siblings. */
 export const focusRow = (row: Element, index: number) => (row.parentElement?.children[index] as HTMLElement | undefined)?.focus();
 
+/**
+ * For a row about to be removed: if it holds the focus, a neighbour takes it. On the page, the next Delete
+ * would delete the object.
+ */
+export function handOverFocus(row: HTMLElement): void {
+  if (!row.contains(document.activeElement)) return;
+  const siblings = Array.from(row.parentElement!.children);
+  const index = siblings.indexOf(row);
+  ((siblings[index + 1] ?? siblings[index - 1]) as HTMLElement | undefined)?.focus();
+}
+
 /** `onKeyDown` of a layer row. Keys from its button or name field are theirs. */
 export function layerRowKeyDown(e: KeyboardEvent<HTMLElement>, on: LayerHandlers): void {
   const row = e.currentTarget;
