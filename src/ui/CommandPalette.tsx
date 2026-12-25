@@ -1,3 +1,4 @@
+import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -6,6 +7,7 @@ import { commands } from '../core/commands';
 import { commandAllowedIn } from '../core/formats';
 import { commandTitle, getT, useT } from '../i18n';
 import { actions, comboLabel, inEditMode, isAvailable } from './actions';
+import { cancelPending, confirmPending, requestConfirm, usePendingConfirm } from './confirmPending';
 import { activeFormat } from './format';
 import { notifyError, notifyInfo } from './toast';
 import { useUi } from './uiStore';
@@ -58,7 +60,48 @@ export function buildEntries(): Entry[] {
         },
       };
     });
-  return [...fromActions, ...fromRegistry];
+  return [...fromActions, ...fromRegistry].map(withConfirmation);
+}
+
+/** Commands that wipe user settings must not run straight from the palette: they ask first. */
+function withConfirmation(entry: Entry): Entry {
+  if (entry.id !== 'preferences.reset') return entry;
+  const run = entry.run;
+  return {
+    ...entry,
+    run() {
+      const t = getT().paletteConfirm;
+      requestConfirm({ title: t.resetPreferencesTitle, text: t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
+    },
+  };
+}
+
+const confirmButtonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
+
+/** The confirmation of a palette command (styled like the dialogs in Dialogs.tsx). */
+function PaletteConfirmDialog() {
+  const pending = usePendingConfirm((s) => s.pending);
+  const t = useT();
+  return (
+    <AlertDialog.Root open={pending !== null} onOpenChange={(next) => !next && cancelPending()}>
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
+          <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{pending?.title}</AlertDialog.Title>
+          <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{pending?.text}</AlertDialog.Description>
+          <div className="mt-5 flex justify-end gap-2">
+            <AlertDialog.Close className={`${confirmButtonBase} mr-auto text-dim hover:bg-raised hover:text-text`}>{t.dialogs.cancel}</AlertDialog.Close>
+            <button
+              className={`${confirmButtonBase} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`}
+              onClick={() => void Promise.resolve(confirmPending()).catch(notifyError)}
+            >
+              {pending?.confirmLabel}
+            </button>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
 }
 
 /** Subsequence match. Higher is better; null means no match. Rewards word starts and runs. */
@@ -185,6 +228,8 @@ export function CommandPalette() {
     if (open) setSession(session + 1);
   }
   return (
+    <>
+    <PaletteConfirmDialog />
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/35" />
@@ -197,5 +242,6 @@ export function CommandPalette() {
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+    </>
   );
 }

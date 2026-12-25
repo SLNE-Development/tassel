@@ -31,4 +31,21 @@ describe('F2 (edit.rename)', () => {
     expect(useOutliner.getState().collapsed[outer]).toBeFalsy();
     expect(useOutliner.getState().collapsed[inner]).toBeFalsy();
   });
+
+  it('does not start a rename for an object the outliner filter hides', async () => {
+    const { useSceneUi } = await import('./scene/sceneUi');
+    const obj = ((await execute('scene.add_primitive', { type: 'plane', name: 'Hidden Thing' })) as { id: string }).id;
+    await execute('scene.select', { ids: [obj] });
+    const rename = actions.find((a) => a.id === 'edit.rename')!;
+
+    useUi.setState({ renamingId: null });
+    useSceneUi.setState({ outlinerFilter: 'zzz-no-match' });
+    rename.run();
+    expect(useUi.getState().renamingId).toBeNull();
+
+    useSceneUi.setState({ outlinerFilter: 'hidden' });
+    rename.run();
+    expect(useUi.getState().renamingId).toBe(obj);
+    useSceneUi.setState({ outlinerFilter: '' });
+  });
 });

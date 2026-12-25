@@ -877,6 +877,13 @@ export const en: Dictionary = {
     executed: 'Done',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Reset all preferences?',
+    resetPreferencesText:
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+    resetPreferencesConfirm: 'Reset preferences',
+  },
+
   dialogs: {
     cancel: 'Cancel',
     unsavedTitle: 'Save changes?',

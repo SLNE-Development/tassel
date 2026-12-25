@@ -184,10 +184,10 @@ function FileSettings({ item }: { item: ItemDocSettings }) {
   return (
     <div className="flex flex-col gap-2.5">
       <FieldRow title={t.namespace}>
-        <TextField label={t.namespace} mono value={item.namespace} onCommit={(namespace) => namespace && void dispatch('item.set_settings', { namespace })} />
+        <TextField label={t.namespace} mono value={item.namespace} onCommit={(namespace) => (namespace ? dispatch('item.set_settings', { namespace }) : undefined)} />
       </FieldRow>
       <FieldRow title={t.itemId}>
-        <TextField label={t.itemId} mono value={item.id} onCommit={(itemId) => itemId && void dispatch('item.set_settings', { itemId })} />
+        <TextField label={t.itemId} mono value={item.id} onCommit={(itemId) => (itemId ? dispatch('item.set_settings', { itemId }) : undefined)} />
       </FieldRow>
       <FieldRow title={t.version}>
         <PickMenu label={t.version} value={item.version} placeholder={item.version} options={javaVersions.map((v) => ({ value: v.id, title: v.label }))} onChange={(version) => void dispatch('item.set_settings', { version })} />

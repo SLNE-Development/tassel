@@ -907,6 +907,13 @@ export const de = {
     executed: 'Ausgeführt',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
+    resetPreferencesText:
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+    resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+  },
+
   dialogs: {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
