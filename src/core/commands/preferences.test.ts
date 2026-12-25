@@ -79,6 +79,33 @@ describe('preferences', () => {
     expect(app().preferences).toMatchObject({ density: 'custom', rowHeight: 40, densityPadding: 9, cornerRadius: 7, panelGap: 8 });
   });
 
+  it('a size given makes density custom, also next to a preset, and the rest stays as shown', async () => {
+    const { run, app } = setup();
+    await run('preferences.set', { density: 'custom', densityPadding: 2 });
+    await run('preferences.set', { density: 'roomy' });
+    await run('preferences.set', { density: 'custom', rowHeight: 40 });
+    expect(app().preferences).toMatchObject({ density: 'custom', rowHeight: 40, densityPadding: 9, cornerRadius: 7, panelGap: 8 });
+    await run('preferences.set', { density: 'compact', rowHeight: 36 });
+    expect(app().preferences).toMatchObject({ density: 'custom', rowHeight: 36, densityPadding: 9 });
+  });
+
+  it('refuses to start a theme from an unknown one', async () => {
+    const { run, app } = setup();
+    await expect(run('preferences.theme_save', { from: 'nope', name: 'x' })).rejects.toThrow(/nope/);
+    await expect(run('preferences.theme_save', { from: 'custom:nope', name: 'x' })).rejects.toThrow(/nope/);
+    await expect(run('preferences.theme_save', { from: 'light', name: 'y' })).resolves.toMatchObject({ base: 'light' });
+    expect(app().preferences.customThemes).toHaveLength(1);
+  });
+
+  it('parsePreferences drops only the broken camera angle or display preset', () => {
+    const angle = { name: 'a', position: [1, 2, 3], target: [0, 0, 0], projection: 'perspective' };
+    expect(parsePreferences({ cameraAngles: [angle, { name: 'broken' }] }).cameraAngles).toEqual([angle]);
+    const preset = { name: 'mine', slots: {} };
+    const stored = parsePreferences({ displayPresets: [preset, 7] }).displayPresets;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ name: 'mine' });
+  });
+
   it('reset keeps own themes, camera angles and display presets', async () => {
     const { run, app } = setup();
     await run('preferences.theme_save', { name: 'Mine' });

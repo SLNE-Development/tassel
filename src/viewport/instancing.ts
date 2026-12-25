@@ -49,6 +49,19 @@ export function createInstancedMesh(geometry: MeshGeometry, material: Material |
   return mesh;
 }
 
+function writeColors(mesh: InstancedMesh, { items, selected }: InstanceSet): void {
+  const tinted = selected && selected.length > 0 ? new Set(selected) : null;
+  for (let i = 0; i < items.length; i++) mesh.setColorAt(i, tinted?.has(items[i].id) ? SELECTED : WHITE);
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+}
+
+/** Writes the colours again after the selection tint changed; without a selection nothing shows the tint. */
+export function tintInstances(mesh: InstancedMesh, set: InstanceSet): void {
+  if (set.selected?.length) writeColors(mesh, set);
+}
+
+export const selectionTint = (): string => SELECTED.getHexString();
+
 /** Writes the instance transforms (hidden instances get a zero matrix) and the selection colours. */
 export function updateInstances(mesh: InstancedMesh, set: InstanceSet): void {
   const items = set.items;
@@ -66,9 +79,7 @@ export function updateInstances(mesh: InstancedMesh, set: InstanceSet): void {
     mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
   }
   mesh.instanceMatrix.needsUpdate = true;
-  const selected = set.selected && set.selected.length > 0 ? new Set(set.selected) : null;
-  for (let i = 0; i < items.length; i++) mesh.setColorAt(i, selected?.has(items[i].id) ? SELECTED : WHITE);
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  writeColors(mesh, set);
   // Picking and culling use the bounds of all instances.
   mesh.boundingBox = null;
   mesh.boundingSphere = null;

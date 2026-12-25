@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { displayPreferenceFields } from './minecraft/display';
-import { previewPreferenceFields } from './preview';
+import { displayPreferenceFields, MAX_DISPLAY_PRESETS } from './minecraft/display';
+import { MAX_CAMERA_ANGLES, previewPreferenceFields } from './preview';
 import { appearancePreferenceFields } from './appearance';
 import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice, themeSchema } from './themes';
 
@@ -53,6 +53,7 @@ export const defaultPreferences: Preferences = preferencesSchema.parse({});
 
 /** Kept by `preferences.reset`: what the user made, not how they set the app up. */
 export const keptOnReset = ['customThemes', 'cameraAngles', 'displayPresets'] as const;
+const keptLimits = { customThemes: MAX_CUSTOM_THEMES, cameraAngles: MAX_CAMERA_ANGLES, displayPresets: MAX_DISPLAY_PRESETS };
 
 /** Parses stored preferences. Unknown or invalid fields fall back to their defaults one by one. */
 export function parsePreferences(raw: unknown): Preferences {
@@ -62,9 +63,12 @@ export function parsePreferences(raw: unknown): Preferences {
     const parsed = schema.safeParse(input[key]);
     if (input[key] !== undefined && parsed.success) result[key] = parsed.data;
   }
-  // One broken own theme must not take the others with it.
-  if (Array.isArray(input.customThemes)) {
-    result.customThemes = input.customThemes.flatMap((t) => themeSchema.safeParse(t).data ?? []).slice(0, MAX_CUSTOM_THEMES);
+  // What the user made: one broken entry must not take the others with it.
+  for (const key of keptOnReset) {
+    const list = input[key];
+    if (!Array.isArray(list)) continue;
+    const schema = preferencesSchema.shape[key].unwrap();
+    result[key] = list.flatMap((entry) => schema.element.safeParse(entry).data ?? []).slice(0, keptLimits[key]);
   }
   for (const key of ['theme', 'systemDarkTheme', 'systemLightTheme'] as const) result[key] = normaliseThemeChoice(result[key] as string);
   return result as Preferences;

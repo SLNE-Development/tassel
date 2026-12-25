@@ -9,6 +9,7 @@ import {
   defaultThemeOf,
   findTheme,
   freeThemeName,
+  isBuiltInThemeId,
   MAX_CUSTOM_THEMES,
   newThemeId,
   normaliseThemeChoice,
@@ -45,10 +46,12 @@ export const preferencesCommands = [
         if (choice !== undefined) changes[key] = normaliseThemeChoice(choice);
       }
       ctx.set((app) => {
-        // An own size without a density starts from the sizes in effect and switches to "custom".
-        const own = changes.density === undefined && densityKeys.some((key) => changes[key] !== undefined);
-        const sizes = own ? { density: 'custom' as const, ...densityValues(app.preferences) } : {};
-        return { ...app, preferences: { ...app.preferences, ...sizes, ...changes } };
+        // An own size, or "custom" itself, starts from the sizes in effect. A preset has fixed sizes, so a
+        // size given next to one means "custom" too.
+        const own = densityKeys.some((key) => changes[key] !== undefined);
+        const custom = own || changes.density === 'custom';
+        const sizes = custom ? densityValues(app.preferences) : {};
+        return { ...app, preferences: { ...app.preferences, ...sizes, ...changes, ...(custom ? { density: 'custom' as const } : {}) } };
       });
       return ctx.get().preferences;
     },
@@ -99,7 +102,9 @@ export const preferencesCommands = [
       const old = customThemes.find((t) => t.id === bare);
       if (p.id !== undefined && !old) throw new Error(`There is no own theme "${p.id}"`);
       if (!old && customThemes.length >= MAX_CUSTOM_THEMES) throw new Error(`At most ${MAX_CUSTOM_THEMES} own themes`);
-      const source = old ?? findTheme(p.from ?? defaultThemeOf(p.base ?? 'dark'), customThemes, p.base);
+      const from = p.from === undefined ? undefined : normaliseThemeChoice(p.from);
+      if (from !== undefined && !isBuiltInThemeId(from) && !customThemes.some((t) => CUSTOM_PREFIX + t.id === from)) throw new Error(`There is no theme "${p.from}"`);
+      const source = old ?? findTheme(from ?? defaultThemeOf(p.base ?? 'dark'), customThemes, p.base);
       const name = p.name ?? old?.name ?? (p.from ? source.name : undefined);
       if (!name) throw new Error('A new theme needs a name');
       const taken = [...builtInThemeIds.map((id) => builtInThemes[id].name), ...customThemes.filter((t) => t !== old).map((t) => t.name)];

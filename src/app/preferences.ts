@@ -75,6 +75,7 @@ function apply(preferences: Preferences): void {
     '--font-ui': fonts.sans,
     '--font-heading': fonts.display,
     '--accent-ink': next.accentInk,
+    '--danger-ink': next.dangerInk,
     '--selection-ink': next.selectionInk,
     '--highlight': next.highlight,
     '--pad-scale': String(sizes.densityPadding / 6),

@@ -69,6 +69,7 @@
   --axis-y: #7fbf5a;
   --axis-z: #5b9be6;
   --danger: #e8695e;
+  --danger-ink: #1b1604;
   --ok: #6fc28b;
   --selection: #564a24;
   --selection-ink: #ffffff;
@@ -103,6 +104,7 @@
   --color-axis-y: var(--axis-y);
   --color-axis-z: var(--axis-z);
   --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
   --color-ok: var(--ok);
   --color-selection: var(--selection);
   --color-selection-ink: var(--selection-ink);

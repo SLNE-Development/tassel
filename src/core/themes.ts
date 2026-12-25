@@ -111,6 +111,7 @@ export interface ResolvedTheme {
   colors: ThemeColors;
   accentInk: string;
   selectionInk: string;
+  dangerInk: string;
   /** Stronger variant of the accent, for the active object in the viewport. */
   accentActive: string;
   clayDim: string;
@@ -170,6 +171,7 @@ export function resolveColors(theme: Theme, accent = ''): ResolvedTheme {
     colors: { ...colors, accent: hexAccent },
     accentInk: inkOn(hexAccent),
     selectionInk: inkOn(colors.selection),
+    dangerInk: inkOn(colors.danger),
     accentActive: toHex(mix(effective, towards, dark ? 0.6 : 0.45)),
     clayDim: pinned('clayDim', colors, () => toViewport(colors.clay, 0.33)),
     wireDim: pinned('wireDim', colors, () => toViewport(colors.wire, 0.35)),

@@ -43,7 +43,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+// `wrap`: for choices that must stay readable; they move below the label when they no longer fit beside it.
+function Row({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
+  if (wrap) {
+    return (
+      <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="w-[10.5rem] shrink-0 text-[calc(12.5px*var(--font-scale))] text-dim">{label}</span>
+        <div className="flex min-h-7 min-w-max flex-1 items-center justify-end gap-2">{children}</div>
+      </div>
+    );
+  }
   return (
     <>
       <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{label}</span>
@@ -237,15 +246,15 @@ function AppearanceSettings({ preferences }: { preferences: PreferenceValues }) 
   );
   return (
     <>
-      <Row label={t.density}>
+      <Row label={t.density} wrap>
         <div className="min-w-0 flex-1">
-          <Segmented label={t.density} value={preferences.density} options={densities.map((value) => ({ value, title: t.densities[value] }))} onChange={(density) => set(density === 'custom' ? { density, ...sizes } : { density })} />
+          <Segmented label={t.density} value={preferences.density} options={densities.map((value) => ({ value, title: t.densities[value] }))} onChange={(density) => set({ density })} />
         </div>
       </Row>
       {slider('densityPadding', t.densityPadding)}
       {slider('rowHeight', t.rowHeight)}
       {slider('cornerRadius', t.cornerRadius)}
-      <Row label={t.font}>
+      <Row label={t.font} wrap>
         <div className="min-w-0 flex-1">
           <Segmented label={t.font} value={preferences.fontFamily} options={(['plex', 'system', 'custom'] as const).map((value) => ({ value, title: t.fonts[value] }))} onChange={(fontFamily) => set({ fontFamily })} />
         </div>
@@ -267,7 +276,7 @@ function AppearanceSettings({ preferences }: { preferences: PreferenceValues }) 
           )}
         </Row>
       )}
-      <Row label={t.motion}>
+      <Row label={t.motion} wrap>
         <div className="min-w-0 flex-1">
           <Segmented label={t.motion} value={preferences.motion} options={(['system', 'on', 'off'] as const).map((value) => ({ value, title: t.motions[value] }))} onChange={(motion) => set({ motion })} />
         </div>
@@ -344,7 +353,7 @@ function PreferencesBody() {
           <Row label={t.accent}>
             <AccentPicker value={preferences.accentColor} />
           </Row>
-          <Row label={t.uiScale}>
+          <Row label={t.uiScale} wrap>
             <div className="min-w-0 flex-1">
               <Segmented
                 label={t.uiScale}
@@ -362,7 +371,7 @@ function PreferencesBody() {
         </Section>
 
         <Section title={t.language}>
-          <Row label={t.languageLabel}>
+          <Row label={t.languageLabel} wrap>
             <div className="min-w-0 flex-1">
               <Segmented
                 label={t.language}

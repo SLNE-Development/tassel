@@ -23,7 +23,7 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
-import { addPartGroups, createInstancedMesh, updateInstances } from './instancing';
+import { addPartGroups, createInstancedMesh, selectionTint, tintInstances, updateInstances } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
@@ -244,11 +244,15 @@ export class DocScene {
     updateInstances(solid, set);
   }
 
-  /** Writes the instance colours again, after the selection tint changed. */
+  private tint = selectionTint();
+
+  /** Writes the instance colours again, if the selection tint changed. */
   retintInstances(): void {
+    if (this.tint === selectionTint()) return;
+    this.tint = selectionTint();
     for (const entry of this.entries.values()) {
       const set = this.instanceSets.get(entry);
-      if (set) updateInstances(entry.solid as InstancedMesh, set);
+      if (set) tintInstances(entry.solid as InstancedMesh, set);
     }
   }
 

@@ -48,15 +48,18 @@ function WorkspaceSwitch() {
 
 export function TopBar() {
   return (
-    <header className="flex h-[max(40px,calc(var(--row-h)+12px))] items-center gap-2 border-b border-line bg-panel pl-3" onMouseDown={dragWindow}>
-      <div className="flex shrink-0 items-center gap-2 pr-1">
-        <Mark />
-        <span className="font-display text-[calc(14px*var(--font-scale))] font-semibold tracking-[0.01em]">Tessel</span>
+    <header className="flex h-[max(40px,calc(var(--row-h)+12px))] items-center border-b border-line bg-panel" onMouseDown={dragWindow}>
+      {/* Scrolls when large sizes do not fit, so the window buttons never leave the screen. Its own spacing stays off --pad-scale. */}
+      <div className="flex h-full min-w-0 flex-1 items-center gap-[8px] no-scrollbar overflow-x-auto overflow-y-hidden pl-[12px]">
+        <div className="flex shrink-0 items-center gap-[8px] pr-[4px]">
+          <Mark />
+          <span className="font-display text-[calc(14px*var(--font-scale))] font-semibold tracking-[0.01em]">Tessel</span>
+        </div>
+        <MenuBar />
+        <div aria-hidden className="mx-[4px] h-4 w-px shrink-0 bg-line-strong" />
+        <DocTabs />
+        <WorkspaceSwitch />
       </div>
-      <MenuBar />
-      <div aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line-strong" />
-      <DocTabs />
-      <WorkspaceSwitch />
       <WindowControls />
     </header>
   );
