@@ -23,6 +23,8 @@ let onAccount: () => unknown;
 /** Runs before a folder listing is answered. */
 let onList: (dir: string) => unknown;
 let calls: { command: string; args: Record<string, unknown> }[];
+/** Modification times of the files by absolute path (missing: not known). */
+let times: Record<string, number>;
 
 const project = { id: 'p1', name: 'Survival', path: ROOT, remote: 'https://github.com/team/survival.git', exists: true, isRepo: true, branch: 'main' };
 
@@ -87,6 +89,8 @@ vi.mock('@tauri-apps/api/core', () => ({
         await onAccount();
         if (accountError) throw accountError;
         return { configured: true, clientId: 'id', clientIdFromSettings: false, tokenRejected: false, user: null };
+      case 'project_file_times':
+        return (args.paths as string[]).map((path) => times[path] ?? null);
       case 'mcp_respond':
         return undefined;
       case 'git_commit':
@@ -115,6 +119,7 @@ beforeEach(async () => {
   useApp.setState(createAppState(), true);
   files = { 'models/chair.tessel': '' };
   calls = [];
+  times = {};
   writeError = null;
   changed = [];
   accountError = null;
@@ -206,6 +211,25 @@ describe('git operations and open documents', () => {
     await store.pull();
     expect(useApp.getState().docs[id]).toBeUndefined();
     expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
+  });
+
+  it('keeps the remembered time of a reloaded document current, so saving it later does not ask', async () => {
+    const { changedOnDisk } = await import('../../bridge/fileTimes');
+    const path = `${ROOT}\\models\\chair.tessel`;
+    times[path] = 100;
+    const id = await openChair(false);
+    expect(await changedOnDisk(id, path)).toBe(false);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      times[path] = 200;
+    };
+    await store.pull();
+    expect(doc().id).not.toBe(id);
+    expect(await changedOnDisk(doc().id, path)).toBe(false);
+    // Somebody changes the file again afterwards: that is a change.
+    times[path] = 300;
+    expect(await changedOnDisk(doc().id, path)).toBe(true);
   });
 
   const ITEM = 'items/sword.json';
@@ -528,7 +552,7 @@ describe('git and file tools of AI clients', () => {
     await execute('document.new', {});
     const writer = useApp.getState().activeDocId;
     useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[writer]!, filePath: CHAIR }));
-    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
+    const answer = await store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
     expect(answer).toEqual({ detached: [{ id: other, name: 'chair' }] });
     expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
     expect(useApp.getState().docs[writer]!.filePath).toBe(CHAIR);
@@ -680,6 +704,44 @@ describe('projects panel', () => {
     expect(await store.saveIntoProject('models', 'chair')).toBe(true);
     expect(useProjects.getState().replace).toBeNull();
     expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+  });
+
+  it('asks before it saves over the own file that changed on disk, and remembers the time it wrote', async () => {
+    const { answerDiskChange, usePendingDiskChange } = await import('../../bridge/saveGuard');
+    const { changedOnDisk } = await import('../../bridge/fileTimes');
+    const path = `${ROOT}\\models\\chair.tessel`;
+    times[path] = 100;
+    const id = await openChair(true);
+    const original = files['models/chair.tessel'];
+    times[path] = 200;
+
+    let saving = store.saveIntoProject('models', 'chair');
+    await vi.waitFor(() => expect(usePendingDiskChange.getState().name).not.toBeNull());
+    answerDiskChange('cancel');
+    expect(await saving).toBe(false);
+    expect(files['models/chair.tessel']).toBe(original);
+
+    saving = store.saveIntoProject('models', 'chair');
+    await vi.waitFor(() => expect(usePendingDiskChange.getState().name).not.toBeNull());
+    answerDiskChange('overwrite');
+    expect(await saving).toBe(true);
+    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+    // The file now has the time the save left on it.
+    times[path] = 250;
+    expect(await changedOnDisk(id, path)).toBe(true);
+    times[path] = 200;
+    expect(await changedOnDisk(id, path)).toBe(false);
+  });
+
+  it('remembers the time of a file an AI client wrote for the document, and refuses to save over a changed one', async () => {
+    const { agentBeforeSave } = await import('../../bridge/saveGuard');
+    const path = `${ROOT}\\models\\chair.tessel`;
+    times[path] = 100;
+    const id = await openChair(false);
+    times[path] = 150;
+    await expect(agentBeforeSave({ id, path })).rejects.toThrow(/changed on disk/);
+    await store.agentFilesReplaced({ paths: [path], writerId: id });
+    await expect(agentBeforeSave({ id, path })).resolves.toEqual({});
   });
 
   it('does not take other write errors for an existing file', async () => {

@@ -4,7 +4,9 @@ import { execute, useApp } from '../app/store';
 import { documentName, useT } from '../i18n';
 import { useJobs } from '../app/jobs';
 import { isFinished } from '../core/jobs';
+import { answerDiskChange } from '../bridge/saveGuard';
 import { requestCloseDoc, saveActiveDoc } from './actions';
+import { ChangedOnDiskDialog } from './ChangedOnDiskDialog';
 import { dirtyDocNames, quitNow } from './closeGuard';
 import { DialogErrorBoundary } from './ErrorFallbacks';
 import { notifyError } from './toast';
@@ -152,6 +154,9 @@ function LockedCloseDialog() {
 export function Dialogs() {
   return (
     <>
+      <DialogErrorBoundary onDismiss={() => answerDiskChange('cancel')}>
+        <ChangedOnDiskDialog />
+      </DialogErrorBoundary>
       <DialogErrorBoundary onDismiss={() => useUi.setState({ lockedCloseId: null })}>
         <LockedCloseDialog />
       </DialogErrorBoundary>

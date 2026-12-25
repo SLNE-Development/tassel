@@ -5,6 +5,9 @@ import { execute, selectActiveDoc, useApp } from '../../app/store';
 import { own, withDoc } from '../../core/state';
 import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type PullResult, type RepoStatus } from '../../bridge/projects';
+import { rememberDiskTime } from '../../bridge/fileTimes';
+import { openOrActivate } from '../../bridge/openFile';
+import { confirmSaveOver } from '../../bridge/saveGuard';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
@@ -267,14 +270,7 @@ export async function openEntry(path: string): Promise<void> {
     }
     switch (fileKind(name)) {
       case 'tessel': {
-        const app = useApp.getState();
-        const open = Object.values(app.docs).find((doc) => doc.filePath !== null && samePath(doc.filePath, file));
-        if (open) {
-          await execute('document.switch', { id: open.id });
-          return;
-        }
-        const json = await projectsApi.readText(project.id, path);
-        await execute('document.load', { json, filePath: file, name: stemOf(name) });
+        await openOrActivate(file, () => projectsApi.readText(project.id, path), { name: stemOf(name) });
         return;
       }
       case 'image': {
@@ -393,6 +389,15 @@ export async function saveIntoProject(dir: string, name: string): Promise<boolea
   const path = joinPath(dir, withExtension(name.trim(), 'tessel'));
   const current = selectActiveDoc(useApp.getState());
   const ownFile = current.filePath !== null && relativeTo(project.path, current.filePath) === path;
+  if (ownFile) {
+    // Written over its own file: changed on disk since the document read or wrote it?
+    const choice = await confirmSaveOver(current.id, current.filePath!);
+    if (choice === 'cancel') return false;
+    if (choice === 'saveAs') {
+      set({ prompt: { kind: 'saveInto', dir: parentOf(path) } });
+      return false;
+    }
+  }
   return writeDocument(project, current.id, path, ownFile);
 }
 
@@ -427,6 +432,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
       return false;
     }
     detachReplaced([filePath], doc.id);
+    await rememberDiskTime(doc.id, filePath);
     await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision });
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
@@ -581,8 +587,12 @@ export function agentBeforeWrite({ paths }: { paths: string[] }): Record<string,
 }
 
 /** A file tool has written these files: other open tabs of them are detached, like after a save in the panel. */
-export function agentFilesReplaced({ paths, writerId }: { paths: string[]; writerId?: string }): { detached: DocRef[] } {
-  return { detached: detachReplaced(paths, writerId ?? useApp.getState().activeDocId) };
+export async function agentFilesReplaced({ paths, writerId }: { paths: string[]; writerId?: string }): Promise<{ detached: DocRef[] }> {
+  const writer = writerId ?? useApp.getState().activeDocId;
+  const detached = detachReplaced(paths, writer);
+  // The writer now has the file as it is on disk: a later save only asks if somebody else changes it again.
+  for (const path of paths) if (extensionOf(path) === 'tessel' && writer in useApp.getState().docs) await rememberDiskTime(writer, path);
+  return { detached };
 }
 
 export async function push(): Promise<void> {
@@ -690,6 +700,8 @@ async function followFiles(project: ProjectRef, before: Map<string, string | nul
     try {
       const wasActive = useApp.getState().activeDocId === id;
       const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
+      // The reloaded document starts from the file as it is now.
+      await rememberDiskTime(fresh.id, doc.filePath!);
       // Edits may have arrived while loading, or still be queued: those are never closed away.
       const { locked } = useApp.getState().docs[id] ?? {};
       if (await closeSaved(id)) {

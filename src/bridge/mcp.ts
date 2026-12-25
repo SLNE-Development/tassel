@@ -9,6 +9,8 @@ import { formatNote } from '../core/formats';
 import { own } from '../core/state';
 import type { AppState } from '../core/types';
 import { agentBeforeWrite, agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
+import { agentOpenProject } from './openFile';
+import { agentBeforeSave } from './saveGuard';
 
 export interface McpStatus {
   running: boolean;
@@ -114,6 +116,8 @@ const INTERNAL_CALLS = new Map<string, (params: never) => unknown>([
   ['projects.agent_git', agentGit],
   ['projects.before_write', agentBeforeWrite],
   ['projects.files_replaced', agentFilesReplaced],
+  ['files.before_save', agentBeforeSave],
+  ['files.open_project', agentOpenProject],
 ]);
 
 /** Runs one tool call of an MCP client and sends its result back. Exported for tests. */

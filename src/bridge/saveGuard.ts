@@ -1,0 +1,54 @@
+// Saving over a file that changed on disk since the document read or wrote it (see fileTimes.ts): the user is
+// asked once, an AI client is refused unless it says `overwrite`.
+import { create } from 'zustand';
+import { useApp } from '../app/store';
+import { documentName, getT } from '../i18n';
+import { changedOnDisk } from './fileTimes';
+
+/** What the user decided: write over the file, choose another file, or leave everything as it is. */
+export type DiskChoice = 'overwrite' | 'saveAs' | 'cancel';
+
+interface PendingChoice {
+  /** Name of the document the question is about; null: no question. */
+  name: string | null;
+  answer: ((choice: DiskChoice) => void) | null;
+}
+
+/** The question the dialog shows (ui/ChangedOnDiskDialog.tsx). */
+export const usePendingDiskChange = create<PendingChoice>(() => ({ name: null, answer: null }));
+
+/** Settles the open question; the dialog calls it. */
+export function answerDiskChange(choice: DiskChoice): void {
+  const { answer } = usePendingDiskChange.getState();
+  usePendingDiskChange.setState({ name: null, answer: null });
+  answer?.(choice);
+}
+
+function ask(name: string): Promise<DiskChoice> {
+  // Only one question at a time: a second save while one is open does nothing.
+  if (usePendingDiskChange.getState().answer) return Promise.resolve('cancel');
+  return new Promise((resolve) => usePendingDiskChange.setState({ name, answer: resolve }));
+}
+
+/**
+ * Before a document is written to its own file `path`: 'overwrite' if the file is as the document last saw it
+ * or the user agreed to replace it, otherwise what the user chose.
+ */
+export async function confirmSaveOver(docId: string, path: string): Promise<DiskChoice> {
+  if (!(await changedOnDisk(docId, path))) return 'overwrite';
+  const doc = useApp.getState().docs[docId];
+  return ask(doc ? documentName(doc, getT()) : path);
+}
+
+/** The editor side of the MCP tools file_save and project_save without `overwrite`: throws if the file changed. */
+export async function agentBeforeSave({ id, path }: { id?: string; path: string }): Promise<Record<string, never>> {
+  const app = useApp.getState();
+  const doc = app.docs[id ?? app.activeDocId];
+  if (doc?.filePath && (await changedOnDisk(doc.id, path))) {
+    throw new Error(
+      `Nothing was written: ${path} changed on disk since "${doc.name}" was opened or last saved (a pull, another program or another Tessel window). ` +
+        'Saving would replace that newer version. Look at what changed, or pass overwrite: true to replace it anyway.',
+    );
+  }
+  return {};
+}

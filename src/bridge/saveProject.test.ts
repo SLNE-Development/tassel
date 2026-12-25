@@ -11,6 +11,8 @@ let duringWrite: () => Promise<unknown> = async () => {};
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (command: string, args: { path: string }) => {
+    // The time of the file (saving asks for it); not a write.
+    if (command === 'project_file_times') return [];
     written.push({ command, path: args.path });
     await duringWrite();
   },

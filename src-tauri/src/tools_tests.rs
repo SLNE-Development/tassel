@@ -371,7 +371,7 @@ fn file_import_and_open_forward_the_document() {
   let project = dir.file("a.tessel", "{}");
   let output = call(&mock, "file_open", json!({ "path": project }));
   assert_eq!(output.value, json!({ "opened": true, "path": project, "id": "doc9", "name": "a" }));
-  assert_eq!(params_of(&mock, "document.load"), json!({ "json": "{}", "filePath": project, "name": "a" }));
+  assert_eq!(params_of(&mock, "files.open_project"), json!({ "json": "{}", "path": project, "name": "a" }));
 
   // activate is forwarded as given: false opens the tab in the background.
   for activate in [false, true] {
@@ -379,8 +379,8 @@ fn file_import_and_open_forward_the_document() {
     let output = call(&mock, "file_open", json!({ "path": project, "activate": activate }));
     assert_eq!(output.value["id"], "doc9");
     assert_eq!(
-      params_of(&mock, "document.load"),
-      json!({ "json": "{}", "filePath": project, "name": "a", "activate": activate })
+      params_of(&mock, "files.open_project"),
+      json!({ "json": "{}", "path": project, "name": "a", "activate": activate })
     );
   }
   let message = error_of(&call(&mock, "file_open", json!({ "path": project, "activate": "no" })));
@@ -504,9 +504,53 @@ fn file_open_passes_on_what_the_project_file_loses() {
   let dir = TempDir::new("open-warnings");
   let file = dir.file("old.tessel", "{}");
   let mock = Mock::with(|command, _| {
-    (command == "document.load").then(|| Ok(json!({ "id": "doc9", "name": "old", "warnings": ["The zoom chain was dropped."] })))
+    (command == "files.open_project").then(|| Ok(json!({ "id": "doc9", "name": "old", "warnings": ["The zoom chain was dropped."] })))
   });
   let output = call(&mock, "file_open", json!({ "path": file }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(output.value["warnings"], json!(["The zoom chain was dropped."]));
+}
+
+#[test]
+fn file_open_reports_a_project_that_was_open_already() {
+  let dir = TempDir::new("open-activated");
+  let file = dir.file("a.tessel", "{}");
+  let mock = Mock::with(|command, _| {
+    (command == "files.open_project").then(|| Ok(json!({ "id": "doc3", "name": "a", "active": true, "activated": true })))
+  });
+  let output = call(&mock, "file_open", json!({ "path": file, "locked": true }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(output.value["opened"], json!(false));
+  assert_eq!(output.value["activated"], json!(true));
+  assert_eq!(output.value["id"], "doc3");
+  // Nothing was loaded; the lock still goes to the document that was found.
+  assert!(mock.calls_of("document.load").is_empty());
+  assert_eq!(params_of(&mock, "document.lock"), json!({ "id": "doc3", "locked": true }));
+}
+
+#[test]
+fn file_save_refuses_a_file_that_changed_on_disk_unless_told_to_overwrite() {
+  let dir = TempDir::new("save-changed");
+  let path = dir.path("Model.tessel");
+  let refusing = || {
+    Mock::with(|command, _| (command == "files.before_save").then(|| Err("Nothing was written: the file changed on disk".to_string())))
+  };
+
+  let mock = refusing();
+  let message = error_of(&call(&mock, "file_save", json!({ "path": path })));
+  assert!(message.contains("changed on disk"), "{message}");
+  assert!(!std::path::Path::new(&path).exists());
+  let asked = params_of(&mock, "files.before_save");
+  assert_eq!(asked["path"], json!(path));
+  assert_eq!(asked["id"], "doc1");
+
+  // overwrite: true skips the check and writes.
+  let mock = refusing();
+  let output = call(&mock, "file_save", json!({ "path": path, "overwrite": true }));
+  assert!(!output.is_error, "{}", output.value);
+  assert!(mock.calls_of("files.before_save").is_empty());
+  assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"tessel\":1}");
+
+  let message = error_of(&call(&Mock::new(), "file_save", json!({ "path": path, "overwrite": "yes" })));
+  assert!(message.contains("overwrite") && message.contains("true or false"), "{message}");
 }
