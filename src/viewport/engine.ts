@@ -58,7 +58,7 @@ import { PreviewController } from './preview/controller';
 import { rotateAbout, scaleAbout } from './groupTransform';
 import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
-import { dragCommand, groupDragItems, objectDragItems, type TransformItem } from './dragCommit';
+import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
 import { SurfaceMaterials } from './surfaces';
 import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
@@ -81,8 +81,8 @@ type Drag =
     }
   /** Several objects rotated or scaled as a unit about `pivot` (world space); `start` are their transforms before. */
   | { kind: 'group'; docId: string | null; start: Map<string, Transform>; entries: Map<string, Entry>; pivot: Vector3 }
-  /** `pivot` is the gizmo position at the start, in the object's local space. */
-  | { kind: 'edit'; view: EditView; pivot: Vector3 };
+  /** `view` shows the preview. */
+  | { kind: 'edit'; view: EditView; start: EditDragStart };
 
 const gizmoModes: Record<Exclude<Tool, 'select'>, 'translate' | 'rotate' | 'scale'> = {
   move: 'translate',
@@ -96,9 +96,6 @@ const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
 
-const round = (n: number) => Math.round(n * 1e6) / 1e6;
-const toVec3 = (v: { x: number; y: number; z: number }): Vec3 => [round(v.x), round(v.y), round(v.z)];
-const sameVec3 = (a: Vec3, b: Vec3) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
@@ -1023,8 +1020,10 @@ export class ViewportEngine {
     if (this.gizmo.object === this.pivot) {
       const view = state?.edit ? this.entries.get(state.edit.objectId)?.edit : undefined;
       if (!view?.shown) return;
-      view.beginPreview(selectedVertices(view.mesh, view.shown));
-      this.drag = { kind: 'edit', view, pivot: this.pivot.position.clone() };
+      const vertices = selectedVertices(view.mesh, view.shown);
+      view.beginPreview(vertices);
+      const start = { docId: this.docId, objectId: view.shown.objectId, vertices, mode: this.gizmo.mode, pivot: this.pivot.position.toArray(), mesh: view.mesh };
+      this.drag = { kind: 'edit', view, start };
       return;
     }
     if (this.gizmo.object === this.groupPivot) {
@@ -1066,7 +1065,7 @@ export class ViewportEngine {
     const active = this.gizmo.object;
     if (!this.drag || !active) return;
     if (this.drag.kind === 'edit') {
-      const { x, y, z } = this.drag.pivot;
+      const [x, y, z] = this.drag.start.pivot;
       const matrix = new Matrix4()
         .compose(this.pivot.position, this.pivot.quaternion, this.pivot.scale)
         .multiply(new Matrix4().makeTranslation(-x, -y, -z));
@@ -1094,7 +1093,7 @@ export class ViewportEngine {
     this.needsSync = true;
     this.invalidate();
     if (drag.kind === 'edit') {
-      this.commitEditDrag(drag.view, drag.pivot);
+      this.commitEditDrag(drag.view, drag.start);
       return;
     }
     if (drag.kind === 'group') {
@@ -1120,31 +1119,25 @@ export class ViewportEngine {
   }
 
   /** Commits an edit-mode gizmo drag as one `mesh.transform` in the object's local space. */
-  private commitEditDrag(view: EditView, pivot: Vector3): void {
-    const p = this.pivot;
-    const params: { pivot: Vec3; translate?: Vec3; rotate?: Vec3; scale?: Vec3 } = { pivot: toVec3(pivot) };
-    const translate = toVec3(p.position.clone().sub(pivot));
-    const rotate = toVec3({
-      x: MathUtils.radToDeg(p.rotation.x),
-      y: MathUtils.radToDeg(p.rotation.y),
-      z: MathUtils.radToDeg(p.rotation.z),
-    });
-    const scale = toVec3(p.scale);
-    if (!sameVec3(translate, [0, 0, 0])) params.translate = translate;
-    if (this.gizmo.mode === 'rotate' && !sameVec3(rotate, [0, 0, 0])) params.rotate = rotate;
-    if (this.gizmo.mode === 'scale' && !sameVec3(scale, [1, 1, 1])) params.scale = scale;
+  private commitEditDrag(view: EditView, start: EditDragStart): void {
+    const plan = editDragCommand(start, this.stateOf(start.docId), this.pivot);
     const restore = () => {
       view.preview(new Matrix4());
       this.invalidate();
     };
-    if (params.translate || params.rotate || params.scale) {
-      execute('mesh.transform', params).catch((error) => {
-        console.error(error);
-        restore();
-      });
-    } else {
-      restore();
+    if (!plan) return restore();
+    if ('lost' in plan) {
+      const texts = getT().viewportNotices;
+      notifyError(new Error({ gone: texts.dragTargetGone, 'left-edit': texts.dragLeftEditMode, 'mesh-changed': texts.dragMeshChanged }[plan.lost]));
+      return restore();
     }
+    execute('mesh.transform', plan.params, plan.options).catch((error) => {
+      console.error(error);
+      notifyError(error);
+      restore();
+    });
+    // The screen shows another document by now: nothing rebuilds the view for this change.
+    if (start.docId !== useApp.getState().activeDocId) restore();
   }
 
   /** Puts all three objects back to their document transform. */

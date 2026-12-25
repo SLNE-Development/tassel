@@ -4,6 +4,8 @@ import type { viewportNoticesDe } from './viewportNotices.de';
 export const viewportNoticesEn: typeof viewportNoticesDe = {
   dragTargetGone: 'The dragged object no longer exists.',
   dragTargetsGone: 'One of the dragged objects no longer exists.',
+  dragLeftEditMode: 'Edit Mode was left while dragging; nothing was changed.',
+  dragMeshChanged: 'The mesh changed while dragging; nothing was changed.',
   deviceLost: (detail: string) => `The graphics device was lost (${detail}).`,
   unknownReason: 'unknown reason',
   initFailed: (detail: string) => `The 3D viewport could not be started: ${detail}`,

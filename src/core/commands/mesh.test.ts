@@ -7,6 +7,7 @@ import { documentCommands } from './document';
 import { meshCommands } from './mesh';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
+import { runCommandOn } from './targeting';
 
 // Bevel and the loop tools are implemented elsewhere; here only the wiring is tested.
 vi.mock('../mesh/ops/bevel', () => ({ bevelEdges: vi.fn() }));
@@ -694,5 +695,41 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
     expect(edit().faces).toEqual([0, 1, 2, 3, 4, 5]);
     await run('mesh.select_loop', { edge: [6, 7] });
     expect(edit().faces).toEqual([4]);
+  });
+});
+
+describe('mesh.transform with objectId and vertices', () => {
+  it('moves the given vertices instead of the selection, which stays', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [7] });
+    const before = mesh().positions;
+    await run('mesh.transform', { objectId: cube, vertices: [0], translate: [1, 0, 0] });
+    expect(mesh().positions[0]).toBe(before[0] + 1);
+    expect(mesh().positions.slice(3)).toEqual(before.slice(3));
+    expect(edit().vertices).toEqual([7]);
+  });
+
+  it('rejects a vertex that does not exist and an object that is not in edit mode', async () => {
+    await editCube('vertex');
+    await expect(run('mesh.transform', { vertices: [8], translate: [1, 0, 0] })).rejects.toThrow('Vertex 8 does not exist');
+    const other = (await run('scene.add_primitive', { type: 'cone', name: 'Other' })).id;
+    await run('edit.enter', { id: cube });
+    await expect(run('mesh.transform', { objectId: other, vertices: [0], translate: [1, 0, 0] })).rejects.toThrow('is not the object in edit mode');
+  });
+
+  it('changes the document it is addressed to and not the visible one', async () => {
+    await editCube('vertex');
+    const first = app.activeDocId;
+    const a = cube;
+    const second = (await run('document.new', {})).id;
+    await editCube('vertex');
+    const untouched = mesh();
+    const x = app.docs[first].state.objects[a].mesh.positions[0];
+
+    await runCommandOn(byId.get('mesh.transform')!, ctx, { objectId: a, vertices: [0], translate: [1, 0, 0] }, first);
+
+    expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
+    expect(app.activeDocId).toBe(second);
+    expect(mesh()).toBe(untouched);
   });
 });
