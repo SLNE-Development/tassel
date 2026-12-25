@@ -140,6 +140,25 @@ function toManifold(m: ManifoldToplevel, mesh: PolyMesh, matrix: Mat | null, wha
   return buildSolid(m, vertProperties, triVerts, what);
 }
 
+/**
+ * True if `mesh` on its own is a closed solid with its faces outwards: what `boolean` takes as it is, without
+ * failing and without turning it around. Throws if the WASM is not loaded yet.
+ */
+export function isOutwardSolid(mesh: PolyMesh): boolean {
+  if (!lib) throw new Error('The boolean engine is still loading');
+  const triVerts: number[] = [];
+  for (const face of mesh.faces) triangulateFace(mesh, face, triVerts);
+  let solid: Manifold | null = null;
+  try {
+    solid = buildSolid(lib, new Float32Array(mesh.positions), triVerts, 'The mesh');
+    return solid.volume() > 0;
+  } catch {
+    return false;
+  } finally {
+    solid?.delete();
+  }
+}
+
 function flipTriangles(triVerts: number[]): void {
   for (let i = 0; i < triVerts.length; i += 3) [triVerts[i + 1], triVerts[i + 2]] = [triVerts[i + 2], triVerts[i + 1]];
 }

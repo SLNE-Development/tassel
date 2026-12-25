@@ -1,11 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_KEYS } from '../animation';
+import { subMesh } from '../assets/model';
 import { worldBounds } from '../bounds';
+import { createPrimitive } from '../mesh/primitives';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { volume } from '../modifiers/testing';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, withDoc } from '../state';
-import type { AppState, DocState, Vec3 } from '../types';
+import type { AppState, DocState, PolyMesh, Vec3 } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
 
@@ -236,6 +238,55 @@ describe('asset.unlink of a cutter with several parts', () => {
       expect(new Set(obj(id).modifiers.map((m) => m.id)).size).toBe(2);
     }
     expect(userParts.reduce((sum, id) => sum + evaluated(id), 0)).toBeCloseTo(1, 4);
+  });
+
+  /** An asset of the given meshes, each with its own material and so a part of its own, inside a cube of size 4. */
+  async function wallAround(operation: string, meshes: readonly PolyMesh[]) {
+    const ids: string[] = [];
+    for (const [n, mesh] of meshes.entries()) {
+      const id = (await run('scene.upsert_mesh', { name: `Teil ${n}`, positions: mesh.positions, faces: mesh.faces })).id;
+      await run('material.assign', { materialId: (await run('material.create', { name: `M${n}` })).id, ids: [id] });
+      ids.push(id);
+    }
+    const asset = (await run('asset.define', { fromIds: ids, name: 'Schneider' })).id;
+    await run('scene.delete_objects', { ids });
+    const cutter = (await run('asset.place', { asset })).id;
+    const bounds = worldBounds(state(), [cutter])!;
+    const position = bounds.min.map((v, i) => (v + bounds.max[i]) / 2);
+    const wall = (await run('scene.add_primitive', { type: 'cube', size: 4, position, name: 'Wand' })).id;
+    const modifier = (await run('modifier.add', { objectId: wall, type: 'boolean', operation, targetId: cutter })).id;
+    return { cutter, wall, modifier };
+  }
+
+  /** A unit cube as two meshes: its top face, and the other five. Neither is closed. */
+  function lidAndBox(): PolyMesh[] {
+    const { positions, faces } = createPrimitive('cube', { size: 1 });
+    const top = (face: readonly number[]) => face.every((v) => positions[v * 3 + 1] > 0);
+    return [subMesh({ positions, faces: faces.filter(top) }, 0, 1), subMesh({ positions, faces: faces.filter((f) => !top(f)) }, 0, 5)];
+  }
+
+  /** A cube of size 2 and, inside it, a cube of size 1 with its faces turned inwards: a box with a cavity. */
+  function shellAndCavity(): PolyMesh[] {
+    const inner = createPrimitive('cube', { size: 1 });
+    return [createPrimitive('cube', { size: 2 }), { positions: inner.positions, faces: inner.faces.map((f) => [...f].reverse()) }];
+  }
+
+  it.each([
+    ['difference', 'open parts', lidAndBox, 63, 64],
+    ['difference', 'a part turned inside out', shellAndCavity, 57, 56],
+    ['union', 'open parts', lidAndBox, 64, 64],
+  ])('%s with %s: keeps one modifier on the first part and says why', async (operation, _, meshes, before, after) => {
+    const { cutter, wall, modifier } = await wallAround(operation, meshes());
+    expect(evaluated(wall)).toBeCloseTo(before, 4);
+
+    const result = await run('asset.unlink', { ids: [cutter] });
+
+    expect(obj(wall).modifiers).toMatchObject([{ id: modifier, operation, targetId: result.objects[0] }]);
+    // The first part alone does not cut the same: an open one does nothing, and the shell has no cavity.
+    expect(evaluated(wall)).toBeCloseTo(after, 4);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('"Wand"');
+    expect(result.warnings[0]).toContain('not all closed, outward-facing solids');
   });
 
   it('is one undo step', async () => {
