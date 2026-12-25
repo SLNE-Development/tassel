@@ -79,7 +79,12 @@ function note(tracker: Tracker, docs: Readonly<Record<string, Doc>>, own: boolea
     // The content counts, not the Doc object: a rename, a save or a lock makes a new object but no edit.
     else if (tracker.seen[id].state !== doc.state) changed.add(id);
   }
-  if (own) for (const id of Object.keys(tracker.seen)) if (!Object.hasOwn(docs, id)) tracker.agentClosed.add(id);
+  if (own) {
+    const closedNow = Object.keys(tracker.seen).filter((id) => !Object.hasOwn(docs, id));
+    for (const id of closedNow) tracker.agentClosed.add(id);
+    // Closing the last tab opens an empty document in its place: that one is not the batch's work and stays.
+    if (closedNow.length > 0 && Object.keys(docs).every((id) => !Object.hasOwn(tracker.seen, id))) for (const id of Object.keys(docs)) tracker.agentCreated.delete(id);
+  }
   tracker.seen = docs;
 }
 
@@ -223,7 +228,7 @@ export const transactionCommands = [
     description:
       'End a transaction started with history_begin_transaction by undoing what the batch\'s own commands did: documents they changed are exactly as before (including their undo history), documents they opened are closed. ' +
       'Everything else is left alone, including its undo history: documents the user opened or edited in the editor meanwhile, and the calls of another MCP client (only commands labelled with the transaction by the backend count as the batch). ' +
-      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. A document counts as saved afterwards only if its file has the restored content (a save during the batch, a rename or a lost file leave it unsaved). Documents that were open at the begin and are closed now, by the batch itself or by somebody else, are listed as notRestored with closedBy ("batch" or "other"): they cannot be brought back; if no document could be restored or closed because of that, rolledBack is false with a reason. If the rollback closes the last open document, an empty one is opened. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
+      'A document somebody else opened that the batch then edited keeps the batch\'s edits (it is not restored). A document both the batch and the user changed is restored too but keeps the discarded state as one redo step (which brings back the batch result too); a document the batch opened and the user then edited stays open. A document counts as saved afterwards only if its file has the restored content (a save during the batch, a rename or a lost file leave it unsaved). Documents the batch changed or closed that are closed now are listed as notRestored with closedBy ("batch" or "other"): they cannot be brought back; if no document could be restored or closed because of that, rolledBack is false with a reason. Without labelled commands nothing is known about who closed what, so notRestored is not reported. The empty document that opens when the batch closes the last tab stays open. If the rollback closes the last open document, an empty one is opened. Without labelled commands (a transaction not started by a batch) every change since the begin counts as the batch\'s.',
     params: z.object({ label: labelParam }),
     history: false,
     run(ctx, p) {

@@ -331,6 +331,17 @@ describe('a rollback tells what it could not put back (#123)', () => {
     expect(app.docs[first].state).toBe(before);
   });
 
+  it('keeps the empty document that opened when the batch closed the last tab, and says nothing was undone', async () => {
+    const first = doc().id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: first });
+    const placeholder = doc().id;
+    expect(placeholder).not.toBe(first);
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, closed: 0, notRestored: [{ id: first, closedBy: 'batch' }] });
+    expect(app.docOrder).toEqual([placeholder]);
+  });
+
   it('is not a rollback when the batch only closed a document', async () => {
     const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
     await agent('history.begin_transaction', { label: 'tx' });
