@@ -32,6 +32,8 @@ export interface TesselNode {
   empty?: EmptyDisplay;
   /** World scale of an object without a mesh whose node is unscaled. */
   scale?: Vec3;
+  /** The scale of a mesh node that is written with a scale of 0 because its object is hidden (an animation shows it later): the one it has when shown. */
+  showScale?: Vec3;
   inheritScale?: false;
   /** Names of the group of a child and the groups around it, outermost first, if it is not the group of its parent; null = none. */
   group?: string[] | null;
@@ -106,6 +108,17 @@ export interface NodeOptions {
   own?: ReadonlySet<string>;
   /** Objects whose scale must be apart from their hierarchy node whatever it is (e.g. because it is animated). Implies `own`. */
   split?: ReadonlySet<string>;
+  /** Objects that are hidden in the document but written because an animation shows them: their mesh nodes get a scale of 0 (the real one goes to `extras.tessel.showScale`). */
+  hidden?: ReadonlySet<string>;
+}
+
+/** One node of the geometry of an object with several pieces (an asset with several parts, an instance set). */
+export interface PieceNode {
+  node: number;
+  /** The id of the piece in the resolved document (`flattenAssets`). */
+  itemId: string;
+  /** Position in the list of pieces of the object. */
+  part: number;
 }
 
 export interface ObjectNode {
@@ -114,6 +127,8 @@ export interface ObjectNode {
   /** Index of the node with the mesh: the same one, an inner one, or null if the object has no mesh node of its own. */
   mesh: number | null;
   split: boolean;
+  /** The nodes below the hierarchy node that show the geometry of an object with several pieces; empty for any other object. */
+  pieces: PieceNode[];
 }
 
 export interface NodePlan {
@@ -241,8 +256,11 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     meshes.push({ node: nodes[index], parts, name });
     return index;
   };
+  /** A hidden object that an animation shows is written with a scale of 0, and the scale it has when shown is noted. */
+  const hiddenAs = (id: string, transform: Transform, note?: TesselNode): [Transform, TesselNode | undefined] =>
+    options.hidden?.has(id) ? [{ ...transform, scale: [0, 0, 0] }, { ...note, showScale: transform.scale }] : [transform, note];
   // Parents may come later in the outliner than their children.
-  const place = (id: string): Transform | null => {
+  const place =(id: string): Transform | null => {
     if (!hierarchy.has(id)) return null;
     const known = frames.get(id);
     if (known) return known;
@@ -264,7 +282,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
       for (const piece of parts) {
         const index = addMesh(piece[0].name, piece, piece[0].transform);
         attach(parent, index);
-        if (single) objects.set(id, { node: index, mesh: index, split: false });
+        if (single) objects.set(id, { node: index, mesh: index, split: false, pieces: [] });
       }
       continue;
     }
@@ -282,17 +300,28 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     }
     let index: number;
     let mesh: number | null = null;
-    if (single && !split) index = mesh = addMesh(obj.name, parts[0], local, note);
-    else {
+    const pieceNodes: PieceNode[] = [];
+    if (single && !split) {
+      const [shown, shownNote] = hiddenAs(id, local, note);
+      index = mesh = addMesh(obj.name, parts[0], shown, shownNote);
+    } else {
       const node: Json = {};
       writeTransform(node, local);
       index = add(obj.name, node, note);
       if (single) {
-        mesh = addMesh(`${obj.name}_mesh`, parts[0], { position: [0, 0, 0], rotation: [0, 0, 0], scale: obj.transform.scale }, { kind: 'mesh', name: obj.name });
+        const [shown, shownNote] = hiddenAs(id, { position: [0, 0, 0], rotation: [0, 0, 0], scale: obj.transform.scale }, { kind: 'mesh', name: obj.name });
+        mesh = addMesh(`${obj.name}_mesh`, parts[0], shown, shownNote);
         attach(index, mesh);
-      } else for (const piece of parts) attach(index, addMesh(piece[0].name, piece, localTransform(frame, piece[0].transform)));
+      } else {
+        parts.forEach((piece, part) => {
+          const [shown, shownNote] = hiddenAs(id, localTransform(frame, piece[0].transform));
+          const pieceNode = addMesh(piece[0].name, piece, shown, shownNote);
+          attach(index, pieceNode);
+          pieceNodes.push({ node: pieceNode, itemId: piece[0].id, part });
+        });
+      }
     }
-    objects.set(id, { node: index, mesh, split });
+    objects.set(id, { node: index, mesh, split, pieces: pieceNodes });
     if (parent) attachments.push([parent.id, index]);
     else attach(nodeOfGroup(groupOf(obj)), index);
   }

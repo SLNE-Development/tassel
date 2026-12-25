@@ -18,7 +18,7 @@ export function readsObjects(json: Json, hierarchy: ImportHierarchy = 'auto'): b
   // Other programs may drop what is noted on the file, but keep the notes on nodes. Changed names say nothing about parents.
   return list(json.nodes).some((node) => {
     const note = node?.extras?.tessel;
-    return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'inheritScale', 'group'].some((key) => key in note);
+    return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'showScale', 'inheritScale', 'group'].some((key) => key in note);
   });
 }
 
@@ -117,12 +117,26 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
       return group;
     };
 
+    /** The scale of a node as its object has it: a hidden object is written with a scale of 0 and notes the one it has when shown. */
+    const shownScale = (node: Object3D): Vec3 | null => {
+      const shown = noteOf(node).showScale;
+      return isVec3(shown) && shown.every((v) => v !== 0) ? shown : null;
+    };
+    const scaleOf = (node: Object3D): Vec3 => shownScale(node) ?? (node.scale.toArray() as unknown as Vec3);
+    const matrixOf = (node: Object3D): Matrix4 => {
+      const shown = shownScale(node);
+      if (!shown) return node.matrixWorld;
+      const local = new Matrix4().compose(node.position, node.quaternion, new Vector3(...shown));
+      return node.parent ? node.parent.matrixWorld.clone().multiply(local) : local;
+    };
+
     const placeOf = (node: Object3D, signs: Vec3) => {
-      const transform = signedTransform(node.matrixWorld, signs);
+      const matrix = matrixOf(node);
+      const transform = signedTransform(matrix, signs);
       if (transform) return { transform, bake: null };
       // No transform form: baked into the vertices, but about the origin of the node, which is where it turns.
-      const { position } = closestTransform(node.matrixWorld);
-      return { transform: { position, rotation: [0, 0, 0], scale: [1, 1, 1] } as Transform, bake: node.matrixWorld.clone().setPosition(0, 0, 0) };
+      const { position } = closestTransform(matrix);
+      return { transform: { position, rotation: [0, 0, 0], scale: [1, 1, 1] } as Transform, bake: matrix.clone().setPosition(0, 0, 0) };
     };
 
     let keys = 0;
@@ -133,7 +147,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
     };
     const visit = (node: Object3D, parent: ImportedObject | null, parentGroup: number | null, parentSigns: Vec3) => {
       if (skipped.get(node)) return;
-      const signs = times(parentSigns, sign(node.scale.toArray() as unknown as Vec3));
+      const signs = times(parentSigns, sign(scaleOf(node)));
       const group = parent ? undefined : groupOfNode.get(node);
       if (group !== undefined) {
         for (const child of below(node)) visit(child, null, group, signs);
@@ -148,7 +162,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
 
       let object: ImportedObject | undefined;
       if (mesh) {
-        const added = addMesh(mesh as Mesh, ownGroup, placeOf(mesh, inner ? times(signs, sign(inner.scale.toArray() as unknown as Vec3)) : signs));
+        const added = addMesh(mesh as Mesh, ownGroup, placeOf(mesh, inner ? times(signs, sign(scaleOf(inner))) : signs));
         added.forEach((one, i) => link(one, i === 0 ? parent : added[0]));
         object = added[0];
         if (object) object.name = nameOf(node);

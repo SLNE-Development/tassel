@@ -343,7 +343,10 @@ describe('assets and instance sets as parents and children', () => {
     const flat = flattenAssets(before);
     const plan = planNodes(before, flat, collectItems(flat), { own: new Set([alone]), split: new Set([root]) });
     expect([...plan.objects.keys()].sort()).toEqual([root, a, row, tip, alone].sort());
-    expect(plan.objects.get(root)).toMatchObject({ split: true });
+    expect(plan.objects.get(root)).toMatchObject({ split: true, pieces: [] });
+    // The nodes of the pieces of an object with several parts, and of every instance of a set.
+    expect(plan.objects.get(a)!.pieces.map((p) => [p.part, plan.nodes[p.node].name])).toEqual([[0, 'S1/Holz'], [1, 'S1/Stahl']]);
+    expect(plan.objects.get(row)!.pieces).toHaveLength(4);
     expect(plan.nodes[plan.objects.get(alone)!.node]).toMatchObject({ name: 'Allein', translation: [9, 0, 0] });
     expect(plan.nodes[plan.objects.get(alone)!.node].children).toHaveLength(2);
 
