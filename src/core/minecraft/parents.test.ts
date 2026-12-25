@@ -141,7 +141,9 @@ describe('opening a model with a parent', () => {
     expect(state.java!.parent).toBe('block/cube_all');
     expect(Object.keys(state.java!.display!)).toEqual(['gui']);
     const out = JSON.parse(exportJavaModel(state));
-    expect(out.elements[0].faces.north.texture).toBe('#all');
+    expect(out.elements[0].faces.north.texture).toBe('#north');
+    // The parent's references come along as references, so overriding "all" still changes every face.
+    expect(out.textures).toMatchObject({ all: 'mymod:block/gear', north: '#all' });
   });
 
   it('keeps only the reference when asked', async () => {

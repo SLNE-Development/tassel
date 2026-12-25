@@ -49,9 +49,10 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
   let vBase = 1;
   let vtBase = 1;
   let vnBase = 1;
-  for (const item of items) {
+  for (const [n, item] of items.entries()) {
     const mesh = worldMesh(item);
-    out.push(`o ${oneLine(item.name) || 'object'}`);
+    // An object with several materials is several items in a row (see `collectItems`).
+    if (item.id !== items[n - 1]?.id) out.push(`o ${oneLine(item.name) || 'object'}`);
     const p = mesh.positions;
     for (let i = 0; i < p.length; i += 3) out.push(`v ${num(p[i])} ${num(p[i + 1])} ${num(p[i + 2])}`);
 
@@ -183,13 +184,32 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
   };
 
   let lineStart = 0;
-  let lineNumber = 0;
-  while (lineStart < text.length) {
+  let linesRead = 0;
+  const readLine = () => {
     let lineEnd = text.indexOf('\n', lineStart);
     if (lineEnd === -1) lineEnd = text.length;
     const line = text.slice(lineStart, lineEnd).trim();
     lineStart = lineEnd + 1;
-    lineNumber++;
+    linesRead++;
+    return line;
+  };
+  while (lineStart < text.length) {
+    let line = readLine();
+    // The line the statement starts on, for error messages.
+    const lineNumber = linesRead;
+    // A trailing backslash continues the statement. Comments and names may just end in one.
+    if (!/^(#|(o|g|usemtl)\s)/.test(line)) {
+      if (line.endsWith('\\')) {
+        // Joined once at the end: appending line by line takes quadratic time.
+        const pieces: string[] = [];
+        while (line.endsWith('\\')) {
+          pieces.push(line.slice(0, -1));
+          line = lineStart < text.length ? readLine() : '';
+        }
+        pieces.push(line);
+        line = pieces.join(' ').trim();
+      }
+    }
     if (line.startsWith('# tessel:material ')) {
       // Written by Tessel's exporter: the material's real name for the space-free one in `usemtl`.
       const [written, ...real] = line.slice('# tessel:material '.length).trim().split(/\s+/);

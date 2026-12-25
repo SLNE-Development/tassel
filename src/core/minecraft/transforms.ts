@@ -22,19 +22,47 @@ export function transpose(m: Mat3): Mat3 {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 }
 
-/** Rotation matrix of Euler XYZ angles in degrees (Rx * Ry * Rz, as Tessel's transforms and Minecraft). */
+/** Rotation matrix of Euler XYZ angles in degrees (Rx * Ry * Rz, as Tessel's transforms). */
 export function eulerMatrix(deg: Readonly<Vec3>): Mat3 {
   const [x, y, z] = deg.map((d) => (d * Math.PI) / 180);
   const [a, b, c, d, e, f] = [Math.cos(x), Math.sin(x), Math.cos(y), Math.sin(y), Math.cos(z), Math.sin(z)];
   return [c * e, -c * f, d, a * f + b * e * d, a * e - b * f * d, -b * c, b * f - a * e * d, b * e + a * f * d, a * c];
 }
 
+/** Euler XYZ angles in degrees of a rotation matrix, unrounded. At y = +-90 (gimbal lock) z is 0. */
+function eulerDegrees(m: Mat3, lock = 0.9999999): Vec3 {
+  const deg = (r: number) => (r * 180) / Math.PI;
+  const y = Math.asin(Math.max(-1, Math.min(1, m[2])));
+  if (Math.abs(m[2]) < lock) return [deg(Math.atan2(-m[5], m[8])), deg(y), deg(Math.atan2(-m[1], m[0]))];
+  return [deg(Math.atan2(m[7], m[4])), deg(y), 0];
+}
+
 /** Euler XYZ angles in degrees of a rotation matrix (tidied). */
 export function matrixEuler(m: Mat3): Vec3 {
-  const deg = (r: number) => tidy((r * 180) / Math.PI);
-  const y = Math.asin(Math.max(-1, Math.min(1, m[2])));
-  if (Math.abs(m[2]) < 0.9999999) return [deg(Math.atan2(-m[5], m[8])), deg(y), deg(Math.atan2(-m[1], m[0]))];
-  return [deg(Math.atan2(m[7], m[4])), deg(y), 0];
+  return eulerDegrees(m).map(tidy) as Vec3;
+}
+
+// Minecraft (and Blockbench) evaluate an element rotation {x, y, z} as Rz * Ry * Rx, Tessel as Rx * Ry * Rz.
+// Rz(z) * Ry(y) * Rx(x) is the transpose of eulerMatrix(-x, -y, -z), which gives both directions. A rotation
+// about one axis is the same in both orders and stays as written (also beyond 90 degrees).
+const oneAxis = (deg: Readonly<Vec3>) => deg.filter((v) => v !== 0).length <= 1;
+const negate = (deg: Readonly<Vec3>): Vec3 => [-deg[0], -deg[1], -deg[2]];
+/** Only an exact gimbal lock: an element at 89.98 degrees must keep its other angles. */
+const EXACT_LOCK = 1 - 1e-12;
+
+/**
+ * Minecraft element rotation -> Tessel Euler XYZ with the same orientation. Kept to 1e-8 degrees, much finer
+ * than what is written to files: near gimbal lock, converting back magnifies the rounding.
+ */
+export function fromMinecraftRotation(deg: Readonly<Vec3>): Vec3 {
+  if (oneAxis(deg)) return [deg[0], deg[1], deg[2]];
+  return eulerDegrees(transpose(eulerMatrix(negate(deg))), EXACT_LOCK).map((v) => Math.round(v * 1e8) / 1e8 + 0) as Vec3;
+}
+
+/** Tessel Euler XYZ -> Minecraft element rotation with the same orientation. */
+export function toMinecraftRotation(deg: Readonly<Vec3>): Vec3 {
+  if (oneAxis(deg)) return [deg[0], deg[1], deg[2]];
+  return negate(eulerDegrees(transpose(eulerMatrix(deg)), EXACT_LOCK)).map(tidy) as Vec3;
 }
 
 const AXIS: Record<'x' | 'y' | 'z', number> = { x: 0, y: 1, z: 2 };
