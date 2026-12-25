@@ -9,12 +9,25 @@ type Params = Record<string, unknown>;
 
 /** The document that was shown when the pointer went down, while it is still down; a drag belongs to it. */
 let pressedDoc: string | null = null;
+/**
+ * The document that was shown when a colour picker opened. The page sees no pressed pointer while the native
+ * picker is dragged, so the picker holds its document itself, until it reports its end or the page is used again.
+ */
+let pickerDoc: string | null = null;
 
 export const pointerIsDown = (): boolean => pressedDoc !== null;
 
 if (typeof window !== 'undefined') {
   const release = () => (pressedDoc = null);
+  const closePicker = () => (pickerDoc = null);
+  const isColorInput = (e: Event) => (e.target as Partial<HTMLInputElement> | null)?.type === 'color';
   window.addEventListener('pointerdown', () => (pressedDoc = useApp.getState().activeDocId), true);
+  // Closing a picker without a change fires no event: the next press or key ends it as well.
+  window.addEventListener('pointerdown', closePicker, true);
+  window.addEventListener('keydown', closePicker, true);
+  window.addEventListener('click', (e) => isColorInput(e) && (pickerDoc = useApp.getState().activeDocId), true);
+  // Not in the capture phase: React hands out the last value first.
+  window.addEventListener('change', (e) => isColorInput(e) && closePicker());
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', release, true);
   // A release the page never saw (a native picker took it).
@@ -143,8 +156,10 @@ export function useDragEdit(): { current: LiveEdit | null } {
 
 /** The edit for the next value of a control: the running one, or a new one on the dragged document. */
 export function dragEdit(edit: { current: LiveEdit | null }): LiveEdit {
-  if (!pointerIsDown() && edit.current && !edit.current.onTarget()) edit.current = null;
-  return (edit.current ??= new LiveEdit(pressedDoc ?? undefined));
+  const held = pressedDoc ?? pickerDoc;
+  // Nothing holds the old edit (a key step whose end never came): the value is the shown document's.
+  if (held === null && edit.current && !edit.current.onTarget()) edit.current = null;
+  return (edit.current ??= new LiveEdit(held ?? undefined));
 }
 
 /**

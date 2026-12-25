@@ -120,6 +120,66 @@ describe('a drag and a tab switch', () => {
   });
 });
 
+describe('a colour picker and a tab switch', () => {
+  /** A window event of a colour input: the native picker sends no pointer events, only these. */
+  const picker = (type: string) => {
+    const event = new Event(type);
+    Object.defineProperty(event, 'target', { value: { type: 'color' } });
+    (dom.window.dispatchEvent as (e: Event) => boolean)(event);
+  };
+  async function field() {
+    let hook!: ReturnType<typeof live.useLiveEdit>;
+    function Field() {
+      hook = live.useLiveEdit();
+      return null;
+    }
+    const root = createRoot(dom.container() as unknown as Element);
+    await act(async () => root.render(<Field />));
+    // A real click: the pointer is up again when the picker opens.
+    const open = () => (dom.pointer('pointerdown'), dom.pointer('pointerup'), picker('click'));
+    const pick = (id: string, x: number) =>
+      act(async () => {
+        hook.scrub('scene.set_transform', move(id, x));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    const close = () => (hook.end(), picker('change'));
+    return { open, pick, close };
+  }
+
+  it('leaves the other document alone while the picker is open, and takes the next pick there', async () => {
+    const { a, b, inA, inB } = await twoDocuments();
+    const color = await field();
+    color.open();
+    await color.pick(inA, 1);
+    await store.execute('document.switch', { id: b });
+    await color.pick(inB, 5);
+    expect([position(a, inA)[0], position(b, inB)[0]]).toEqual([1, 0]);
+    color.close();
+    color.open();
+    await color.pick(inB, 7);
+    expect(position(b, inB)[0]).toBe(7);
+  });
+
+  it('belongs to the document it was opened in, even before the first colour', async () => {
+    const { b, inB } = await twoDocuments();
+    const color = await field();
+    color.open();
+    await store.execute('document.switch', { id: b });
+    await color.pick(inB, 5);
+    expect(position(b, inB)[0]).toBe(0);
+  });
+
+  it('holds nothing any more once it was closed without a change', async () => {
+    const { b, inB } = await twoDocuments();
+    const color = await field();
+    color.open();
+    await store.execute('document.switch', { id: b });
+    dom.pointer('keydown');
+    await color.pick(inB, 3);
+    expect(position(b, inB)[0]).toBe(3);
+  });
+});
+
 describe('a "last action" tweak', () => {
   it('does not add a second primitive when an agent command was queued before it', async () => {
     await live.runOp('scene.add_primitive', { type: 'cube' });
