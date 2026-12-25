@@ -29,7 +29,8 @@ describe('shortcuts of the pixel actions', () => {
   it('wins every one of its keys in the paint workspace of a Minecraft document', async () => {
     await execute('document.new', { format: 'minecraft_java' });
     useApp.setState({ workspace: 'paint' });
-    const bound = pixel.flatMap((a) => (a.keys ?? []).map((k) => [k, a.id] as const));
+    // The keys of a focused layer row are the row's own (rowKeys.ts), not global.
+    const bound = pixel.filter((a) => !a.id.includes('.layer_row_')).flatMap((a) => (a.keys ?? []).map((k) => [k, a.id] as const));
     expect(bound.length).toBeGreaterThan(10);
     for (const [combo, id] of bound) expect(resolve(combo), combo).toBe(id);
   });
@@ -46,7 +47,7 @@ describe('shortcuts of the pixel actions', () => {
   it('leaves the paint keys to the brush in a free document', async () => {
     await execute('document.new', {});
     useApp.setState({ workspace: 'paint' });
-    const bound = actions.filter((a) => a.id.startsWith('paint.')).flatMap((a) => (a.keys ?? []).map((k) => [k, a.id] as const));
+    const bound = actions.filter((a) => a.id.startsWith('paint.') && !a.id.includes('.layer_row_')).flatMap((a) => (a.keys ?? []).map((k) => [k, a.id] as const));
     expect(bound.length).toBeGreaterThan(5);
     for (const [combo, id] of bound) expect(resolve(combo), combo).toBe(id);
   });

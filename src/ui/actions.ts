@@ -582,6 +582,7 @@ function comboFits(combo: Combo, event: KeyEvent): boolean {
  * Whether a key press is one of the keys this action has now (the user's, the preset's or its own). For widgets
  * that handle a key of their own, such as a focused layer row: the action's context and availability are not
  * asked, only the format of the document and the keys, so the user's keymap decides what the widget reacts to.
+ * It sees key events only: a mouse button or wheel trigger given to such an action never reaches the widget.
  */
 export function matchesAction(event: KeyEvent, id: string): boolean {
   const action = findAction(id);

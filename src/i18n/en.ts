@@ -712,6 +712,7 @@ export const en: Dictionary = {
     removeLayer: 'Delete layer',
     layerRowRemove: 'Delete the layer in focus (layer list)',
     layerRowRename: 'Rename the layer in focus (layer list)',
+    layerRowRenamePixel: 'Rename the layer in focus (pixel layer list)',
     mergeDown: 'Merge down',
     flatten: 'Flatten to one layer',
     showLayer: (name: string) => `Show “${name}”`,

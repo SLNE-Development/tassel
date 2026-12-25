@@ -89,6 +89,7 @@ export function layerRowKeyDown(e: KeyboardEvent<HTMLElement>, on: LayerHandlers
   if (e.target !== row) return;
   const siblings = Array.from(row.parentElement!.children);
   const index = siblings.indexOf(row);
+  // Remove is asked before rename: a key the user gave to both removes.
   if (on.remove?.matches(e.nativeEvent)) {
     // Claimed even when nothing happens: otherwise the global shortcut deletes the object.
     e.preventDefault();

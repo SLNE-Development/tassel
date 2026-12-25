@@ -781,6 +781,7 @@ export const de = {
     removeLayer: 'Ebene löschen',
     layerRowRemove: 'Ebene im Fokus löschen (Ebenenliste)',
     layerRowRename: 'Ebene im Fokus umbenennen (Ebenenliste)',
+    layerRowRenamePixel: 'Ebene im Fokus umbenennen (Pixel-Ebenenliste)',
     mergeDown: 'Nach unten zusammenführen',
     flatten: 'Auf eine Ebene reduzieren',
     showLayer: (name: string) => `„${name}“ einblenden`,

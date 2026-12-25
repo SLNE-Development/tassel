@@ -1,6 +1,6 @@
 // The camera reset counter outlives the workspace: mounting the viewport again must not reset the camera.
 import { act, type ReactNode } from 'react';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDom } from '../testDom';
 
 const mocks = vi.hoisted(() => ({ resetCamera: vi.fn(), dispose: vi.fn(), setGizmoMode: vi.fn() }));
@@ -23,9 +23,7 @@ beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot;
   viewport = await import('./DisplayViewport');
   display = await import('./displayStore');
-  vi.spyOn(console, 'error').mockImplementation(() => {});
 }, 120_000);
-afterAll(() => vi.restoreAllMocks());
 
 beforeEach(() => {
   mocks.resetCamera.mockClear();

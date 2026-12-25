@@ -224,7 +224,7 @@ export function pixelActionDefs(): Action[] {
     define({ ...base, id: 'pixel.size_up', title: (t) => t.pixel.panel.sizeUp, keys: [']', 'Ctrl+Alt+]'], run: () => setPixelSize(usePixel.getState().size + 1) }),
     // The key of a focused layer row: the row's own key handler asks the keymap for it (rowKeys.ts), so it is
     // rebindable; elsewhere nothing is offered, hence no global `run`.
-    define({ formats: MINECRAFT_ONLY, available: () => false, hidden: true, id: 'pixel.layer_row_rename', title: (t) => t.paint.layerRowRename, keys: ['F2'], run: () => undefined }),
+    define({ formats: MINECRAFT_ONLY, available: () => false, hidden: true, id: 'pixel.layer_row_rename', title: (t) => t.paint.layerRowRenamePixel, keys: ['F2'], run: () => undefined }),
     define({ ...base, id: 'pixel.toggle_grid', title: (t) => t.pixel.panel.grid, run: () => usePixel.setState((s) => ({ grid: !s.grid })) }),
     define({ ...base, id: 'pixel.toggle_tiled', title: (t) => t.pixel.panel.tiled, run: () => usePixel.setState((s) => ({ tiled: !s.tiled })) }),
   ];
