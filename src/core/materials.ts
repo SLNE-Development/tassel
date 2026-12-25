@@ -38,17 +38,19 @@ const alphaDefaults: Required<AlphaValues> = { alphaMode: 'opaque', opacity: 1, 
 
 /**
  * The material without transparency fields that hold their default (or undefined), so that documents without
- * transparency are written as before. Everything that stores a material goes through this. The same object
- * if there is nothing to remove.
+ * transparency are written as before, and with the others in one order, so that saving gives the same text
+ * whatever order they were set in. Everything that stores a material goes through this. The same object if
+ * there is nothing to change.
  */
 export function withoutAlphaDefaults<T extends AlphaValues>(material: T): T {
-  const keys = (Object.keys(alphaDefaults) as (keyof AlphaValues)[]).filter(
-    (key) => key in material && (material[key] === undefined || material[key] === alphaDefaults[key]),
-  );
-  if (keys.length === 0) return material;
-  const result = { ...material };
-  for (const key of keys) delete (result as AlphaValues as Record<string, unknown>)[key];
-  return result;
+  const keys = Object.keys(alphaDefaults) as (keyof AlphaValues)[];
+  const kept = keys.filter((key) => material[key] !== undefined && material[key] !== alphaDefaults[key]);
+  const present = Object.keys(material).filter((key) => (keys as string[]).includes(key));
+  if (present.join() === kept.join()) return material;
+  const result: Record<string, unknown> = { ...(material as Record<string, unknown>) };
+  for (const key of keys) delete result[key];
+  for (const key of kept) result[key] = material[key];
+  return result as T;
 }
 
 export interface MaterialAlpha {

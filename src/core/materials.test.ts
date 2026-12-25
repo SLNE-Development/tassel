@@ -34,6 +34,14 @@ describe('transparency in project files', () => {
     expect(stored({ ...defaults, opacity: 0 })).toEqual(material({ opacity: 0 }));
   });
 
+  it('saves to the same text again whatever order the fields were set in', () => {
+    const text = rewritten(file({ opacity: 0.5 }));
+    const { state } = parseProject(text);
+    const edited = withoutAlphaDefaults({ ...state.materials.m, alphaMode: 'blend' as const });
+    const saved = serializeProject(createDoc('x', { ...state, materials: { m: edited } }));
+    expect(rewritten(saved)).toBe(saved);
+  });
+
   it('rejects values out of range', () => {
     for (const extra of [{ alphaMode: 'glass' }, { opacity: -0.1 }, { opacity: 1.1 }, { alphaCutoff: -1 }, { alphaCutoff: 2 }, { doubleSided: 1 }]) {
       expect(() => parseProject(file(extra)), JSON.stringify(extra)).toThrow(/^Not a valid Tessel file: /);

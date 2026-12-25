@@ -278,7 +278,7 @@ export const materialCommands = [
     id: 'material.list',
     title: 'Materialien auflisten',
     description:
-      'All materials of the active document with their values, maps (texture id per used slot; see texture.list) and objectIds (the objects using the material, placed assets included when a part shows it; empty for unused materials).',
+      'All materials of the active document with their values (alphaMode, opacity, alphaCutoff and doubleSided always filled in), maps (texture id per used slot; see texture.list) and objectIds (the objects using the material, placed assets included when a part shows it; empty for unused materials).',
     params: z.object({}),
     run(ctx) {
       const state = docState(ctx);
