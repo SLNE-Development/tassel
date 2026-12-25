@@ -82,11 +82,11 @@ impl Workspace {
   pub fn info(&self, project: Project) -> ProjectInfo {
     let root = Path::new(&project.path);
     let exists = root.is_dir();
-    let status = if exists { git::status(root).ok() } else { None };
+    let head = if exists { git::head_branch(root) } else { None };
     ProjectInfo {
       exists,
-      is_repo: status.as_ref().is_some_and(|s| s.is_repo),
-      branch: status.and_then(|s| s.branch),
+      is_repo: head.is_some(),
+      branch: head.flatten(),
       project,
     }
   }
@@ -209,13 +209,15 @@ impl Workspace {
 type Ws<'a> = State<'a, Arc<Workspace>>;
 
 #[tauri::command]
-pub fn project_list(ws: Ws<'_>) -> Vec<ProjectInfo> {
-  ws.list()
+pub async fn project_list(ws: Ws<'_>) -> Result<Vec<ProjectInfo>, String> {
+  let ws = ws.inner().clone();
+  blocking(move || Ok(ws.list())).await
 }
 
 #[tauri::command]
-pub fn project_add(ws: Ws<'_>, path: String, name: Option<String>) -> Result<ProjectInfo, String> {
-  ws.add(&path, name.as_deref())
+pub async fn project_add(ws: Ws<'_>, path: String, name: Option<String>) -> Result<ProjectInfo, String> {
+  let ws = ws.inner().clone();
+  blocking(move || ws.add(&path, name.as_deref())).await
 }
 
 #[tauri::command]
@@ -224,9 +226,9 @@ pub fn project_remove(ws: Ws<'_>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn project_rename(ws: Ws<'_>, id: String, name: String) -> Result<ProjectInfo, String> {
-  let project = ws.projects.rename(&id, &name)?;
-  Ok(ws.info(project))
+pub async fn project_rename(ws: Ws<'_>, id: String, name: String) -> Result<ProjectInfo, String> {
+  let ws = ws.inner().clone();
+  blocking(move || Ok(ws.info(ws.projects.rename(&id, &name)?))).await
 }
 
 #[tauri::command]

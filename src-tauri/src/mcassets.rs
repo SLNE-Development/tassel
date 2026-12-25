@@ -316,7 +316,7 @@ pub fn mc_assets_read(state: tauri::State<'_, McAssetsState>, path: String) -> R
   Ok(tauri::ipc::Response::new(bytes))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_assets_list(state: tauri::State<'_, McAssetsState>, prefix: String) -> Result<Vec<String>, String> {
   with_source(&state, |source| source.list(&prefix))
 }

@@ -45,3 +45,13 @@ fn a_commit_with_a_git_identity_does_not_ask_github() {
   assert_eq!(author(&project), "tester@example.com");
   assert!(server.requests().is_empty());
 }
+
+#[test]
+fn listing_projects_reads_the_branch_without_a_status_scan() {
+  let (_config, project, ws) = setup("ws-info", true);
+  // A status scan would have to read the index; a broken one shows that none happens.
+  std::fs::write(project.0.join(".git/index"), "not an index").unwrap();
+  let info = &ws.list()[0];
+  assert!(info.is_repo);
+  assert!(info.branch.is_some(), "a repository without commits has a branch already");
+}

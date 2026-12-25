@@ -165,6 +165,12 @@ fn current_branch(repo: &Repository) -> (Option<String>, bool) {
   }
 }
 
+/// The branch of a repository (None when detached) without looking at its files; None if the folder
+/// is no repository.
+pub fn head_branch(path: &Path) -> Option<Option<String>> {
+  Repository::open(path).ok().map(|repo| current_branch(&repo).0)
+}
+
 fn state_name(state: RepositoryState) -> &'static str {
   match state {
     RepositoryState::Clean => "clean",
