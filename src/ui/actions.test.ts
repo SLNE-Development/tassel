@@ -81,6 +81,25 @@ describe('the active document decides', () => {
   });
 });
 
+describe('Option+letter on another layout', () => {
+  const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: true, ...init }) as KeyboardEvent;
+  const azerty = { get: (code: string) => ({ KeyQ: 'a', KeyA: 'q' })[code] };
+
+  it('matches the layout character of the physical key, and falls back to QWERTY without a map', async () => {
+    const { setLayoutMap } = await import('./actions');
+    // macOS Option+A types "å" on QWERTY: the physical KeyA is the "a" of Alt+A.
+    expect(matchShortcut(key({ key: 'å', code: 'KeyA' }))?.id).toBe('edit.deselect');
+    expect(matchShortcut(key({ key: 'œ', code: 'KeyQ' }))).toBeUndefined();
+    setLayoutMap(azerty);
+    try {
+      expect(matchShortcut(key({ key: 'œ', code: 'KeyQ' }))?.id).toBe('edit.deselect');
+      expect(matchShortcut(key({ key: 'å', code: 'KeyA' }))).toBeUndefined();
+    } finally {
+      setLayoutMap(null);
+    }
+  });
+});
+
 describe('format guards', () => {
   it('moves the app-wide tool and workspace off what a Minecraft document does not have', () => {
     expect(fallbackFor({ tool: 'scale', workspace: 'paint' }, true)).toEqual({ tool: 'move' });

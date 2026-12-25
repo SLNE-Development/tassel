@@ -461,6 +461,40 @@ useKeymap.subscribe((state) => {
   bindings = buildBindings(state.overrides);
 });
 
+/** The part of the Keyboard Map API (`navigator.keyboard.getLayoutMap()`) the Option matching needs. */
+export interface LayoutMap {
+  get(code: string): string | undefined;
+}
+
+// Option+letter is matched by the layout's base character of the physical key. Chromium (WebView2) offers the
+// Keyboard Map API; Safari/WKWebView on macOS does not, and there the match falls back to assuming a QWERTY
+// layout (event.code "KeyA" is "a"), which is wrong on e.g. AZERTY or QWERTZ for the keys that differ.
+let layoutMap: LayoutMap | null = null;
+
+/** Replaces the cached layout map (tests inject one; null restores the QWERTY fallback). */
+export function setLayoutMap(map: LayoutMap | null): void {
+  layoutMap = map;
+}
+
+type KeyboardApi = { getLayoutMap?(): Promise<LayoutMap>; addEventListener?(type: 'layoutchange', listener: () => void): void };
+
+function loadLayoutMap(keyboard: KeyboardApi): void {
+  keyboard
+    .getLayoutMap?.()
+    .then((map) => {
+      layoutMap = map;
+    })
+    .catch(() => {});
+}
+
+if (typeof navigator !== 'undefined') {
+  const keyboard = (navigator as Navigator & { keyboard?: KeyboardApi }).keyboard;
+  if (keyboard?.getLayoutMap) {
+    loadLayoutMap(keyboard);
+    keyboard.addEventListener?.('layoutchange', () => loadLayoutMap(keyboard));
+  }
+}
+
 /** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
 const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
 
@@ -482,8 +516,13 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
     (combo.key.startsWith('numpad') ? combo.key === code : !numpad && (combo.key === key || altCodeMatch(combo.key)));
   // With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
   // Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
-  const altCodeMatch = (comboKey: string) =>
-    event.altKey && !event.ctrlKey && !/^[a-z0-9]$/i.test(event.key) && /^[a-z0-9]$/.test(comboKey) && code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
+  const altCodeMatch = (comboKey: string) => {
+    if (!event.altKey || event.ctrlKey || /^[a-z0-9]$/i.test(event.key) || !/^[a-z0-9]$/.test(comboKey)) return false;
+    // The layout's own base character for this physical key (AZERTY: KeyQ is "a"), when the browser can tell.
+    const base = layoutMap?.get(event.code)?.toLowerCase();
+    if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
+    return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
+  };
   // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
   return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

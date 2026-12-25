@@ -19,6 +19,8 @@ const ctx: CommandContext = {
 
 /** The command currently running or queued last; null when idle. */
 let tail: Promise<void> | null = null;
+/** True only while an executeExclusive task's synchronous start runs: a dev-only misuse check. */
+let inExclusiveStart = false;
 
 export interface ExecuteOptions {
   /**
@@ -57,6 +59,7 @@ export function setJobWrapper(wrapper: JobWrapper | null): void {
  * documents interleave at the granularity of whole commands.
  */
 export function execute(id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> {
+  if (import.meta.env.DEV && inExclusiveStart) console.warn(`execute("${id}") inside an executeExclusive task: awaiting it would deadlock; use the task's exec`);
   const def = commandsById.get(id);
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
@@ -91,7 +94,16 @@ export function executeExclusive<T>(task: (exec: (id: string, params?: unknown, 
     const run = () => runCommandOn(def, ctx, params, options?.documentId);
     return jobWrapper?.(id, params, options, run) ?? run();
   };
-  const start = async () => task(exec);
+  const start = async () => {
+    // Only the synchronous start of `task` is certainly the task's own code: later (after an await) a call
+    // cannot be told apart from unrelated code such as a subscriber queueing a command, so it is not checked.
+    inExclusiveStart = true;
+    try {
+      return task(exec);
+    } finally {
+      inExclusiveStart = false;
+    }
+  };
   const result = tail ? tail.then(start) : start();
   const settled: Promise<void> = result.then(
     () => undefined,

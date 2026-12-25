@@ -105,7 +105,7 @@ function modalBackdropActive(): boolean {
   return document.getElementById('root')?.getAttribute('aria-hidden') === 'true';
 }
 
-function modalDialogOpen(): boolean {
+export function modalDialogOpen(): boolean {
   const outsideHidden = modalBackdropActive();
   return Array.from(document.querySelectorAll(dialogCandidateSelector)).some((el) => isOpenModalDialog(el, outsideHidden));
 }

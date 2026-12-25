@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import { useT } from '../i18n';
 import { matchShortcut, runAction } from './actions';
+import { modalDialogOpen } from './useShortcuts';
 
 function formatNumber(value: number, locale: string): string {
   // Three decimals, or six for tiny values such as a merge distance of 0.0001.
@@ -21,6 +22,16 @@ function parse(text: string): number | null {
 export function historyAction(event: KeyboardEvent): 'edit.undo' | 'edit.redo' | null {
   const id = matchShortcut(event)?.id;
   return id === 'edit.undo' || id === 'edit.redo' ? id : null;
+}
+
+/**
+ * The history action a key press in the field hands to the document, or null when the field keeps the key.
+ * With a draft open the input's own native undo applies; behind a modal dialog the document is not the
+ * dialog's to undo, so the browser handles the key.
+ */
+export function fieldHistoryAction(draft: string | null, event: KeyboardEvent, modalOpen: boolean): 'edit.undo' | 'edit.redo' | null {
+  if (draft !== null || modalOpen) return null;
+  return historyAction(event);
 }
 
 /**
@@ -153,7 +164,7 @@ export function ScrubField({
         }}
         onKeyDown={(e) => {
           // With no draft the field holds nothing of its own to undo: the shortcut is the document's.
-          const history = draft === null ? historyAction(e.nativeEvent) : null;
+          const history = fieldHistoryAction(draft, e.nativeEvent, modalDialogOpen());
           if (history) {
             e.preventDefault();
             void runAction(history);
