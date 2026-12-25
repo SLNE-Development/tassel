@@ -1,7 +1,7 @@
 // Every MCP-executed command notes the document it ran against (the activity indicator on the tabs).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAgentActivity } from '../app/agentActivity';
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
 import { createAppState } from '../core/state';
 
 const responses: { requestId: string; ok: boolean; result: unknown; error: string | null }[] = [];
@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-const { handleCall } = await import('./mcp');
+const { cancelCall, handleCall } = await import('./mcp');
 
 const active = () => Object.keys(useAgentActivity.getState().lastCall);
 const call = async (command: string, params?: unknown) => {
@@ -75,5 +75,36 @@ describe('MCP calls and the activity per document', () => {
     // Noted when the call started; not again once the document is gone.
     expect(useAgentActivity.getState().lastCall[tree]).toBeGreaterThanOrEqual(at);
     expect(useApp.getState().docs[tree]).toBeUndefined();
+  });
+
+  it('does not run a call later that the backend gave up on while it was queued', async () => {
+    let release = () => {};
+    let started = () => {};
+    const baking = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    services.baker = {
+      bake: () =>
+        new Promise((resolve) => {
+          started();
+          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+        }),
+    };
+    try {
+      await execute('scene.add_primitive', { type: 'plane', name: 'Low' });
+      await execute('uv.unwrap', { objectId: 'Low', method: 'planar' });
+      const bake = execute('bake.ao', { targetId: 'Low', size: 16 });
+      await baking;
+      const queued = handleCall({ requestId: 'late', command: 'scene.add_primitive', params: { type: 'cube', name: 'Late' } });
+      cancelCall('late');
+      release();
+      await bake;
+      await queued;
+      expect(responses.at(-1)).toMatchObject({ requestId: 'late', ok: false, error: expect.stringContaining('withdrawn') });
+      const doc = useApp.getState().docs[stone];
+      expect(doc.state.order.map((o) => doc.state.objects[o].name)).not.toContain('Late');
+    } finally {
+      services.baker = null;
+    }
   });
 });

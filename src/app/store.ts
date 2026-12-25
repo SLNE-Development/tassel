@@ -31,6 +31,8 @@ export interface ExecuteOptions {
   documentId?: string;
   /** Who asked for the command: an AI client over MCP ('agent') or the user (default). Shown in the activity list. */
   origin?: 'agent' | 'user';
+  /** Aborting before the command has started (it still waits in the queue) drops it; once it runs, it runs to its end. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -61,7 +63,7 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
   const run = () => runCommandOn(def, ctx, params, options?.documentId);
-  const start = () => jobWrapper?.(id, params, options, run) ?? run();
+  const start = () => (options?.signal?.aborted ? Promise.reject(new Error(`"${id}" was withdrawn before it started`)) : (jobWrapper?.(id, params, options, run) ?? run()));
   const result = tail ? tail.then(start) : start();
   // A concurrent command (a render) runs beside the queue: nothing waits for it.
   if (def.concurrent) return result;

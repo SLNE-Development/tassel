@@ -15,7 +15,18 @@ use tokio::sync::oneshot;
 
 pub const MAIN_WINDOW: &str = "main";
 pub const CALL_EVENT: &str = "mcp://call";
+/// Sent when a call timed out, so the editor can drop it if it has not started yet: `{ requestId }`.
+pub const CANCEL_EVENT: &str = "mcp://cancel";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The error for a call the editor did not answer in time. The time counts from the request, also while it
+/// waited behind other commands.
+pub fn timeout_message(command: &str, timeout: Duration) -> String {
+  format!(
+    "The editor did not answer \"{command}\" within {} seconds. If the call was still waiting behind another command, it was withdrawn and will not run. If it had already started, it cannot be stopped and may still finish: check the document before repeating it.",
+    timeout.as_secs()
+  )
+}
 
 pub type Reply = Result<Value, String>;
 
@@ -132,10 +143,11 @@ impl Bridge {
       Ok(Err(_)) => Err(format!("The editor dropped the request for \"{command}\".")),
       Err(_) => {
         self.pending.lock().unwrap().remove(&request_id);
-        Err(format!(
-          "The editor did not answer \"{command}\" within {} seconds.",
-          timeout.as_secs()
-        ))
+        // Tell the editor to drop the call if it is still waiting behind another command.
+        if let Err(e) = window.emit_to(MAIN_WINDOW, CANCEL_EVENT, json!({ "requestId": request_id })) {
+          log::warn!("Could not withdraw the timed-out call {request_id}: {e}");
+        }
+        Err(timeout_message(command, timeout))
       }
     }
   }

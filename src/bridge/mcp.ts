@@ -35,6 +35,16 @@ interface McpCall {
 }
 
 const CALL_EVENT = 'mcp://call';
+/** Emitted by the backend when it gave up waiting for a call (`{ requestId }`): the call is dropped if it has not started. */
+const CANCEL_EVENT = 'mcp://cancel';
+
+/** Calls that have been received and not yet answered, by request id. */
+const inflight = new Map<string, AbortController>();
+
+/** The backend reported a time-out for this request: a call still waiting in the command queue must not run later. */
+export function cancelCall(requestId: string): void {
+  inflight.get(requestId)?.abort();
+}
 
 /** The command's input schema plus the optional `documentId` every tool call may carry (see `splitDocumentId`). */
 function inputSchema(def: (typeof commands)[number]): unknown {
@@ -108,18 +118,26 @@ function errorMessage(error: unknown): string {
 /** Runs one tool call of an MCP client and sends its result back. Exported for tests. */
 export async function handleCall({ requestId, command, params }: McpCall): Promise<void> {
   let response: { requestId: string; ok: boolean; result: unknown; error: string | null };
+  const controller = new AbortController();
+  inflight.set(requestId, controller);
   try {
     const call = splitDocumentId(command, params ?? {});
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
-    const result = await execute(command, call.params, call.documentId === undefined ? { origin: 'agent' } : { documentId: call.documentId, origin: 'agent' });
+    const result = await execute(
+      command,
+      call.params,
+      call.documentId === undefined ? { origin: 'agent', signal: controller.signal } : { documentId: call.documentId, origin: 'agent', signal: controller.signal },
+    );
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;
     if (typeof opened === 'string') noteAgentActivity(opened);
     else if (worked && own(useApp.getState().docs, worked)) noteAgentActivity(worked);
     response = { requestId, ok: true, result: result ?? null, error: null };
   } catch (error) {
     response = { requestId, ok: false, result: null, error: errorMessage(error) };
+  } finally {
+    inflight.delete(requestId);
   }
   try {
     await invoke('mcp_respond', response);
@@ -136,6 +154,7 @@ async function start(): Promise<void> {
   await listen<McpCall>(CALL_EVENT, (event) => {
     void handleCall(event.payload);
   });
+  await listen<{ requestId: string }>(CANCEL_EVENT, (event) => cancelCall(event.payload.requestId));
   await invoke('mcp_register_commands', { commands: buildManifest() });
 }
 
