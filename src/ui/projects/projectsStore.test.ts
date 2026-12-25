@@ -177,6 +177,51 @@ describe('git operations and open documents', () => {
     expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
   });
 
+  const ITEM = 'items/sword.json';
+  for (const [name, path, content] of [
+    ['is not a .tessel project', ITEM, '{"model":{}}'],
+    ['can no longer be loaded', 'models/chair.tessel', '<<<<<<< conflict'],
+  ] as const) {
+    it(`detaches a saved document whose changed file ${name}`, async () => {
+      const id = await openChair(false);
+      files[path] ??= '{}';
+      useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${ROOT}\\${path.replace('/', '\\')}` }));
+      onGit = () => (files[path] = content);
+      await store.pull();
+      expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
+      expect(unlinkNotices()).toHaveLength(1);
+    });
+  }
+
+  it('leaves a saved document of another format alone if its file did not change', async () => {
+    const id = await openChair(false);
+    files[ITEM] = '{}';
+    useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${ROOT}\\items\\sword.json` }));
+    await store.switchBranch('other');
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: `${ROOT}\\items\\sword.json`, dirty: false });
+  });
+
+  it('detaches unsaved documents before it reloads any other', async () => {
+    files['models/table.tessel'] = files['models/chair.tessel']!;
+    await store.openEntry('models/table.tessel');
+    const id = await openChair(true);
+    const remote = await remoteVersion();
+    let pathWhileLoading: string | null | undefined;
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      files['models/table.tessel'] = remote;
+      const count = Object.keys(useApp.getState().docs).length;
+      const stop = useApp.subscribe((app) => {
+        if (Object.keys(app.docs).length === count) return;
+        stop();
+        pathWhileLoading = app.docs[id]!.filePath;
+      });
+    };
+    await store.pull();
+    await store.continueGit();
+    expect(pathWhileLoading).toBeNull();
+  });
+
   it('keeps edits made while the pull is reloading', async () => {
     const id = await openChair(false);
     const remote = await remoteVersion();
@@ -281,6 +326,41 @@ describe('projects panel', () => {
     expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
     expect(useApp.getState().docs[asked]).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
     expect(useProjects.getState().replace).toBeNull();
+  });
+
+  for (const edit of [false, true]) {
+    it(`detaches another ${edit ? 'unsaved' : 'saved'} tab of the file that was replaced`, async () => {
+      const notices: { description?: unknown }[] = [];
+      const spy = vi.spyOn(toastManager, 'add').mockImplementation((toast) => (notices.push(toast), ''));
+      const other = await openChair(edit);
+      await execute('document.new', {});
+      await execute('scene.add_primitive', { type: 'uv_sphere' });
+      const written = doc().id;
+      // Another letter case: the same file on Windows.
+      useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[other]!, filePath: `${ROOT}\\Models\\Chair.tessel` }));
+      expect(await store.saveIntoProject('models', 'chair')).toBe(false);
+      await store.confirmReplace();
+      expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
+      expect(notices.map((n) => n.description)).toContain(getT().projects.replacedText(['chair']));
+      await store.openEntry('models/chair.tessel');
+      expect(useApp.getState().activeDocId).toBe(written);
+      spy.mockRestore();
+    });
+  }
+
+  it('keeps folders opened during a refresh filled, and closed ones closed', async () => {
+    files['d1/a.json'] = '{}';
+    files['d2/b.json'] = '{}';
+    await store.toggleDir('d2');
+    let answer = () => {};
+    onList = (dir) => (dir === '' ? new Promise<void>((resolve) => (answer = resolve)) : undefined);
+    const refreshed = store.refreshTree();
+    await store.toggleDir('d1');
+    await store.toggleDir('d2');
+    answer();
+    await refreshed;
+    expect([...useProjects.getState().expanded]).toEqual(['d1']);
+    expect(useProjects.getState().entries.d1?.map((e) => e.path)).toEqual(['d1/a.json']);
   });
 
   it('saves over the file of the document itself without asking', async () => {

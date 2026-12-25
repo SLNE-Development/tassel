@@ -7,7 +7,7 @@ import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
-import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, stemOf, withExtension } from './projectModel';
+import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension } from './projectModel';
 
 /** A dialog of the Projects panel that asks for a name. */
 export type NamePrompt =
@@ -140,6 +140,8 @@ export async function refreshTree(): Promise<void> {
       else expanded.delete(dir);
     }
     if (activeProject()?.id !== project.id) return;
+    // Folders opened while this was loading keep the listing they got then.
+    for (const dir of expanded) if (!dirs.includes(dir)) entries[dir] = get().entries[dir] ?? [];
     set({ entries, expanded });
     await refreshStatus();
   } catch (error) {
@@ -310,11 +312,24 @@ export async function createFolder(dir: string, name: string): Promise<void> {
  * Points an open document at another file without saving it: only path and name change, `dirty` stays.
  * Not a command (those are MCP tools), and not `document.mark_saved`, which also writes linked textures.
  */
-function relocateDoc(id: string, filePath: string | null, name?: string): void {
+function relocateDoc(id: string, filePath: string, name: string): void {
   useApp.setState((app) => {
     const doc = own(app.docs, id);
-    return doc ? withDoc(app, { ...doc, filePath, name: name ?? doc.name }) : app;
+    return doc ? withDoc(app, { ...doc, filePath, name }) : app;
   });
+}
+
+/** Cuts an open document loose from its file: what it holds is saved nowhere now, so it counts as unsaved. */
+function detachDoc(id: string): void {
+  useApp.setState((app) => {
+    const doc = own(app.docs, id);
+    return doc ? withDoc(app, { ...doc, filePath: null, dirty: true }) : app;
+  });
+}
+
+/** Stays until dismissed: the user has to know before saving. */
+function notifyDetached(description: string): void {
+  toastManager.add({ type: 'info', title: getT().projects.unlinkedTitle, description, timeout: 0 });
 }
 
 export async function renameEntry(from: string, newName: string, isDir: boolean): Promise<void> {
@@ -384,6 +399,10 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
       set({ replace: { projectId: project.id, docId, path } });
       return false;
     }
+    // Other tabs of this file hold its old content: saving one of them must not undo this write.
+    const others = Object.values(useApp.getState().docs).filter((o) => o.id !== doc.id && o.filePath !== null && samePath(o.filePath, filePath));
+    for (const other of others) detachDoc(other.id);
+    if (others.length > 0) notifyDetached(getT().projects.replacedText(others.map((o) => o.name)));
     await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
@@ -509,7 +528,8 @@ async function rewritingFiles<T>(project: ProjectInfo, run: () => Promise<T>, re
 /**
  * An unsaved document whose file changed or is gone is cut loose from it, so that the next save asks
  * for a path instead of overwriting the new version. Documents without unsaved changes are closed and
- * opened again from their file (all of them with `reloadAll`, otherwise those whose file changed).
+ * opened again from their file (all of them with `reloadAll`, otherwise those whose file changed);
+ * one whose changed file cannot be opened that way is cut loose as well.
  */
 async function followFiles(project: ProjectInfo, before: Map<string, string | null>, reloadAll: boolean): Promise<void> {
   const after = await readOpenFiles(project);
@@ -517,7 +537,7 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
   const changed = (relative: string) => typeof before.get(relative) !== 'string' || before.get(relative) !== after.get(relative);
   const unlinked: string[] = [];
   const unlink = (doc: Doc) => {
-    relocateDoc(doc.id, null);
+    detachDoc(doc.id);
     unlinked.push(doc.name);
   };
   // Unsaved documents first and without waiting in between, so none of them can be saved meanwhile.
@@ -533,6 +553,11 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
     }
     // A file that is gone on this branch: the document stays open as it is.
     if (typeof json !== 'string' || !(reloadAll || changed(relative))) continue;
+    // Only .tessel projects can be loaded again; Minecraft files and the like are not.
+    if (extensionOf(relative) !== 'tessel') {
+      if (changed(relative)) unlink(doc);
+      continue;
+    }
     try {
       const wasActive = useApp.getState().activeDocId === id;
       const fresh = (await execute('document.load', { json, filePath: doc.filePath, name: doc.name, activate: wasActive })) as { id: string };
@@ -545,14 +570,13 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
         if (old && wasActive) await execute('document.switch', { id });
       }
     } catch {
-      // Not a readable document any more: leave the open one as it is.
+      // Not a readable document any more.
+      const old = useApp.getState().docs[id];
+      if (old && changed(relative)) unlink(old);
     }
   }
 
-  if (unlinked.length === 0) return;
-  const t = getT().projects;
-  // Stays until dismissed: the user has to know before saving.
-  toastManager.add({ type: 'info', title: t.unlinkedTitle, description: t.unlinkedText(unlinked), timeout: 0 });
+  if (unlinked.length > 0) notifyDetached(getT().projects.unlinkedText(unlinked));
 }
 
 // ---- GitHub --------------------------------------------------------------------------------------

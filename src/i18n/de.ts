@@ -1194,7 +1194,9 @@ export const de = {
     proceed: 'Fortfahren',
     unlinkedTitle: 'Dokument von der Datei gelöst',
     unlinkedText: (names: readonly string[]) =>
-      `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Die ungespeicherten Änderungen bleiben geöffnet; beim nächsten Speichern wählst du einen Ort.`,
+      `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
+    replacedText: (names: readonly string[]) =>
+      `Die Datei wurde mit einem anderen Dokument überschrieben: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
     ok: 'OK',
     projectRoot: 'Projektordner',
     inFolder: (folder: string) => `In: ${folder}`,
