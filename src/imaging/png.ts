@@ -13,7 +13,7 @@ const crcTable = new Uint32Array(256).map((_, n) => {
 });
 
 /** CRC-32 as PNG chunks use it. */
-export function crc32(bytes: Uint8Array, start: number, end: number): number {
+function crc32(bytes: Uint8Array, start: number, end: number): number {
   let c = 0xffffffff;
   for (let i = start; i < end; i++) c = crcTable[(c ^ bytes[i]) & 255] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;

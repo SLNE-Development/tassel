@@ -1,6 +1,4 @@
 import {
-  ArrowDown,
-  ArrowUp,
   Bot,
   CheckCircle2,
   CircleAlert,
@@ -12,8 +10,6 @@ import {
   ListChecks,
   Loader2,
   PanelRightClose,
-  Pause,
-  Play,
   Save,
   Sparkles,
   Trash2,
@@ -22,7 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { cancelJob, clearFinishedJobs, moveJob, pauseJob, useJobs } from '../../app/jobs';
+import { cancelJob, clearFinishedJobs, useJobs } from '../../app/jobs';
 import { useApp } from '../../app/store';
 import { isFinished, type Job, type JobKind } from '../../core/jobs';
 import { documentName, useT } from '../../i18n';
@@ -62,10 +58,6 @@ function StatusIcon({ job }: { job: Job }) {
       return <CircleAlert size={14} className="shrink-0 text-danger" />;
     case 'cancelled':
       return <CircleSlash size={14} className="shrink-0 text-faint" />;
-    case 'paused':
-      return <Pause size={14} className="shrink-0 text-accent" />;
-    case 'queued':
-      return <Loader2 size={14} className="shrink-0 text-faint" />;
     default:
       return <Loader2 size={14} className="shrink-0 animate-spin text-accent" />;
   }
@@ -111,23 +103,21 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
               {job.width ? ` · ${job.width} × ${job.height}` : ''}
             </div>
           )}
-          {job.status !== 'queued' && (
-            <div className="tnum truncate">
-              {job.total !== null ? a.progress(job.done, job.total, unit) : a.progressOpen(job.done, unit)}
-              {job.rate ? ` · ${a.perSecond(job.rate)}` : ''}
-            </div>
-          )}
+          <div className="tnum truncate">
+            {job.total !== null ? a.progress(job.done, job.total, unit) : a.progressOpen(job.done, unit)}
+            {job.rate ? ` · ${a.perSecond(job.rate)}` : ''}
+          </div>
           {job.current && !finished && <div className="truncate text-faint">{job.current}</div>}
           <div className="tnum text-faint">
-            {job.status === 'queued' ? a.queued : `${a.elapsed} ${formatDuration(elapsed)}`}
-            {!finished && job.status !== 'queued' && job.eta !== undefined && job.eta !== null ? ` · ${a.eta} ${formatDuration(job.eta)}` : ''}
+            {a.elapsed} {formatDuration(elapsed)}
+            {!finished && job.eta !== undefined && job.eta !== null ? ` · ${a.eta} ${formatDuration(job.eta)}` : ''}
           </div>
         </div>
       </div>
 
       {percent !== null && !finished && (
         <div className="mt-1 h-1 overflow-hidden rounded-full bg-raised" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100}>
-          <div className={`h-full rounded-full ${job.status === 'paused' ? 'bg-faint' : 'bg-accent'}`} style={{ width: `${percent}%` }} />
+          <div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} />
         </div>
       )}
 
@@ -153,28 +143,7 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
       )}
 
       <div className="mt-1 flex items-center gap-0.5">
-        {job.status === 'queued' && (
-          <>
-            <Tip label={a.moveUp}>
-              <button aria-label={a.moveUp} className={iconButton} onClick={() => moveJob(job.id, -1)}>
-                <ArrowUp size={13} />
-              </button>
-            </Tip>
-            <Tip label={a.moveDown}>
-              <button aria-label={a.moveDown} className={iconButton} onClick={() => moveJob(job.id, 1)}>
-                <ArrowDown size={13} />
-              </button>
-            </Tip>
-          </>
-        )}
-        {job.canPause && (job.status === 'running' || job.status === 'paused') && (
-          <Tip label={job.status === 'paused' ? a.resume : a.pause}>
-            <button aria-label={job.status === 'paused' ? a.resume : a.pause} className={iconButton} onClick={() => pauseJob(job.id, job.status !== 'paused')}>
-              {job.status === 'paused' ? <Play size={13} /> : <Pause size={13} />}
-            </button>
-          </Tip>
-        )}
-        {!finished && (job.canCancel || job.status === 'queued') && (
+        {!finished && job.canCancel && (
           <Tip label={a.cancel}>
             <button aria-label={a.cancel} className={iconButton} onClick={() => cancelJob(job.id, a.cancelledByUser)}>
               <X size={13} />
@@ -196,7 +165,7 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
 
 /**
  * The activity panel: renders, batches, generators, checks, imports and saves - whether an AI client
- * started them over MCP or the user - with progress, the render queue and finished results.
+ * started them over MCP or the user - with progress and finished results.
  */
 export function ActivityPanel() {
   const t = useT();
@@ -204,7 +173,7 @@ export function ActivityPanel() {
   const running = jobs.some((job) => !isFinished(job.status));
   const now = useTick(running);
   const hasFinished = jobs.some((job) => isFinished(job.status));
-  // Running and queued work first (in queue order), then the finished entries, newest first.
+  // Running work first (oldest first), then the finished entries, newest first.
   const open = jobs.filter((job) => !isFinished(job.status));
   const done = jobs.filter((job) => isFinished(job.status)).reverse();
 

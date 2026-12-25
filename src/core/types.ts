@@ -695,28 +695,9 @@ export interface ScreenshotOptions {
   offscreen?: boolean;
   /** Draw with the studio renderer (src/studio) and these settings instead of the editor look. */
   studio?: StudioShot;
-  /** Extra images of the same picture, drawn with exactly its camera (single views only). */
-  passes?: ShotPasses;
   /** Encoding of the returned image (default PNG); `imageQuality` for JPEG / WebP (0..1). */
   imageType?: 'image/png' | 'image/jpeg' | 'image/webp';
   imageQuality?: number;
-}
-
-/** Extra images of a picture: linear depth and an object-id mask. */
-export interface ShotPasses {
-  /**
-   * 16-bit greyscale PNG of the distance along the viewing direction, from `near` (0) to `far` (65535):
-   * true = the clip planes of the picture, or a fixed range, so that several pictures can be compared.
-   */
-  depth?: boolean | { near: number; far: number };
-  /** 8-bit RGB PNG with every object in its own colour (`idColor` of its index in this list); black = nothing. */
-  ids?: readonly string[];
-}
-
-/** The extra images of one picture (base64 PNGs) and what their values mean. */
-export interface ShotPassImages {
-  depth?: { base64: string; near: number; far: number };
-  ids?: { base64: string };
 }
 
 /** What one view of a screenshot shows. */
@@ -742,8 +723,6 @@ export interface ScreenshotResult {
   width: number;
   height: number;
   backend: 'webgpu' | 'webgl2';
-  /** The extra images asked for with `passes`. */
-  passes?: ShotPassImages;
   /** MIME type of `base64` when another than PNG was asked for. */
   mimeType?: string;
 }
