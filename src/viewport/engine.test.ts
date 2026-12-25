@@ -208,3 +208,70 @@ describe('object gizmo drag', () => {
     expect(toasts()).toEqual([]);
   });
 });
+
+describe('screenshot during a gizmo drag', () => {
+  const shot = (shading?: 'wireframe' | 'material') => engine.service.screenshot({ width: 64, height: 64, view: 'current', fit: false, ...(shading ? { shading } : {}) });
+  /** The scene each picture and redraw went to, in order. */
+  const rendered = (): unknown[] => inside.renderer.render.mock.calls.map(([scene]: [unknown]) => scene);
+  const positionOf = (id: string) => inside.entries.get(id).group.position.x;
+
+  async function cube(): Promise<string> {
+    const { id } = await run('scene.add_primitive', { type: 'cube' });
+    return id;
+  }
+
+  it('leaves the drag running and draws the document apart, so that the rest of the drag counts', async () => {
+    const id = await cube();
+    const x = state().objects[id].transform.position[0];
+    startDrag();
+    moveGizmo(0.5);
+    // An agent changes what the gizmo would attach to and takes a picture with a look of its own.
+    await run('view.set_tool', { tool: 'select' });
+    inside.renderer.render.mockClear();
+    await shot('wireframe');
+
+    expect(rendered()[0]).toBe(inside.backStage.scene);
+    expect(inside.gizmo.object).toBe(inside.entries.get(id).group);
+    expect(inside.gizmo.axis).toBe('X');
+    expect(positionOf(id)).toBe(x + 0.5);
+    moveGizmo(0.5);
+    await release();
+    expect(state().objects[id].transform.position[0]).toBe(x + 1);
+  });
+
+  it('does not sync the scene on screen when the drag begins while it waits for textures', async () => {
+    const id = await cube();
+    let decoded!: () => void;
+    const waiting = new Promise<void>((resolve) => (decoded = resolve));
+    inside.surfaces.settled = vi.fn().mockReturnValueOnce(waiting).mockReturnValue(null);
+    const picture = shot('material');
+    await settle();
+    startDrag();
+    moveGizmo(1);
+    await run('view.set_tool', { tool: 'select' });
+    inside.renderer.render.mockClear();
+    decoded();
+    await picture;
+
+    expect(rendered()[0]).toBe(inside.backStage.scene);
+    expect(inside.gizmo.object).toBe(inside.entries.get(id).group);
+    expect(inside.gizmo.axis).toBe('X');
+    await release();
+  });
+
+  it('keeps the dragged objects of an animated document where they are while the camera is moved', async () => {
+    const id = await cube();
+      await run('anim.set_key', { ids: [id], frame: 0, position: [0, 0, 0] });
+    startDrag();
+    moveGizmo(1);
+    const doc = { id: useApp.getState().activeDocId, state: state() };
+    engine.service.getCamera(doc);
+    engine.service.setCamera({ position: [3, 3, 3] }, doc);
+    engine.service.setView('top', doc);
+    engine.service.frame([], doc);
+    await shot();
+
+    expect(positionOf(id)).toBe(1);
+    await release();
+  });
+});

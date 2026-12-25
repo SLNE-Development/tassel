@@ -631,6 +631,11 @@ export class ViewportEngine {
   }
 
   private sync(app: AppState): void {
+    // While a drag runs the scene on screen holds what is being dragged; syncing would take the gizmo away from it.
+    if (this.drag) {
+      this.needsSync = true;
+      return;
+    }
     const doc = app.docs[app.activeDocId];
     if (!doc) return;
 
@@ -1258,6 +1263,9 @@ export class ViewportEngine {
    * size, shading, which objects show, x-ray) is put back before this returns, in the same task as the
    * rendering, so the user never sees it and no state of the app is touched.
    *
+   * While a gizmo drag runs, the scene on screen is the user's: the visible document is then drawn like one
+   * in the background, from its state.
+   *
    * A document in the background (`doc` is not the visible tab) gets a scene of its own for the picture,
    * built from its state on the background stage and thrown away afterwards; geometry, materials and
    * textures come from the shared caches. It shows that document's selection and edit mode and uses its
@@ -1281,8 +1289,7 @@ export class ViewportEngine {
     if (!context) throw new Error('Could not create a canvas for the screenshot');
 
     // Drawn apart from the scene on screen: a document in the background, or (`offscreen`) the state that came with the call.
-    const apart = this.inBackground(doc) ?? (opts.offscreen && doc ? doc : null);
-    const look = this.shotLook(opts, apart !== null);
+    let apart = this.inBackground(doc) ?? (opts.offscreen && doc ? doc : null);
     const type = opts.imageType ?? 'image/png';
     const encode = (info: Omit<ScreenshotResult, 'base64'>): ScreenshotResult => {
       // The device may have been lost while drawing: the picture is then stale or blank.
@@ -1292,16 +1299,35 @@ export class ViewportEngine {
       const mimeType = url.slice(5, url.indexOf(';'));
       return { base64: url.slice(url.indexOf(',') + 1), ...info, ...(opts.imageType ? { mimeType } : {}) };
     };
-    if (!apart) return encode(await this.renderShot(opts, output, context, sheet, views, rects, look, this.docScene, this.stage, null));
+    let look = this.shotLook(opts, apart !== null);
+    if (!apart) {
+      const shot = this.drag ? null : await this.renderShot(opts, output, context, sheet, views, rects, look, this.docScene, this.stage, null);
+      if (shot) return encode(shot);
+      // A drag runs (or began while the picture waited for textures): the same picture, drawn apart.
+      apart = this.visibleDocument(doc);
+      const own = this.shotLook(opts, false);
+      look = () => {
+        const app = own();
+        return app === useApp.getState() ? this.screenLook(app) : app;
+      };
+    }
     const scene = new DocScene(this.looks);
     const stage = this.backgroundStage();
     stage.scene.add(scene.content);
     try {
-      return encode(await this.renderShot(opts, output, context, sheet, views, rects, look, scene, stage, apart));
+      // Never null: the scene made for this picture is not the one a drag works on.
+      return encode((await this.renderShot(opts, output, context, sheet, views, rects, look, scene, stage, apart))!);
     } finally {
       stage.scene.remove(scene.content);
       scene.dispose();
     }
+  }
+
+  /** The document a call is about (default: the active one) in the pose the viewport shows it in. */
+  private visibleDocument(doc: ViewDocument | undefined): ViewDocument {
+    const app = useApp.getState();
+    const open = app.docs[doc?.id ?? app.activeDocId] ?? app.docs[app.activeDocId];
+    return { id: open.id, state: this.displayed(open) };
   }
 
   /** The look a picture is drawn in: the app's, with the picture's own shading. */
@@ -1316,7 +1342,10 @@ export class ViewportEngine {
     };
   }
 
-  /** The rendering of `screenshot`: `scene` on `stage` is the scene on screen, or for `background` one made for this picture. */
+  /**
+   * The rendering of `screenshot`: `scene` on `stage` is the scene on screen, or for `background` one made for this picture.
+   * Null if a drag began before the scene on screen could be drawn.
+   */
   private async renderShot(
     opts: ScreenshotOptions,
     output: HTMLCanvasElement,
@@ -1328,7 +1357,7 @@ export class ViewportEngine {
     scene: DocScene,
     stage: Stage,
     background: ViewDocument | null,
-  ): Promise<Omit<ScreenshotResult, 'base64'>> {
+  ): Promise<Omit<ScreenshotResult, 'base64'> | null> {
     const { width, height } = output;
     /** Brings `scene` to the look of `app`. */
     const show = (app: AppState) => {
@@ -1349,6 +1378,7 @@ export class ViewportEngine {
       if (!decoding) break;
       await decoding;
     }
+    if (!background && this.drag) return null;
     this.guard.assertAvailable();
     if (this.disposed || !this.initialised) throw new Error('The 3D viewport is not available');
 
