@@ -34,7 +34,6 @@ export class ElementPicker {
   private readonly screen: Float32Array;
   /** Per vertex: 0 if it is behind the camera. */
   private readonly valid: Uint8Array;
-  private readonly orthographic: boolean;
   /** Depth extent of an orthographic mesh, the unit of its occlusion tolerance. */
   private readonly depthSpread: number;
   private readonly depth: Float32Array | null = null;
@@ -48,8 +47,13 @@ export class ElementPicker {
     private readonly height: number,
     occlusion: boolean,
     /**
+     * The kind of camera behind `matrix`. An orthographic projection has w = 1 everywhere, so 1/w cannot tell
+     * near from far; the matrix itself cannot be asked, rounding leaves its last row only almost (0, 0, 0, 1).
+     */
+    private readonly orthographic: boolean,
+    /**
      * Whether the projection uses a reversed depth range (near = 1), as the viewport's renderer does.
-     * Only orthographic views need it; perspective ones are told apart by w.
+     * Only orthographic views need it.
      */
     reversedDepth = true,
   ) {
@@ -58,9 +62,7 @@ export class ElementPicker {
     const count = p.length / 3;
     this.screen = new Float32Array(count * 3);
     this.valid = new Uint8Array(count);
-    // An orthographic projection has w = 1 everywhere, so 1/w cannot tell near from far.
     const zScale = Math.hypot(e[2], e[6], e[10]);
-    const orthographic = e[3] === 0 && e[7] === 0 && e[11] === 0 && e[15] === 1 && zScale > 0;
     const depthSign = reversedDepth ? 1 : -1;
     let low = Infinity;
     let high = -Infinity;
@@ -84,7 +86,6 @@ export class ElementPicker {
       }
       this.valid[i] = 1;
     }
-    this.orthographic = orthographic;
     this.depthSpread = orthographic && high > low ? high - low : 0;
     if (occlusion) {
       this.depth = new Float32Array(width * height).fill(-Infinity);

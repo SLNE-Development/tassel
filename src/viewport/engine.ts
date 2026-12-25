@@ -50,7 +50,7 @@ import { snapSteps, type SnapSteps } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
-import { DEFAULT_SPHERE, fitDistance, viewDirection } from './framing';
+import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
@@ -517,24 +517,7 @@ export class ViewportEngine {
 
   /** Poses `orthoCamera` from the user's camera and returns it. */
   private poseOrtho(): OrthographicCamera {
-    const camera = this.camera;
-    const target = this.orbit.target;
-    const distance = Math.max(camera.position.distanceTo(target), 1e-6);
-    const halfHeight = distance * Math.tan(MathUtils.degToRad(camera.fov) / 2);
-    const ortho = this.orthoCamera;
-    ortho.top = halfHeight;
-    ortho.bottom = -halfHeight;
-    ortho.left = -halfHeight * camera.aspect;
-    ortho.right = halfHeight * camera.aspect;
-    // Pulled far back along the viewing direction, so nothing near the target falls behind it.
-    const pull = Math.max(distance, 1) * 50;
-    ortho.position.copy(camera.position).sub(target).normalize().multiplyScalar(pull).add(target);
-    ortho.quaternion.copy(camera.quaternion);
-    ortho.near = pull * 0.01;
-    ortho.far = pull * 2;
-    ortho.updateProjectionMatrix();
-    ortho.updateMatrixWorld();
-    return ortho;
+    return poseOrthographic(this.orthoCamera, this.camera, this.orbit.target);
   }
 
   /**
@@ -880,7 +863,8 @@ export class ViewportEngine {
     // In wireframe shading the elements behind faces are visible, so they can be picked.
     const occlusion = useApp.getState().shading !== 'wireframe';
     // The projection matrix is built for the depth range the camera was last rendered with.
-    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, camera.reversedDepth);
+    const orthographic = (camera as OrthographicCamera).isOrthographicCamera === true;
+    const picker = new ElementPicker(view, matrix, Math.round(rect.width), Math.round(rect.height), occlusion, orthographic, camera.reversedDepth);
     return { edit, view, rect, picker };
   }
 
