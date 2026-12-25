@@ -276,6 +276,12 @@ function neighbourhood(before: PolyMesh, result: PolyMesh) {
   return { facesAt, resultFaces: (a: number, b: number) => edges.get(key(a, b)) ?? [] };
 }
 
+/** `{ newUvFaces }` for the faces of a boolean result that have no UVs of their own (cut from a shape without any). */
+export function newUvFaces(mesh: PolyMesh): { newUvFaces?: number[] } {
+  const faces = mesh.uvs?.flatMap((uv, f) => (uv.every((v) => v === 0) ? [f] : [])) ?? [];
+  return faces.length > 0 ? { newUvFaces: faces } : {};
+}
+
 // ---- Whole meshes --------------------------------------------------------------------------------
 
 /** Concatenates meshes (vertex indices shifted); UVs are kept when any mesh has them (others get zeros), marked edges of all. */
@@ -306,6 +312,12 @@ export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
 }
 
 /**
+ * Whether two coordinates are the same once stored: compact project files keep 7 significant digits, so
+ * the difference a save and reload makes grows with the value.
+ */
+const sameStored = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a));
+
+/**
  * A mesh that replaces `old` as a whole and does not say which edges are marked (mesh data from a
  * script or an agent): while faces and positions are the same, marked edges stay, and UVs if it brings none.
  */
@@ -314,7 +326,7 @@ export function keepData(old: PolyMesh, next: PolyMesh): PolyMesh {
   const same =
     old.positions.length === next.positions.length &&
     old.faces.length === next.faces.length &&
-    old.positions.every((v, i) => Math.abs(v - next.positions[i]) <= 1e-6) &&
+    old.positions.every((v, i) => sameStored(v, next.positions[i])) &&
     old.faces.every((face, f) => face.length === next.faces[f].length && face.every((v, c) => v === next.faces[f][c]));
   if (!same) return next;
   const uvs = next.uvs ?? old.uvs;

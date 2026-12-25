@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assertOwnMesh } from '../assets/refs';
+import { newUvFaces } from '../mesh/attributes';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { modifierCommandParams, modifierParams } from '../modifiers/schema';
 import { resolveObjectId } from '../refs';
@@ -154,7 +155,7 @@ export const modifierCommands = [
     id: 'modifier.apply',
     title: 'Modifikator anwenden',
     description:
-      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target), while the object is in edit mode and for a placed asset or instance set (its mesh belongs to the asset: asset.open, or asset.unlink for a single placed asset).',
+      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target), while the object is in edit mode and for a placed asset or instance set (its mesh belongs to the asset: asset.open, or asset.unlink for a single placed asset). Returns objectId, vertices and faces; after a boolean on an object with UVs, the faces of a shape without UVs are listed as `newUvFaces`.',
     params: z.object({ objectId: objectIdParam, modifierId: z.string() }),
     async run(ctx, p) {
       const { id, modifiers } = requireObject(docState(ctx), p.objectId);
@@ -171,7 +172,8 @@ export const modifierCommands = [
         object.modifiers.filter((m) => m !== modifier),
         mesh,
       );
-      return { objectId: id, vertices: mesh.positions.length / 3, faces: mesh.faces.length };
+      // Only a boolean brings surfaces of its own; the other modifiers copy or split the faces they have.
+      return { objectId: id, vertices: mesh.positions.length / 3, faces: mesh.faces.length, ...(modifier.type === 'boolean' ? newUvFaces(mesh) : {}) };
     },
   }),
 ];

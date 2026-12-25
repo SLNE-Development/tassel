@@ -341,6 +341,23 @@ describe('mesh commands and UVs', () => {
     expect('newUvFaces' in (await run(id, params))).toBe(false);
   });
 
+  it('modifier.apply names the new surfaces of a boolean, as scene.boolean does', async () => {
+    await run('edit.exit');
+    const { id: cutter } = await run('scene.add_primitive', { type: 'cube', size: 0.5 });
+    // The cutter has no UVs, so the faces it cuts have none.
+    await run('uv.clear', { objectId: cutter });
+    await run('scene.set_transform', { items: [{ id: cutter, position: [0, 1, 1] }] });
+    const direct = await run('scene.boolean', { objectId: cube, targetId: cutter, keepTarget: true });
+    expect(direct.newUvFaces.length).toBeGreaterThan(0);
+    await run('history.undo');
+    const { id: modifierId } = await run('modifier.add', { objectId: cube, type: 'boolean', operation: 'difference', targetId: cutter });
+    expect((await run('modifier.apply', { objectId: cube, modifierId })).newUvFaces).toEqual(direct.newUvFaces);
+    expect(commandsById.get('modifier.apply')!.description).toContain('newUvFaces');
+    // The other modifiers make no surfaces of their own.
+    const { id: mirrorId } = await run('modifier.add', { objectId: cutter, type: 'mirror', x: true });
+    expect('newUvFaces' in (await run('modifier.apply', { objectId: cutter, modifierId: mirrorId }))).toBe(false);
+  });
+
   it('mesh.fill gives the new face the UVs around the hole', async () => {
     await run('mesh.delete');
     expect(aligned().uvs!.length).toBe(5);

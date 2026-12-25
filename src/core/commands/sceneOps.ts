@@ -7,6 +7,7 @@ import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
 import { itemTransform } from '../instances/model';
+import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
 import { flipFaces } from '../mesh/ops/flip';
 import { carried } from '../mesh/ops/types';
@@ -91,12 +92,6 @@ function flipAll(mesh: PolyMesh): PolyMesh {
       mesh.faces.map((_, i) => i),
     ),
   );
-}
-
-/** `{ newUvFaces }` for the faces of a boolean result that have no UVs of their own (cut from a shape without any). */
-function newUvFaces(mesh: PolyMesh): { newUvFaces?: number[] } {
-  const faces = mesh.uvs?.flatMap((uv, f) => (uv.every((v) => v === 0) ? [f] : [])) ?? [];
-  return faces.length > 0 ? { newUvFaces: faces } : {};
 }
 
 /** Column `j` of a 3x3 matrix. */
