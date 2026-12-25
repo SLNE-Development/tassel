@@ -166,6 +166,7 @@ describe('a command that fails', () => {
     await t.run('scene.add_primitive', { type: 'cube' });
     await expect(promise).rejects.toThrow('boom');
     expect(t.app().docs[made]).toMatchObject({ dirty: true });
+    expect(t.app().activeDocId).toBe(made);
   });
 
   it('keeps what a refresh already took from the files, so that saving cannot write old pixels back', async () => {

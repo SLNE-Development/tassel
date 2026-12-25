@@ -51,11 +51,14 @@ function note(written: Written, before: AppState, after: AppState): void {
 function restored(app: AppState, written: Written, keepChanges: boolean): AppState {
   const docs: Record<string, Doc> = { ...app.docs };
   let changed = false;
+  // Documents left because others wrote to them.
+  const left = new Set<string>();
   for (const [id, { before, last, foreign }] of written.docs) {
     const now = own(docs, id);
     // A document that was closed meanwhile does not come back.
     if (!now || (before !== null && keepChanges)) continue;
     if (foreign || now !== last) {
+      left.add(id);
       if (!now.dirty) docs[id] = { ...now, dirty: true };
     } else if (before === null) delete docs[id];
     else docs[id] = before;
@@ -63,8 +66,8 @@ function restored(app: AppState, written: Written, keepChanges: boolean): AppSta
   }
   const docOrder = app.docOrder.filter((id) => own(docs, id));
   if (docOrder.length === 0) return app;
-  // The tab goes back only if nobody switched it since.
-  const back = written.tab && written.tab.last === app.activeDocId ? written.tab.before : undefined;
+  // The tab goes back only if nobody switched it since and nobody else worked in the document it shows.
+  const back = written.tab?.last === app.activeDocId && !left.has(app.activeDocId) ? written.tab.before : undefined;
   const activeDocId = [back, app.activeDocId].find((id) => id !== undefined && own(docs, id)) ?? docOrder[0];
   if (!changed && activeDocId === app.activeDocId) return app;
   return { ...app, docs, docOrder, activeDocId };
