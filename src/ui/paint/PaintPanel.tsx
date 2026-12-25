@@ -12,6 +12,7 @@ import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
 import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, unwrapTarget, updateLayer } from './paintActions';
 import { paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
+import { createThumbnailCache } from './thumbnailCache';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -30,7 +31,7 @@ const checker = {
 const THUMBNAIL_SIZE = 56;
 const THUMBNAILS_KEPT = 48;
 /** Small previews by the layer's PNG text: a layer keeps its image while only its opacity or name changes. */
-const thumbnails = new Map<string, string | Promise<string>>();
+const thumbnails = createThumbnailCache(THUMBNAILS_KEPT);
 
 async function makeThumbnail(data: string, width: number, height: number): Promise<string> {
   const scale = THUMBNAIL_SIZE / Math.max(width, height);
@@ -47,36 +48,21 @@ async function makeThumbnail(data: string, width: number, height: number): Promi
 
 function useLayerThumbnail(layer: PaintLayer, texture: Texture): string | null {
   const { data } = layer;
-  const [, setReady] = useState<string | null>(null);
+  const [, setReady] = useState<{ data: string } | null>(null);
   useEffect(() => {
-    if (typeof thumbnails.get(data) === 'string') return;
-    let pending = thumbnails.get(data) as Promise<string> | undefined;
-    if (!pending) {
-      pending = makeThumbnail(data, texture.width, texture.height);
-      thumbnails.set(data, pending);
-      pending.then(
-        (url) => {
-          thumbnails.set(data, url);
-          // The oldest go first; a layer that is still shown simply makes its preview again.
-          for (const key of thumbnails.keys()) {
-            if (thumbnails.size <= THUMBNAILS_KEPT) break;
-            thumbnails.delete(key);
-          }
-        },
-        () => thumbnails.delete(data),
-      );
-    }
     let mounted = true;
-    pending.then(
-      () => mounted && setReady(data),
-      () => undefined,
-    );
+    thumbnails
+      .retain(data, () => makeThumbnail(data, texture.width, texture.height))
+      .then(
+        () => mounted && setReady({ data }),
+        () => undefined,
+      );
     return () => {
       mounted = false;
+      thumbnails.release(data);
     };
   }, [data, texture.width, texture.height]);
-  const cached = thumbnails.get(data);
-  return typeof cached === 'string' ? cached : null;
+  return thumbnails.get(data) ?? null;
 }
 
 function Thumb({ url }: { url: string | null }) {
