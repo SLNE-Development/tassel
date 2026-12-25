@@ -1,8 +1,8 @@
 /** A leaf splits when it holds more triangles than this. */
 const LEAF_SIZE = 64;
-/** A split is made only if neither half gets more than this share of the triangles, and both together not more than the other. */
+/** A cut is made only if both halves together hold at most MAX_BOTH times the triangles; off the middle, neither may hold more than MAX_HALF of them. */
 const MAX_HALF = 0.8;
-const MAX_BOTH = 1.85;
+const MAX_BOTH = 1.6;
 /** Splits follow each other at most this deep. */
 const MAX_DEPTH = 40;
 
@@ -121,7 +121,7 @@ export function triangleTree(minU: number, maxU: number, minV: number, maxV: num
     }
   };
 
-  /** Collects the leaves the triangle in hand reaches, and with `add` files it there. */
+  /** Collects in `out` what is filed in the leaves the triangle in hand reaches; without `out`, files it in them. */
   const walk = (node: Node, depth: number, t: number[], out: number[][][] | null): void => {
     if (node.axis < 0) {
       if (out) out.push(node.list);

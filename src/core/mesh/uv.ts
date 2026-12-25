@@ -152,7 +152,7 @@ function trianglesOverlap(a: readonly number[], b: readonly number[], eps: numbe
 /**
  * The faces of a chart that can stay in it without covering each other: starting at the first face and growing
  * over edge neighbours, a face is kept if it does not overlap a face kept before it. `flat` holds u and v of each
- * vertex of the chart, projected and turned by `turnChart`; `bounds` are those of these points.
+ * vertex of the chart, projected and turned by `chartTurner`; `bounds` are those of these points.
  */
 function withoutOverlaps(
   mesh: PolyMesh,
