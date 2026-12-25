@@ -181,3 +181,27 @@ describe('smart unwrap of a surface with a long outline', () => {
     expect(calls).toBeLessThan(15_000_000);
   });
 });
+
+describe('smart unwrap of a fan around one vertex', () => {
+  /** A flat fan of `count` triangles around a centre: every triangle reaches the centre, so no cut can part them there. */
+  function fan(count: number): PolyMesh {
+    const positions: number[] = [0, 0, 0];
+    const faces: number[][] = [];
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * 2 * Math.PI;
+      positions.push(Math.cos(a), 0, Math.sin(a));
+    }
+    for (let i = 0; i < count; i++) faces.push([0, 1 + ((i + 1) % count), 1 + i]);
+    return { positions, faces };
+  }
+
+  it('compares each triangle with the earlier ones once, and files none of them twice', () => {
+    const count = 1500;
+    reset();
+    expect(unwrap(fan(count), { method: 'smart' }).charts).toBe(1);
+    // Each triangle meets all kept before it: count * (count - 1) / 2 entries, which is what a grid has to look at too.
+    expect(work.found).toBeLessThan(count * count * 0.55);
+    // A tree that cuts the centre into many cells would find the same triangles in every one of them.
+    expect(work.reached).toBeLessThan(count * 4);
+  });
+});
