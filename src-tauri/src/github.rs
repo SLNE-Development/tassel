@@ -187,6 +187,8 @@ pub struct GitHub {
   generation: AtomicU64,
   /// Set when GitHub rejects the token, until the next sign-in or sign-out.
   rejected: AtomicBool,
+  /// Held while the stored token and the remembered account change together (never across an await).
+  changes: Mutex<()>,
   http: reqwest::Client,
   /// `OAUTH` and `API`; tests point them at a local stand-in.
   oauth: String,
@@ -212,6 +214,7 @@ impl GitHub {
       pending: Mutex::new(None),
       generation: AtomicU64::new(0),
       rejected: AtomicBool::new(false),
+      changes: Mutex::new(()),
       http,
       oauth: OAUTH.into(),
       api: API.into(),
@@ -301,10 +304,13 @@ impl GitHub {
       user: None,
       token_rejected: false,
     };
-    if self.tokens.get()?.is_none() {
-      self.forget();
-      account.token_rejected = self.rejected.load(Ordering::SeqCst);
-      return Ok(account);
+    {
+      let _changes = self.changes.lock().unwrap();
+      if self.tokens.get()?.is_none() {
+        self.forget();
+        account.token_rejected = self.rejected.load(Ordering::SeqCst);
+        return Ok(account);
+      }
     }
     if let Some(user) = self.user.lock().unwrap().clone() {
       account.user = Some(user);
@@ -312,16 +318,22 @@ impl GitHub {
     }
     match self.fetch_user().await {
       Ok(user) => account.user = Some(user),
-      // The token is gone now: that is an answer, not a failure.
-      Err(_) if self.rejected.load(Ordering::SeqCst) => account.token_rejected = true,
+      // The token is gone now (rejected, or signed out meanwhile): that is an answer, not a failure.
+      Err(_) if self.tokens.get()?.is_none() => account.token_rejected = self.rejected.load(Ordering::SeqCst),
       Err(e) => return Err(e),
     }
     Ok(account)
   }
 
   async fn fetch_user(&self) -> Result<User, String> {
-    let value = self.api(reqwest::Method::GET, "/user", None).await?;
+    let token = self.stored_token()?;
+    let value = self.api_with(&token, reqwest::Method::GET, "/user", None).await?;
     let user = parse_user(&value).ok_or("GitHub sent an unexpected answer for the account")?;
+    let _changes = self.changes.lock().unwrap();
+    // Only for the account that is still signed in: a sign-out may have happened meanwhile.
+    if self.token().as_deref() != Some(token.as_str()) {
+      return Err("The GitHub sign-in changed while the account was loading.".into());
+    }
     self.remember(&user);
     Ok(user)
   }
@@ -392,9 +404,16 @@ impl GitHub {
           return Err(message);
         }
         Poll::Token(token) => {
-          *self.pending.lock().unwrap() = None;
-          self.tokens.set(&token)?;
-          self.forget();
+          {
+            let _changes = self.changes.lock().unwrap();
+            // Under the lock, so that a sign-out cannot come in between.
+            if self.generation.load(Ordering::SeqCst) != generation {
+              return Err(CANCELLED.into());
+            }
+            *self.pending.lock().unwrap() = None;
+            self.tokens.set(&token)?;
+            self.forget();
+          }
           return self.fetch_user().await;
         }
       }
@@ -408,6 +427,7 @@ impl GitHub {
 
   /// Forgets the token (it stays valid on GitHub until revoked there under Settings → Applications).
   pub fn logout(&self) -> Result<(), String> {
+    let _changes = self.changes.lock().unwrap();
     self.cancel_login();
     self.forget();
     self.rejected.store(false, Ordering::SeqCst);
@@ -426,6 +446,7 @@ impl GitHub {
       if status == Some(401) { "GitHub did not accept this token (wrong, expired or revoked).".into() } else { message }
     })?;
     let user = parse_user(&value).ok_or("GitHub sent an unexpected answer for the account")?;
+    let _changes = self.changes.lock().unwrap();
     self.cancel_login();
     self.tokens.set(token)?;
     self.remember(&user);
@@ -452,14 +473,24 @@ impl GitHub {
     Ok(value)
   }
 
-  /// A REST call with the stored token. A rejected token is removed, so the UI shows "signed out".
+  fn stored_token(&self) -> Result<String, String> {
+    self.tokens.get()?.ok_or_else(|| "You are not signed in to GitHub".into())
+  }
+
+  /// A REST call with the stored token.
   async fn api(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
-    let token = self.tokens.get()?.ok_or("You are not signed in to GitHub")?;
-    match self.request(&token, method, path, body).await {
+    self.api_with(&self.stored_token()?, method, path, body).await
+  }
+
+  /// A REST call with `token`, the stored one. If GitHub rejects it, it is removed, so the UI shows
+  /// "signed out".
+  async fn api_with(&self, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+    match self.request(token, method, path, body).await {
       Ok(value) => Ok(value),
       Err((Some(401), _)) => {
         // Not if the user has signed in anew in the meantime.
-        if self.token().as_deref() == Some(token.as_str()) {
+        let _changes = self.changes.lock().unwrap();
+        if self.token().as_deref() == Some(token) {
           self.forget();
           self.rejected.store(true, Ordering::SeqCst);
           let _ = self.tokens.delete();
@@ -917,6 +948,29 @@ mod tests {
       assert_eq!(old.join().unwrap().unwrap_err(), CANCELLED);
     });
     assert_eq!(pending_code(&github), Some("CODE-2".to_string()));
+  }
+
+  #[test]
+  fn signing_out_while_the_account_loads_stays_signed_out() {
+    let dir = TempDir::new("github-logout-loading");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let server = Server::new(move |_| {
+      let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
+      (200, user())
+    });
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    github.tokens.set("gho_secret").unwrap();
+    std::thread::scope(|scope| {
+      let loading = scope.spawn(|| run(github.account()));
+      wait_for(&server, 1);
+      github.logout().unwrap();
+      release.send(()).unwrap();
+      assert!(loading.join().unwrap().unwrap().user.is_none());
+    });
+    assert_eq!(github.identity(), None);
+    assert_eq!(GitHub::new(dir.0.join("github.json"), Box::new(MemoryStore::default())).identity(), None);
   }
 
   #[test]
