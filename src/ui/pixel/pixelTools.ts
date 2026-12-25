@@ -151,7 +151,8 @@ class PixelToolController {
   }
 
   down(p: PixelPointer): void {
-    if (!pixelSession.texture || pixelSession.busy || !pixelSession.onTarget) return;
+    // Commits may still be under way; a preview (another drag, an adjustment dialog) may not.
+    if (!pixelSession.texture || pixelSession.previewing || !pixelSession.onTarget) return;
     const ui = usePixel.getState();
     const at = pixelOf(p);
     if (ui.tool === 'picker' || (p.alt && ui.tool !== 'select' && ui.tool !== 'move')) {
@@ -192,7 +193,11 @@ class PixelToolController {
       case 'select': {
         const mode: SelectMode = p.shift ? 'add' : p.ctrl || p.alt ? 'subtract' : ui.selectMode;
         if (ui.selectKind === 'wand' || ui.selectKind === 'color') {
-          this.applySelection({ shape: ui.selectKind, x: at[0], y: at[1], tolerance: ui.tolerance }, mode, ui.selection);
+          const shape: SelectionShape = { shape: ui.selectKind, x: at[0], y: at[1], tolerance: ui.tolerance };
+          const known = pixelSession.known();
+          if (!known) this.applySelection(shape, mode, ui.selection);
+          // A fill on its way changes the pixels the colours are read from.
+          else void known.then(() => this.stillOn(on) && this.applySelection(shape, mode, usePixel.getState().selection));
           return;
         }
         this.drag = { on, kind: 'select', from: at, to: at, points: [at], mode, base: ui.selection };
@@ -254,6 +259,7 @@ class PixelToolController {
     }
     const ui = usePixel.getState();
     const commit = this.command(drag, ui);
+    const op = commit && this.op(commit);
     if (!commit) {
       pixelSession.show(null);
       return;
@@ -263,7 +269,8 @@ class PixelToolController {
       this.lastPoint = { at: points[points.length - 1], on: drag.on };
     }
     if (drag.kind === 'move' && ui.selection) this.shiftSelection(drag.dx, drag.dy, drag.on.within);
-    void pixelSession.commit(commit.id, commit.params);
+    pixelSession.release();
+    void pixelSession.commit(commit.id, commit.params, op);
   }
 
   cancel(): void {
@@ -315,43 +322,36 @@ class PixelToolController {
     }
   }
 
-  /** The op the preview shows: the same the command will build. */
   private preview(): void {
     const drag = this.drag;
+    if (!drag) return;
+    const cmd = this.command(drag, usePixel.getState());
+    pixelSession.show(cmd && this.op(cmd));
+  }
+
+  /** What the command will do to the layer, for the preview: the same op the command builds. */
+  private op(cmd: { id: string; params: Record<string, unknown> }): PixelOp | null {
     const texture = pixelSession.texture;
-    if (!drag || !texture) return;
-    const ui = usePixel.getState();
-    const cmd = this.command(drag, ui);
-    if (!cmd) {
-      pixelSession.show(null);
-      return;
-    }
+    if (!texture) return null;
     const p = cmd.params as Record<string, never>;
     const state = selectDocState(useApp.getState());
     const selection = p.selection as SelectionShape[] | undefined;
     const mirror = p.mirror ? pixelMirror(state, texture, p.mirror, p.frame) : undefined;
     const paint = { color: p.color, opacity: p.opacity, blend: p.blend, lockAlpha: p.lockAlpha, erase: p.erase } as PixelPaint;
-    let op: PixelOp;
     switch (cmd.id) {
       case 'paint.pixel_stroke':
-        op = { op: 'stroke', points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, pixelPerfect: p.pixelPerfect, paint, mirror, selection };
-        break;
+        return { op: 'stroke', points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, pixelPerfect: p.pixelPerfect, paint, mirror, selection };
       case 'paint.copy_brush':
-        op = { op: 'copy_brush', mode: p.mode, points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, offset: p.offset, source: p.source, paint, selection };
-        break;
+        return { op: 'copy_brush', mode: p.mode, points: p.points, breaks: p.breaks, brush: { size: p.size, shape: p.shape }, offset: p.offset, source: p.source, paint, selection };
       case 'paint.shape':
-        op = { op: 'shape', shape: p.shape, from: p.from, to: p.to, filled: p.filled, lineWidth: p.lineWidth, paint, mirror, selection };
-        break;
+        return { op: 'shape', shape: p.shape, from: p.from, to: p.to, filled: p.filled, lineWidth: p.lineWidth, paint, mirror, selection };
       case 'paint.gradient':
-        op = { op: 'gradient', from: p.from, to: p.to, colors: p.colors, paint, selection };
-        break;
+        return { op: 'gradient', from: p.from, to: p.to, colors: p.colors, paint, selection };
       case 'paint.move_pixels':
-        op = { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy, within: p.within };
-        break;
+        return { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy, within: p.within };
       default:
-        return;
+        return null;
     }
-    pixelSession.show(op);
   }
 
   private async fill(p: PixelPointer, at: Px): Promise<void> {

@@ -321,7 +321,8 @@ describe('a drag whose target changes', () => {
     const { a } = await two();
     pixelTools.down(at(1, 1));
     await execute('paint.pixel_stroke', { textureId: a, points: [[8, 8]], color: '#ff0000' });
-    await settled(a);
+    // The drag's preview stays over the reload, so the session remains busy.
+    await vi.waitFor(() => expect(pixelSession.texture).toBe(state().textures[a]));
     pixelTools.move(at(3, 1));
     pixelTools.up();
     await settled(a);

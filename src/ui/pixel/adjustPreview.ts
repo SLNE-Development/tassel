@@ -71,8 +71,9 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
       if (!open) return;
       if (!adjust || wanted() !== target || !pixelSession.onTarget) return end();
       stop();
+      pixelSession.release();
       try {
-        await pixelSession.commit('paint.adjust', { adjust, selection });
+        await pixelSession.commit('paint.adjust', { adjust, selection }, { op: 'adjust', adjust, selection });
       } finally {
         gone();
       }
@@ -85,5 +86,6 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
 export function commitAdjust(adjust: Adjustment): Promise<void> {
   // While another texture or layer is still loading, the one shown is not the one meant.
   if (!pixelSession.onTarget) return Promise.resolve();
-  return runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection: selectionParam() }));
+  const selection = selectionParam();
+  return runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection }, { op: 'adjust', adjust, selection }));
 }

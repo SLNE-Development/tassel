@@ -79,7 +79,8 @@ export const clearUnusedSpace = () => onTexture((texture) => execute('paint.clea
 export function clearSelectedPixels(): Promise<void> {
   // While another texture or layer is still loading, the one shown is not the one meant.
   if (!pixelSession.onTarget) return Promise.resolve();
-  return runPixel(() => pixelSession.commit('paint.clear', { selection: toolSelection() }));
+  const selection = toolSelection();
+  return runPixel(() => pixelSession.commit('paint.clear', { selection }, { op: 'clear', selection }));
 }
 
 /** The smallest rectangle around the selected pixels, or null when nothing is selected. */
