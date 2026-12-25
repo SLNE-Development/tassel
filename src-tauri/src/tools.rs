@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::batch;
-use crate::bridge::{CALL_TIMEOUT, Frontend};
+use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER};
 use crate::files;
 use crate::workspace_tools;
 
@@ -73,7 +73,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         does not hold (made while saving): save again. library { written, failed, skipped } lists the linked textures \
         written to their texture library files; skipped ones were not written because that file has newer pixels. \
         Other open tabs of the written file are detached from it, keeping their content as unsaved \
-        (listed in detached), and the user is told.",
+        (listed in detached), and the user is told. \
+        Refused while git_pull or git_switch_branch is rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -137,7 +138,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
         files lists the absolute path of every file written (the main file first). This does not save the project \
         - use file_save for that. Writing a .json over a file another open document belongs to detaches that \
-        document from it (listed in detached), and the user is told.",
+        document from it (listed in detached), and the user is told. Writing a .json is refused while git_pull or \
+        git_switch_branch is rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -890,9 +892,12 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   Ok(result)
 }
 
+const EDITOR_BUSY: &str = "the editor did not respond in time. Try again in a moment.";
+
 /// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
 async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
-  frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await.map(drop)
+  let reply = frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await;
+  reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
 }
 
 /// Tells the editor that `path` was just written: other open tabs of that file are detached from it, as
@@ -914,7 +919,10 @@ fn add_replaced(result: &mut Value, replaced: Result<Value, String>) {
         result["detached"] = reply["detached"].take();
       }
     }
-    Err(e) => result["warning"] = json!(format!("The file was written, but open tabs of it could not be checked: {e}")),
+    Err(e) => {
+      let reason = if e.contains(NO_ANSWER) { EDITOR_BUSY.to_string() } else { e };
+      result["warning"] = json!(format!("The file was written, but open tabs of it could not be checked: {reason}"));
+    }
   }
 }
 

@@ -86,6 +86,8 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   // Like the MCP export (src-tauri/src/tools.rs): the machine data of a factory model is not overwritten.
   const model = factoryModelName(path);
   if (model !== null) throw new Error(getT().files.factoryExport(fileName(path), model));
+  // A Minecraft model may be an open document's file.
+  if (format === 'json') assertNotRewriting([path]);
 
   if (format === 'obj') {
     // The .obj names its side files after itself, so it is written again for the chosen name.

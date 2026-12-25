@@ -290,6 +290,7 @@ describe('helpers', () => {
       // The verbatim prefixes of Windows name the same drive and share.
       ['\\\\?\\C:\\a\\.\\b', 'C:/a/b'],
       ['\\\\?\\UNC\\host\\share\\a', '//host/share/a'],
+      ['\\\\.\\C:\\a', 'C:/a'],
       // Only "//name/name" is a share; a doubled slash before one folder is just a doubled slash.
       ['//p', '/p'],
     ];

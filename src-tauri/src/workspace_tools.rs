@@ -91,7 +91,8 @@ pub fn tools() -> Vec<NativeTool> {
         overwritten); the document then belongs to that file, so file_save without a path writes there again. Other \
         open tabs of that file are detached from it, keeping their content as unsaved (listed in detached), and the \
         user is told. The path is relative to the project and cannot leave it. Commit and push it with git_commit and \
-        git_push. Returns what file_save returns, plus project.",
+        git_push. Refused while git_pull or git_switch_branch is rewriting the project. Returns what file_save returns, \
+        plus project.",
       input_schema: only_project(json!({
         "path": { "type": "string", "description": "Path relative to the project, ending in .tessel, e.g. models/chair.tessel." },
         "documentId": { "type": "string", "description": "Id of an open document (see document_list) instead of the active one." }
@@ -502,6 +503,22 @@ mod tests {
     let error = block_on(call_with(&ws, &mock, "git_pull", json!({ "project": "Survival" }))).unwrap_err();
     assert!(error.contains("may still finish") && error.contains("git_status"), "{error}");
     assert!(!error.contains("agent_git"), "{error}");
+  }
+
+  #[test]
+  fn a_write_without_an_answer_from_the_editor_does_not_name_internal_calls() {
+    let (_config, _project, ws) = setup("ws-silent");
+    for silent in ["projects.before_write", "projects.files_replaced"] {
+      let mock = Mock::with(move |command, _| {
+        (command == silent).then(|| Err(format!("The editor {NO_ANSWER} \"{command}\" within 30 seconds.")))
+      });
+      let saved = block_on(call_with(&ws, &mock, "project_save", json!({ "project": "Survival", "path": "lamp.tessel" })));
+      let message = match saved {
+        Ok(value) => value["warning"].as_str().unwrap().to_string(),
+        Err(error) => error,
+      };
+      assert!(message.contains("did not respond") && !message.contains("projects."), "{message}");
+    }
   }
 
   #[test]

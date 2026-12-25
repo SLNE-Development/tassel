@@ -53,7 +53,7 @@ vi.mock('@tauri-apps/api/core', () => ({
         return text;
       }
       case 'git_pull':
-        onGit();
+        await onGit();
         return { result: 'fast-forward', branch: 'main', commit: 'def' };
       case 'git_switch_branch':
         onGit();
@@ -92,9 +92,12 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
   },
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }));
+/** What the user picks in the save dialog. */
+let pickedPath: string | null = null;
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => pickedPath }));
 
 const store = await import('./projectsStore');
+const { exportFile, saveProject } = await import('../../bridge/files');
 const { buildManifest, handleCall } = await import('../../bridge/mcp');
 const { services } = await import('../../app/store');
 const { createModelFileService } = await import('../../bridge/javaModels');
@@ -434,6 +437,22 @@ describe('git and file tools of AI clients', () => {
     expect(during).toEqual([expect.stringContaining(getT().projects.rewriting), expect.stringContaining('pull or branch switch'), null]);
     expect(() => store.assertNotRewriting([written])).not.toThrow();
     expect(useApp.getState().docs[id]).toBeUndefined();
+  });
+
+  it('stops the editor\'s own save and model export during a pull', async () => {
+    await openDocument(false);
+    let attempts: PromiseSettledResult<unknown>[] = [];
+    onGit = async () => {
+      pickedPath = `${ROOT}\\items\\sword.json`;
+      attempts = await Promise.allSettled([saveProject(), exportFile('json')]);
+    };
+    await execute('document.new', { format: 'minecraft_java' });
+    await store.agentGit({ project: target, action: 'pull' });
+    expect(attempts.map((a) => (a.status === 'rejected' ? String(a.reason) : a.status))).toEqual([
+      expect.stringContaining(getT().projects.rewriting),
+      expect.stringContaining(getT().projects.rewriting),
+    ]);
+    expect(calls.filter((c) => c.command === 'write_text_file')).toEqual([]);
   });
 
   it('refuses while another git operation runs', async () => {

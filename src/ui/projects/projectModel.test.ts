@@ -35,6 +35,7 @@ describe('project paths', () => {
       'C:\\Teams\\survival\\models\\..\\models\\chair.tessel',
       'C:\\Teams\\survival\\\\models\\.\\chair.tessel',
       '\\\\?\\C:\\Teams\\survival\\models\\chair.tessel',
+      '\\\\.\\C:\\Teams\\survival\\models\\chair.tessel',
       'C:/Teams/other/../survival/models/chair.tessel',
     ]) {
       expect(relativeTo(root, path), path).toBe('models/chair.tessel');
