@@ -1,7 +1,7 @@
 // Drawing assets and instance sets (core/assets, core/instances): one instanced mesh per instance set, and
 // geometry groups for the parts (materials) of multi-part assets. The geometry itself is shared through the
 // GeometryStore, which caches it by mesh identity: every instance of an asset holds the asset's mesh object.
-import { Color, InstancedMesh, MathUtils, Matrix4, Object3D, Quaternion, Vector3, type Material } from 'three/webgpu';
+import { Box3, Color, InstancedMesh, MathUtils, Matrix4, Object3D, Quaternion, Vector3, type BufferGeometry, type Material } from 'three/webgpu';
 import type { AssetDef, InstanceSet } from '../core/types';
 import type { MeshGeometry } from './geometry';
 
@@ -45,7 +45,39 @@ export function createInstancedMesh(geometry: MeshGeometry, material: Material |
   // The colour buffer exists from the start (the shader is built with it): selected instances are tinted.
   for (let i = 0; i < capacity; i++) mesh.setColorAt(i, WHITE);
   mesh.count = count;
+  // Only the studio renderer has a light that casts shadows; the editor look is not affected.
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   return mesh;
+}
+
+/**
+ * The box of what an entry's solid draws, in the group's space: around all instances for an instanced
+ * mesh, else around the shared geometry. Null if the bounds are not known.
+ */
+export function instanceLocalBox(solid: Object3D | undefined, geometry: BufferGeometry): Box3 | null {
+  if (solid instanceof InstancedMesh) {
+    solid.boundingBox ??= visibleInstanceBox(solid);
+    return solid.boundingBox;
+  }
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  return geometry.boundingBox;
+}
+
+/** The box around the visible instances. Hidden ones have a zero matrix, which would pull the box to the origin. */
+function visibleInstanceBox(mesh: InstancedMesh): Box3 {
+  const geometry = mesh.geometry;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const local = geometry.boundingBox!;
+  const box = new Box3();
+  const part = new Box3();
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, matrix);
+    // A zero matrix: hidden.
+    if (matrix.determinant() === 0) continue;
+    box.union(part.copy(local).applyMatrix4(matrix));
+  }
+  return box;
 }
 
 /** Writes the instance transforms (hidden instances get a zero matrix) and the selection colours. */
@@ -71,6 +103,6 @@ export function updateInstances(mesh: InstancedMesh, set: InstanceSet): void {
   // Picking and culling use the bounds of all instances.
   mesh.boundingBox = null;
   mesh.boundingSphere = null;
-  mesh.computeBoundingBox();
+  mesh.boundingBox = visibleInstanceBox(mesh);
   mesh.computeBoundingSphere();
 }

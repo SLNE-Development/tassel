@@ -58,13 +58,31 @@ import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
 import { rotateAbout, scaleAbout } from './groupTransform';
+import { instanceLocalBox } from './instancing';
+import { RendererGuard, type Unavailable } from './rendererGuard';
+import { groupChange, objectChange, type TransformItem } from './dragCommit';
+import { notifyError } from '../ui/toast';
 import { SurfaceMaterials } from './surfaces';
 import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
 
+/**
+ * A drag belongs to the document and the objects it started with: an agent can change the active object, the
+ * selection or the tab meanwhile, and the commit still goes to what the user dragged.
+ */
 type Drag =
-  | { kind: 'object'; start: Map<string, Vector3>; origin: Vector3 }
+  | {
+      kind: 'object';
+      docId: string | null;
+      /** The active object, its entry and the pose that was displayed when the drag began. */
+      active: { id: string; entry: Entry; shown: Transform };
+      /** The other selected objects, which follow the active one when moving. */
+      followers: Map<string, { entry: Entry; start: Vector3; shown: Transform }>;
+      origin: Vector3;
+      /** The gizmo mode when the drag began. */
+      mode: 'translate' | 'rotate' | 'scale';
+    }
   /** Several objects rotated or scaled as a unit about `pivot` (world space); `start` are their transforms before. */
-  | { kind: 'group'; start: Map<string, Transform>; pivot: Vector3 }
+  | { kind: 'group'; docId: string | null; start: Map<string, Transform>; entries: Map<string, Entry>; pivot: Vector3 }
   /** `pivot` is the gizmo position at the start, in the object's local space. */
   | { kind: 'edit'; view: EditView; pivot: Vector3 };
 
@@ -192,9 +210,22 @@ export class ViewportEngine {
   private pointerDown: { x: number; y: number; onGizmo: boolean; box: boolean } | null = null;
   private drag: Drag | null = null;
 
-  constructor(private readonly container: HTMLElement) {
+  /** Set once the renderer failed to start or lost its device; pictures are refused then. */
+  private readonly guard = new RendererGuard((state) => this.onUnavailable?.(state));
+
+  /** `onUnavailable` is called once if the renderer cannot start or loses its GPU device or WebGL context. */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly onUnavailable?: (state: Unavailable) => void,
+  ) {
     // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
     this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    // three.js stops drawing for good after a lost device; keep its own handling and tell the viewport.
+    const threeHandler = this.renderer.onDeviceLost;
+    this.renderer.onDeviceLost = (info) => {
+      threeHandler.call(this.renderer, info);
+      if (!this.disposed) this.guard.markLost(info.message);
+    };
     this.canvas = this.renderer.domElement as HTMLCanvasElement;
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', outline: 'none' });
     container.appendChild(this.canvas);
@@ -361,7 +392,10 @@ export class ViewportEngine {
       this.surfaces.init(this.renderer);
       this.resize();
     });
-    this.ready.catch((error) => console.error('Viewport: renderer could not be initialised', error));
+    this.ready.catch((error) => {
+      console.error('Viewport: renderer could not be initialised', error);
+      if (!this.disposed) this.guard.markInitFailed(error);
+    });
   }
 
   dispose(): void {
@@ -409,7 +443,12 @@ export class ViewportEngine {
       ...this.overlayMaterials,
       ...this.outlineMaterials,
     ].forEach((m) => m.dispose());
-    if (this.initialised) this.renderer.dispose();
+    try {
+      if (this.initialised) this.renderer.dispose();
+    } catch (error) {
+      // A lost device can make this throw; the rest of the cleanup must still run.
+      console.error('Viewport: renderer could not be disposed', error);
+    }
     this.canvas.remove();
     this.boxElement.remove();
   }
@@ -724,10 +763,11 @@ export class ViewportEngine {
     for (const id of ids) {
       const entry = this.entries.get(id);
       if (!entry || !entry.obj.visible) continue;
-      const geometry = entry.solid.geometry;
-      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      // Instance sets: the box around all instances, not one copy at the origin.
+      const local = instanceLocalBox(entry.solid, entry.solid.geometry);
+      if (!local || local.isEmpty()) continue;
       entry.group.updateWorldMatrix(true, false);
-      box.union(part.copy(geometry.boundingBox!).applyMatrix4(entry.group.matrixWorld));
+      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
     }
     if (box.isEmpty()) return false;
     box.getCenter(this.groupPivot.position);
@@ -749,19 +789,20 @@ export class ViewportEngine {
 
   /** Commits a group drag as one `scene.set_transform` with every object that changed. */
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
-    const state = this.docState();
-    const items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[] = [];
+    const state = this.stateOf(drag.docId);
+    const items: TransformItem[] = [];
+    let missing = false;
     for (const [id, next] of this.groupDragTransforms(drag)) {
-      const t = state?.objects[id] ? this.entries.get(id)?.obj.transform : undefined;
-      if (!t) continue;
-      const item: (typeof items)[number] = { id };
-      if (!sameVec3(next.position, t.position)) item.position = next.position;
-      if (!sameVec3(next.rotation, t.rotation)) item.rotation = next.rotation;
-      if (!sameVec3(next.scale, t.scale)) item.scale = next.scale;
-      if (item.position || item.rotation || item.scale) items.push(item);
+      if (!state?.objects[id]) {
+        missing = true;
+        continue;
+      }
+      const item = groupChange(id, next, drag.start.get(id)!);
+      if (item) items.push(item);
     }
+    if (missing) notifyError(new Error('A dragged object no longer exists.'));
     if (items.length === 0) return this.resetTransforms();
-    this.commitTransforms(items);
+    this.commitTransforms(items, drag.docId);
   }
 
   /**
@@ -770,12 +811,15 @@ export class ViewportEngine {
    * keys change the static transform (anim.set_pose with autoKey). Without animated objects it is a plain
    * scene.set_transform.
    */
-  private commitTransforms(items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[]): void {
-    const tracks = this.docState()?.animation?.tracks;
-    const animated = tracks !== undefined && this.docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
-    const run = animated ? execute('anim.set_pose', { frame: frameOf(this.docId!), items, autoKey: true }) : execute('scene.set_transform', { items });
+  private commitTransforms(items: TransformItem[], docId: string | null): void {
+    const tracks = this.stateOf(docId)?.animation?.tracks;
+    const animated = tracks !== undefined && docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
+    // Always for the document the drag began in, whichever tab is active when the button is released.
+    const options = docId === null ? undefined : { documentId: docId };
+    const run = animated ? execute('anim.set_pose', { frame: frameOf(docId!), items, autoKey: true }, options) : execute('scene.set_transform', { items }, options);
     run.catch((error) => {
       console.error(error);
+      notifyError(error);
       this.resetTransforms();
     });
   }
@@ -1050,22 +1094,32 @@ export class ViewportEngine {
     if (this.gizmo.object === this.groupPivot) {
       if (!state) return;
       const transforms = new Map<string, Transform>();
+      const entries = new Map<string, Entry>();
       // The transforms as displayed: at the playhead, animated objects are not where their static values put them.
       for (const id of state.selection) {
         const entry = this.entries.get(id);
-        if (entry) transforms.set(id, entry.obj.transform);
+        if (!entry) continue;
+        transforms.set(id, entry.obj.transform);
+        entries.set(id, entry);
       }
-      this.drag = { kind: 'group', start: transforms, pivot: this.groupPivot.position.clone() };
+      this.drag = { kind: 'group', docId: this.docId, start: transforms, entries, pivot: this.groupPivot.position.clone() };
       return;
     }
     const active = state?.activeId ? this.entries.get(state.activeId) : undefined;
     if (!state || !active) return;
-    const start = new Map<string, Vector3>();
+    const followers = new Map<string, { entry: Entry; start: Vector3; shown: Transform }>();
     for (const id of state.selection) {
       const entry = this.entries.get(id);
-      if (entry && entry !== active) start.set(id, entry.group.position.clone());
+      if (entry && entry !== active) followers.set(id, { entry, start: entry.group.position.clone(), shown: entry.obj.transform });
     }
-    this.drag = { kind: 'object', start, origin: active.group.position.clone() };
+    this.drag = {
+      kind: 'object',
+      docId: this.docId,
+      active: { id: active.obj.id, entry: active, shown: active.obj.transform },
+      followers,
+      origin: active.group.position.clone(),
+      mode: this.gizmo.mode,
+    };
   }
 
   /**
@@ -1085,16 +1139,14 @@ export class ViewportEngine {
     }
     if (this.drag.kind === 'group') {
       for (const [id, t] of this.groupDragTransforms(this.drag)) {
-        const entry = this.entries.get(id);
+        const entry = this.drag.entries.get(id);
         if (entry) applyTransform(entry.group, t);
       }
       return;
     }
-    if (this.gizmo.mode !== 'translate') return;
+    if (this.drag.mode !== 'translate') return;
     const delta = active.position.clone().sub(this.drag.origin);
-    for (const [id, start] of this.drag.start) {
-      this.entries.get(id)?.group.position.copy(start).add(delta);
-    }
+    for (const { entry, start } of this.drag.followers.values()) entry.group.position.copy(start).add(delta);
   };
 
   /** Commits the dragged transform as one command, i.e. one undo step. */
@@ -1113,37 +1165,29 @@ export class ViewportEngine {
       this.commitGroupDrag(drag);
       return;
     }
-    const state = this.docState();
-    const active = state?.activeId ? this.entries.get(state.activeId) : undefined;
-    const items: { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 }[] = [];
-    if (state && active && state.objects[active.obj.id]) {
-      const g = active.group;
-      // Compared with what is displayed: the pose at the playhead.
-      const t = active.obj.transform;
-      const item: (typeof items)[number] = { id: active.obj.id };
-      const position = toVec3(g.position);
-      const rotation = toVec3({
-        x: MathUtils.radToDeg(g.rotation.x),
-        y: MathUtils.radToDeg(g.rotation.y),
-        z: MathUtils.radToDeg(g.rotation.z),
-      });
-      const scale = toVec3(g.scale);
-      if (!sameVec3(position, t.position)) item.position = position;
-      if (this.gizmo.mode === 'rotate' && !sameVec3(rotation, t.rotation)) item.rotation = rotation;
-      if (this.gizmo.mode === 'scale' && !sameVec3(scale, t.scale)) item.scale = scale;
-      if (item.position || item.rotation || item.scale) items.push(item);
-      if (this.gizmo.mode === 'translate') {
-        for (const id of drag.start.keys()) {
-          const entry = this.entries.get(id);
-          const obj = state.objects[id];
-          if (!entry || !obj) continue;
-          const p = toVec3(entry.group.position);
-          if (!sameVec3(p, entry.obj.transform.position)) items.push({ id, position: p });
-        }
+    const state = this.stateOf(drag.docId);
+    const mode = drag.mode;
+    const items: TransformItem[] = [];
+    if (state) {
+      // Compared with what was displayed when the drag began: the pose at the playhead.
+      const dragged = [{ id: drag.active.id, group: drag.active.entry.group, shown: drag.active.shown }];
+      if (mode === 'translate') {
+        for (const [id, f] of drag.followers) dragged.push({ id, group: f.entry.group, shown: f.shown });
+      }
+      for (const { id, group, shown } of dragged) {
+        if (!state.objects[id]) continue;
+        const item = objectChange(id, group, shown, mode);
+        if (item) items.push(item);
       }
     }
-    if (items.length > 0) this.commitTransforms(items);
+    if (!state?.objects[drag.active.id]) notifyError(new Error('The dragged object no longer exists.'));
+    if (items.length > 0) this.commitTransforms(items, drag.docId);
     else this.resetTransforms();
+  }
+
+  /** The state of an open document, or undefined if it was closed. */
+  private stateOf(docId: string | null): DocState | undefined {
+    return useApp.getState().docs[docId ?? '']?.state;
   }
 
   /** Commits an edit-mode gizmo drag as one `mesh.transform` in the object's local space. */
@@ -1285,7 +1329,9 @@ export class ViewportEngine {
    * because the picture is rendered through the same canvas.
    */
   private async screenshot(opts: ScreenshotOptions, doc?: ViewDocument): Promise<ScreenshotResult> {
-    await this.ready;
+    this.guard.assertAvailable();
+    await this.ready.catch(() => undefined);
+    this.guard.assertAvailable();
     const width = Math.max(1, Math.round(opts.width));
     const height = Math.max(1, Math.round(opts.height));
     const views = screenshotViews(opts);
@@ -1303,6 +1349,8 @@ export class ViewportEngine {
     const look = this.shotLook(opts, apart !== null);
     const type = opts.imageType ?? 'image/png';
     const encode = (info: Omit<ScreenshotResult, 'base64'>): ScreenshotResult => {
+      // The device may have been lost while drawing: the picture is then stale or blank.
+      this.guard.assertAvailable();
       const url = output.toDataURL(type, opts.imageQuality);
       // A browser that cannot write the type falls back to PNG; say what it is.
       const mimeType = url.slice(5, url.indexOf(';'));
@@ -1365,6 +1413,7 @@ export class ViewportEngine {
       if (!decoding) break;
       await decoding;
     }
+    this.guard.assertAvailable();
     if (this.disposed || !this.initialised) throw new Error('The 3D viewport is not available');
 
     const app = look();

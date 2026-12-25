@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { notifyError } from '../ui/toast';
 import { services } from '../app/store';
 import { cuboidFaces } from '../core/types';
 import { dispatch } from '../ui/actions';
@@ -8,25 +9,47 @@ import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
 import { ViewportEngine } from './engine';
 
+/** How often the viewport rebuilds itself after a lost graphics device before it stays down. */
+const MAX_REBUILDS = 3;
+/** An engine that ran this long without losing its device resets the rebuild count. */
+const HEALTHY_AFTER_MS = 30_000;
+
 /** The 3D viewport of the active document. Fills its parent. */
 export function Viewport() {
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<ViewportEngine | null>(null);
 
+  // Bumped to build a new engine after the graphics device was lost.
+  const [generation, setGeneration] = useState(0);
+  const rebuilds = useRef(0);
+
   useEffect(() => {
     if (!container.current) return;
-    const created = new ViewportEngine(container.current);
+    const created: ViewportEngine = new ViewportEngine(container.current, (state) => {
+      if (state.reason !== 'lost') return notifyError(new Error(state.message));
+      // A device that keeps dying is not rebuilt in a loop.
+      if (rebuilds.current < MAX_REBUILDS) {
+        rebuilds.current++;
+        notifyError(new Error(`${state.message} The 3D viewport is being rebuilt.`));
+        setGeneration((n) => n + 1);
+      } else {
+        notifyError(new Error(`${state.message} The 3D viewport was rebuilt ${MAX_REBUILDS} times and is given up. Restart Tessel.`));
+      }
+    });
+    // An engine that has run for a while counts as healthy: a later loss gets the full number of rebuilds again.
+    const healthy = setTimeout(() => (rebuilds.current = 0), HEALTHY_AFTER_MS);
     engine.current = created;
     services.viewport = created.service;
     // The asset / instance / area tools (ui/scene) draw and pick through the engine.
     setViewportTools(created);
     return () => {
+      clearTimeout(healthy);
       if (services.viewport === created.service) services.viewport = null;
       setViewportTools(null);
       engine.current = null;
       created.dispose();
     };
-  }, []);
+  }, [generation]);
 
   return (
     <div

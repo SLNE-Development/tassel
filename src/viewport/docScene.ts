@@ -23,7 +23,7 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
-import { addPartGroups, createInstancedMesh, updateInstances } from './instancing';
+import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
@@ -197,9 +197,8 @@ export class DocScene {
     const part = new Box3();
     for (const entry of this.entries.values()) {
       if (!entry.obj.visible) continue;
-      const geometry = entry.solid.geometry;
-      if (!entry.edit && !geometry.boundingBox) geometry.computeBoundingBox();
-      const local = entry.edit ? entry.edit.box : geometry.boundingBox;
+      // Instance sets: the box around all instances, not one copy at the origin.
+      const local = entry.edit ? entry.edit.box : instanceLocalBox(entry.solid, entry.solid.geometry);
       if (!local || local.isEmpty()) continue;
       entry.group.updateMatrixWorld();
       box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
