@@ -1025,6 +1025,8 @@ export const de = {
     project: 'Tessel-Projekt',
     models: '3D-Modelle',
     desktopOnly: 'Nur in der Desktop-App verfügbar',
+    copySuffix: 'Kopie',
+    changedFileKept: 'Die Datei hat sich auf dem Datenträger geändert und wurde nicht ersetzt. Wähle „Überschreiben“ oder speichere unter einem anderen Namen.',
     unsupported: (name: string) => `„${name}“ hat kein unterstütztes Dateiformat.`,
     import: 'Importieren…',
     exportAs: (format: string) => `Als ${format} exportieren`,

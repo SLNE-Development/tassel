@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { create } from 'zustand';
 import { useApp } from '../app/store';
+import { answerDiskChange, usePendingDiskChange } from '../bridge/saveGuard';
 import { busyWork } from '../app/updater';
 import { documentName } from '../i18n';
 import type { SaveAllResult } from './saveAll';
@@ -68,6 +69,15 @@ export function mayQuitAfterSave(result: SaveAllResult, named: readonly string[]
   return result.status === 'saved' && busy.every((id) => named.includes(id));
 }
 
+/**
+ * Opens the Quit dialog. A "file changed on disk" question that is still open is cancelled first: a dialog opened
+ * later is drawn on top, and "Save All and Quit" would otherwise meet that question and be cancelled silently.
+ */
+export function openQuitDialog(): void {
+  if (usePendingDiskChange.getState().answer) answerDiskChange('cancel');
+  useUi.setState({ quitOpen: true });
+}
+
 /** Set by `reloadNow` and `quitNow`: the user already answered, so `beforeunload` lets the page go. */
 let leaving = false;
 
@@ -85,7 +95,7 @@ export function installCloseGuard(): void {
       const decision = currentCloseDecision(useCrashState.getState().crashed);
       if (decision === 'close') return;
       event.preventDefault();
-      if (decision === 'quit-dialog') useUi.setState({ quitOpen: true });
+      if (decision === 'quit-dialog') openQuitDialog();
       else useCrashState.setState((s) => ({ closeRequests: s.closeRequests + 1 }));
     })
     .catch(notifyError);

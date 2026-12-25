@@ -99,16 +99,35 @@ describe('saving a file that changed on disk when nobody can be asked (crash scr
     await changedDocument();
     chosen = null;
     await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'cancelled' });
-    expect(suggested).toEqual(['C:/a/b (copy).tessel']);
+    expect(suggested).toEqual([`C:/a/b (${getT().files.copySuffix}).tessel`]);
     expect(titles).toEqual([getT().dialogs.changedOnDiskTitle]);
     expect(written).toEqual([]);
   });
 
-  it('never writes the changed file itself, even if the user picks it', async () => {
+  it('never writes the changed file itself, even if the user picks it, and says so', async () => {
     await changedDocument();
     chosen = 'C:/a/b.tessel';
-    await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'cancelled' });
+    await expect(saveProject({ saveAs: true, changedOnDisk: true })).rejects.toThrow(getT().files.changedFileKept);
     expect(written).toEqual([]);
+    // Save All reports it as a failed save of that document.
+    await expect(saveAllDocuments()).resolves.toMatchObject({ status: 'incomplete', failed: [{ name: 'b', message: getT().files.changedFileKept }] });
+    expect(written).toEqual([]);
+  });
+
+  it('suggests the copy name in the language of the app', async () => {
+    await changedDocument();
+    const original = useApp.getState().preferences.language;
+    try {
+      for (const [language, word] of [['en', 'copy'], ['de', 'Kopie']] as const) {
+        useApp.setState((app) => ({ preferences: { ...app.preferences, language } }));
+        suggested.length = 0;
+        chosen = null;
+        await saveAllDocuments();
+        expect(suggested).toEqual([`C:/a/b (${word}).tessel`]);
+      }
+    } finally {
+      useApp.setState((app) => ({ preferences: { ...app.preferences, language: original } }));
+    }
   });
 
   it('reports the copy instead of claiming the original file holds the work', async () => {

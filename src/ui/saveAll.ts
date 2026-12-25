@@ -44,7 +44,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   const previous = app.activeDocId;
   const failed = new Map<string, { name: string; message: string }>();
   const notWritten = new Map<string, string[]>();
-  /** Document name and file name of each copy a changed file was saved as. */
+  /** By document id (names may repeat): "name (file name)" of each copy a changed file was saved as. */
   const copies = new Map<string, string>();
   let cancelled = false;
   try {
@@ -62,7 +62,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
           cancelled = !(await saveActiveDoc(
             false,
             (textures) => notWritten.set(id, textures),
-            (path) => copies.set(name, path.split(/[\\/]/).pop() ?? path),
+            (path) => copies.set(id, `${name} (${path.split(/[\\/]/).pop() ?? path})`),
           ));
         }
       } catch (error) {
@@ -80,7 +80,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
     .docOrder.filter((id) => isDirty(id) && !failed.has(id))
     .map(nameOf);
   const textures = [...notWritten.values()].flat();
-  const copied = [...copies].map(([name, file]) => `${name} (${file})`);
+  const copied = [...copies.values()];
   const withCopies = copied.length > 0 ? { copies: copied } : {};
   if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved', ...withCopies };
   return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures, ...withCopies };

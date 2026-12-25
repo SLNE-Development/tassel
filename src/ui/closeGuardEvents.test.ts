@@ -1,7 +1,17 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDom } from './testDom';
 
-const mocks = vi.hoisted(() => ({ destroy: vi.fn(async () => {}), onClose: vi.fn(async () => () => {}) }));
+const mocks = vi.hoisted(() => {
+  const handlers: ((event: { preventDefault: () => void }) => void)[] = [];
+  return {
+    handlers,
+    destroy: vi.fn(async () => {}),
+    onClose: async (handler: (event: { preventDefault: () => void }) => void) => {
+      handlers.push(handler);
+      return () => {};
+    },
+  };
+});
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: mocks.destroy, onCloseRequested: mocks.onClose }) }));
 
@@ -45,6 +55,20 @@ describe('the desktop close guard', () => {
     mocks.destroy.mockRejectedValueOnce(new Error('no'));
     guard.quitNow();
     await vi.waitFor(() => expect(unloadBlocked()).toBe(true));
+  });
+
+  it('cancels an open changed-on-disk question before it opens the Quit dialog, so that dialog is on top', async () => {
+    const { usePendingDiskChange } = await import('../bridge/saveGuard');
+    const { useUi } = await import('./uiStore');
+    useUi.setState({ quitOpen: false });
+    store.useApp.setState((app) => ({ docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], dirty: true } } }));
+    const answer = vi.fn();
+    usePendingDiskChange.setState({ name: 'Chair', answer });
+    mocks.handlers[0]({ preventDefault: () => {} });
+    expect(answer).toHaveBeenCalledWith('cancel');
+    expect(usePendingDiskChange.getState().answer).toBeNull();
+    expect(useUi.getState().quitOpen).toBe(true);
+    store.useApp.setState((app) => ({ docs: { ...app.docs, [app.activeDocId]: { ...app.docs[app.activeDocId], dirty: false } } }));
   });
 
   it('does not block a reload the user confirmed', () => {

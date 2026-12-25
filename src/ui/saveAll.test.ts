@@ -64,6 +64,17 @@ describe('saveAllDocuments', () => {
     expect(app().activeDocId).toBe(b);
   });
 
+  it('lists the copies of documents that have the same name separately', async () => {
+    const { a, c } = await documents();
+    rename(a, 'Chair');
+    rename(c, 'Chair');
+    save.mockImplementation(async (_saveAs?: boolean, _notWritten?: unknown, onSavedAsCopy?: (path: string) => void) => {
+      onSavedAsCopy?.(`C:/x/${app().activeDocId}.tessel`);
+      return saveIt();
+    });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved', copies: [`Chair (${a}.tessel)`, `Chair (${c}.tessel)`] });
+  });
+
   it('saves once more what is still unsaved after a save', async () => {
     const { a, c } = await documents();
     // Changed while the file was written: saved, but still unsaved.

@@ -46,13 +46,13 @@ export async function openProject(): Promise<void> {
 /** The suggestion for a copy of the project file `path`, next to it: "<stem> (copy).tessel". */
 function copyPath(path: string): string {
   const folder = path.slice(0, path.length - fileName(path).length);
-  return folder + suggestedFileName(`${fileStem(path)} (copy)`, 'tessel');
+  return folder + suggestedFileName(`${fileStem(path)} (${getT().files.copySuffix})`, 'tessel');
 }
 
 /**
  * Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled.
  * `changedOnDisk` (set when the file changed and the user chose another file) offers a copy next to it and refuses the
- * changed file itself; `onSavedAsCopy` gets the path of such a copy.
+ * changed file itself (throws); `onSavedAsCopy` gets the path of such a copy.
  */
 export async function saveProject(opts?: {
   saveAs?: boolean;
@@ -80,7 +80,7 @@ export async function saveProject(opts?: {
     if (!chosen) return false;
     path = withExtension(chosen, 'tessel');
     // The file that changed is only replaced when the user said Overwrite, not by picking it here.
-    if (changed && samePath(path, own)) return false;
+    if (changed && samePath(path, own)) throw new Error(getT().files.changedFileKept);
   }
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
   // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.

@@ -955,6 +955,9 @@ export const en: Dictionary = {
     project: 'Tessel Project',
     models: '3D Models',
     desktopOnly: 'Only available in the desktop app',
+    /** Added to the name suggested for a copy of a file that changed on disk: "Chair (copy).tessel". */
+    copySuffix: 'copy',
+    changedFileKept: 'The file changed on disk and was not replaced. Choose Overwrite, or save under another name.',
     unsupported: (name: string) => `“${name}” is not in a supported file format.`,
     import: 'Import…',
     exportAs: (format: string) => `Export as ${format}`,
