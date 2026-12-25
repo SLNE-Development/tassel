@@ -144,6 +144,21 @@ describe('swapped from / to (#43)', () => {
     }
   });
 
+  it('is given up when both corners are set anew', async () => {
+    const { t, cuboid, exported, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
+    for (const params of [{ from: [1, 0, 0] }, { to: [9, 4, 4] }, { origin: [4, 4, 4] }, { rotation: [0, 45, 0] }]) {
+      await t.run('cuboid.update', { ids: [id], ...params });
+      expect(cuboid().swapped).toEqual([true, false, false]);
+    }
+    expect((await t.run('cuboid.list')).elements[0].swapped).toEqual([true, false, false]);
+    expect((await t.run('scene.get_object', { id })).element.swapped).toEqual([true, false, false]);
+    const { elements } = await t.run('cuboid.update', { ids: [id], from: [0, 0, 0], to: [8, 4, 4] });
+    expect(elements[0]).not.toHaveProperty('swapped');
+    expect(exported()).toEqual([[0, 0, 0], [8, 4, 4]]);
+    await t.run('history.undo');
+    expect(cuboid().swapped).toEqual([true, false, false]);
+  });
+
   it('survives saving and reopening the document', async () => {
     const { t, exported } = await open(inner);
     const reopened = parseProject(serializeProject(activeDoc(t.app()))).state;
