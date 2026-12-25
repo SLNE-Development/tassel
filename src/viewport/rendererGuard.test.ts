@@ -1,5 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RendererGuard } from './rendererGuard';
+import { de } from '../i18n/de';
+import { en } from '../i18n/en';
+import { RendererGuard, unavailableNotice, type Unavailable } from './rendererGuard';
+
+describe('unavailableNotice', () => {
+  const lost: Unavailable = { reason: 'lost', detail: 'GPU reset', message: '' };
+
+  it('says that a lost device is rebuilt, or that the viewport stays off after the last rebuild', () => {
+    expect(unavailableNotice(lost, 'rebuilding', 3, en.viewportNotices)).toBe('The graphics device was lost (GPU reset). The 3D viewport is being rebuilt.');
+    expect(unavailableNotice(lost, 'given-up', 3, en.viewportNotices)).toMatch(/rebuilt 3 times and stays off now/);
+    expect(unavailableNotice({ ...lost, detail: '' }, 'none', 3, de.viewportNotices)).toBe('Die Verbindung zur Grafikkarte ist verloren gegangen (Grund unbekannt).');
+  });
+
+  it('reports a failed start in the user language', () => {
+    const failed: Unavailable = { reason: 'init-failed', detail: 'no adapter', message: '' };
+    expect(unavailableNotice(failed, 'none', 3, de.viewportNotices)).toBe('Die 3D-Ansicht konnte nicht gestartet werden: no adapter');
+  });
+});
 
 describe('RendererGuard', () => {
   it('lets pictures through while the renderer works', () => {

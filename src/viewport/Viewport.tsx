@@ -7,7 +7,9 @@ import { addLibraryTexture, droppedTexture, isTextureDrag } from '../ui/library/
 import { applyPresetTo, droppedPreset, isPresetDrag } from '../ui/animation/animToolsUi';
 import { SceneToolOverlay } from '../ui/scene/SceneToolOverlay';
 import { ASSET_DRAG_TYPE, setViewportTools } from '../ui/scene/sceneUi';
+import { getT } from '../i18n';
 import { ViewportEngine } from './engine';
+import { unavailableNotice, type RebuildStep } from './rendererGuard';
 
 /** How often the viewport rebuilds itself after a lost graphics device before it stays down. */
 const MAX_REBUILDS = 3;
@@ -26,14 +28,12 @@ export function Viewport() {
   useEffect(() => {
     if (!container.current) return;
     const created: ViewportEngine = new ViewportEngine(container.current, (state) => {
-      if (state.reason !== 'lost') return notifyError(new Error(state.message));
       // A device that keeps dying is not rebuilt in a loop.
-      if (rebuilds.current < MAX_REBUILDS) {
+      const step: RebuildStep = state.reason !== 'lost' ? 'none' : rebuilds.current < MAX_REBUILDS ? 'rebuilding' : 'given-up';
+      notifyError(new Error(unavailableNotice(state, step, MAX_REBUILDS, getT().viewportNotices)));
+      if (step === 'rebuilding') {
         rebuilds.current++;
-        notifyError(new Error(`${state.message} The 3D viewport is being rebuilt.`));
         setGeneration((n) => n + 1);
-      } else {
-        notifyError(new Error(`${state.message} The 3D viewport was rebuilt ${MAX_REBUILDS} times and is given up. Restart Tessel.`));
       }
     });
     // An engine that has run for a while counts as healthy: a later loss gets the full number of rebuilds again.

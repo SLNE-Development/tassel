@@ -2,7 +2,22 @@
 // context later (driver reset or update). three.js then ignores every render call for good, so the engine
 // is rebuilt (Viewport.tsx), and until the new one is ready pictures must fail with a clear error.
 
-export type Unavailable = { reason: 'lost' | 'init-failed'; message: string };
+import type { Dictionary } from '../i18n';
+
+/** `message` is the English error for callers such as agents; `detail` feeds the translated notice. */
+export type Unavailable = { reason: 'lost' | 'init-failed'; detail: string; message: string };
+
+/** What the viewport does after the renderer became unavailable. */
+export type RebuildStep = 'rebuilding' | 'given-up' | 'none';
+
+/** The translated message for the user: what happened and, for a lost device, whether the viewport is rebuilt. */
+export function unavailableNotice(state: Unavailable, step: RebuildStep, maxRebuilds: number, texts: Dictionary['viewportNotices']): string {
+  if (state.reason === 'init-failed') return texts.initFailed(state.detail);
+  const lost = texts.deviceLost(state.detail || texts.unknownReason);
+  if (step === 'rebuilding') return `${lost} ${texts.rebuilding}`;
+  if (step === 'given-up') return `${lost} ${texts.givenUp(maxRebuilds)}`;
+  return lost;
+}
 
 export class RendererGuard {
   private current: Unavailable | null = null;
@@ -15,13 +30,13 @@ export class RendererGuard {
 
   /** The GPU device or WebGL context was lost. Only the first report counts. */
   markLost(detail: string): void {
-    this.mark({ reason: 'lost', message: `The graphics device was lost (${detail || 'unknown reason'}).` });
+    this.mark({ reason: 'lost', detail, message: `The graphics device was lost (${detail || 'unknown reason'}).` });
   }
 
   /** The renderer could not be initialised. */
   markInitFailed(error: unknown): void {
     const detail = error instanceof Error ? error.message : String(error);
-    this.mark({ reason: 'init-failed', message: `The 3D viewport could not be started: ${detail}` });
+    this.mark({ reason: 'init-failed', detail, message: `The 3D viewport could not be started: ${detail}` });
   }
 
   /** Throws a clear error if nothing can be drawn. */

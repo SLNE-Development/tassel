@@ -21,6 +21,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { frameOf, pause, usePlayback } from '../app/playback';
+import { getT } from '../i18n';
 import { selectPort, useFactorySelection } from '../app/factorySelection';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
@@ -800,7 +801,7 @@ export class ViewportEngine {
       const item = groupChange(id, next, drag.start.get(id)!);
       if (item) items.push(item);
     }
-    if (missing) notifyError(new Error('A dragged object no longer exists.'));
+    if (missing) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
     if (items.length === 0) return this.resetTransforms();
     this.commitTransforms(items, drag.docId);
   }
@@ -1181,7 +1182,7 @@ export class ViewportEngine {
         if (item) items.push(item);
       }
     }
-    if (!state?.objects[drag.active.id]) notifyError(new Error('The dragged object no longer exists.'));
+    if (!state?.objects[drag.active.id]) notifyError(new Error(getT().viewportNotices.dragTargetGone));
     if (items.length > 0) this.commitTransforms(items, drag.docId);
     else this.resetTransforms();
   }
