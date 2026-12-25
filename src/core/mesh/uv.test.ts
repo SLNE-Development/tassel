@@ -355,6 +355,19 @@ describe('packing many charts', () => {
     expect(again.coverage).toBeGreaterThan(0.4);
   });
 
+  it('packs 70,000 charts without overflowing the call stack', () => {
+    // Faces without any UV area, each on vertices of its own: cheap to pack, and one chart each.
+    const count = 70_000;
+    const mesh: PolyMesh = {
+      positions: Array.from({ length: count }, () => [0, 0, 0, 1, 0, 0, 0, 1, 0]).flat(),
+      faces: Array.from({ length: count }, (_, f) => [3 * f, 3 * f + 1, 3 * f + 2]),
+      uvs: Array.from({ length: count }, () => [0, 0, 0, 0, 0, 0]),
+    };
+    const packed = packUvs(mesh, 0);
+    expect(packed.charts).toBe(count);
+    expect(packed.margin).toBe(0);
+  });
+
   it('few charts keep the requested margin', () => {
     for (const margin of [0, 0.02, 0.1]) {
       expect(unwrap(cube, { method: 'box', margin }).margin).toBe(margin);
