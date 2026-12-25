@@ -137,13 +137,13 @@ export function ElementPanel({ id }: { id: string }) {
   const live = useLiveEdit();
   if (!obj?.cuboid) return null;
   const c = obj.cuboid;
-  const update = (params: Record<string, unknown>) => void dispatch('cuboid.update', { ids: [id], ...params });
+  const update = (params: Record<string, unknown>) => dispatch('cuboid.update', { ids: [id], ...params });
   const scrub = (params: Record<string, unknown>) => live.scrub('cuboid.update', { ids: [id], ...params });
   const shadeOptions = [{ value: 'none', title: t.element.shadeNone }, ...cuboidFaces.map((f) => ({ value: f, title: t.faces[f] }))];
 
   return (
     <div className="flex flex-col gap-3">
-      <TextField label={t.element.name} value={obj.name} onCommit={(name) => name && void dispatch('scene.rename_object', { id, name })} />
+      <TextField label={t.element.name} value={obj.name} onCommit={(name) => name && dispatch('scene.rename_object', { id, name })} />
       <Vec3Fields obj={obj} field="position" title={t.element.position} unit="px" step={0.1} locked={c.locked} />
       <Vec3Fields obj={obj} field="size" title={t.element.size} unit="px" step={0.1} locked={c.locked} />
       <Vec3Fields obj={obj} field="pivot" title={t.element.pivot} unit="px" step={0.1} locked={c.locked} />

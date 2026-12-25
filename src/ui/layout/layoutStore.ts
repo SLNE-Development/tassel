@@ -90,12 +90,26 @@ export function updateLayout(change: (layout: DockLayout) => DockLayout): void {
   if (after !== before) useLayout.setState({ layout: after });
 }
 
-export const openPanel = (id: string) => updateLayout((l) => model.openPanel(l, id, getPanel(id)));
+/**
+ * What the sidebars may take of the window: all of it but the tool rail and the centre's minimum.
+ * Measured from the rendered shell; undefined before it exists (tests, start-up), then nothing is limited.
+ */
+export function measureWidthBudget(): model.WidthBudget | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const centre = document.querySelector<HTMLElement>('[data-dock-centre]');
+  const shell = centre?.parentElement;
+  if (!shell || shell.offsetWidth <= 0) return undefined;
+  const shown = new Set([...document.querySelectorAll<HTMLElement>('[data-dock-column]')].map((el) => el.dataset.dockColumn!));
+  return { max: model.budgetMax(shell.offsetWidth), shown };
+}
+
+export const openPanel = (id: string) => updateLayout((l) => model.openPanel(l, id, getPanel(id), measureWidthBudget()));
 export const closePanel = (id: string) => updateLayout((l) => model.closePanel(l, id));
-export const togglePanel = (id: string) => updateLayout((l) => model.togglePanel(l, id, getPanel(id)));
+export const togglePanel = (id: string) => updateLayout((l) => model.togglePanel(l, id, getPanel(id), measureWidthBudget()));
 export const movePanel = (id: string, target: DropTarget) => updateLayout((l) => model.movePanel(l, id, target, getPanel(id)));
 export const setCollapsed = (groupId: string, collapsed: boolean) => updateLayout((l) => model.setCollapsed(l, groupId, collapsed));
 export const setColumnWidth = (columnId: string, width: number) => updateLayout((l) => model.setColumnWidth(l, columnId, width));
+export const freezeForResize = (shown: ReadonlyMap<string, number>, columnId: string) => updateLayout((l) => model.freezeForResize(l, shown, columnId));
 
 export const usePanelOpen = (id: string): boolean => useLayout((s) => model.isPanelOpen(s.layout, id));
 

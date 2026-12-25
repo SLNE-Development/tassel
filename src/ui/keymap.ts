@@ -3,18 +3,35 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'tessel.keymap';
+/** Where a stored value that cannot be read goes before it is overwritten. */
+const BROKEN_KEY = 'tessel.keymap.broken';
+const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
 /** Action id -> the shortcuts that replace the action's default `keys` (an empty list removes them). */
 export type KeymapOverrides = Readonly<Record<string, readonly string[]>>;
 
+/** The stored value `load` could not read, until the first save has set it aside. */
+let unreadable: string | null = null;
+
 function load(): KeymapOverrides {
+  if (typeof localStorage === 'undefined') return {};
+  // Only storage and JSON may fail here; anything else is a programming error and must show.
+  let raw: string | null = null;
+  let parsed: unknown;
   try {
-    if (typeof localStorage === 'undefined') return {};
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    return sanitize(parsed);
-  } catch {
+    raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return {};
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    console.warn('The stored shortcuts could not be read', error);
+    unreadable = raw;
     return {};
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    console.warn('The stored shortcuts are not a keymap');
+    unreadable = raw;
+  }
+  return sanitize(parsed);
 }
 
 /** Keeps only well-formed entries of a stored keymap (it may be old or edited by hand). */
@@ -31,7 +48,15 @@ export function sanitize(value: unknown): KeymapOverrides {
 
 function save(overrides: KeymapOverrides): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+    if (typeof localStorage === 'undefined') return;
+    if (unreadable !== null) {
+      // An earlier backup stays: each unreadable value gets a key of its own.
+      let key = BROKEN_KEY;
+      for (let n = 2; localStorage.getItem(key) !== null; n++) key = `${BROKEN_KEY}.${n}`;
+      localStorage.setItem(key, unreadable);
+      unreadable = null;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
   } catch {
     // Storage full or blocked: the change still applies for this session.
   }
@@ -59,14 +84,20 @@ export function effectiveKeys(action: { id: string; keys?: readonly string[] }, 
   return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.keys;
 }
 
-const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
+/** Splits a combo into its parts. A trailing "+" is the plus key ("Ctrl++", "+"), not a separator. */
+export function splitCombo(text: string): string[] {
+  if (text === '+') return ['+'];
+  const plusKey = text.endsWith('++');
+  const parts = (plusKey ? text.slice(0, -2) : text).split('+').filter((p) => p.length > 0);
+  if (plusKey) return [...parts, '+'];
+  // "Ctrl+" has modifiers but no key: keep an empty key instead of reading "Ctrl" as the key.
+  return text.endsWith('+') ? [...parts, ''] : parts;
+}
 
 /** Canonical spelling of a combo: modifiers in the order Ctrl, Shift, Alt; single letters upper-case. */
 export function normalizeCombo(text: string): string {
-  // "Ctrl++" names the plus key: the last part is the key even if it is "+".
-  const plusKey = text.endsWith('++');
-  const parts = (plusKey ? text.slice(0, -2) : text).split('+').filter((p) => p.length > 0);
-  let key = plusKey ? '+' : (parts.pop() ?? '');
+  const parts = splitCombo(text);
+  let key = parts.pop() ?? '';
   const mods = MODIFIERS.filter((m) => parts.some((p) => p.toLowerCase() === m.toLowerCase() || (m === 'Ctrl' && /^(control|cmd|meta|strg)$/i.test(p))));
   if (key.length === 1) key = key === ' ' ? ' ' : key.toUpperCase();
   return [...mods, key].join('+');

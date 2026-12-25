@@ -57,6 +57,7 @@ export class PixelPaintView implements PixelTextures {
     canvas.removeEventListener('pointerup', this.onPointerUp);
     canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.unsubscribe.forEach((off) => off());
+    this.onPointerUp();
     this.gpu?.dispose();
   }
 

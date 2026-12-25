@@ -1,27 +1,154 @@
 import { useEffect } from 'react';
 import { matchShortcut, runAction } from './actions';
+import { useUi } from './uiStore';
 
 const typingSelector = 'input, textarea, select, [contenteditable="true"]';
 // Open menus and dialogs handle their own keys (typeahead, arrows, Enter).
 const widgetSelector = '[role="menu"], [role="dialog"], [role="alertdialog"]';
+// Controls the browser operates with Space (and moves between with Tab).
+const controlSelector =
+  'button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="checkbox"], [role="radio"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="link"], [role="slider"]';
+const dialogCandidateSelector = '[role="dialog"], [role="alertdialog"]';
+/** Where Tab and Space still belong to the editor: the page itself or the viewport canvas. */
+const viewportTags = new Set(['BODY', 'HTML', 'CANVAS']);
+
+/** The part of an event target the guard looks at (a DOM element, or a stand-in in tests). */
+export interface TargetLike {
+  tagName?: string;
+  closest(selector: string): unknown;
+}
+
+/** The part of a dialog-like element the modal check looks at. */
+export interface DialogLike {
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+}
+
+/**
+ * Whether an element is an open MODAL dialog. Base UI renders toasts (`aria-modal="false"`), popovers (positioned,
+ * `data-side`) and non-modal dialogs with the same role as modal ones, but only a modal dialog hides the rest of
+ * the page from assistive tech (`aria-hidden` on the other body children): `outsideHidden` tells whether that happened.
+ */
+export function isOpenModalDialog(el: DialogLike, outsideHidden: boolean): boolean {
+  const role = el.getAttribute('role');
+  if (role !== 'dialog' && role !== 'alertdialog') return false;
+  if (el.hasAttribute('hidden') || el.hasAttribute('data-ending-style')) return false;
+  if (el.getAttribute('aria-modal') === 'false' || el.hasAttribute('data-side')) return false;
+  return outsideHidden;
+}
+
+export interface ShortcutEnv {
+  /** Whether the focused element shows a keyboard focus ring (reached by keyboard, not by a mouse click). */
+  focusVisible: boolean;
+  /** Whether a modal dialog is open anywhere, whatever has the focus. */
+  modalOpen: boolean;
+  /** Whether the palette is the open dialog (its own key closes it again). */
+  paletteOpen: boolean;
+  /** Whether the page has highlighted text. */
+  hasTextSelection: boolean;
+}
+
+type GuardEvent = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>;
+type GuardAction = { id: string; inInputs?: boolean };
+
+/** `inInputs` shortcuts may run while typing only as Ctrl/Cmd combos or function keys; plain keys are text. */
+function allowedWhileTyping(action: GuardAction, event: GuardEvent): boolean {
+  return !!action.inInputs && (event.ctrlKey || event.metaKey || /^F\d{1,2}$/.test(event.key));
+}
+
+/** Whether a key press must be left to the browser or the focused widget instead of running `action`. */
+export function shortcutBlocked(action: GuardAction, event: GuardEvent, target: TargetLike | null, env: ShortcutEnv): boolean {
+  if (env.modalOpen && !(action.id === 'palette.open' && env.paletteOpen)) return true;
+  if (!allowedWhileTyping(action, event) && (target?.closest(typingSelector) || target?.closest(widgetSelector))) return true;
+  const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+  // Only a keyboard-focused control keeps Space/Tab: after a mouse click the focus is just left lying there.
+  if (plain && target && env.focusVisible && event.key === ' ' && target.closest(controlSelector)) return true;
+  if (plain && target && env.focusVisible && event.key === 'Tab' && !viewportTags.has(target.tagName ?? '')) return true;
+  if (action.id === 'edit.copy' && env.hasTextSelection) return true;
+  return false;
+}
+
+/**
+ * Tracks whether the focused element got its focus from the keyboard or from the pointer. `:focus-visible` cannot
+ * tell: Chromium switches to keyboard modality before it dispatches the keydown, so right after a click it already
+ * matches inside the keydown handler.
+ */
+export interface InputTracker {
+  pointerDown(): void;
+  /** Call once the key press has been handled, so the press itself does not change how the current focus is judged. */
+  keyHandled(): void;
+  focusIn(): void;
+  readonly focusedByKeyboard: boolean;
+}
+
+export function createInputTracker(): InputTracker {
+  let lastInput: 'pointer' | 'keyboard' = 'pointer';
+  let byKeyboard = false;
+  return {
+    pointerDown: () => {
+      lastInput = 'pointer';
+    },
+    keyHandled: () => {
+      lastInput = 'keyboard';
+    },
+    focusIn: () => {
+      byKeyboard = lastInput === 'keyboard';
+    },
+    get focusedByKeyboard() {
+      return byKeyboard;
+    },
+  };
+}
+
+/** Whether the app root is hidden from assistive tech, which Base UI does for the page behind a modal dialog. */
+function modalBackdropActive(): boolean {
+  return document.getElementById('root')?.getAttribute('aria-hidden') === 'true';
+}
+
+export function modalDialogOpen(): boolean {
+  const outsideHidden = modalBackdropActive();
+  return Array.from(document.querySelectorAll(dialogCandidateSelector)).some((el) => isOpenModalDialog(el, outsideHidden));
+}
+
+export function currentEnv(tracker: InputTracker): ShortcutEnv {
+  return {
+    focusVisible: tracker.focusedByKeyboard,
+    modalOpen: modalDialogOpen(),
+    paletteOpen: useUi.getState().paletteOpen,
+    hasTextSelection: (window.getSelection()?.toString() ?? '') !== '',
+  };
+}
 
 /** Global keyboard shortcuts. The bindings themselves live in `actions.ts`. */
 export function useShortcuts(): void {
   useEffect(() => {
+    const tracker = createInputTracker();
+    const onPointerDown = () => tracker.pointerDown();
+    const onFocusIn = () => tracker.focusIn();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
-      const action = matchShortcut(event);
-      if (!action) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (!action.inInputs && (target?.closest(typingSelector) || target?.closest(widgetSelector))) return;
-      if (event.repeat && !action.id.startsWith('edit.')) {
+      try {
+        if (event.defaultPrevented || event.isComposing) return;
+        const action = matchShortcut(event);
+        if (!action) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (shortcutBlocked(action, event, target, currentEnv(tracker))) return;
+        if (event.repeat && !action.id.startsWith('edit.')) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
-        return;
+        void runAction(action.id);
+      } finally {
+        tracker.keyHandled();
       }
-      event.preventDefault();
-      void runAction(action.id);
     };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 }
