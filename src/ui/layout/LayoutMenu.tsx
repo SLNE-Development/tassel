@@ -32,7 +32,7 @@ function PanelItems() {
     return (
       <Menu.CheckboxItem key={panel.id} className={itemClass} checked={isPanelOpen(layout, panel.id)} closeOnClick onCheckedChange={() => togglePanel(panel.id)}>
         {indicator}
-        <span>{panel.title(t)}</span>
+        <span>{panel.title(t, context)}</span>
         {shortcut && <span className="tnum ml-auto pl-6 text-[calc(12px*var(--font-scale))] opacity-60">{shortcut}</span>}
       </Menu.CheckboxItem>
     );

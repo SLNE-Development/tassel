@@ -41,6 +41,7 @@ export const preferencesSchema = z.object({
   toolRail: z.enum(toolRailPositions).default('left').describe('Where the tool rail sits: left or right of the panels, or as a strip above them.'),
   toolLabels: z.boolean().default(false).describe('Show the name of each tool next to its icon in the tool rail.'),
   statusBar: z.boolean().default(true).describe('Show the status bar at the bottom of the window.'),
+  colouredAxes: z.boolean().default(true).describe('Mark the X, Y and Z number fields with a coloured left edge in the axis colours.'),
   showGrid: z.boolean().default(true).describe('Show the ground grid in the viewport.'),
   showAxes: z.boolean().default(true).describe('Show the X / Z axis lines in the viewport.'),
   fieldOfView: z.number().min(20).max(100).default(40).describe('Vertical field of view of the viewport camera in degrees.'),

@@ -59,7 +59,8 @@ export const useSceneUi = create<SceneUiState>(() => ({
   outlinerFilter: '',
   expandedSets: {},
   browserAsset: null,
-  browserOpen: false,
+  // A tab of the default layout (the layout decides once it is stored).
+  browserOpen: true,
 }));
 
 /** The active object if it is an instance set. */

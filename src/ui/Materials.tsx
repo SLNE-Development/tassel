@@ -15,25 +15,12 @@ import { Tip } from './Tip';
 import { addLibraryTexture, droppedTexture, isTextureDrag, startRelink } from './library/libraryUi';
 import { LinkBadge } from './library/TextureLinkBar';
 import { notifyError } from './toast';
+import { assigning, useMaterialFocus, shownMaterialId } from './materialsUi';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 
 const selection = () => selectDocState(useApp.getState()).selection;
-
-/**
- * Runs a command that gives objects a material. The first material assignment in a document
- * switches the viewport to material shading, so that the result is visible.
- */
-async function assigning(run: () => Promise<unknown>): Promise<void> {
-  const first = !Object.values(selectDocState(useApp.getState()).objects).some((o) => o.materialId !== null);
-  try {
-    await run();
-    if (first && useApp.getState().shading !== 'material') await execute('view.set_shading', { shading: 'material' });
-  } catch (error) {
-    notifyError(error);
-  }
-}
 
 function Swatch({ color }: { color: string }) {
   return <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
@@ -364,8 +351,9 @@ function SlotRow({ material, slot }: { material: Material; slot: TextureSlot }) 
   );
 }
 
-function Editor({ objectId, material }: { objectId: string; material: Material }) {
-  const unwrapped = useApp((s) => selectDocState(s).objects[objectId]?.mesh.uvs !== undefined);
+function Editor({ objectId, material }: { objectId: string | null; material: Material }) {
+  // Without an object there is nothing to unwrap.
+  const unwrapped = useApp((s) => objectId === null || selectDocState(s).objects[objectId]?.mesh.uvs !== undefined);
   const live = useLive();
   const t = useT().materials;
   const id = material.id;
@@ -430,7 +418,7 @@ function Editor({ objectId, material }: { objectId: string; material: Material }
           <p className="text-[calc(12px*var(--font-scale))] leading-snug text-dim">{t.noUvs}</p>
           <button
             className="h-6 rounded-md px-2 text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line-strong ring-inset hover:bg-raised hover:ring-faint"
-            onClick={() => void dispatch('uv.unwrap', { objectId, method: 'smart' })}
+            onClick={() => objectId && void dispatch('uv.unwrap', { objectId, method: 'smart' })}
           >
             {t.unwrap}
           </button>
@@ -440,26 +428,57 @@ function Editor({ objectId, material }: { objectId: string; material: Material }
   );
 }
 
-/** The active object's material: which one it has, and that material's values and texture maps. */
-export function Materials({ id }: { id: string }) {
-  const material = useApp((s) => {
+/**
+ * The material tab: the active object's material (which one it has, and that material's values and texture
+ * maps), or the material picked in the materials panel. A plain list of rows, so that it takes more rows.
+ */
+export function MaterialPanel() {
+  const activeId = useApp((s) => selectDocState(s).activeId);
+  const own = useApp((s) => {
     const state = selectDocState(s);
-    const materialId = state.objects[id]?.materialId;
+    const materialId = state.activeId ? state.objects[state.activeId]?.materialId : null;
     return materialId ? state.materials[materialId] : undefined;
   });
-  const exists = useApp((s) => selectDocState(s).objects[id] !== undefined);
-  const t = useT().materials;
-  if (!exists) return null;
+  const focus = useMaterialFocus();
+  const shown = useApp((s) => {
+    const state = selectDocState(s);
+    const id = shownMaterialId(state, focus);
+    return id ? state.materials[id] : undefined;
+  });
+  const t = useT();
   return (
-    <div>
-      <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.title}</h3>
-      <Picker material={material} />
-      {material ? (
-        // Keyed by the material, so that drafts of one material never show on another.
-        <Editor key={material.id} objectId={id} material={material} />
-      ) : (
-        <p className="mt-1.5 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.empty}</p>
-      )}
-    </div>
+    <section aria-label={t.workbench.panels.material} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-1.5 px-3 pb-4">
+          {activeId ? (
+            <Picker material={own} />
+          ) : (
+            !shown && <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.workbench.panels.materialHint}</p>
+          )}
+          {shown && activeId && shown.id !== own?.id && (
+            // Picked in the materials panel: shown here, not yet the object's.
+            <div className="flex items-center gap-2 rounded-md bg-ink px-2 py-1.5 text-[calc(12px*var(--font-scale))] text-dim ring-1 ring-line ring-inset">
+              <span className="min-w-0 flex-1 truncate">{t.workbench.panels.notAssigned(shown.name)}</span>
+              <button
+                className="h-6 shrink-0 rounded-md px-2 text-text ring-1 ring-line-strong ring-inset hover:bg-raised hover:ring-faint"
+                onClick={() => {
+                  void assigning(() => execute('material.assign', { materialId: shown.id }));
+                  // It is the object's now: back to following the object.
+                  useMaterialFocus.setState({ materialId: null, forObject: null });
+                }}
+              >
+                {t.workbench.materials.assign}
+              </button>
+            </div>
+          )}
+          {shown ? (
+            // Keyed by the material, so that drafts of one material never show on another.
+            <Editor key={shown.id} objectId={activeId} material={shown} />
+          ) : (
+            activeId && <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.materials.empty}</p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

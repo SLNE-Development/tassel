@@ -2,16 +2,16 @@ import { Menu } from '@base-ui/react/menu';
 import { Plus } from 'lucide-react';
 import { useMemo } from 'react';
 import { selectDocState, useApp } from '../app/store';
-import { shadings, tools } from '../core/types';
+import { tools } from '../core/types';
 import { useT } from '../i18n';
 import { actionAllowedIn, getAction, runAction, shortcutLabel } from './actions';
 import { useDocFormat, useIsMinecraft } from './format';
-import { meshToolIcons, shadingIcons, toolIcons } from './labels';
+import { meshToolIcons, toolIcons } from './labels';
 import { MenuPopup } from './menu';
 import { AddItems, MergeItems } from './MenuBar';
 import { PaintRail } from './paint/PaintRail';
 import { PixelRail } from './pixel/PixelRail';
-import { RailContent, RailContext, RailGroup, railButtonClass, RailSeparator, RailSpacer, useRailLook, type RailLook } from './RailParts';
+import { RailContent, RailContext, RailGroup, railButtonClass, RailSeparator, useRailLook, type RailLook } from './RailParts';
 import { Tip } from './Tip';
 import { useUi } from './uiStore';
 
@@ -55,27 +55,6 @@ function AddButton() {
         <AddItems />
       </MenuPopup>
     </Menu.Root>
-  );
-}
-
-function Shading() {
-  const shading = useApp((s) => s.shading);
-  const look = useRailLook();
-  const t = useT();
-  return (
-    <RailGroup role="radiogroup" label={t.toolRail.shading}>
-      {shadings.map((s) => {
-        const title = t.actions.shading(t.shadings[s]);
-        const active = s === shading;
-        return (
-          <Tip key={s} label={title} shortcut={active ? undefined : shortcutLabel('shading.cycle')} side={look.side}>
-            <button role="radio" aria-checked={active} aria-label={title} className={railButtonClass(active, look)} onClick={() => void runAction(`shading.${s}`)}>
-              <RailContent icon={shadingIcons[s]} label={t.shadings[s]} size={16} fill={s === 'solid' ? 'currentColor' : 'none'} />
-            </button>
-          </Tip>
-        );
-      })}
-    </RailGroup>
   );
 }
 
@@ -152,8 +131,6 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
             {editing ? <MeshTools /> : <AddButton />}
           </>
         )}
-        <RailSpacer />
-        <Shading />
       </nav>
     </RailContext.Provider>
   );

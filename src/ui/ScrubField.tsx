@@ -4,7 +4,19 @@ import { useT } from '../i18n';
 import { matchShortcut, runAction } from './actions';
 import { modalDialogOpen } from './useShortcuts';
 
-function formatNumber(value: number, locale: string): string {
+export type Axis = 'x' | 'y' | 'z';
+
+// Whole class names, so that Tailwind finds them.
+const axisEdge: Record<Axis, string> = {
+  x: 'inset-shadow-[2px_0_0_var(--axis-x)]',
+  y: 'inset-shadow-[2px_0_0_var(--axis-y)]',
+  z: 'inset-shadow-[2px_0_0_var(--axis-z)]',
+};
+const axisEdgeNeutral = 'inset-shadow-[2px_0_0_var(--line-strong)]';
+/** A letter label in an axis colour turns neutral with `colouredAxes` off. */
+const axisColour = /--axis-[xyz]/;
+
+export function formatNumber(value: number, locale: string): string {
   // Three decimals, or six for tiny values such as a merge distance of 0.0001.
   const scale = value !== 0 && Math.abs(value) < 0.001 ? 1e6 : 1e3;
   // Avoid "-0" and float noise like 0.30000000000000004.
@@ -45,7 +57,8 @@ export function fieldHistoryAction(draft: string | null, event: KeyboardEvent, m
 export function ScrubField({
   label,
   ariaLabel,
-  color,
+  color = 'var(--dim)',
+  axis,
   value,
   step,
   min = -Infinity,
@@ -59,7 +72,13 @@ export function ScrubField({
   label: string;
   ariaLabel: string;
   /** CSS colour of the label. */
-  color: string;
+  color?: string;
+  /**
+   * An axis field of an `XyzRow`: no letter inside the field (the row is in the order X, Y, Z), but a 2 px
+   * edge on its left in the axis colour (neutral with the preference `colouredAxes` off), which is also
+   * the handle to scrub by. `label` is then its tooltip.
+   */
+  axis?: Axis;
   value: number;
   /** Value change per pixel while scrubbing; an arrow-key press changes it by ten steps. */
   step: number;
@@ -74,6 +93,7 @@ export function ScrubField({
   onScrubEnd?(): void;
 }) {
   const t = useT();
+  const coloured = useApp((s) => s.preferences.colouredAxes);
   // Decimal comma or point, as the UI language writes numbers. Typing accepts both.
   const format = (v: number) => formatNumber(v, t.locale);
   // `draft` is the text while editing or scrubbing; null shows the committed value.
@@ -130,13 +150,17 @@ export function ScrubField({
   };
 
   return (
-    <label className="flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent">
+    <label
+      className={`relative flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent ${axis ? (coloured ? axisEdge[axis] : axisEdgeNeutral) : ''}`}
+    >
       <span
-        className={`flex h-full shrink-0 cursor-ew-resize touch-none items-center ${
-          wide ? 'pr-1 pl-2 text-[calc(12px*var(--font-scale))]' : 'w-6 justify-center text-[calc(11.5px*var(--font-scale))] font-semibold'
+        className={`flex h-full cursor-ew-resize touch-none items-center ${
+          // The scrub handle of an axis field lies over the left of the field (12 px wide); the number starts after it (the input's left padding), so the handle never covers text.
+          axis ? 'absolute inset-y-0 left-0 z-10 w-3 pl-[3px] text-[calc(10px*var(--font-scale))] font-semibold' : 'shrink-0'
+        } ${axis ? '' : wide ? 'pr-1 pl-2 text-[calc(12px*var(--font-scale))]' : 'w-6 justify-center text-[calc(11.5px*var(--font-scale))] font-semibold'
         }`}
-        style={{ color }}
-        title={t.controls.dragToChange}
+        style={{ color: !coloured && axisColour.test(color) ? 'var(--dim)' : color }}
+        title={axis ? `${label}: ${t.controls.dragToChange}` : t.controls.dragToChange}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -150,7 +174,8 @@ export function ScrubField({
           if (moved) onScrubEnd?.();
         }}
       >
-        {label}
+        {/* With the coloured edge the axis is told by colour; without it the letter stays, so that no field loses its axis. */}
+        {axis ? (coloured ? null : label) : label}
       </span>
       <input
         ref={inputRef}
@@ -158,7 +183,7 @@ export function ScrubField({
         inputMode="decimal"
         spellCheck={false}
         autoComplete="off"
-        className="tnum h-full w-full min-w-0 bg-transparent pr-1.5 text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none"
+        className={`tnum h-full w-full min-w-0 bg-transparent text-right text-[calc(12.5px*var(--font-scale))] text-text outline-none ${axis ? `pr-[3px] pl-[12px]` : 'pr-1.5'}`}
         value={draft ?? format(value)}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.currentTarget.value)}

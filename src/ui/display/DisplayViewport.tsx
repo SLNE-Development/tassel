@@ -6,6 +6,7 @@ import { HEALTHY_AFTER_MS, MAX_REBUILDS, RebuildCounter, unavailableNotice } fro
 import { useLiveEdit } from '../live';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
+import { ShadingMenuButton } from '../ViewportHead';
 import { useDisplayUi } from './displayStore';
 
 const group = 'flex items-center rounded-lg border border-line bg-panel/90 p-0.5 backdrop-blur-sm';
@@ -98,6 +99,10 @@ export function DisplayViewport() {
               </Tip>
             );
           })}
+        </div>
+        {/* The shading of the model view, which the display view covers: still reachable here, as it was in the rail. */}
+        <div className={group}>
+          <ShadingMenuButton />
         </div>
         <div className={group}>
           <Tip label={t.resetCamera}>

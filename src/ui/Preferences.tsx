@@ -404,6 +404,9 @@ function PreferencesBody() {
           <Row label={w.shell.statusBar}>
             <Switch checked={preferences.statusBar} label={w.shell.statusBar} onChange={(statusBar) => set({ statusBar })} />
           </Row>
+          <Row label={w.shell.colouredAxes}>
+            <Switch checked={preferences.colouredAxes} label={w.shell.colouredAxes} onChange={(colouredAxes) => set({ colouredAxes })} />
+          </Row>
         </Section>
 
         <Section title={t.viewport}>

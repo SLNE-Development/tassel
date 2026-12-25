@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { Camera, ImagePlus, Save, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { Camera, ImagePlus, Save, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useApp } from '../../app/store';
 import { anglePresets, basicScenes, isMinecraftScene, minecraftScenes, previewBackgrounds, projections, type PreviewScene } from '../../core/preview';
@@ -205,29 +205,32 @@ function PreviewOptionsBody() {
   );
 }
 
-/** The "Preview options" button in the viewport's top right corner and its popover. */
-export function PreviewOptions() {
+/** The "Preview options" button of the viewport head and its popover. `ghost` draws it for measuring only. */
+export function PreviewOptionsButton({ ghost = false }: { ghost?: boolean }) {
   const t = useT().preview;
   const active = useApp((s) => s.preferences.previewScene !== 'none' || s.preferences.previewPlayer || s.preferences.previewCraftingTable);
+  const className = `flex size-7 shrink-0 items-center justify-center rounded-item hover:bg-raised/60 hover:text-text data-[popup-open]:text-accent ${active ? 'text-accent' : 'text-dim'}`;
+  if (ghost) {
+    return (
+      <span className={className}>
+        <Settings2 size={15} strokeWidth={1.75} />
+      </span>
+    );
+  }
   return (
-    <div className="absolute top-3 right-3">
-      <Popover.Root>
-        <Tip label={t.button}>
-          <Popover.Trigger
-            aria-label={t.button}
-            className={`flex size-7 items-center justify-center rounded-lg border border-line bg-panel/90 backdrop-blur-sm hover:text-text data-[popup-open]:text-accent ${active ? 'text-accent' : 'text-dim'}`}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.75} />
-          </Popover.Trigger>
-        </Tip>
-        <Popover.Portal>
-          <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40 outline-none">
-            <Popover.Popup aria-label={t.button} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
-              <PreviewOptionsBody />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+    <Popover.Root>
+      <Tip label={t.button}>
+        <Popover.Trigger aria-label={t.button} className={className}>
+          <Settings2 size={15} strokeWidth={1.75} />
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40 outline-none">
+          <Popover.Popup aria-label={t.button} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
+            <PreviewOptionsBody />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

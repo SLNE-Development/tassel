@@ -5,7 +5,7 @@ import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback 
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
-import { docFormat, isMinecraftFormat } from '../../core/formats';
+
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
 import { keyInterpolations, type Animation } from '../../core/types';
@@ -468,15 +468,10 @@ export function CameraViewBadge(): ReactNode {
     const state = selectDocState(s);
     return !state.edit && s.workspace !== 'paint' && (state.animation?.camera.length ?? 0) > 0;
   });
-  // The same condition under which Centre shows the renderer switch at this spot.
-  const hasSwitch = useApp((s) => {
-    const format = docFormat(selectDocState(s));
-    return s.workspace === 'modeling' && !isMinecraftFormat(format);
-  });
   if (!active || !possible) return null;
   return (
-    // Below the renderer switch, which sits at the same top centre and is painted later.
-    <div className={`pointer-events-none absolute inset-x-0 ${hasSwitch ? 'top-[3.25rem]' : 'top-3'} flex justify-center`}>
+    // Below the viewport head, wherever it ends (the head sets --view-head-bottom on the 3D view, also when it has two rows).
+    <div className="pointer-events-none absolute inset-x-0 top-[var(--view-head-bottom,0.75rem)] flex justify-center">
       <div className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-accent/60 bg-overlay/95 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] text-text shadow-pop backdrop-blur-sm">
         <Video size={13} strokeWidth={1.75} className="text-accent" />
         {t.cameraView}

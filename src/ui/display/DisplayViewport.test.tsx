@@ -12,6 +12,8 @@ vi.mock('../../viewport/display/DisplayView', () => ({
   },
 }));
 vi.mock('../Tip', () => ({ Tip: ({ children }: { children: ReactNode }) => children }));
+// The shading menu needs a real DOM; only the camera reset matters here.
+vi.mock('../ViewportHead', () => ({ ShadingMenuButton: () => null }));
 
 const dom = installDom();
 
