@@ -331,6 +331,14 @@ export function countKeys(animation: Animation): number {
   return n;
 }
 
+/** Throws when the animation holds more keys than a document may have (a file with more does not open again). */
+export function checkKeyLimit(animation: Animation): void {
+  const count = countKeys(animation);
+  if (count > MAX_KEYS) {
+    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Use fewer objects, a shorter frame range, or remove keys with anim.clear.`);
+  }
+}
+
 /** Ids of the objects that have a track, in outliner order. */
 export function animatedObjectIds(state: DocState): string[] {
   const tracks = state.animation?.tracks;
@@ -454,7 +462,7 @@ export function pruneAnimation(state: DocState): DocState {
 /**
  * The animation with the tracks of the source objects copied to their copies ([sourceId, copyId] pairs);
  * `offset` is added to the copied position keys (the copies were moved by it). Returns the same animation
- * (or undefined) when no source is animated.
+ * (or undefined) when no source is animated. Throws when the copies take the animation over the key limit.
  */
 export function duplicateTracks(animation: Animation | undefined, pairs: readonly (readonly [string, string])[], offset: Vec3 = [0, 0, 0]): Animation | undefined {
   if (!animation) return animation;
@@ -469,7 +477,10 @@ export function duplicateTracks(animation: Animation | undefined, pairs: readonl
         ? { ...track, position: track.position.map((k) => ({ ...k, value: [k.value[0] + offset[0], k.value[1] + offset[1], k.value[2] + offset[2]] as Vec3 })) }
         : track;
   }
-  return tracks ? { ...animation, tracks } : animation;
+  if (!tracks) return animation;
+  const next = { ...animation, tracks };
+  checkKeyLimit(next);
+  return next;
 }
 
 /**

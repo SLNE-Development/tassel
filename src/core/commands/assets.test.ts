@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { MAX_KEYS } from '../animation';
 import { worldBounds } from '../bounds';
 import { parseProject, serializeProject } from '../project';
-import { activeDoc, createAppState } from '../state';
-import type { AppState, DocState } from '../types';
+import { activeDoc, createAppState, withDoc } from '../state';
+import type { AppState, DocState, Vec3 } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
 
@@ -115,6 +116,34 @@ describe('asset.unlink', () => {
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain('"Würfel"');
     expect(obj(cutter).modifiers[0]).toMatchObject({ targetId: first });
+  });
+
+  describe('at the key limit of the document', () => {
+    /** A placed asset of two parts with `keys` position keys and one camera key. */
+    async function placedWithKeys(keys: number, camera: number) {
+      const { asset } = await redBlue();
+      const { id } = await run('asset.place', { asset });
+      const position = Array.from({ length: keys }, (_, frame) => ({ frame, value: [0, 0, 0] as Vec3, interpolation: 'linear' as const }));
+      const shot = { frame: 0, position: [0, 0, 5] as Vec3, target: [0, 0, 0] as Vec3, fov: 40, interpolation: 'linear' as const };
+      const animation = { fps: 24, frameCount: 120, tracks: { [id]: { position } }, camera: Array.from({ length: camera }, () => shot) };
+      app = withDoc(app, { ...activeDoc(app), state: { ...state(), animation } });
+      return id;
+    }
+
+    it('refuses to unlink when the copies of the animation would exceed it, changing nothing', async () => {
+      const id = await placedWithKeys(MAX_KEYS / 2, 1);
+      const before = state();
+      await expect(run('asset.unlink', { ids: [id] })).rejects.toThrow(`give the animation ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS}`);
+      expect(state()).toBe(before);
+    });
+
+    it('unlinks up to exactly the limit, and the file still opens', async () => {
+      const id = await placedWithKeys(MAX_KEYS / 2, 0);
+      const [first, second] = (await run('asset.unlink', { ids: [id] })).objects;
+      const opened = parseProject(serializeProject(activeDoc(app), { compact: true })).state;
+      expect(opened.animation!.tracks[first].position).toHaveLength(MAX_KEYS / 2);
+      expect(opened.animation!.tracks[second].position).toHaveLength(MAX_KEYS / 2);
+    });
   });
 });
 

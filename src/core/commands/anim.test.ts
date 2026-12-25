@@ -304,6 +304,30 @@ describe('anim.set_key', () => {
     await run('anim.set_key', { ids: [id], frame: 3, position: [1, 1, 1] });
     expect(track(id).position![3].value).toEqual([1, 1, 1]);
   });
+
+  /** A cube with half as many keys as a document may hold, so that one copy of it fills the document. */
+  async function halfFull(camera: number): Promise<string> {
+    const id = await cube();
+    const position = Array.from({ length: MAX_KEYS / 2 }, (_, frame) => ({ frame, value: [0, 0, 0] as Vec3, interpolation: 'linear' as const }));
+    const shot = { frame: 0, position: [0, 0, 5] as Vec3, target: [0, 0, 0] as Vec3, fov: 40, interpolation: 'linear' as const };
+    const animation = { fps: 24, frameCount: 120, tracks: { [id]: { position } }, camera: Array.from({ length: camera }, () => shot) };
+    app = { ...app, docs: { [doc().id]: { ...doc(), state: { ...state(), animation } } } };
+    return id;
+  }
+
+  it('refuses to duplicate an object whose keys would not fit, changing nothing', async () => {
+    const id = await halfFull(1);
+    const before = state();
+    await expectError('scene.duplicate_objects', { ids: [id] }, `give the animation ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS}`);
+    expect(state()).toBe(before);
+  });
+
+  it('duplicates up to exactly the limit, and the file still opens', async () => {
+    const id = await halfFull(0);
+    const copy = (await run('scene.duplicate_objects', { ids: [id] })).objects[0].id;
+    const opened = parseProject(serializeProject(doc(), { compact: true })).state;
+    expect(opened.animation!.tracks[copy].position).toHaveLength(MAX_KEYS / 2);
+  });
 });
 
 describe('anim.delete_key and anim.clear', () => {
