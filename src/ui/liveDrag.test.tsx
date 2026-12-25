@@ -169,6 +169,19 @@ describe('a colour picker and a tab switch', () => {
     expect(position(b, inB)[0]).toBe(0);
   });
 
+  it('starts anew when a picker that ended without a change is opened again by keyboard', async () => {
+    const { a, b, inA, inB } = await twoDocuments();
+    const color = await field();
+    color.open();
+    await color.pick(inA, 1);
+    await store.execute('document.switch', { id: b });
+    // Enter on the colour input: a key and a click, no pointer.
+    dom.pointer('keydown');
+    picker('click');
+    await color.pick(inB, 5);
+    expect([position(a, inA)[0], position(b, inB)[0]]).toEqual([1, 5]);
+  });
+
   it('holds nothing any more once it was closed without a change', async () => {
     const { b, inB } = await twoDocuments();
     const color = await field();

@@ -70,7 +70,7 @@ describe('dropped content of a file an agent opens', () => {
     const notices = watchToasts();
     const response = await call('document.load', { json, filePath: 'C:/a/old.tessel', name: 'old' });
     expect(response.result).toMatchObject({ warnings: [zoomWarning] });
-    expect(notices()).toEqual([{ type: 'info', title: 'Content dropped from “old”', description: `${zoomWarning} ${en.files.droppedHint}`, timeout: 0 }]);
+    expect(notices()).toEqual([{ type: 'info', title: 'Content dropped from “old”', description: `${zoomWarning} ${en.files.droppedHint}`, timeout: 0, id: expect.any(String) }]);
     expect(en.files.droppedHint).toContain(rewritten);
   });
 

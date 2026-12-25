@@ -1,9 +1,11 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { PickMenu } from '../controls';
+import { keepObject } from '../keepObject';
+import { LayerNameField } from '../LayerNameField';
 import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
 import { layerRowKeyDown } from '../rowKeys';
@@ -84,6 +86,7 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
   // The layer's image as a texture of its own: the thumbnail cache follows the object, which changes with the layer.
   const asTexture = useMemo<Texture>(() => ({ ...texture, id: layer.id, data: layer.data, mimeType: 'image/png', layers: undefined, animation: undefined }), [layer.data, layer.id, texture.width, texture.height]);
   const thumbnail = useThumbnail(asTexture);
+  const [renaming, setRenaming] = useState(false);
   const t = useT().paint;
   const toggle = layer.visible ? t.hideLayer(layer.name) : t.showLayer(layer.name);
   return (
@@ -92,7 +95,11 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
       tabIndex={tabStop ? 0 : -1}
       className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectPixelLayer(texture.id, layer.id)}
-      onKeyDown={(e) => layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id) })}
+      onKeyDown={(e) => {
+        // Delete clears pixels and X swaps colours here: they go on to the global shortcuts.
+        keepObject(e);
+        layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id), rename: () => setRenaming(true) });
+      }}
     >
       {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
@@ -109,8 +116,14 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
         </button>
       </Tip>
       <Thumb url={thumbnail} />
-      <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`}>{layer.name}</span>
-      {layer.opacity < 1 && <span className="tnum shrink-0 text-[calc(11.5px*var(--font-scale))] text-faint">{Math.round(layer.opacity * 100)} %</span>}
+      {renaming ? (
+        <LayerNameField name={layer.name} onRename={(name) => void updatePixelLayer(texture.id, layer.id, { name })} onDone={() => setRenaming(false)} />
+      ) : (
+        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
+          {layer.name}
+        </span>
+      )}
+      {!renaming && layer.opacity < 1 && <span className="tnum shrink-0 text-[calc(11.5px*var(--font-scale))] text-faint">{Math.round(layer.opacity * 100)} %</span>}
     </li>
   );
 }

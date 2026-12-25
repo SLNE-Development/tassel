@@ -13,7 +13,9 @@ export function notifySuccess(title: string, description?: string): void {
   toastManager.add({ type: 'success', title, description, timeout: 3000 });
 }
 
-/** `timeout` in ms; 0 keeps the message until the user closes it. */
+/** `timeout` in ms; 0 keeps the message until the user closes it, and raising it again does not stack a second one. */
 export function notifyInfo(title: string, description?: string, timeout = 3000): void {
-  toastManager.add({ type: 'info', title, description, timeout });
+  // With the text as its id, the open message is updated instead.
+  const id = timeout === 0 ? `${title}\n${description ?? ''}` : undefined;
+  toastManager.add({ id, type: 'info', title, description, timeout });
 }
