@@ -5,19 +5,14 @@
 import type { JobService } from './jobs';
 import type { UpdateService } from './update';
 import type { AgentToolsService } from './agent/service';
-import type { ItemDocSettings } from './minecraft/items/types';
 import type { MinecraftAssetsService } from './minecraftAssets';
 import type { ModelFileService } from './modelFiles';
 import type { PixelOp, TextureTransform } from './pixelOps';
 import type { Preferences } from './preferences';
 import type { RenderService, RenderSettings } from './render';
-import type { ParticleSystem, SetRef, SetSettings, SetShot, ZoomChain } from './sets/types';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
-import type { VideoService } from './video';
-import type { WorldState } from './world/types';
-import type { StudioService } from './studio/service';
-import type { Episode, FigureRig, SeriesFormat, Storyboard } from './studio/types';
+import type { DroppedData } from './removedFeatures';
 
 export type Vec3 = [number, number, number];
 
@@ -178,15 +173,10 @@ export interface SceneObject {
    */
   readonly cuboid?: Cuboid;
   /**
-   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. World tools tag what they
-   * generate with `kind` ('road' | 'water' | 'terrain' | 'building' | 'bridge'). Selectable as `@meta:key=value`;
-   * also used by scene checks and set parameter rules (core/sets/params.ts).
+   * Free-form metadata (`scene.set_meta`), e.g. `{ kind: 'baum', grundstueck: 11 }`. Selectable as `@meta:key=value`;
+   * scene checks and scatter read `kind` (e.g. 'road', 'water', 'terrain', 'building', 'bridge').
    */
   readonly meta?: Readonly<Record<string, MetaValue>>;
-  /** Present on an inclusion of a set: the object stands for the set's content (core/sets). Its mesh is empty. */
-  readonly setRef?: SetRef;
-  /** Present on a particle object: its mesh is replaced by the particles at the shown frame (core/particles). */
-  readonly particles?: ParticleSystem;
   /**
    * Present on placed assets (prefab instances, core/assets): `mesh` is then always the asset's shared mesh
    * (the same object for every instance; never stored in the file) and `materialId` its first part's material.
@@ -281,6 +271,12 @@ export interface CuboidFace {
   readonly enabled: boolean;
   /** Texture id (a key of `DocState.textures`), or null for none (exported as "#missing"). */
   readonly texture: string | null;
+  /**
+   * The texture variable (without "#") the face refers to. Without a texture: one the model does not define, e.g.
+   * in a template. With one: the name it uses for that texture, valid only while the texture has it as key or alias,
+   * or a reference leads to it; absent = the texture's own key.
+   */
+  readonly variable?: string;
   /** [x1, y1, x2, y2] in UV pixels (the document's texture size; y down). x1 > x2 mirrors. */
   readonly uv: readonly [number, number, number, number];
   /** Clockwise texture rotation on the face. */
@@ -299,6 +295,8 @@ export interface Cuboid {
   readonly to: Vec3;
   /** Pixels added on every side (exported into from/to). */
   readonly inflate: number;
+  /** Axes on which the exported from/to are swapped (from > to shows the inner faces); absent = none. */
+  readonly swapped?: readonly [boolean, boolean, boolean];
   readonly rescale: boolean;
   readonly shade: boolean;
   /** 0..15 */
@@ -371,25 +369,6 @@ export interface ObjectTrack {
   readonly holdBefore?: Readonly<Partial<Record<'position' | 'rotation' | 'scale' | 'visible', boolean>>>;
 }
 
-/** How the camera moves during a shot of a shot list (core/cameraShots.ts). */
-export const shotMoves = ['static', 'push', 'pan', 'crane', 'orbit'] as const;
-export type ShotMove = (typeof shotMoves)[number];
-
-/** One shot of the camera shot list: the frames `from` .. `to - 1`, cut hard to the next shot. */
-export interface CameraShot {
-  readonly name: string;
-  readonly from: number;
-  /** Exclusive: the shot shows the frames from .. to - 1. */
-  readonly to: number;
-  readonly position: Vec3;
-  readonly target: Vec3;
-  readonly fov: number;
-  readonly move: ShotMove;
-  readonly ease: 'linear' | 'smooth';
-  /** Strength of the move: push = meters towards the target, pan / orbit = degrees, crane = meters up. Absent: the move's default. */
-  readonly amount?: number;
-}
-
 /** A frame range of one channel that a motion command wrote (for warnings about two motions on the same frames). */
 export interface AnimWrite {
   /** Object id, or '' for the camera. */
@@ -420,8 +399,6 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
-  /** The camera shot list the camera keys were made from (camera.shots_set); absent = none. */
-  readonly shots?: readonly CameraShot[];
   /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
   readonly writes?: readonly AnimWrite[];
 }
@@ -449,97 +426,19 @@ export interface DocState {
   readonly render?: RenderSettings;
   /** What kind of document this is (core/formats.ts). Absent = 'free'. Never changes after creation. */
   readonly format?: DocFormat;
-  /** Model settings of a Minecraft document; present exactly when `format` is 'minecraft_java' or 'minecraft_factory'. */
+  /** Model settings of a Minecraft document; present exactly when `format` is 'minecraft_java'. */
   readonly java?: JavaModelSettings;
-  /** Machine definition of a factory model (core/minecraft/factory); present exactly when `format` is 'minecraft_factory'. */
-  readonly factory?: FactoryMachine;
-  /** The item definition of a Minecraft item definition document; present exactly when `format` is 'minecraft_item'. */
-  readonly item?: ItemDocSettings;
-  /** Source data of the world tools (roads, terrain, water, building blocks; core/world). Absent = none. */
-  readonly world?: WorldState;
-  /** Set settings (parameters, outputs, map data); present exactly when `format` is 'set' (core/sets). */
-  readonly set?: SetSettings;
-  /** Stretches of the timeline that show another set (with its own sky and light) instead of this scene. */
-  readonly setShots?: readonly SetShot[];
-  /** The zoom chain definition last generated in this document (zoom.chain). */
-  readonly zoomChain?: ZoomChain;
-  /** The episode of an 'episode' document (core/studio). */
-  readonly episode?: Episode;
-  /** The series format of a 'series' document (core/studio). */
-  readonly series?: SeriesFormat;
-  /** The storyboard of a 'storyboard' document (core/studio). */
-  readonly storyboard?: Storyboard;
-  /** Character rigs by id, whose parts are objects of this document (core/studio/figure.ts). */
-  readonly figures?: Readonly<Record<string, FigureRig>>;
   /** Assets (prefabs) placed in this document, by id (core/assets). Absent = none. */
   readonly assets?: Readonly<Record<string, AssetDef>>;
   /** Named areas (`area.define`), by id. Absent = none. */
   readonly areas?: Readonly<Record<string, AreaDef>>;
 }
 
-export const docFormats = ['free', 'minecraft_java', 'minecraft_item', 'minecraft_factory', 'set', 'episode', 'series', 'storyboard'] as const;
+export const docFormats = ['free', 'minecraft_java'] as const;
 /**
  * 'free': a general 3D model (polygon meshes). 'minecraft_java': a Minecraft Java block/item model (cuboids).
- * 'minecraft_item': a Minecraft Java item model definition (assets/<ns>/items/<id>.json; no scene objects).
- * 'minecraft_factory': a Minecraft Java model plus a machine definition (ports, footprint, facings) for a server plugin.
- * 'set': a free 3D scene with its own sky, light, ground and timeline that other documents include by reference (core/sets).
  */
 export type DocFormat = (typeof docFormats)[number];
-
-/** Which way resources flow through a factory port, seen from the machine. */
-export const portKinds = ['input', 'output', 'bidirectional'] as const;
-export type PortKind = (typeof portKinds)[number];
-
-/** A JSON value of a free-form factory property. */
-export type FactoryValue = string | number | boolean;
-
-/**
- * A connection point of a factory machine: where a conveyor, pipe, cable... attaches and what flows there.
- * Coordinates are model-space pixels of the model's own block (the anchor block spans 0..16).
- */
-export interface FactoryPort {
-  /** Internal identity, stable while the port is edited (the user-facing `id` can change). */
-  readonly uid: string;
-  /** The id the plugin sees, e.g. 'input' or 'fuel_in'; unique per machine. */
-  readonly id: string;
-  /** Display label; '' = none. */
-  readonly name: string;
-  readonly kind: PortKind;
-  /** What flows: a built-in resource ('item', 'fluid', 'energy', ...) or a custom id such as 'mymod:steam'. */
-  readonly resource: string;
-  /** What attaches: a built-in connector ('conveyor', 'pipe', 'cable', ...) or a custom id. */
-  readonly connector: string;
-  /** The block face the port opens to (= its outward direction); null = not set yet (a validation error). */
-  readonly face: CuboidFaceName | null;
-  /** Centre of the port opening in model pixels, on the pixel grid. */
-  readonly position: Vec3;
-  /** Width and height of the opening in pixels, on the face plane. */
-  readonly size: readonly [number, number];
-  /** How much the port buffers (plugin-defined unit), or null. */
-  readonly capacity: number | null;
-  /** Throughput per tick (plugin-defined unit), or null. */
-  readonly rate: number | null;
-  readonly tags: readonly string[];
-  readonly properties: Readonly<Record<string, FactoryValue>>;
-}
-
-/** Machine-level settings of a factory model. */
-export interface FactoryMachine {
-  /** Namespaced machine id, e.g. 'factory:crusher'. */
-  readonly id: string;
-  readonly displayName: string;
-  /** Size in blocks [x, y, z] (multi-block machines are larger than 1). */
-  readonly footprint: Vec3;
-  /** The footprint cell the model's own block (model px 0..16) sits in. */
-  readonly anchor: Vec3;
-  /** Facings the machine may be placed with. The model is always authored facing north (core/minecraft/factory/rotation.ts). */
-  readonly facings: readonly CuboidFaceName[];
-  /** The facing the plugin uses when none is given; one of `facings`. */
-  readonly defaultFacing: CuboidFaceName;
-  readonly properties: Readonly<Record<string, FactoryValue>>;
-  /** In outliner order. */
-  readonly ports: readonly FactoryPort[];
-}
 
 export const guiLights = ['side', 'front'] as const;
 
@@ -611,6 +510,10 @@ export interface JavaTextureRef {
   readonly folder: string;
   /** The texture variable in the model's "textures", e.g. '0', 'side', 'all'. Unique per document. */
   readonly key: string;
+  /** The other variables that use the same image, written back like `key`; unique per document; absent = none. */
+  readonly aliases?: readonly string[];
+  /** Other fields of a texture written as an object (`force_translucent`), written back on export; absent = plain string. */
+  readonly extra?: Readonly<Record<string, unknown>>;
 }
 
 /** What produced one undo snapshot of a document: the History panel's label for it (core/history.ts). */
@@ -724,42 +627,9 @@ export interface ScreenshotOptions {
   offscreen?: boolean;
   /** Draw with the studio renderer (src/studio) and these settings instead of the editor look. */
   studio?: StudioShot;
-  /** Extra images of the same picture, drawn with exactly its camera (single views only). */
-  passes?: ShotPasses;
   /** Encoding of the returned image (default PNG); `imageQuality` for JPEG / WebP (0..1). */
   imageType?: 'image/png' | 'image/jpeg' | 'image/webp';
   imageQuality?: number;
-}
-
-/** Extra images of a picture: linear depth and an object-id mask. */
-export interface ShotPasses {
-  /**
-   * 16-bit greyscale PNG of the distance along the viewing direction, from `near` (0) to `far` (65535):
-   * true = the clip planes of the picture, or a fixed range (the same for every frame of a sequence).
-   */
-  depth?: boolean | { near: number; far: number };
-  /** 8-bit RGB PNG with every object in its own colour (`idColor` of its index in this list); black = nothing. */
-  ids?: readonly string[];
-}
-
-/** The extra images of one picture (base64 PNGs) and what their values mean. */
-export interface ShotPassImages {
-  depth?: { base64: string; near: number; far: number };
-  ids?: { base64: string };
-}
-
-/**
- * A run of pictures of one document, e.g. the frames of a video. The scene is kept between the pictures,
- * so only what moved is updated; the scene on screen is never touched. `end` must be called when done.
- */
-export interface ShotSequence {
-  /**
-   * Draws `state` (the document at one moment) into `target`, an HTMLCanvasElement or OffscreenCanvas
-   * (opaque here, as core is DOM-free) that is resized to the picture. Selection highlights and
-   * edit-mode overlays are drawn as `state` has them.
-   */
-  shot(opts: ScreenshotOptions, state: DocState, target: unknown): Promise<Omit<ScreenshotResult, 'base64'>>;
-  end(): void;
 }
 
 /** What one view of a screenshot shows. */
@@ -785,8 +655,6 @@ export interface ScreenshotResult {
   width: number;
   height: number;
   backend: 'webgpu' | 'webgl2';
-  /** The extra images asked for with `passes`. */
-  passes?: ShotPassImages;
   /** MIME type of `base64` when another than PNG was asked for. */
   mimeType?: string;
 }
@@ -807,8 +675,6 @@ export interface ViewDocument {
  */
 export interface ViewportService {
   screenshot(opts: ScreenshotOptions, doc?: ViewDocument): Promise<ScreenshotResult>;
-  /** Starts a run of pictures of a document (see `ShotSequence`). Optional: not every viewport can. */
-  sequence?(doc: ViewDocument): ShotSequence;
   getCamera(doc?: ViewDocument): CameraPose;
   setCamera(pose: Partial<CameraPose>, doc?: ViewDocument): void;
   setView(preset: ViewPreset, doc?: ViewDocument): void;
@@ -1020,7 +886,6 @@ export interface Services {
   baker?: BakeService | null;
   fonts?: FontService | null;
   renderer?: RenderService | null;
-  video?: VideoService | null;
   /** Vanilla Minecraft assets from the user's install (src/mcassets). */
   minecraftAssets?: MinecraftAssetsService | null;
   /** Model files on disk and parent model lookup (src/bridge/javaModels.ts). */
@@ -1033,18 +898,23 @@ export interface Services {
   updater?: UpdateService | null;
   /** Agent tools: contact sheets, files, scripts, app info (src/agentTools; core/agent/service.ts). */
   agent?: AgentToolsService | null;
-  /** Files, overlay painting and audio mixing for episodes and storyboards (src/studio). */
-  studio?: StudioService | null;
   /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
-  /** Writes extra render outputs (depth / id image sequences) to disk; only in the desktop app. */
-  outputFiles?: OutputFileService | null;
+  /** Lasting messages to the user from commands (src/ui/droppedNotice.ts; fakes in tests). */
+  notices?: NoticeService | null;
 }
 
-/** Writes files the editor produces besides its documents, e.g. the frames of a depth sequence. */
-export interface OutputFileService {
-  /** Writes base64 bytes to an absolute path, creating missing folders; replaces an existing file. */
-  write(path: string, base64: string): Promise<void>;
+/** What a file lost when a command read it (core/droppedData.ts). */
+export interface DroppedNotice {
+  dropped: readonly DroppedData[];
+  /** Name of the document or asset, or the file name of an import. */
+  name: string;
+  /** Whether saving the opened document writes over the file; false when the command only took its content. */
+  rewritesFile: boolean;
+}
+
+export interface NoticeService {
+  droppedData(notice: DroppedNotice): void;
 }
 
 /** Disk access for linked assets (core/assets). */

@@ -12,8 +12,7 @@ such as Claude can drive the editor while you watch every change happen live.
 - **Materials**: PBR materials, importable from other projects
 - **Texture painting**: paint layers with blending, fill, merge and flatten; normal map from height
 - **Baking**: normal and ambient occlusion maps
-- **Animation and video**: keyframes, motion presets, path following, camera orbits, a timeline with playback, and
-  video export (MP4/WebM)
+- **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback
 - **Path-traced rendering** for presentation-quality images
 - **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (import), USDZ (export), and native `.tessel` projects
 - **MCP server for AI agents**: 150+ tools covering every editor action, batch execution from JSON files, off-screen

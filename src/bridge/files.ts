@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { execute, selectActiveDoc, services, useApp } from '../app/store';
+import { execute, selectActiveDoc, useApp } from '../app/store';
+import { factoryModelName } from '../core/modelFiles';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 
@@ -42,31 +43,6 @@ export async function openProject(): Promise<void> {
   await execute('document.load', { json, filePath: path, name: fileStem(path) });
 }
 
-/** Shows an open dialog and opens the chosen Minecraft Java model (.json) as a new Minecraft document. */
-export async function openJavaModel(): Promise<{ warnings: string[]; parent: unknown } | null> {
-  requireDesktop();
-  const path = await open({ multiple: false, directory: false, filters: [{ name: getT().files.formats.json, extensions: ['json'] }] });
-  if (!path) return null;
-  // The backend also reads the texture images it finds in the resource pack the model is in, and the factory
-  // sidecar (<name>.factory.json) next to it; the path may also be the sidecar itself.
-  const read = await invoke<{ json: string; images: Record<string, { data: string; width: number; height: number }>; sidecar?: string | null; name?: string }>(
-    'read_java_model_file',
-    { path },
-  );
-  const stem = read.name || fileStem(path);
-  const params = { json: read.json, images: read.images, name: stem, fileName: stem, sourcePath: path };
-  // A model with a factory sidecar opens as a factory document; item definitions (items/<id>.json) open as item
-  // definition documents and are saved back to the file.
-  const result = (
-    read.sidecar
-      ? await execute('document.import_factory', { ...params, sidecar: read.sidecar })
-      : await execute('document.import_java', { ...params, filePath: path })
-  ) as { warnings: string[]; parent: unknown };
-  // Textures that live in the texture library are linked to their files instead of staying copies.
-  if (services.textureLibrary) await execute('library.link_all', {}).catch(() => undefined);
-  return result;
-}
-
 /** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
 export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean> {
   requireDesktop();
@@ -106,6 +82,9 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   });
   if (!chosen) return false;
   const path = withExtension(chosen, format);
+  // Like the MCP export (src-tauri/src/tools.rs): the machine data of a factory model is not overwritten.
+  const model = factoryModelName(path);
+  if (model !== null) throw new Error(getT().files.factoryExport(fileName(path), model));
 
   if (format === 'obj') {
     // The .obj names its side files after itself, so it is written again for the chosen name.
@@ -119,9 +98,6 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
     });
   } else if (exported.text !== undefined) {
     await invoke('write_text_file', { path, contents: exported.text });
-    // A factory model also writes its sidecar for the server plugin, named after the chosen model file.
-    const sidecar = (exported as { sidecar?: { text: string } }).sidecar;
-    if (sidecar) await invoke('write_text_file', { path: path.replace(/\.json$/i, '.factory.json'), contents: sidecar.text });
   } else {
     await invoke('write_binary_file', { path, base64: exported.base64 ?? '' });
   }
@@ -131,6 +107,8 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
 export interface ImportOutcome {
   objects: { id: string; name: string }[];
   warnings: string[];
+  /** How many of the warnings, at the start, are content Tessel dropped (already shown as a notice). */
+  droppedContent?: number;
 }
 
 /** Shows an open dialog and imports the chosen 3D file into the active document. Resolves null if cancelled. */
@@ -170,37 +148,5 @@ export async function saveImage(image: { mimeType: keyof typeof imageExtensions;
   if (!chosen) return false;
   const path = extension === 'jpg' && chosen.toLowerCase().endsWith('.jpeg') ? chosen : withExtension(chosen, extension);
   await invoke('write_binary_file', { path, base64: image.base64 });
-  return true;
-}
-
-/** A file from base64 data as a download (plain browser). Large files go through a Blob: data URLs have length limits. */
-async function download(mimeType: string, base64: string, fileName: string): Promise<void> {
-  const blob = await (await fetch(`data:${mimeType};base64,${base64}`)).blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-const videoExtensions = { 'video/mp4': 'mp4', 'video/webm': 'webm' } as const;
-
-/**
- * Saves an exported video: in the desktop app through a save dialog, in a plain browser as a download.
- * `name` is the suggested file name without extension. Resolves false if the dialog was cancelled.
- */
-export async function saveVideo(video: { mimeType: keyof typeof videoExtensions; base64: string }, name: string): Promise<boolean> {
-  const extension = videoExtensions[video.mimeType];
-  if (!isTauri()) {
-    await download(video.mimeType, video.base64, suggestedFileName(name, extension));
-    return true;
-  }
-  const chosen = await save({
-    defaultPath: suggestedFileName(name, extension),
-    filters: [{ name: getT().video.file(extension.toUpperCase()), extensions: [extension] }],
-  });
-  if (!chosen) return false;
-  await invoke('write_binary_file', { path: withExtension(chosen, extension), base64: video.base64 });
   return true;
 }

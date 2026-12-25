@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
 import { duplicateTracks } from '../animation';
+import { reportDropped } from '../droppedData';
 import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
 import { boundingBox } from '../mesh/polymesh';
@@ -10,6 +11,7 @@ import { isOutwardSolid } from '../modifiers/boolean';
 import { initModifiers } from '../modifiers/evaluate';
 import { defaultMaterial } from '../materials';
 import { parseProject } from '../project';
+import type { DroppedData } from '../removedFeatures';
 import { REFS_HINT, resolveGroupId, resolveMaterialId, resolveObjectIds } from '../refs';
 import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../state';
 import type { AssetDef, DocState, Group, Material, SceneObject, Vec3 } from '../types';
@@ -122,7 +124,7 @@ export const assetCommands = [
       'From a file: `path` = absolute path of a .tessel project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
       'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. ' +
       'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
-      'Returns the asset summary (id, name, parts, vertices, faces, bounds).',
+      'Returns the asset summary (id, name, parts, vertices, faces, bounds). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({
       name: z.string().min(1).optional().describe('Asset name; default: the file name, or the name of the first object that becomes part of the asset.'),
       path: z.string().min(1).optional().describe('Absolute path of a .tessel file.'),
@@ -143,7 +145,7 @@ export const assetCommands = [
         const loaded = loadAssetFile(text, { id, name: uniqueName(taken, p.name ?? fileStem(p.path)), path: p.path, tags: p.tags });
         if (loaded.asset.mesh.faces.length === 0) throw new Error(`"${p.path}" has no visible geometry`);
         updateDocState(ctx, (s) => installAsset(s, loaded));
-        return assetSummary(docState(ctx), loaded.asset);
+        return { ...assetSummary(docState(ctx), loaded.asset), ...reportDropped(ctx.services, loaded.dropped, { name: loaded.asset.name, rewritesFile: false }) };
       }
       const ids = resolveObjectIds(before, p.fromIds!);
       if (ids.length === 0) throw new Error('fromIds names no objects');
@@ -235,7 +237,7 @@ export const assetCommands = [
     id: 'asset.reload',
     title: 'Asset neu laden',
     description:
-      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it).',
+      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const asset = resolveAsset(docState(ctx), p.asset);
@@ -244,7 +246,11 @@ export const assetCommands = [
       const loaded = loadAssetFile(text, { id: asset.id, name: asset.name, path: asset.path, tags: asset.tags, revision: asset.revision + 1 });
       updateDocState(ctx, (s) => installAsset(s, loaded));
       const state = docState(ctx);
-      return { ...assetSummary(state, state.assets![asset.id]), updated: assetUsers(state, asset.id).length };
+      return {
+        ...assetSummary(state, state.assets![asset.id]),
+        updated: assetUsers(state, asset.id).length,
+        ...reportDropped(ctx.services, loaded.dropped, { name: asset.name, rewritesFile: false }),
+      };
     },
   }),
 
@@ -492,15 +498,17 @@ export const assetCommands = [
     id: 'asset.open',
     title: 'Asset öffnen',
     description:
-      'Open an asset for editing in a new document tab: its .tessel file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document.',
+      'Open an asset for editing in a new document tab: its .tessel file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document. A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const state = docState(ctx);
       const asset = resolveAsset(state, p.asset);
       let doc;
+      let dropped: DroppedData[] = [];
       if (asset.path) {
         const project = parseProject(await readAssetFile(ctx, asset.path));
         doc = createDoc(fileStem(asset.path), project.state, asset.path);
+        dropped = project.dropped;
       } else {
         const objects: Record<string, SceneObject> = {};
         const order: string[] = [];
@@ -517,7 +525,7 @@ export const assetCommands = [
         doc = createDoc(asset.name, { ...emptyDocState, objects, order, materials, textures });
       }
       ctx.set((app) => addDoc(app, doc));
-      return { id: doc.id, name: doc.name, path: asset.path };
+      return { id: doc.id, name: doc.name, path: asset.path, ...reportDropped(ctx.services, dropped, { name: doc.name, rewritesFile: true }) };
     },
   }),
 ].map((c): AnyCommand => ({ ...c, formats: FREE_ONLY }));

@@ -5,9 +5,13 @@ on:
   merge_group:
   push:
     branches: [master]
+  # release.yml runs these checks before it builds a release.
+  workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the caller's name in a called run, so the checks of a release and the CI run of the same
+  # push do not cancel or hold up each other.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

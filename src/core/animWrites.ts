@@ -49,7 +49,7 @@ export function shiftWrites(animation: Animation, targets: (write: AnimWrite) =>
   if (!animation.writes) return animation;
   const writes = animation.writes.flatMap((w) => {
     if (!targets(w) || w.to < fromFrame) return [w];
-    return clampFrameRange({ ...w, from: w.from >= fromFrame ? w.from + delta : w.from, to: w.to + delta }, 0) ?? [];
+    return clampFrameRange({ ...w, from: w.from >= fromFrame ? w.from + delta : w.from, to: w.to + delta }) ?? [];
   });
   const { writes: _, ...rest } = animation;
   return writes.length > 0 ? { ...rest, writes } : rest;
@@ -107,7 +107,7 @@ export function collisionWarnings(
 
 /** A finding of anim.check. */
 export interface AnimIssue {
-  kind: 'overlap' | 'single_visibility_key' | 'keys_beyond_end' | 'shots_out_of_sync';
+  kind: 'overlap' | 'single_visibility_key' | 'keys_beyond_end';
   /** Object id ('' for the camera). */
   id: string;
   name: string;
@@ -121,7 +121,7 @@ export interface AnimIssue {
 /**
  * Everything suspicious about the animation: motions writing the same frames of the same channel, objects
  * with exactly one visibility key, keys beyond the end. `ids` limits the object findings (the camera is
- * always checked). Shot list consistency is checked by the caller (core/cameraShots.ts), which knows the shots.
+ * always checked).
  */
 export function checkAnimation(state: DocState, ids?: readonly string[]): AnimIssue[] {
   const animation = state.animation;

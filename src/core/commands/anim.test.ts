@@ -127,7 +127,6 @@ describe('registration', () => {
       'anim.delete_key',
       'anim.evaluate',
       'anim.follow_path',
-      'anim.follow_road',
       'anim.get',
       'anim.hide',
       'anim.move_key',
@@ -482,32 +481,6 @@ describe('anim.shift_keys', () => {
     await expectUndoable('anim.shift_keys', { ids: [a], fromFrame: 10, delta: -10 });
     expect(anim()).not.toHaveProperty('writes');
     expect(reopened()).not.toHaveProperty('writes');
-  });
-
-  it('keeps shots within the frame range, so that the file opens again', async () => {
-    const view = { position: [0, 1, 5], target: [0, 0, 0] };
-    await run('camera.shots_set', {
-      shots: [
-        { name: 'A', fromFrame: 0, toFrame: 24, ...view },
-        { name: 'B', fromFrame: 24, toFrame: 48, ...view },
-      ],
-    });
-    await run('anim.delete_camera_key', { frame: 0 });
-    await expectUndoable('anim.shift_keys', { camera: true, delta: -24 });
-    expect(ranges(reopened().shots)).toEqual([[0, 24]]);
-    expect(ranges(reopened().writes)).toEqual([[0, 23]]);
-    await expectUndoable('anim.shift_keys', { camera: true, delta: 999_990 });
-    expect(ranges(reopened().shots)).toEqual([[999_990, 1_000_000]]);
-  });
-
-  it('keeps no shot list when no shot is left', async () => {
-    await run('camera.shots_set', { shots: [{ name: 'A', fromFrame: 0, toFrame: 24, position: [0, 1, 5], target: [0, 0, 0] }] });
-    await run('anim.delete_camera_key', { frame: 0 });
-    await run('anim.set_camera_key', { frame: 30, position: [0, 0, 5], target: [0, 0, 0] });
-    await expectUndoable('anim.shift_keys', { camera: true, delta: -30 });
-    expect(anim()).not.toHaveProperty('shots');
-    expect(anim()).not.toHaveProperty('writes');
-    expect(reopened().camera).toHaveLength(1);
   });
 
   it('keeps holdBefore', async () => {

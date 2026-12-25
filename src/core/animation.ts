@@ -28,8 +28,8 @@ import { z } from 'zod';
 import { withAnimatedInstanceSets } from './instances/animate';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
-import { keyInterpolations, shotMoves } from './types';
-import type { AnimWrite, Animation, CameraKey, CameraShot, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
+import { keyInterpolations } from './types';
+import type { AnimWrite, Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 export const DEFAULT_FPS = 24;
 export const DEFAULT_FRAME_COUNT = 120;
@@ -44,7 +44,7 @@ export const DEFAULT_CAMERA_FOV = 40;
 export const animationChannels = ['position', 'rotation', 'scale', 'visible'] as const;
 export type AnimationChannel = (typeof animationChannels)[number];
 
-export interface CameraFrame {
+interface CameraFrame {
   position: Vec3;
   target: Vec3;
   /** Vertical field of view in degrees. */
@@ -393,14 +393,13 @@ export function replaceRange<K extends { readonly frame: number }>(keys: readonl
 }
 
 /**
- * A write-log or shot range cut off to the frames 0..MAX_KEY_FRAME; null when none of it lies there, or when what
- * is left ends less than `minLength` frames after it starts (0 for writes, which include their end; 1 for shots).
+ * A write-log range (both ends included) cut off to the frames 0..MAX_KEY_FRAME; null when none of it lies there or it ends before it starts.
  */
-export function clampFrameRange<R extends { readonly from: number; readonly to: number }>(range: R, minLength: 0 | 1): R | null {
+export function clampFrameRange<R extends { readonly from: number; readonly to: number }>(range: R): R | null {
   if (range.to < 0 || range.from > MAX_KEY_FRAME) return null;
   const from = Math.max(0, range.from);
   const to = Math.min(MAX_KEY_FRAME, range.to);
-  return to - from >= minLength ? { ...range, from, to } : null;
+  return to >= from ? { ...range, from, to } : null;
 }
 
 /** The track without empty channels (and `holdBefore` only for channels that have keys), or null if no channel has a key. */
@@ -503,7 +502,7 @@ export function animationWarning(state: DocState, ids: readonly string[], what: 
 const finite = z.number().finite();
 const vec3 = z.tuple([finite, finite, finite]);
 const frame = z.number().int().min(0).max(MAX_KEY_FRAME);
-// Ends of write and shot ranges: earlier versions could save them outside the frame range, repairAnimation cuts them off.
+// Ends of write ranges: earlier versions could save them outside the frame range, repairAnimation cuts them off.
 const rangeFrame = z.number().int();
 const interpolation = z.enum(keyInterpolations).default('smooth');
 const keyOf = <T extends z.ZodType>(value: T) => z.object({ frame, value, interpolation });
@@ -518,18 +517,6 @@ export const ANIMATION_FILE_VERSION = 2;
 const holdBeforeSchema = z
   .object({ position: z.boolean().optional(), rotation: z.boolean().optional(), scale: z.boolean().optional(), visible: z.boolean().optional() })
   .optional();
-
-const shotSchema = z.object({
-  name: z.string().max(200),
-  from: rangeFrame,
-  to: rangeFrame,
-  position: vec3,
-  target: vec3,
-  fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV),
-  move: z.enum(shotMoves).default('static'),
-  ease: z.enum(['linear', 'smooth']).default('smooth'),
-  amount: finite.optional(),
-});
 
 const writeSchema = z.object({
   id: z.string(),
@@ -559,7 +546,6 @@ export const animationSchema = z.object({
   camera: z
     .array(z.object({ frame, position: vec3, target: vec3, fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV), interpolation }))
     .default([]),
-  shots: z.array(shotSchema).max(10_000).optional(),
   writes: z.array(writeSchema).optional(),
 });
 
@@ -580,7 +566,7 @@ function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[]
 
 /**
  * Makes a parsed `animation` entry consistent with the document: tracks of objects that do not exist are
- * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed, write and shot
+ * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed, write
  * ranges are cut off to the frame range (see `clampFrameRange`). Throws when
  * the file holds more than MAX_KEYS keys.
  */
@@ -610,14 +596,12 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
     });
     if (clean) tracks[id] = clean;
   }
-  const shots: CameraShot[] | undefined = parsed.shots?.flatMap((s) => clampFrameRange(s, 1) ?? []).sort((a, b) => a.from - b.from);
-  const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? (clampFrameRange(w, 0) ?? []) : []));
+  const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? (clampFrameRange(w) ?? []) : []));
   return {
     fps: parsed.fps,
     frameCount: parsed.frameCount,
     tracks,
     camera: tidyKeys(parsed.camera),
-    ...(shots && shots.length > 0 ? { shots } : {}),
     ...(writes && writes.length > 0 ? { writes } : {}),
   };
 }

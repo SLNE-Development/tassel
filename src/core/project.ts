@@ -5,18 +5,15 @@ import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
-import { factoryMachineSchema, repairMachine } from './minecraft/factory/model';
-import { isMinecraftFormat, isStudioFormat } from './formats';
-import { studioFromProject, studioProjectFields, studioToProject } from './studio/docs';
-import { itemSettingsFromJson, itemSettingsSchema, itemSettingsToJson } from './minecraft/items/document';
+import { isMinecraftFormat } from './formats';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
 import { base64ImageSize } from './imageInfo';
 import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
 import { parseRenderSettings } from './render';
-import { defaultSetSettings, metaSchema, particleSystemSchema, setRefSchema, setSettingsSchema, setShotSchema, zoomChainSchema } from './sets/schema';
+import { metaSchema } from './meta';
 import { newId } from './state';
 import { tryTextureLocation } from './textureLibrary';
-import { parseWorld } from './world/types';
 import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
@@ -171,12 +168,8 @@ const projectSchema = z.object({
   name: z.string(),
   // The kind of document (core/formats.ts). Files written before formats existed are free models.
   documentFormat: z.enum(docFormats).default('free'),
-  // Minecraft Java model settings, present in minecraft_java and minecraft_factory documents.
+  // Minecraft Java model settings, present in minecraft_java documents.
   java: javaSettingsSchema.optional(),
-  // The machine definition of a minecraft_factory document.
-  factory: factoryMachineSchema.optional(),
-  // The item definition of a minecraft_item document.
-  item: itemSettingsSchema.optional(),
   objects: z.array(
     z.object({
       id: z.string().min(1),
@@ -196,9 +189,6 @@ const projectSchema = z.object({
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
       cuboid: cuboidSchema.optional(),
-      // Set inclusions and particle systems (core/sets).
-      setRef: setRefSchema.optional(),
-      particles: particleSystemSchema.optional(),
     }),
   ),
   // In sibling order (DocState.groupOrder). Files written before groups existed have none.
@@ -219,14 +209,6 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
-  // World tool source data (core/world): roads, terrain, water, building blocks. Read leniently: invalid data is dropped.
-  world: z.unknown().optional(),
-  // Set documents (core/sets): parameters, outputs and map data. Set shots and zoom chains in any scene document.
-  set: setSettingsSchema.optional(),
-  setShots: z.array(setShotSchema).optional(),
-  zoomChain: zoomChainSchema.optional(),
-  // Video production documents and figure rigs (core/studio); read by studioFromProject.
-  ...studioProjectFields,
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
@@ -260,8 +242,6 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Free documents leave the key out, so their files stay exactly as before formats existed.
     ...(doc.state.format && doc.state.format !== 'free' ? { documentFormat: doc.state.format } : {}),
     ...(doc.state.java ? { java: doc.state.java } : {}),
-    ...(doc.state.factory ? { factory: doc.state.factory } : {}),
-    ...(doc.state.item ? { item: itemSettingsToJson(doc.state.item) } : {}),
     objects,
     groups: doc.state.groupOrder.map((id) => doc.state.groups[id]),
     materials: Object.values(doc.state.materials),
@@ -269,25 +249,27 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
-    ...(doc.state.world ? { world: doc.state.world } : {}),
-    ...(doc.state.set ? { set: doc.state.set } : {}),
-    ...(doc.state.setShots && doc.state.setShots.length > 0 ? { setShots: doc.state.setShots } : {}),
-    ...(doc.state.zoomChain ? { zoomChain: doc.state.zoomChain } : {}),
-    ...studioToProject(doc.state),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
   return JSON.stringify(project);
 }
 
-/** Parses and validates a project file. Throws with a readable message if it is not valid. */
-export function parseProject(json: string): { name: string; state: DocState } {
+/**
+ * Parses and validates a project file. Throws with a readable message if it is not valid. `dropped` is the
+ * removed data of the file that the state no longer has (core/removedFeatures.ts), `warnings` the same in English.
+ */
+export function parseProject(json: string): { name: string; state: DocState; dropped: DroppedData[]; warnings: string[] } {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
     throw new Error('File is not valid JSON');
   }
+  // Before anything reads the content, so a removed document type is named instead of failing validation.
+  assertNoRemovedFeatures(raw);
+  const kept = dropRemovedData(raw);
+  raw = kept.raw;
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
     raw = expandCompact(raw);
@@ -298,16 +280,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
   const minecraft = isMinecraftFormat(format);
-  const factory = format === 'minecraft_factory' ? repairMachine(parsed.data.factory ?? factoryMachineSchema.parse({})) : undefined;
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
-  let item;
-  if (format === 'minecraft_item') {
-    try {
-      item = itemSettingsFromJson(parsed.data.item ?? itemSettingsSchema.parse({ definition: { model: { type: 'minecraft:empty' } } }));
-    } catch (error) {
-      throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
   const objects: Record<string, SceneObject> = {};
@@ -351,9 +324,9 @@ export function parseProject(json: string): { name: string; state: DocState } {
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const world = parseWorld(parsed.data.world);
   return {
     name: parsed.data.name,
+    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,
@@ -366,15 +339,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
       edit: null,
       ...(animation ? { animation } : {}),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
-      ...(factory ? { factory } : {}),
-      ...(item ? { format, item } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
-      ...(world ? { world } : {}),
-      ...(format === 'set' ? { format, set: parsed.data.set ?? defaultSetSettings } : {}),
-      ...(parsed.data.setShots && parsed.data.setShots.length > 0 ? { setShots: parsed.data.setShots } : {}),
-      ...(parsed.data.zoomChain ? { zoomChain: parsed.data.zoomChain } : {}),
-      ...(isStudioFormat(format) ? { format } : {}),
-      ...studioFromProject(parsed.data, format, new Set(order)),
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },

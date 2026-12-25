@@ -12,7 +12,6 @@ import {
   animationSummary,
   cameraAt,
   checkKeyLimit,
-  clampFrameRange,
   holdsBefore,
   countKeys,
   defaultAnimation,
@@ -297,13 +296,9 @@ export const animCommands = [
       const before = countKeys(animation);
       if (ids.length === 0 && camera === 0) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
       const cleared = new Set(ids);
-      let next: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
-      // The write log and (with the camera keys) the shot list go with the keys.
-      next = withoutWrites(next, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
-      if (camera > 0 && next.shots) {
-        const { shots: _, ...rest } = next;
-        next = rest;
-      }
+      const kept: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      // The write log goes with the keys.
+      const next = withoutWrites(kept, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
       commit(ctx, next);
       return { ids, cameraKeysRemoved: camera, removed: before - countKeys(next) };
     },
@@ -317,7 +312,7 @@ export const animCommands = [
       'Use it to delay a motion, to make room in the middle of an animation (fromFrame = where the gap starts) or to close a gap (negative delta). ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` shifts the camera keys (alone, or together with the given objects); `all: true` shifts every object track and the camera. With none of these: the selected objects. ' +
       'Nothing is changed and the command fails if a key would land before frame 0, beyond frame 1000000, or - with a negative delta - on or before an earlier key of the same channel that stays where it is (keys never overtake each other). ' +
-      'The record of which frames were animated and the camera shot list move along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
+      'The record of which frames were animated moves along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
       'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.',
     params: z.object({
       ids: idsParam,
@@ -365,12 +360,7 @@ export const animCommands = [
       if (moved === 0) throw new Error(`No keys on frame ${p.fromFrame} or later in the given targets, so there is nothing to shift`);
       const shifted = new Set(entries.map(([id]) => id));
       const cameraShifted = camera !== animation.camera;
-      let next: Animation = shiftWrites({ ...withTracks(animation, entries), camera }, (w) => (w.id === '' ? cameraShifted : shifted.has(w.id)), p.fromFrame, p.delta);
-      if (cameraShifted && next.shots) {
-        const shots = next.shots.flatMap((s) => (s.from >= p.fromFrame ? (clampFrameRange({ ...s, from: s.from + p.delta, to: s.to + p.delta }, 1) ?? []) : [s]));
-        const { shots: _, ...rest } = next;
-        next = shots.length > 0 ? { ...rest, shots } : rest;
-      }
+      const next: Animation = shiftWrites({ ...withTracks(animation, entries), camera }, (w) => (w.id === '' ? cameraShifted : shifted.has(w.id)), p.fromFrame, p.delta);
       commit(ctx, next);
       const lastKeyFrame = animationSummary(docState(ctx))!.lastKeyFrame!;
       return { moved, ids: entries.map(([id]) => id), cameraKeysMoved: camera !== animation.camera, lastKeyFrame, ...rangeWarning(next, lastKeyFrame) };
@@ -623,7 +613,7 @@ export const animCommands = [
       `Set a keyframe of the animated camera. ${TIME_HINT} \`position\` = where the camera is, \`target\` = the point it looks at (both WORLD space, meters, Y up; they must differ), ` +
       '`fov` = vertical field of view in degrees (default 40; smaller = more zoomed in). A camera key already on that frame is replaced. ' +
       '`interpolation` says how the camera gets from this key to the next one (default smooth = ease in and out; position, target and fov are each interpolated in a straight line). ' +
-      'As soon as there is at least one camera key, playback and video export look through the animated camera (before the first key it holds the first pose, after the last key the last one); ' +
+      'As soon as there is at least one camera key, playback and pictures of a frame look through the animated camera (before the first key it holds the first pose, after the last key the last one); ' +
       'without camera keys they use the normal viewport camera. For a circular move around something use anim.camera_orbit. Returns `frame`, `time` (seconds) and `cameraKeys` (their number). One undo step.',
     params: z.object({
       frame: frameParam,

@@ -2,9 +2,13 @@
 // script.run. The worker is terminated when the script ends, fails or runs out of time.
 import type { ScriptHandler } from '../core/agent/service';
 import type { FromWorker, ToWorker } from './scriptWorker';
+// Inlined so that the built app starts the worker from a blob: URL: such a worker is bound by the page's Content
+// Security Policy (tauri.conf.json), while one loaded from its own URL only has the policy of that response, and
+// Tauri sends none with scripts. The dev server still serves it as a file; there is no policy there anyway.
+import ScriptWorker from './scriptWorker?worker&inline';
 
 export function runJsInWorker(code: string, args: unknown, handler: ScriptHandler, timeoutMs: number): Promise<unknown> {
-  const worker = new Worker(new URL('./scriptWorker.ts', import.meta.url), { type: 'module' });
+  const worker = new ScriptWorker();
   const send = (message: ToWorker) => worker.postMessage(message);
   return new Promise<unknown>((resolve, reject) => {
     let finished = false;

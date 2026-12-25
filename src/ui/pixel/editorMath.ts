@@ -1,5 +1,7 @@
-// Pure helpers of the 2D pixel editor: the view transform (texture pixels <-> screen) and the outline of a
-// selection mask.
+// Pure helpers of the 2D pixel editor: the view transform (texture pixels <-> screen), strokes across the
+// tiles of the tiled view and the outline of a selection mask.
+import type { PixelRect, Px } from '../../core/pixelOps';
+import { strokeLinePixels } from '../../imaging/pixelArt/raster';
 
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 64;
@@ -47,6 +49,43 @@ export const wrap = (v: number, size: number): number => (size <= 0 ? v : ((v % 
 
 /** Wraps a fractional coordinate into [0, size). */
 export const wrapFloat = (v: number, size: number): number => (size <= 0 ? v : v - Math.floor(v / size) * size);
+
+/**
+ * A stroke painted across the tiles of the tiled view, as points and breaks that all lie in the tile `area`.
+ * `points` go on beyond its edges; the line is walked pixel by pixel, wrapped into the tile, and starts anew
+ * wherever it enters another one, so that no line runs back across the tile. Pixel-perfect corners are removed
+ * here, before the split: apply the result without it.
+ */
+export function wrapStroke(points: readonly Px[], breaks: readonly number[], area: PixelRect, pixelPerfect: boolean): { points: Px[]; breaks: number[] } {
+  const out: Px[] = [];
+  const starts: number[] = [];
+  const cuts = [0, ...breaks, points.length];
+  for (let c = 1; c < cuts.length; c++) {
+    const line = strokeLinePixels(points.slice(cuts[c - 1], cuts[c]), [], pixelPerfect);
+    let tile = '';
+    for (let k = 0; k < line.length; k += 2) {
+      const x = line[k] - area.x;
+      const y = line[k + 1] - area.y;
+      const next = `${Math.floor(x / area.width)},${Math.floor(y / area.height)}`;
+      const p: Px = [area.x + wrap(x, area.width), area.y + wrap(y, area.height)];
+      if (next !== tile) {
+        tile = next;
+        if (out.length) starts.push(out.length);
+        out.push(p);
+        continue;
+      }
+      // Straight and diagonal runs need their ends only, which keeps long strokes within the commands' limit.
+      const a = out[out.length - 2];
+      const b = out[out.length - 1];
+      const run = out.length - 2 >= (starts[starts.length - 1] ?? 0);
+      const dx = p[0] - b[0];
+      const dy = p[1] - b[1];
+      if (run && Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.sign(b[0] - a[0]) === dx && Math.sign(b[1] - a[1]) === dy) out[out.length - 1] = p;
+      else out.push(p);
+    }
+  }
+  return { points: out, breaks: starts };
+}
 
 /** A wheel delta to a zoom factor step (one notch = one integer step). */
 export const wheelDirection = (deltaY: number): 1 | -1 => (deltaY < 0 ? 1 : -1);

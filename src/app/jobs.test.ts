@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { estimate, jobSummary, reorder } from '../core/jobs';
-import { cancelJob, clearFinishedJobs, getJob, moveJob, pauseJob, startJob, useJobs, waitForRenderTurn } from './jobs';
+import { estimate, jobSummary } from '../core/jobs';
+import { cancelJob, clearFinishedJobs, getJob, startJob, useJobs } from './jobs';
 
 beforeEach(() => {
   useJobs.setState({ jobs: [] });
@@ -25,57 +25,14 @@ describe('job list', () => {
     vi.useRealTimers();
   });
 
-  it('cancels queued jobs at once and running ones through their control', () => {
+  it('cancels running jobs through their control', () => {
     const cancel = vi.fn();
-    const queued = startJob({ kind: 'render', title: 'a', queued: true, cancel });
-    expect(cancelJob(queued.id, 'no')).toBe(true);
-    expect(getJob(queued.id)).toMatchObject({ status: 'cancelled', error: 'no' });
     const running = startJob({ kind: 'render', title: 'b', cancel });
-    expect(cancelJob(running.id)).toBe(true);
-    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(cancelJob(running.id, 'no')).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(getJob(running.id)!.error).toBe('no');
     const plain = startJob({ kind: 'check', title: 'c' });
     expect(cancelJob(plain.id)).toBe(false);
-  });
-
-  it('pauses only jobs that can', () => {
-    const pause = vi.fn();
-    const job = startJob({ kind: 'render', title: 'v', pause });
-    expect(pauseJob(job.id, true)).toBe(true);
-    expect(getJob(job.id)!.status).toBe('paused');
-    expect(pause).toHaveBeenCalledWith(true);
-    expect(pauseJob(startJob({ kind: 'batch', title: 'b' }).id, true)).toBe(false);
-  });
-
-  it('runs renders one after another in list order, and the list can be reordered', async () => {
-    const first = startJob({ kind: 'render', title: '1', queued: true });
-    const second = startJob({ kind: 'render', title: '2', queued: true });
-    const third = startJob({ kind: 'render', title: '3', queued: true });
-    expect(moveJob(third.id, -1)).toBe(true);
-    expect(useJobs.getState().jobs.map((j) => j.title)).toEqual(['1', '3', '2']);
-    const order: string[] = [];
-    const wait = (id: string, title: string) =>
-      waitForRenderTurn(id, 'cancelled').then(() => {
-        order.push(title);
-        useJobs.setState((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, status: 'running' } : j)) }));
-      });
-    const done = Promise.all([wait(first.id, '1'), wait(second.id, '2'), wait(third.id, '3')]);
-    await Promise.resolve();
-    expect(order).toEqual(['1']);
-    first.finish();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(order).toEqual(['1', '3']);
-    third.finish();
-    await done;
-    expect(order).toEqual(['1', '3', '2']);
-  });
-
-  it('rejects a waiting render when it is cancelled', async () => {
-    startJob({ kind: 'render', title: 'busy' });
-    const waiting = startJob({ kind: 'render', title: 'w', queued: true });
-    const turn = waitForRenderTurn(waiting.id, 'stopped');
-    cancelJob(waiting.id);
-    await expect(turn).rejects.toThrow('stopped');
   });
 
   it('clears finished entries', () => {
@@ -93,19 +50,9 @@ describe('job helpers', () => {
     expect(estimate(10, null, 5)).toEqual({ rate: 2, eta: null });
   });
 
-  it('moves only movable entries and keeps the others in place', () => {
-    const items = ['a', 'B', 'c', 'D'];
-    const movable = (s: string) => s === s.toLowerCase();
-    expect(reorder(items, 'c', -1, (s) => s, movable)).toEqual(['c', 'B', 'a', 'D']);
-    expect(reorder(items, 'a', -1, (s) => s, movable)).toBeNull();
-    expect(reorder(items, 'B', 1, (s) => s, movable)).toBeNull();
-  });
-
-  it('summarises a job without its preview picture', () => {
+  it('summarises a job with its progress in percent', () => {
     const job = startJob({ kind: 'render', title: 'v', total: 4 });
-    job.update({ preview: 'data:image/jpeg;base64,xx', done: 1 });
-    const summary = jobSummary(getJob(job.id)!);
-    expect(summary.preview).toBeUndefined();
-    expect(summary.percent).toBe(25);
+    job.update({ done: 1 });
+    expect(jobSummary(getJob(job.id)!)).toMatchObject({ id: job.id, done: 1, total: 4, percent: 25 });
   });
 });

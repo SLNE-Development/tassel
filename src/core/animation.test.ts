@@ -206,37 +206,32 @@ describe('project files', () => {
     expect(animatedState(shown, 0).objects.a.visible).toBe(true);
   });
 
-  it('round-trip shots and the write log', () => {
+  it('round-trip the camera keys and the write log', () => {
     const animation: Animation = {
       ...defaultAnimation(),
       camera: [{ frame: 0, position: [0, 1, 5], target: [0, 0, 0], fov: 40, interpolation: 'step' }],
-      shots: [{ name: 'Totale', from: 0, to: 24, position: [0, 1, 5], target: [0, 0, 0], fov: 40, move: 'static', ease: 'smooth' }],
       writes: [
         { id: 'a', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
         { id: 'gone', channel: 'scale', from: 0, to: 10, by: 'anim.add_motion' },
       ],
     };
     const parsed = parseProject(fileOf(animation)).state.animation!;
-    expect(parsed.shots).toEqual(animation.shots);
+    expect(parsed.camera).toEqual(animation.camera);
     expect(parsed.writes).toEqual([animation.writes![0]]);
   });
 
-  it('open with write and shot ranges outside the frame range, cut off or dropped', () => {
+  it('open with write ranges outside the frame range, cut off or dropped', () => {
     const write = (from: number, to: number) => ({ id: 'a', channel: 'scale' as const, from, to, by: 'anim.add_motion' });
-    const shot = (from: number, to: number) => ({ name: `${from}`, from, to, position: [0, 1, 5] as Vec3, target: [0, 0, 0] as Vec3, fov: 40, move: 'static' as const, ease: 'smooth' as const });
     const parsed = parseProject(
       fileOf({
         ...defaultAnimation(),
         writes: [write(-12, 12), write(-20, -5), write(8, 2), write(-3, 0), write(999_000, 1_000_050), write(1_000_001, 1_000_020)],
-        shots: [shot(-48, -24), shot(-24, 0), shot(-12, 12), shot(999_000, 1_000_050), shot(1_000_000, 1_000_024)],
       }),
     ).state.animation!;
     expect(parsed.writes).toEqual([write(0, 12), write(0, 0), write(999_000, 1_000_000)]);
-    expect(parsed.shots).toEqual([{ ...shot(-12, 12), from: 0 }, { ...shot(999_000, 1_000_050), to: 1_000_000 }]);
-    const emptied = parseProject(fileOf({ ...defaultAnimation(), writes: [write(-20, -5)], shots: [shot(-24, 0)] })).state.animation!;
+    const emptied = parseProject(fileOf({ ...defaultAnimation(), writes: [write(-20, -5)] })).state.animation!;
     expect(emptied).not.toHaveProperty('writes');
-    expect(emptied).not.toHaveProperty('shots');
-    // Only writes and shots are repaired; a key outside the range is still refused.
+    // Only writes are repaired; a key outside the range is still refused.
     expect(() => parseProject(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(-1, true)] } } }))).toThrow('Not a valid Tessel file');
     expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(0.5, 3)] }))).toThrow('Not a valid Tessel file');
   });

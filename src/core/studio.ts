@@ -34,7 +34,7 @@ export const studioSettingsSchema = z.object({
   clouds: z.number().min(0).max(1).describe('Cloud cover of the sky: 0 = clear, 1 = overcast. The clouds are a layer high up in the sky, behind everything, and never get in the way of the camera.'),
   cloudHeight: z.number().min(100).max(20000).describe('Height of the cloud layer above the camera in meters; it only changes how they move as the camera moves.'),
   bloom: z.number().min(0).max(3).describe('Glow around very bright parts (sun, lights, emissive materials): 0 = off, 0.3 = subtle, 1 = strong. Not in draft.'),
-  motionBlur: z.number().min(0).max(1).describe('Motion blur in videos as the fraction of a frame the shutter is open: 0 = off, 0.5 = like a film camera. Not in draft.'),
+  motionBlur: z.number().min(0).max(1).describe('Motion blur as the fraction of a frame the shutter is open: 0 = off, 0.5 = like a film camera. Not in draft.'),
   reflections: z.boolean().describe('Screen-space reflections on smooth surfaces (water, glass, polished floors) in quality high; the other qualities reflect only the sky.'),
 });
 export type StudioSettings = z.infer<typeof studioSettingsSchema>;
@@ -60,7 +60,7 @@ export interface StudioQuality {
   msaa: 0 | 4;
   /** Temporal anti-aliasing (jittered frames accumulated over time). */
   taa: boolean;
-  /** Frames accumulated for a still picture with TAA (also the warm-up of the first video frame). */
+  /** Frames accumulated for a still picture with TAA. */
   accumulate: number;
   /** Size of each shadow cascade map in texels. */
   shadowMapSize: number;
@@ -144,14 +144,6 @@ export function fogAmount(distance: number, fogDistance: number): number {
 /** A picture drawn by the studio renderer: the render settings of the document (with overrides applied). */
 export interface StudioShot {
   settings: RenderSettings;
-  /**
-   * Pictures of a run that follow each other in time (the frames of a video): temporal effects (TAA,
-   * motion blur) build on the previous picture. Otherwise every picture starts afresh and is accumulated
-   * as long as its preset asks for.
-   */
-  sequence?: boolean;
-  /** Seconds between two pictures of the run (1 / fps), for motion blur. */
-  frameSeconds?: number;
 }
 
 /** The settings with a change applied. Unchanged fields keep their values. */

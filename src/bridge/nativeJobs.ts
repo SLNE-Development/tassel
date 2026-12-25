@@ -1,14 +1,14 @@
-// Native work of the backend (batches, async renders) in the activity list: the backend reports start,
+// Native work of the backend (batches) in the activity list: the backend reports start,
 // progress and end as `jobs://native` events; cancelling from the list asks the backend to stop.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getJob, startJob, useJobs } from '../app/jobs';
+import { getJob, startJob } from '../app/jobs';
 import type { JobError, JobHandle, JobStatus } from '../core/jobs';
 
 export interface NativeJobEvent {
   jobId: string;
   phase: 'start' | 'progress' | 'end';
-  kind?: 'batch' | 'render';
+  kind?: 'batch';
   title?: string;
   detail?: string | null;
   documentId?: string | null;
@@ -54,25 +54,12 @@ export function applyNativeJobEvent(event: NativeJobEvent): void {
     handle?.progress(event.done ?? 0, event.total, event.current);
     return;
   }
-  // The end of an async render arrives after the frontend part (the frames) finished: it adds the file.
-  if (!handle) {
-    const job = getJob(jobId);
-    if (!job) return;
-    const result = event.result as { path?: string } | undefined;
-    const patch = event.status === 'failed' ? { status: 'failed' as const, error: text(event.error) } : { result: event.result, ...(result?.path ? { outputPath: result.path } : {}) };
-    startJobPatch(jobId, patch);
-    return;
-  }
+  if (!handle) return;
   handles.delete(jobId);
   const patch = { done: event.done ?? 0, ...(event.errors && event.errors.length > 0 ? { errors: event.errors } : {}) };
   if (event.status === 'cancelled') handle.update({ ...patch, status: 'cancelled', error: text(event.error), endedAt: Date.now(), canCancel: false });
   else if (event.status === 'failed') handle.fail(text(event.error) ?? (event.errors?.length ? `${event.errors.length} command(s) failed` : 'failed'), patch);
   else handle.finish(event.result, patch);
-}
-
-/** Updates a job that has no handle here any more (it was finished by the frontend). */
-function startJobPatch(jobId: string, patch: Record<string, unknown>): void {
-  useJobs.setState((s) => ({ jobs: s.jobs.map((job) => (job.id === jobId ? { ...job, ...patch } : job)) }));
 }
 
 let started = false;

@@ -2,18 +2,20 @@ import { isMinecraft, MINECRAFT_ONLY } from '../formats';
 import { z } from 'zod';
 import { base64ImageSize } from '../imageInfo';
 import { defaultMaterial, textureDataProblem } from '../materials';
-import { withJavaRefs } from '../minecraft/cuboid';
+import { withFaceTexture, withJavaRefs } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { textureLocation } from '../minecraft/javaExport';
 import { resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName, withDoc } from '../state';
 import {
   filterEntries,
+  isOutdated,
   linkLocation,
   linkName,
   parseTextureLocation,
   pendingWrites,
   relinkedFields,
+  resolveLink,
   sameLink,
   syncDecision,
   textureLink,
@@ -26,7 +28,8 @@ import {
 import { cuboidFaces, textureSlots } from '../types';
 import type { AppState, CuboidFaceName, Doc, DocState, Texture } from '../types';
 import { resolveTextureId } from './cuboid';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { replaceMaterial, shownMaterials } from './material';
+import { defineCommand, docState, runCommand, updateDocState, type CommandContext } from './registry';
 
 // The texture library (core/textureLibrary.ts): browsing, importing and moving library files, and
 // documents' textures linked to them. All file access goes through `services.textureLibrary`.
@@ -73,20 +76,104 @@ function pngSize(data: string): { width: number; height: number } {
   return size;
 }
 
+interface Image {
+  data: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * The `animation` of a texture that takes a library file's image: the file's, else `kept`. Only a
+ * vertical strip of square frames can hold one (a project with any other does not load).
+ */
+function animationField(file: LibraryEntry['animation'], kept: Texture['animation'], size: { width: number; height: number }): Pick<Texture, 'animation'> {
+  const animation = file ? { frametime: Math.min(file.frametime, 100_000), interpolate: file.interpolate } : kept;
+  return animation && size.height % size.width === 0 ? { animation } : {};
+}
+
 /**
  * Replaces a texture's image in a document's current state AND in its undo history wherever the
- * texture still had `oldData`, so undo does not bring back pixels the file no longer has. Not an undo
- * step of its own and does not make the document dirty.
+ * texture was linked to `link` and still had `oldData`, so undo does not bring back pixels the file no
+ * longer has (states from before the link keep their own image). Not an undo
+ * step of its own and does not make the document dirty. A state with paint layers is left as it is
+ * when the image differs, as nothing could bring the layers back; `kept` is told about it.
  */
-function replaceImage(app: AppState, docId: string, textureId: string, oldData: string, image: { data: string; width: number; height: number }): AppState {
+function replaceImage(app: AppState, docId: string, textureId: string, link: TextureLink, oldData: string, image: Image, fileAnimation: LibraryEntry['animation'], kept: () => void): AppState {
   const doc = app.docs[docId];
   const swap = (state: DocState): DocState => {
     const texture = own(state.textures, textureId);
-    if (!texture || texture.data !== oldData) return state;
-    const { layers: _dropped, ...rest } = texture;
-    return { ...state, textures: { ...state.textures, [textureId]: { ...rest, ...image } } };
+    if (!texture || !sameLink(texture.link, link) || texture.data !== oldData) return state;
+    if (texture.layers?.length && image.data !== oldData) {
+      kept();
+      return state;
+    }
+    const { animation, ...rest } = texture;
+    const next: Texture = { ...rest, ...image, ...animationField(fileAnimation, animation, image) };
+    return { ...state, textures: { ...state.textures, [textureId]: next } };
   };
   return withDoc(app, { ...doc, state: swap(doc.state), past: doc.past.map(swap), future: doc.future.map(swap) });
+}
+
+/**
+ * Marks what the layered states in a texture's undo history hold, for a texture whose shown image was that
+ * of a file that changed: undo would bring back an image from before the change. Not redo: painting that was undone without being saved
+ * is a change of its own.
+ */
+function markPast(lib: TextureLibraryService, doc: Doc, textureId: string, link: TextureLink): void {
+  for (const state of doc.past) {
+    const texture = own(state.textures, textureId);
+    if (texture?.layers?.length && sameLink(texture.link, link)) lib.markOutdated(doc.id, textureId, texture.data);
+  }
+}
+
+/** False for a document as it was opened: nothing in it was painted in this session. The history's length is limited, never emptied. */
+const hasHistory = (doc: Doc) => doc.past.length > 0 || doc.future.length > 0;
+
+/**
+ * Leaves out (and marks as outdated) the painted textures of a document without history: an image that
+ * differs from its file there may be an old one, e.g. from a project saved before the file changed.
+ * Read-only files stay in, so that writing them still reports why it cannot.
+ */
+async function withoutOldImages(lib: TextureLibraryService, doc: Doc, textures: Texture[]): Promise<Texture[]> {
+  if (hasHistory(doc)) return textures;
+  const entries = await lib.entries();
+  return textures.filter((t) => {
+    if (!t.layers?.length || resolveLink(entries, t.link!)?.readOnly) return true;
+    lib.markOutdated(doc.id, t.id, t.data);
+    return false;
+  });
+}
+
+/**
+ * Gives a library file's new image to every open texture linked to it that still showed the old one
+ * (`before`), so that saving such a texture later does not write the old image back. A texture that is
+ * linked like that only in the undo or redo history counts too: undo or redo can bring it back.
+ * Textures with paint layers keep the old image and are marked as outdated instead.
+ */
+function updateLinkedCopies(ctx: CommandContext, link: TextureLink, before: string, image: Image, animation: LibraryEntry['animation'], writer?: { docId: string; textureId: string }): void {
+  const kept: { docId: string; textureId: string; shown: boolean }[] = [];
+  ctx.set((app) => {
+    let next = app;
+    for (const doc of Object.values(app.docs)) {
+      const ids = new Set<string>();
+      for (const state of [doc.state, ...doc.past, ...doc.future]) {
+        for (const t of Object.values(state.textures)) if (sameLink(t.link, link) && t.data === before) ids.add(t.id);
+      }
+      // The writer's own history keeps the older pixels, so that undoing its painting and saving writes them.
+      if (doc.id === writer?.docId) ids.delete(writer.textureId);
+      for (const id of ids) {
+        const shown = own(doc.state.textures, id)?.data === before;
+        next = replaceImage(next, doc.id, id, link, before, image, animation, () => kept.push({ docId: doc.id, textureId: id, shown }));
+      }
+    }
+    return next;
+  });
+  const lib = library(ctx);
+  for (const { docId, textureId, shown } of kept) {
+    lib.markOutdated(docId, textureId, before);
+    // A texture that shows something else holds painting of its own, which its history has too.
+    if (shown) markPast(lib, ctx.get().docs[docId], textureId, link);
+  }
 }
 
 export interface SyncReport {
@@ -95,17 +182,21 @@ export interface SyncReport {
   conflicts: { documentId: string; textureId: string; location: string }[];
   /** Linked textures with pixel changes not yet written to their file. */
   unsaved: { documentId: string; textureId: string; location: string }[];
+  /** Linked textures with paint layers that keep their image although their file has a different one. */
+  outdated: { documentId: string; textureId: string; location: string }[];
 }
 
 /** Brings linked textures of open documents up to date with their library files. */
 export async function syncLinkedTextures(ctx: CommandContext, opts: { documentIds?: readonly string[]; locations?: readonly string[]; rescan?: boolean } = {}): Promise<SyncReport> {
   const lib = library(ctx);
   if (opts.rescan !== false) await lib.entries({ refresh: true });
-  const report: SyncReport = { updated: [], missing: [], conflicts: [], unsaved: [] };
+  const report: SyncReport = { updated: [], missing: [], conflicts: [], unsaved: [], outdated: [] };
   const wanted = opts.locations ? new Set(opts.locations) : null;
-  const files = new Map<string, Promise<{ data: string; width: number; height: number; readOnly: boolean } | null>>();
+  const files = new Map<string, Promise<(Image & { animation: LibraryEntry['animation']; readOnly: boolean }) | null>>();
   const baselines = new Map<string, string | undefined>();
   const docs = Object.values(ctx.get().docs).filter((d) => !opts.documentIds || opts.documentIds.includes(d.id));
+  // One unreadable file must not leave the other textures unchecked: thrown after all of them.
+  let failure: { error: unknown } | null = null;
   for (const doc of docs) {
     for (const texture of Object.values(doc.state.textures)) {
       if (!texture.link) continue;
@@ -119,11 +210,17 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
           lib.read(link).then((file) => {
             if (!file) return null;
             const size = base64ImageSize(file.data) ?? { width: file.entry.width, height: file.entry.height };
-            return { data: file.data, ...size, readOnly: file.entry.readOnly };
+            return { data: file.data, ...size, animation: file.entry.animation, readOnly: file.entry.readOnly };
           }),
         );
       }
-      const file = await files.get(location)!;
+      let file;
+      try {
+        file = await files.get(location)!;
+      } catch (error) {
+        failure ??= { error };
+        continue;
+      }
       const item = { documentId: doc.id, textureId: texture.id, location };
       if (!file) {
         report.missing.push(item);
@@ -132,17 +229,42 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       // Re-read: an earlier await may have let another change in.
       const current = own(ctx.get().docs[doc.id]?.state.textures ?? {}, texture.id);
       if (!current || !sameLink(current.link, texture.link)) continue;
+      // Before deciding by the baseline, which by now is what the file has: the kept image would pass for a change of its own.
+      if (isOutdated(lib, doc.id, current)) {
+        // Its history may hold the file as it was until now, e.g. in redo after taking the library version was undone.
+        const before = baselines.get(location);
+        if (before !== undefined && before !== file.data) {
+          let kept = false;
+          const image = { data: file.data, width: file.width, height: file.height };
+          ctx.set((app) => replaceImage(app, doc.id, texture.id, texture.link!, before, image, file.animation, () => (kept = true)));
+          if (kept) lib.markOutdated(doc.id, texture.id, before);
+        }
+        report.outdated.push(item);
+        continue;
+      }
       let decision = syncDecision(current.data, file.data, baselines.get(location));
       // Pixels painted onto a read-only (vanilla) texture cannot be saved there: never replace them silently.
       if (decision === 'update' && file.readOnly && baselines.get(location) === undefined) decision = 'local';
+      // Painted layers that differ from the file in a just opened document are not a change of this session.
+      if ((decision === 'local' || decision === 'conflict') && !file.readOnly && current.layers?.length && !hasHistory(ctx.get().docs[doc.id])) {
+        lib.markOutdated(doc.id, texture.id, current.data);
+        report.outdated.push(item);
+        continue;
+      }
       if (decision === 'update') {
         const image = { data: file.data, width: file.width, height: file.height };
-        ctx.set((app) => replaceImage(app, doc.id, texture.id, current.data, image));
-        report.updated.push(item);
+        let kept = false;
+        ctx.set((app) => replaceImage(app, doc.id, texture.id, texture.link!, current.data, image, file.animation, () => (kept = true)));
+        if (kept) {
+          lib.markOutdated(doc.id, texture.id, current.data);
+          markPast(lib, ctx.get().docs[doc.id], texture.id, texture.link);
+        }
+        (current.layers?.length ? report.outdated : report.updated).push(item);
       } else if (decision === 'conflict') report.conflicts.push(item);
       else if (decision === 'local') report.unsaved.push(item);
     }
   }
+  if (failure) throw failure.error;
   return report;
 }
 
@@ -155,7 +277,10 @@ export async function writeLinkedTextures(
   const lib = library(ctx);
   const written: { textureId: string; location: string; file: string }[] = [];
   const failed: { textureId: string; location: string; error: string }[] = [];
-  const candidates = only ? [doc.state.textures[only]].filter(Boolean) : pendingWrites(doc.state.textures, (l) => lib.baseline(l));
+  // Writing an outdated image could undo what the file has now: only asking for that texture does it.
+  const candidates = only
+    ? [doc.state.textures[only]].filter(Boolean)
+    : await withoutOldImages(lib, doc, pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t)));
   for (const texture of candidates) {
     if (!texture.link) continue;
     const location = linkLocation(texture.link);
@@ -163,20 +288,12 @@ export async function writeLinkedTextures(
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
       const before = lib.baseline(location);
       const entry = await lib.write(texture.link, texture.data);
+      // From here on its older images are its own history, to be written after an undo.
+      lib.clearOutdated(doc.id, texture.id);
       written.push({ textureId: texture.id, location, file: entry.file });
-      // Other open textures linked to the same file that showed it unchanged now show the new pixels,
-      // so that saving them later does not write the old image back.
       if (before !== undefined) {
         const image = { data: texture.data, width: texture.width, height: texture.height };
-        ctx.set((app) => {
-          let next = app;
-          for (const other of Object.values(app.docs)) {
-            for (const t of Object.values(other.state.textures)) {
-              if (sameLink(t.link, texture.link) && t.data === before && !(other.id === doc.id && t.id === texture.id)) next = replaceImage(next, other.id, t.id, before, image);
-            }
-          }
-          return next;
-        });
+        updateLinkedCopies(ctx, texture.link, before, image, entry.animation, { docId: doc.id, textureId: texture.id });
       }
     } catch (error) {
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
@@ -186,7 +303,7 @@ export async function writeLinkedTextures(
 }
 
 /** A new texture linked to a library file (with a Java location in Minecraft documents). */
-function addLinkedTexture(state: DocState, link: TextureLink, image: { data: string; width: number; height: number }): { state: DocState; id: string } {
+function addLinkedTexture(state: DocState, link: TextureLink, image: Image, animation: LibraryEntry['animation']): { state: DocState; id: string } {
   const id = newId();
   const minecraft = isMinecraft(state);
   const names = Object.values(state.textures).map((t) => t.name);
@@ -195,17 +312,33 @@ function addLinkedTexture(state: DocState, link: TextureLink, image: { data: str
     name: minecraft ? linkName(link) : uniqueName(names, linkName(link)),
     mimeType: 'image/png',
     ...image,
+    ...animationField(animation, undefined, image),
     link,
   };
   let textures: DocState['textures'] = { ...state.textures, [id]: texture };
   if (minecraft) {
-    textures = withJavaRefs(textures);
+    textures = withJavaRefs({ ...state, textures });
     textures = { ...textures, [id]: relinkedFields(textures[id], link) };
   }
   return { state: { ...state, textures }, id };
 }
 
 const facesParam = z.array(z.enum(cuboidFaces)).optional().describe('Cuboid faces to assign (default: every enabled face).');
+
+const linkTextureCommand = defineCommand({
+  id: 'texture.link',
+  title: 'Textur verknüpfen',
+  description:
+    'Link a texture of the active document to a texture library file by resource location (also "relink" / "locate" for a missing one): its image (and animation from the .png.mcmeta) is loaded from the file, it updates when the file changes, saving writes painted changes back (a texture with paint layers does not follow the file: it is outdated then, see library_refresh, and linking it to the same location again takes the file), and a Minecraft model exports it by that location (name, namespace and folder follow). Paint layers are kept when the file has the same image, else dropped.',
+  params: z.object({ id: z.string().describe('Texture id or name'), location: locationParam, source: z.string().optional() }),
+  async run(ctx, p) {
+    const id = resolveTextureId(docState(ctx), p.id);
+    const link = await parseLocation(ctx, p.location);
+    await linkTexture(ctx, id, link, p.source, true);
+    const texture = docState(ctx).textures[id];
+    return { id, name: texture.name, location: linkLocation(link), width: texture.width, height: texture.height };
+  },
+});
 
 export const libraryCommands = [
   defineCommand({
@@ -308,7 +441,7 @@ export const libraryCommands = [
     id: 'library.import',
     title: 'In Bibliothek importieren',
     description:
-      'Write a PNG into the texture library as assets/<namespace>/textures/<folder>/<name>.png (default: the open project, its default namespace and folder). data: the PNG as base64 without a data: prefix; mcmeta: optional .png.mcmeta text for an animation. Refuses to overwrite an existing file unless overwrite is true. With link: a texture id of the active document, that texture is linked to the new file. Returns the entry.',
+      'Write a PNG into the texture library as assets/<namespace>/textures/<folder>/<name>.png (default: the open project, its default namespace and folder). data: the PNG as base64 without a data: prefix; mcmeta: optional .png.mcmeta text for an animation. Refuses to overwrite an existing file unless overwrite is true; open textures linked to an overwritten file that showed it unchanged take the new image (not an undo step); ones with paint layers keep their image and layers and are reported as outdated (see library_refresh). With link: a texture id of the active document, that texture is linked to the new file as one undo step (texture.link; paint layers are kept when the file has the same image). Returns the entry.',
     params: z.object({
       name: z.string().min(1).describe('File name without .png, e.g. "rock" (lower-cased).'),
       data: z.string().min(1),
@@ -322,7 +455,7 @@ export const libraryCommands = [
     history: false,
     async run(ctx, p) {
       const lib = library(ctx);
-      pngSize(p.data);
+      const size = pngSize(p.data);
       const { config } = await lib.config();
       const namespace = p.namespace ?? config.textures.defaultNamespace ?? 'minecraft';
       const folder = p.folder ?? config.textures.defaultFolder;
@@ -332,11 +465,25 @@ export const libraryCommands = [
         const existing = (await lib.entries()).find((e) => e.location === linkLocation(link) && (!p.source || e.source === p.source) && !e.readOnly);
         if (existing) throw new Error(`The library already has ${linkLocation(link)} (${existing.file}); pass overwrite: true to replace it`);
       }
-      const entry = await lib.write(link, p.data, { source: p.source, mcmeta: p.mcmeta });
-      if (p.link) {
-        const id = resolveTextureId(docState(ctx), p.link);
-        await linkTexture(ctx, id, link, entry.source, true);
+      // Before writing: a wrong id must not leave a file behind.
+      const docId = ctx.get().activeDocId;
+      const id = p.link ? resolveTextureId(docState(ctx), p.link) : null;
+      let before = lib.baseline(linkLocation(link));
+      if (before === undefined && p.overwrite) {
+        // Not read in this session: linked textures may still show the file about to be replaced.
+        const old = await lib.read(link, { source: p.source });
+        if (old && !old.entry.readOnly && (!p.source || old.entry.source === p.source)) before = old.data;
       }
+      const entry = await lib.write(link, p.data, { source: p.source, mcmeta: p.mcmeta });
+      if (before !== undefined) {
+        // Importing what the linked texture itself holds is that texture saving (see updateLinkedCopies).
+        const linked = id ? own(ctx.get().docs[docId]?.state.textures ?? {}, id) : undefined;
+        const writer = linked && sameLink(linked.link, link) && linked.data === p.data ? { docId, textureId: linked.id } : undefined;
+        if (writer) lib.clearOutdated(writer.docId, writer.textureId);
+        updateLinkedCopies(ctx, link, before, { data: p.data, ...size }, entry.animation, writer);
+      }
+      // Importing is not undoable, linking is: run it as a command of its own.
+      if (id) await runCommand(linkTextureCommand, ctx, { id, location: linkLocation(link), source: entry.source });
       return { entry: entrySummary(entry) };
     },
   }),
@@ -386,7 +533,7 @@ export const libraryCommands = [
     id: 'library.refresh',
     title: 'Bibliothek aktualisieren',
     description:
-      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). Returns { updated, missing, conflicts, unsaved }.',
+      'Rescan the texture library and bring linked textures of all open documents up to date with their files (not an undo step). A texture whose pixels were changed in Tessel and not yet saved keeps them (unsaved); if its file changed too it is reported as a conflict (saving overwrites the file). A texture with paint layers is never replaced: it keeps its image and layers and is reported as outdated when the file has a different image (also one in a just opened document, which may be unsaved painting or an old image). Saving the document does not write an outdated texture; texture_link with its own location takes the library version (an undo step that drops the layers), library_save_texture writes its image to the file, and painting on it and saving overwrites the file too. Returns { updated, missing, conflicts, unsaved, outdated }.',
     params: z.object({ locations: z.array(z.string()).optional(), documentIds: z.array(z.string()).optional() }),
     history: false,
     async run(ctx, p) {
@@ -398,7 +545,7 @@ export const libraryCommands = [
     id: 'library.save_texture',
     title: 'Textur in Bibliothek speichern',
     description:
-      'Write a linked texture of the active document (as it is now, e.g. after painting) back into its library PNG. Saving the document does this automatically for every linked texture with changed pixels. Vanilla textures are read-only: import a copy into the project instead (library_import with link).',
+      'Write a linked texture of the active document (as it is now, e.g. after painting) back into its library PNG. Saving the document does this automatically for every linked texture with changed pixels, except outdated ones (see library_refresh), which this command writes over the file. Vanilla textures are read-only: import a copy into the project instead (library_import with link).',
     params: z.object({ id: z.string().describe('Texture id or name') }),
     history: false,
     async run(ctx, p) {
@@ -414,7 +561,7 @@ export const libraryCommands = [
   defineCommand({
     id: 'library.save_textures',
     title: 'Geänderte Bibliothekstexturen speichern',
-    description: 'Write every linked texture of the active document whose pixels changed back into its library PNG. Returns { written, failed }.',
+    description: 'Write every linked texture of the active document whose pixels changed back into its library PNG. Outdated textures (paint layers and a different image than the file has, see library_refresh) are skipped. Returns { written, failed }.',
     params: z.object({}),
     history: false,
     async run(ctx) {
@@ -451,20 +598,7 @@ export const libraryCommands = [
     },
   }),
 
-  defineCommand({
-    id: 'texture.link',
-    title: 'Textur verknüpfen',
-    description:
-      'Link a texture of the active document to a texture library file by resource location (also "relink" / "locate" for a missing one): its image is loaded from the file, it updates when the file changes, saving writes painted changes back, and a Minecraft model exports it by that location (name, namespace and folder follow). Paint layers are dropped.',
-    params: z.object({ id: z.string().describe('Texture id or name'), location: locationParam, source: z.string().optional() }),
-    async run(ctx, p) {
-      const id = resolveTextureId(docState(ctx), p.id);
-      const link = await parseLocation(ctx, p.location);
-      await linkTexture(ctx, id, link, p.source, true);
-      const texture = docState(ctx).textures[id];
-      return { id, name: texture.name, location: linkLocation(link), width: texture.width, height: texture.height };
-    },
-  }),
+  linkTextureCommand,
 
   defineCommand({
     id: 'texture.unlink',
@@ -487,7 +621,7 @@ export const libraryCommands = [
     id: 'texture.add_from_library',
     title: 'Bibliothekstextur hinzufügen',
     description:
-      'Add a texture library file to the active document as a LINKED texture (an existing texture linked to the same location is reused) and optionally assign it. Minecraft documents: objects = cuboid elements whose faces get it (faces, default every enabled face). Free documents: objects get it in their material\'s slot (default baseColor; objects without a material get a new one), or give materialId. Returns { id, name, location, reused }.',
+      'Add a texture library file to the active document as a LINKED texture, animated if the file has a .png.mcmeta (an existing texture linked to the same location is reused) and optionally assign it. Minecraft documents: objects = cuboid elements whose faces get it (faces, default every enabled face). Free documents: objects get it in their material\'s slot (default baseColor; objects without a material get a new one; on a placed asset every part\'s material does, parts without one get the new one as an override), or give materialId. Returns { id, name, location, reused }.',
     params: z.object({
       location: locationParam,
       source: z.string().optional(),
@@ -507,7 +641,7 @@ export const libraryCommands = [
         const size = pngSize(file.data);
         let added = '';
         updateDocState(ctx, (s) => {
-          const result = addLinkedTexture(s, link, { data: file.data, ...size });
+          const result = addLinkedTexture(s, link, { data: file.data, ...size }, file.entry.animation);
           added = result.id;
           return result.state;
         });
@@ -532,8 +666,18 @@ async function linkTexture(ctx: CommandContext, id: string, link: TextureLink, s
   updateDocState(ctx, (s) => {
     const texture = own(s.textures, id);
     if (!texture) return s;
-    const { layers: _layers, ...rest } = texture;
-    return { ...s, textures: { ...s.textures, [id]: relinkedFields({ ...rest, mimeType: 'image/png', data: file.data, ...size }, link) } };
+    const { layers, animation, ...rest } = texture;
+    // Layers and the texture's own animation only fit the image they were made for.
+    const same = texture.data === file.data;
+    const next: Texture = {
+      ...rest,
+      mimeType: 'image/png',
+      data: file.data,
+      ...size,
+      ...(layers && same && texture.mimeType === 'image/png' ? { layers } : {}),
+      ...animationField(file.entry.animation, same ? animation : undefined, size),
+    };
+    return { ...s, textures: { ...s.textures, [id]: relinkedFields(next, link) } };
   });
 }
 
@@ -548,10 +692,10 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         const cuboid = s.objects[objectId]?.cuboid;
         if (!cuboid) continue;
         const nextFaces = { ...cuboid.faces };
-        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = { ...nextFaces[face], texture: textureId };
+        for (const face of faces ?? cuboidFaces.filter((f) => cuboid.faces[f].enabled)) nextFaces[face] = withFaceTexture(nextFaces[face], textureId);
         nextObjects[objectId] = { ...s.objects[objectId], cuboid: { ...cuboid, faces: nextFaces } };
       }
-      if (!s.java || s.java.particle !== null) return { ...s, objects: nextObjects };
+      if (!s.java || s.java.particle !== null || s.java.textureRefs?.particle !== undefined) return { ...s, objects: nextObjects };
       // The first texture of a model is also its particle, as Minecraft needs one.
       return { ...s, objects: nextObjects, java: { ...s.java, particle: textureId } };
     });
@@ -569,12 +713,14 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
     const created = new Map<string, string>();
     for (const objectId of ids) {
       const obj = s.objects[objectId];
-      const existing = obj.materialId && own(materials, obj.materialId);
-      if (existing) {
-        materials[existing.id] = { ...existing, maps: { ...existing.maps, [slot]: textureId } };
-        continue;
+      // A placed asset shows one material per part; each gets the texture.
+      const shown = shownMaterials(s, obj);
+      for (const mid of shown) {
+        const existing = mid && own(materials, mid);
+        if (existing) materials[existing.id] = { ...existing, maps: { ...existing.maps, [slot]: textureId } };
       }
-      // Objects without a material share one new material per texture.
+      if (!shown.includes(null)) continue;
+      // Objects (and parts) without a material share one new material per texture.
       let mid = created.get(textureId);
       if (!mid) {
         mid = newId();
@@ -582,7 +728,7 @@ function assignTexture(ctx: CommandContext, textureId: string, objects: readonly
         materials[mid] = { ...defaultMaterial, id: mid, name, maps: { [slot]: textureId } };
         created.set(textureId, mid);
       }
-      nextObjects[objectId] = { ...obj, materialId: mid };
+      nextObjects[objectId] = replaceMaterial(s, obj, null, mid);
     }
     return { ...s, materials, objects: nextObjects };
   });

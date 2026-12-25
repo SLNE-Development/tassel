@@ -107,6 +107,16 @@ describe('assets (prefabs)', () => {
     expect(state().assets![assetId].revision).toBe(1);
   });
 
+  it('keeps the link and the geometry when the file cannot be read', async () => {
+    files['C:/assets/fenster.tessel'] = windowFile();
+    const { id } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const before = state().assets![id];
+    delete files['C:/assets/fenster.tessel'];
+    await expect(run('asset.reload', { asset: id })).rejects.toThrow('Could not read');
+    expect(state().assets![id]).toBe(before);
+    expect(before.path).toBe('C:/assets/fenster.tessel');
+  });
+
   it('lists, selects and replaces instances, keeping overrides of parts the new asset has', async () => {
     await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
     files['C:/assets/fenster2.tessel'] = windowFile(0.02, '#ff0000');
@@ -189,6 +199,17 @@ describe('assets (prefabs)', () => {
     const opened = await run('asset.open', { asset: asset.id });
     expect(app.activeDocId).toBe(opened.id);
     expect(state().order).toHaveLength(1);
+  });
+
+  it('names the dropped data when it opens the file of an asset', async () => {
+    const asset = await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
+    expect(await run('asset.open', { asset: asset.id })).not.toHaveProperty('warnings');
+    files['C:/assets/fenster.tessel'] = JSON.stringify({ ...JSON.parse(windowFile()), figures: [{ id: 'f' }] });
+    await run('document.switch', { id: app.docOrder[0] });
+    const opened = await run('asset.open', { asset: asset.id });
+    expect(opened.warnings).toEqual(parseProject(files['C:/assets/fenster.tessel']).warnings);
+    expect(opened.warnings).toHaveLength(1);
+    expect(app.activeDocId).toBe(opened.id);
   });
 
   it('only works in free documents', async () => {

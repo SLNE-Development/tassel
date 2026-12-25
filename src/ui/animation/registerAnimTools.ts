@@ -3,7 +3,7 @@ import { registerPanel } from '../layout/registry';
 import { AnimToolsPanel } from './AnimToolsPanel';
 import { ANIM_TOOLS_PANEL } from './animToolsUi';
 
-/** The animation tools panel (presets, shot list, dope sheet, checks): a column on the right, closed until opened. */
+/** The animation tools panel (presets, dope sheet, checks): a column on the right, closed until opened. */
 export function registerAnimToolsPanel(): void {
   registerPanel({
     id: ANIM_TOOLS_PANEL,

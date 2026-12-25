@@ -1,4 +1,4 @@
-import type { ProjectEntry } from '../../bridge/projects';
+import type { GitFileStatus, ProjectEntry, RepoStatus } from '../../bridge/projects';
 
 // Pure helpers of the Projects panel: paths inside a project, file kinds and the visible tree rows.
 
@@ -65,6 +65,15 @@ export function relativeTo(root: string, path: string): string | null {
   return inside ? full.slice(prefix.length) : null;
 }
 
+/** Whether two absolute paths name the same file. Windows paths (drive or UNC) ignore letter case. */
+export function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const slashed = p.replace(/\\/g, '/');
+    return /^([a-zA-Z]:|\/\/)/.test(slashed) ? slashed.toLowerCase() : slashed;
+  };
+  return norm(a) === norm(b);
+}
+
 /** Adds `.extension` unless the name already ends with it. */
 export function withExtension(name: string, extension: string): string {
   return name.toLowerCase().endsWith(`.${extension}`) ? name : `${name}.${extension}`;
@@ -82,6 +91,32 @@ export function nameProblem(name: string): 'empty' | 'invalid' | null {
 /** A folder name for a cloned repository: the repository name. */
 export function folderForRepo(fullName: string): string {
   return fullName.split('/').pop() ?? fullName;
+}
+
+/**
+ * The loaded folders with the git status of each entry. A folder shows what changed inside it: the
+ * common status of those changes, or `modified` if they differ (as `git::status_map` in the backend).
+ */
+export function withGitStatus(entries: Record<string, ProjectEntry[]>, files: RepoStatus['files']): Record<string, ProjectEntry[]> {
+  const marks = new Map<string, GitFileStatus>();
+  for (const { path, status } of files) {
+    for (let folder = parentOf(path); folder; folder = parentOf(folder)) {
+      marks.set(folder, (marks.get(folder) ?? status) === status ? status : 'modified');
+    }
+    marks.set(path, status);
+  }
+  return Object.fromEntries(Object.entries(entries).map(([dir, list]) => [dir, list.map((entry) => ({ ...entry, git: marks.get(entry.path) }))]));
+}
+
+/**
+ * The files a commit takes: the listed ones that are ticked, or without `ticked` those to tick by
+ * default. Files in conflict never count: they hold conflict markers or only one side. A repository
+ * inside the project (its path ends with a slash) would become a link without its files, so it is only
+ * taken when the user ticks it.
+ */
+export function filesForCommit(files: RepoStatus['files'], ticked?: ReadonlySet<string>): string[] {
+  const taken = (path: string) => (ticked ? ticked.has(path) : !path.endsWith('/'));
+  return files.filter((file) => file.status !== 'conflicted' && taken(file.path)).map((file) => file.path);
 }
 
 export interface TreeRow {

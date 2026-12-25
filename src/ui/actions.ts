@@ -4,7 +4,7 @@ import { openModelDialog } from './modelImport/modelImportFlows';
 import { openBakeDialog } from './bake/bakeStore';
 import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
-import { commandAllowedIn, formatListIncludes, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
+import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
@@ -13,7 +13,6 @@ import { activeFormat } from './format';
 import { runOp } from './live';
 import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
-import { itemActions, saveItemDefinition } from './items/itemActions';
 import { paintActions } from './paint/paintActions';
 import { previewActions } from './preview/previewActions';
 import { timelineActions } from './timeline/timelineActions';
@@ -22,10 +21,8 @@ import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
 import { toggleHistoryPanel } from './history/historyUi';
-import { toggleWorldPanel } from './world/worldUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
-import { setActions } from './sets/setUi';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
 import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
@@ -85,12 +82,12 @@ export const inEditMode = () => selectDocState(useApp.getState()).edit !== null;
  * Actions that are only offered in free documents, by id prefix; for the action families that are built
  * from other modules (UV, painting, the timeline) and do not all stand for a registry command.
  */
-const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'video.', 'bake.'];
+const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'bake.'];
 
 /** Whether the action works in a document of this format: its own `formats`, and what its registry command allows. */
 export function actionAllowedIn(action: Pick<Action, 'id' | 'formats' | 'command'>, format: DocFormat): boolean {
   const declared = action.formats ?? (freeOnlyPrefixes.some((prefix) => action.id.startsWith(prefix)) ? FREE_ONLY : undefined);
-  if (declared && !formatListIncludes(declared, format)) return false;
+  if (declared && !declared.includes(format)) return false;
   const def = action.command ? commandsById.get(action.command) : undefined;
   return !def || commandAllowedIn(def.id, def.formats, format);
 }
@@ -167,9 +164,7 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 }
 
 export async function saveActiveDoc(saveAs = false): Promise<boolean> {
-  // An item definition is saved as its items/<id>.json file, not as a project.
-  const item = selectDocState(useApp.getState()).item !== undefined;
-  const saved = item ? await saveItemDefinition(saveAs) : await saveProject({ saveAs });
+  const saved = await saveProject({ saveAs });
   if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
   return saved;
 }
@@ -183,7 +178,9 @@ async function importIntoActiveDoc() {
   if (!result) return;
   notifySuccess(getT().files.imported, getT().files.importedObjects(result.objects.length));
   // What the file had but could not be imported; the texts come from the command, like error messages.
-  if (result.warnings.length > 0) notifyInfo(getT().files.importNotes(result.warnings.length), result.warnings.join(' '));
+  // Dropped content has its own notice, raised by the command.
+  const notes = result.warnings.slice(result.droppedContent ?? 0);
+  if (notes.length > 0) notifyInfo(getT().files.importNotes(notes.length), notes.join(' '));
 }
 
 export const actions: readonly Action[] = [
@@ -288,9 +285,8 @@ export const actions: readonly Action[] = [
   // Minecraft Java
   ...minecraftActions(action),
   ...modelImportActions(action),
-  ...itemActions(action),
 
-  // Video production (episodes, series formats, storyboards), figures and the asset generator
+  // Asset generator
   ...studioActions(action),
 
   // Ansicht
@@ -358,7 +354,6 @@ export const actions: readonly Action[] = [
   action({ id: 'projects.toggle', title: (t) => t.projects.togglePanel, group: 'project', keys: ['Ctrl+Shift+E'], inInputs: true, run: togglePanel }),
   action({ id: 'library.toggle', title: (t) => t.library.togglePanel, group: 'project', keys: ['Ctrl+Shift+L'], inInputs: true, run: toggleLibraryPanel }),
   action({ id: 'history.toggle', title: (t) => t.history.togglePanel, group: 'view', keys: ['Ctrl+Shift+H'], inInputs: true, run: toggleHistoryPanel }),
-  action({ id: 'world.toggle', title: (t) => t.world.togglePanel, group: 'view', keys: ['Ctrl+Shift+W'], inInputs: true, formats: FREE_ONLY, run: toggleWorldPanel }),
   action({
     id: 'projects.save_into',
     title: (t) => t.projects.saveInto,
@@ -379,8 +374,6 @@ export const actions: readonly Action[] = [
 
   // Agent tools: script console, scene check, survey and gallery.
   ...agentToolActions(action),
-  // Sets, maps and particles
-  ...setActions(action),
   // Assets, instance sets, areas and scatter (ui/scene).
   ...sceneActions(action),
 ];

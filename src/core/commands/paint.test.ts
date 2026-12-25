@@ -175,6 +175,39 @@ describe('paint.create_texture', () => {
     expect(state().materials[m].maps).toEqual({});
   });
 
+  it('with neutralize, sets the value the map is multiplied with to neutral in the same undo step', async () => {
+    const m = (await run('material.create', {})).id;
+    const values = () => {
+      const { baseColor, roughness, metallic, emissive } = state().materials[m];
+      return { baseColor, roughness, metallic, emissive };
+    };
+    await run('material.update', { id: m, baseColor: '#808080', roughness: 0.4, metallic: 0.3, emissive: '#000000' });
+    let expected = values();
+    for (const [slot, neutral] of [
+      ['baseColor', { baseColor: '#ffffff' }],
+      ['roughness', { roughness: 1 }],
+      ['metallic', { metallic: 1 }],
+      ['emissive', { emissive: '#ffffff' }],
+      ['occlusion', {}],
+      ['normal', {}],
+    ] as const) {
+      await expectUndoable('paint.create_texture', { width: 16, height: 16, materialId: m, slot, neutralize: true });
+      expected = { ...expected, ...neutral };
+      expect(values()).toEqual(expected);
+      expect(doc().step?.command).toBe('paint.create_texture');
+    }
+  });
+
+  it('leaves the material value alone without neutralize, and ignores it without a material', async () => {
+    const m = (await run('material.create', {})).id;
+    await run('material.update', { id: m, baseColor: '#808080' });
+    await run('paint.create_texture', { width: 16, height: 16, materialId: m, slot: 'baseColor' });
+    expect(state().materials[m].baseColor).toBe('#808080');
+    const materials = state().materials;
+    await run('paint.create_texture', { width: 16, height: 16, neutralize: true });
+    expect(state().materials).toBe(materials);
+  });
+
   it('rejects invalid sizes, colours and material references', async () => {
     const m = (await run('material.create', {})).id;
     for (const params of [{ width: 15 }, { height: 8193 }, { width: 100.5 }, { color: 'red' }, { color: '#fff' }, { name: '' }, { slot: 'height', materialId: m }]) {
