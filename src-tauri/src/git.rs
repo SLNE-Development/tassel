@@ -17,6 +17,9 @@ use serde::Serialize;
 /// Name and e-mail for commits when the repository and the user's git config have none.
 pub type Identity = (String, String);
 
+const NO_IDENTITY: &str = "Nothing was committed: git does not know who you are. Sign in to GitHub in Tessel (Projects panel; \
+  if you are signed in, check the connection) or set user.name and user.email in your git configuration.";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStatus {
@@ -270,12 +273,17 @@ pub fn switch_branch(path: &Path, name: &str) -> Result<String, String> {
   Ok(name.to_string())
 }
 
+/// Whether git itself knows who to commit as in this repository.
+pub fn has_identity(path: &Path) -> bool {
+  Repository::open(path).is_ok_and(|repo| repo.signature().is_ok())
+}
+
 fn signature(repo: &Repository, fallback: Option<&Identity>) -> Result<Signature<'static>, String> {
   if let Ok(signature) = repo.signature() {
     return Ok(signature.to_owned());
   }
-  let (name, email) = fallback.cloned().unwrap_or_else(|| ("Tessel".into(), "tessel@localhost".into()));
-  Signature::now(&name, &email).map_err(describe)
+  let (name, email) = fallback.ok_or(NO_IDENTITY)?;
+  Signature::now(name, email).map_err(describe)
 }
 
 /// Whether git attributes hand this file to Git LFS.

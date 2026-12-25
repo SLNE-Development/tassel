@@ -130,6 +130,14 @@ impl Workspace {
     Ok((project, root, relative))
   }
 
+  /// The GitHub account as author where git names none; GitHub is only asked in that case.
+  async fn identity(&self, root: &Path) -> Option<git::Identity> {
+    if !git::has_identity(root) {
+      self.github.load_identity().await;
+    }
+    self.github.identity()
+  }
+
   pub async fn git_status(&self, key: &str) -> Result<RepoStatus, String> {
     let (_, root) = self.root(key)?;
     blocking(move || git::status(&root)).await
@@ -156,14 +164,15 @@ impl Workspace {
   pub async fn git_commit(&self, key: &str, message: &str, files: Option<Vec<String>>) -> Result<CommitResult, String> {
     let (_, root) = self.root(key)?;
     let message = message.to_string();
-    let identity = self.github.identity();
+    let identity = self.identity(&root).await;
     blocking(move || git::commit(&root, &message, files.as_deref(), identity.as_ref())).await
   }
 
   pub async fn git_pull(&self, key: &str) -> Result<PullResult, String> {
     let (_, root) = self.root(key)?;
+    // Before the token is read: loading the account drops one that GitHub rejects.
+    let identity = self.identity(&root).await;
     let token = self.github.token();
-    let identity = self.github.identity();
     blocking(move || git::pull(&root, token.as_deref(), identity.as_ref())).await
   }
 
@@ -389,3 +398,7 @@ pub fn project_reveal(app: AppHandle, ws: Ws<'_>, project_id: String, path: Opti
 pub fn to_json<T: Serialize>(value: &T) -> Value {
   serde_json::to_value(value).unwrap_or(Value::Null)
 }
+
+#[cfg(test)]
+#[path = "workspace_tests.rs"]
+mod tests;

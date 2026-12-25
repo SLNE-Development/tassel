@@ -362,3 +362,38 @@ fn clone_tells_whether_files_are_lfs_pointers() {
   let plain = team("git-lfs-clone-plain");
   assert!(!clone(&plain.remote, &copy.0.join("b"), None).unwrap());
 }
+
+/// Leaves the repository without an identity, whatever the git config of this machine says.
+pub(crate) fn forget_identity(path: &std::path::Path) {
+  let repo = Repository::open(path).unwrap();
+  let mut config = repo.config().unwrap();
+  config.set_str("user.name", "").unwrap();
+  config.set_str("user.email", "").unwrap();
+  assert!(repo.signature().is_err());
+}
+
+#[test]
+fn nothing_is_committed_without_an_identity() {
+  let team = team("git-no-identity");
+  forget_identity(&team.bob);
+  write(&team.alice, "table.tessel", "t");
+  commit(&team.alice, "Add table", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+  // A fast-forward creates no commit.
+  assert_eq!(pull(&team.bob, None, None).unwrap().result, "fast-forward");
+
+  write(&team.bob, "bed.tessel", "b");
+  let head = Repository::open(&team.bob).unwrap().head().unwrap().target();
+  let error = commit(&team.bob, "Add bed", None, None).unwrap_err();
+  assert!(error.contains("Sign in to GitHub") && error.contains("user.email"), "{error}");
+  assert_eq!(Repository::open(&team.bob).unwrap().head().unwrap().target(), head);
+  assert_eq!(changes(&team.bob), [("bed.tessel".to_string(), "new", false)]);
+
+  commit(&team.bob, "Add bed", None, Some(&identity())).unwrap();
+  write(&team.alice, "lamp.tessel", "l");
+  commit(&team.alice, "Add lamp", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+  let error = pull(&team.bob, None, None).unwrap_err();
+  assert!(error.contains("Sign in to GitHub"), "{error}");
+  assert!(!team.bob.join("lamp.tessel").exists());
+}
