@@ -928,6 +928,7 @@ export const en: Dictionary = {
     unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
     closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
     reloadConfirm: 'Reload and discard changes?',
+    quitConfirm: 'Quit and discard changes?',
     reloadCancel: 'Cancel',
     unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },

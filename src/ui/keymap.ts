@@ -3,18 +3,35 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'tessel.keymap';
+/** Where a stored value that cannot be read goes before it is overwritten. */
+const BROKEN_KEY = 'tessel.keymap.broken';
+const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
 /** Action id -> the shortcuts that replace the action's default `keys` (an empty list removes them). */
 export type KeymapOverrides = Readonly<Record<string, readonly string[]>>;
 
+/** The stored value `load` could not read, until the first save has set it aside. */
+let unreadable: string | null = null;
+
 function load(): KeymapOverrides {
+  if (typeof localStorage === 'undefined') return {};
+  // Only storage and JSON may fail here; anything else is a programming error and must show.
+  let raw: string | null = null;
+  let parsed: unknown;
   try {
-    if (typeof localStorage === 'undefined') return {};
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    return sanitize(parsed);
-  } catch {
+    raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return {};
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    console.warn('The stored shortcuts could not be read', error);
+    unreadable = raw;
     return {};
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    console.warn('The stored shortcuts are not a keymap');
+    unreadable = raw;
+  }
+  return sanitize(parsed);
 }
 
 /** Keeps only well-formed entries of a stored keymap (it may be old or edited by hand). */
@@ -31,7 +48,12 @@ export function sanitize(value: unknown): KeymapOverrides {
 
 function save(overrides: KeymapOverrides): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+    if (typeof localStorage === 'undefined') return;
+    if (unreadable !== null) {
+      localStorage.setItem(BROKEN_KEY, unreadable);
+      unreadable = null;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
   } catch {
     // Storage full or blocked: the change still applies for this session.
   }
@@ -58,8 +80,6 @@ export function resetKeymap(): void {
 export function effectiveKeys(action: { id: string; keys?: readonly string[] }, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
   return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.keys;
 }
-
-const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
 /** Splits a combo into its parts. A trailing "+" is the plus key ("Ctrl++", "+"), not a separator. */
 export function splitCombo(text: string): string[] {

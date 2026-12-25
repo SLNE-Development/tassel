@@ -110,7 +110,7 @@ export function modalDialogOpen(): boolean {
   return Array.from(document.querySelectorAll(dialogCandidateSelector)).some((el) => isOpenModalDialog(el, outsideHidden));
 }
 
-function currentEnv(tracker: InputTracker): ShortcutEnv {
+export function currentEnv(tracker: InputTracker): ShortcutEnv {
   return {
     focusVisible: tracker.focusedByKeyboard,
     modalOpen: modalDialogOpen(),

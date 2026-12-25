@@ -1,7 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import { executeExclusive, useApp } from '../app/store';
-import { activeDoc } from '../core/state';
 import type { DocState } from '../core/types';
 import type { Dictionary } from '../i18n';
 import { notifyError } from './toast';
@@ -21,39 +20,56 @@ export class LiveEdit {
   busy = false;
   /** Whether the last run changed the document (and so left an undo step). */
   applied = false;
-  private docId: string | null = null;
+  /** The document this edit works on: the one shown when it began (for a drag, when the drag began). */
+  private readonly docId = useApp.getState().activeDocId;
   private state: DocState | null = null;
-  private pending: { id: string; params: Params } | null = null;
+  private pending: { id: string; params: Params; onlyReplace: boolean } | null = null;
   private draining: Promise<void> | null = null;
 
-  /** True while the document is exactly what this edit's last run left behind. */
-  intact(): boolean {
-    const doc = activeDoc(useApp.getState());
-    return doc.id === this.docId && doc.state === this.state;
+  /** True while this edit's document is still the one shown. */
+  onTarget(): boolean {
+    return useApp.getState().activeDocId === this.docId;
   }
 
-  /** Runs the command, replacing this edit's previous run. Rejects if the command fails. */
-  async run(id: string, params: Params): Promise<void> {
+  /** True while the shown document is exactly what this edit's last run left behind. */
+  intact(): boolean {
+    return this.onTarget() && this.untouched();
+  }
+
+  private untouched(): boolean {
+    return useApp.getState().docs[this.docId]?.state === this.state;
+  }
+
+  /**
+   * Runs the command, replacing this edit's previous run. Rejects if the command fails.
+   * With `onlyReplace` it does nothing once something else has changed the document.
+   */
+  async run(id: string, params: Params, onlyReplace = false): Promise<void> {
     // One queue entry: whether the document is still what our last run left is decided when it
     // starts, so a command queued before us cannot slip in between the check and the undo.
     await executeExclusive(async (exec) => {
       this.busy = true;
       try {
+        const options = { documentId: this.docId };
+        const before = useApp.getState().docs[this.docId];
+        // The document was closed meanwhile: there is nothing left to change.
+        if (!before || (onlyReplace && !this.untouched())) return;
         // Undo only what is ours: the last run changed the document and nothing else has since.
-        const replace = this.applied && this.intact();
-        if (replace) await exec('history.undo');
-        const before = activeDoc(useApp.getState());
+        const replace = this.applied && this.untouched();
+        if (replace) await exec('history.undo', undefined, options);
+        const base = useApp.getState().docs[this.docId].state;
         try {
-          await exec(id, params);
+          await exec(id, params, options);
         } catch (error) {
           // Put our previous run back; it stays the one this edit owns.
-          if (replace) await exec('history.redo');
+          if (replace) {
+            await exec('history.redo', undefined, options);
+            this.state = useApp.getState().docs[this.docId]?.state ?? null;
+          }
           throw error;
         }
-        const after = activeDoc(useApp.getState());
-        this.docId = after.id;
-        this.state = after.state;
-        this.applied = after.id === before.id && after.state !== before.state;
+        this.state = useApp.getState().docs[this.docId]?.state ?? null;
+        this.applied = this.state !== null && this.state !== base;
         this.params = params;
       } finally {
         this.busy = false;
@@ -65,19 +81,36 @@ export class LiveEdit {
    * Like `run`, for streams of changes (scrubbing): calls that arrive while one is running are
    * collapsed to the latest. Errors go to a toast. Resolves when everything queued has run.
    */
-  apply(id: string, params: Params): Promise<void> {
-    this.pending = { id, params };
+  apply(id: string, params: Params, onlyReplace = false): Promise<void> {
+    // After a tab switch the values come from the panels of another document: they are not for ours.
+    // Steps queued before the switch still run, on our document.
+    if (!this.onTarget()) return this.draining ?? Promise.resolve();
+    this.pending = { id, params, onlyReplace };
     this.draining ??= this.drain().finally(() => (this.draining = null));
     return this.draining;
   }
 
   private async drain(): Promise<void> {
     while (this.pending) {
-      const { id, params } = this.pending;
+      const { id, params, onlyReplace } = this.pending;
       this.pending = null;
-      await this.run(id, params).catch(notifyError);
+      await this.run(id, params, onlyReplace).catch(notifyError);
     }
   }
+}
+
+/** Holds the `LiveEdit` of the drag in progress. */
+export function useDragEdit(): { current: LiveEdit | null } {
+  const edit = useRef<LiveEdit | null>(null);
+  useEffect(() => {
+    // A drag whose control vanished with a tab switch never reports its end; the next press starts anew.
+    const drop = () => {
+      if (edit.current && !edit.current.onTarget()) edit.current = null;
+    };
+    window.addEventListener('pointerdown', drop, true);
+    return () => window.removeEventListener('pointerdown', drop, true);
+  }, []);
+  return edit;
 }
 
 /**
@@ -85,7 +118,7 @@ export class LiveEdit {
  * drag. Whatever happened in between is one undo step.
  */
 export function useLiveEdit(): { scrub(id: string, params: Params): void; end(): void } {
-  const edit = useRef<LiveEdit | null>(null);
+  const edit = useDragEdit();
   return {
     scrub: (id, params) => void (edit.current ??= new LiveEdit()).apply(id, params),
     end: () => {
@@ -134,7 +167,7 @@ export function tweakOp(params: Params): void {
   const op = useLastOp.getState().op;
   if (!edit || !op) return;
   useLastOp.setState({ op: { ...op, params } });
-  void edit.apply(op.commandId, params).then(() => {
+  void edit.apply(op.commandId, params, true).then(() => {
     // A failed run leaves the previous one in place; show its values again.
     const current = useLastOp.getState().op;
     if (lastEdit === edit && current && current.params !== edit.params) useLastOp.setState({ op: { ...current, params: edit.params } });

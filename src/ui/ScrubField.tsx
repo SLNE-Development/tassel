@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent } from 'react';
+import { useApp } from '../app/store';
 import { useT } from '../i18n';
 import { matchShortcut, runAction } from './actions';
 import { modalDialogOpen } from './useShortcuts';
@@ -79,7 +80,7 @@ export function ScrubField({
   const [draft, setDraft] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const reverting = useRef(false);
-  const scrub = useRef<{ x: number; start: number; current: number; moved: boolean } | null>(null);
+  const scrub = useRef<{ x: number; start: number; current: number; moved: boolean; docId: string } | null>(null);
 
   // A scrub ends with a click on the label, which would focus the field and swallow the next shortcut (undo!).
   const scrubbed = useRef(false);
@@ -99,12 +100,13 @@ export function ScrubField({
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    scrub.current = { x: e.clientX, start: value, current: value, moved: false };
+    scrub.current = { x: e.clientX, start: value, current: value, moved: false, docId: useApp.getState().activeDocId };
   };
 
   const onPointerMove = (e: PointerEvent<HTMLSpanElement>) => {
     const s = scrub.current;
-    if (!s) return;
+    // After a tab switch the field shows another document: the drag is not for that one.
+    if (!s || s.docId !== useApp.getState().activeDocId) return;
     const dx = e.clientX - s.x;
     if (!s.moved && Math.abs(dx) < 3) return;
     s.moved = true;
@@ -124,7 +126,7 @@ export function ScrubField({
     else if (onScrub) {
       setDraft(null);
       onScrubEnd?.();
-    } else commit(format(s.current));
+    } else commit(s.docId === useApp.getState().activeDocId ? format(s.current) : null);
   };
 
   return (

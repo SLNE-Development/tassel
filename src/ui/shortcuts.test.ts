@@ -184,6 +184,27 @@ describe('frame selected in edit mode', () => {
   });
 });
 
+describe('the label of Frame Selected', () => {
+  it('names no key in edit mode that runs Fill there', async () => {
+    const { comboLabel, getAction, formatCombo } = await import('./actions');
+    const { execute } = await import('../app/store');
+    const frame = getAction('view.frame');
+    keymap.setActionKeys('view.frame', ['F', 'NumpadDecimal', 'Ctrl+Alt+F']);
+    await execute('document.new', {});
+    await execute('scene.add_primitive', { type: 'cube' });
+    await execute('edit.enter');
+    expect(matchShortcut(key({ key: 'f', code: 'KeyF' }))?.id).toBe('mesh.fill');
+    expect(comboLabel(frame, true)).toBe(formatCombo('NumpadDecimal'));
+    expect(comboLabel(frame, false)).toBe('F');
+    // Once Fill has another key, F is Frame Selected's again.
+    keymap.setActionKeys('mesh.fill', ['Ctrl+Alt+G']);
+    expect(comboLabel(frame, true)).toBe('F');
+    keymap.setActionKeys('mesh.fill', null);
+    keymap.setActionKeys('view.frame', null);
+    await execute('edit.exit');
+  });
+});
+
 describe('when shortcuts are left to the page', () => {
   const env = { modalOpen: false, paletteOpen: false, hasTextSelection: false, focusVisible: true };
   const el = (tagName: string, inside: string[] = []) => ({ tagName, closest: (s: string) => (inside.some((i) => s.includes(i)) ? {} : null) });

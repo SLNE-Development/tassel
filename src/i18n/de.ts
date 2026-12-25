@@ -997,6 +997,7 @@ export const de = {
     unsavedDocuments: (names: string[]) => `Ungespeicherte Änderungen: ${names.join(', ')}.`,
     closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
     reloadConfirm: 'Neu laden und Änderungen verwerfen?',
+    quitConfirm: 'Beenden und Änderungen verwerfen?',
     reloadCancel: 'Abbrechen',
     unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },

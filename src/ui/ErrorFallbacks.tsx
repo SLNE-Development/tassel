@@ -1,6 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { useState, type ReactNode } from 'react';
-import { useT } from '../i18n';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useApp } from '../app/store';
+import { getT, useT } from '../i18n';
+import { en } from '../i18n/en';
 import { dirtyDocNames, quitNow, setAppCrashed, useCrashState } from './closeGuard';
 import { describeError, ErrorBoundary } from './ErrorBoundary';
 import { saveAllDocuments } from './saveAll';
@@ -85,14 +87,24 @@ export function safeDirtyNames(read: () => string[]): { names: string[]; unknown
   }
 }
 
+/** What the crash screen knows about unsaved work right now, as one string so a store subscription can compare it. */
+const dirtySnapshot = (): string => JSON.stringify(safeDirtyNames(dirtyDocNames));
+
+const maybeDirty = ({ names, unknown }: { names: string[]; unknown: boolean }): boolean => names.length > 0 || unknown;
+
 /** Shown when the whole app failed: save everything, reload, or try again. */
 function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
   const t = useT().crash;
   const [busy, setBusy] = useState(false);
-  // Reload throws away whatever is unsaved (a Tauri window has no beforeunload prompt), so it asks first.
-  const [confirmReload, setConfirmReload] = useState(false);
-  const { names: unsaved, unknown: unsavedUnknown } = safeDirtyNames(dirtyDocNames);
-  const maybeUnsaved = unsaved.length > 0 || unsavedUnknown;
+  // Reload and Quit throw away whatever is unsaved (a Tauri window has no beforeunload prompt), so they ask first.
+  const [confirm, setConfirm] = useState<'reload' | 'quit' | null>(null);
+  // Subscribed: a document may become unsaved while this screen shows (an agent, or the very edit that crashed).
+  const dirty = JSON.parse(useSyncExternalStore(useApp.subscribe, dirtySnapshot, dirtySnapshot)) as ReturnType<typeof safeDirtyNames>;
+  const { names: unsaved, unknown: unsavedUnknown } = dirty;
+  const maybeUnsaved = maybeDirty(dirty);
+  const leave = { reload: () => window.location.reload(), quit: quitNow };
+  // Checked again at the click: the screen may not have caught up yet.
+  const request = (kind: 'reload' | 'quit') => (maybeDirty(safeDirtyNames(dirtyDocNames)) ? setConfirm(kind) : leave[kind]());
   const closeRequests = useCrashState((s) => s.closeRequests);
   // Toasts are part of the crashed tree, so the outcome of saving is shown here.
   const [saveResult, setSaveResult] = useState<string | null>(null);
@@ -117,14 +129,14 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
         {unsaved.length > 0 && <p className="mt-3 text-[calc(13px*var(--font-scale))] text-dim">{t.unsavedDocuments(unsaved)}</p>}
         {closeRequests > 0 && maybeUnsaved && <p role="status" className="mt-2 text-[calc(13px*var(--font-scale))] font-medium text-danger">{t.closeBlocked}</p>}
         {saveResult !== null && <p role="status" className="mt-3 text-[calc(13px*var(--font-scale))] text-dim">{saveResult}</p>}
-        {confirmReload && maybeUnsaved && (
+        {confirm && maybeUnsaved && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-danger/40 p-2">
-            <span className="min-w-0 flex-1 text-[calc(13px*var(--font-scale))] text-danger">{t.reloadConfirm}</span>
-            <button type="button" className={`${button} text-dim ring-1 ring-line-strong ring-inset hover:bg-raised hover:text-text`} onClick={() => setConfirmReload(false)}>
+            <span className="min-w-0 flex-1 text-[calc(13px*var(--font-scale))] text-danger">{confirm === 'reload' ? t.reloadConfirm : t.quitConfirm}</span>
+            <button type="button" className={`${button} text-dim ring-1 ring-line-strong ring-inset hover:bg-raised hover:text-text`} onClick={() => setConfirm(null)}>
               {t.reloadCancel}
             </button>
-            <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={() => window.location.reload()}>
-              {t.reload}
+            <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={leave[confirm]}>
+              {confirm === 'reload' ? t.reload : t.quitWithoutSaving}
             </button>
           </div>
         )}
@@ -133,14 +145,14 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
             {t.retry}
           </button>
           {isTauri() && (
-            <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={quitNow}>
+            <button type="button" className={`${button} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`} onClick={() => request('quit')}>
               {t.quitWithoutSaving}
             </button>
           )}
           <button
             type="button"
             className={`${button} text-dim ring-1 ring-line-strong ring-inset hover:bg-raised hover:text-text`}
-            onClick={() => (maybeUnsaved ? setConfirmReload(true) : window.location.reload())}
+            onClick={() => request('reload')}
           >
             {t.reload}
           </button>
@@ -153,6 +165,42 @@ function AppCrash({ error, reset }: { error: unknown; reset: () => void }) {
   );
 }
 
+/**
+ * The crash screen failed as well. Plain on purpose, with no hooks on the app's state: while the app counts as
+ * crashed a close request is held back, so something with a way out must stay on screen.
+ */
+function CrashScreenFailure() {
+  const [armed, setArmed] = useState(false);
+  let t = en.crash;
+  try {
+    t = getT().crash;
+  } catch {
+    // The language setting itself is broken.
+  }
+  const quit = () => (!armed && maybeDirty(safeDirtyNames(dirtyDocNames)) ? setArmed(true) : quitNow());
+  return (
+    <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 bg-ink p-6 text-text">
+      <p>{t.appTitle}</p>
+      {armed && <p className="text-danger">{t.quitConfirm}</p>}
+      <div className="flex gap-2">
+        <button type="button" className={primarySmallButton} onClick={() => void saveAllDocuments().catch((error) => console.error(error))}>
+          {t.saveAll}
+        </button>
+        {isTauri() ? (
+          <button type="button" className={`${smallButton} text-danger`} onClick={quit}>
+            {t.quitWithoutSaving}
+          </button>
+        ) : (
+          // The browser asks by itself before it drops unsaved work (closeGuard.ts).
+          <button type="button" className={smallButton} onClick={() => window.location.reload()}>
+            {t.reload}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Around the whole app (main.tsx): the last safety net. */
 export function AppErrorBoundary({ children }: { children: ReactNode }) {
   return (
@@ -160,13 +208,15 @@ export function AppErrorBoundary({ children }: { children: ReactNode }) {
       // The Quit dialog is part of the crashed tree: from here on the crash screen answers close requests.
       onError={() => setAppCrashed(true)}
       fallback={(error, reset) => (
-        <AppCrash
-          error={error}
-          reset={() => {
-            setAppCrashed(false);
-            reset();
-          }}
-        />
+        <ErrorBoundary fallback={() => <CrashScreenFailure />}>
+          <AppCrash
+            error={error}
+            reset={() => {
+              setAppCrashed(false);
+              reset();
+            }}
+          />
+        </ErrorBoundary>
       )}
     >
       {children}

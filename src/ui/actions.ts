@@ -426,8 +426,19 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && editModeKeys(action)) || effectiveKeys(action);
-  return keys?.[0] ? formatCombo(keys[0]) : undefined;
+  const editKeys = edit ? editModeKeys(action) : undefined;
+  // The user's keys apply in edit mode too, but a key the mode gives to another action (F: Fill) is not this one's.
+  const key = editKeys ? editKeys.find((k) => !takenInEditMode(action, k)) : effectiveKeys(action)?.[0];
+  return key ? formatCombo(key) : undefined;
+}
+
+/** Whether edit mode runs another action for this combo (bindings are tried in this order, see `matchShortcut`). */
+function takenInEditMode(action: Action, text: string): boolean {
+  const combo = parseCombo(text);
+  const first = bindings.find(
+    (b) => b.mode === 'edit' && b.combo.key === combo.key && b.combo.ctrl === combo.ctrl && b.combo.shift === combo.shift && b.combo.alt === combo.alt,
+  );
+  return first !== undefined && first.action !== action;
 }
 
 /**
