@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { noteAgentActivity } from '../app/agentActivity';
 import { execute, useApp } from '../app/store';
 import { commands, commandsById } from '../core/commands';
+import { noteAgentCallEnd, noteAgentCallStart } from '../core/commands/transaction';
 import { documentIdDescription, documentTargeting } from '../core/commands/targeting';
 import { formatNote } from '../core/formats';
 import { own } from '../core/state';
@@ -125,11 +126,18 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
-    const result = await execute(
-      command,
-      call.params,
-      call.documentId === undefined ? { origin: 'agent', signal: controller.signal } : { documentId: call.documentId, origin: 'agent', signal: controller.signal },
-    );
+    // An open transaction tells this command from edits made in the editor (see noteAgentCallStart).
+    noteAgentCallStart(useApp.getState());
+    let result: unknown;
+    try {
+      result = await execute(
+        command,
+        call.params,
+        call.documentId === undefined ? { origin: 'agent', signal: controller.signal } : { documentId: call.documentId, origin: 'agent', signal: controller.signal },
+      );
+    } finally {
+      noteAgentCallEnd(useApp.getState());
+    }
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;
     if (typeof opened === 'string') noteAgentActivity(opened);
     else if (worked && own(useApp.getState().docs, worked)) noteAgentActivity(worked);
