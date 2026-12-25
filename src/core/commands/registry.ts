@@ -72,7 +72,7 @@ export function updateDocState(ctx: CommandContext, update: (state: DocState) =>
     const updated = followed.state;
     warnings = followed.warnings;
     // Animation tracks cannot outlive their objects (whichever command deleted them).
-    const next = updated.animation && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
+    const next = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
     // Edit mode cannot outlive its object (deleted, or removed by undoing its creation elsewhere).
     const state = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
     checkDocumentKeys(doc.state, state);

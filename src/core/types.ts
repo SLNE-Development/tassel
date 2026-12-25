@@ -459,7 +459,10 @@ export interface DocState {
    * id once, the active one included; `others` (by clip id) never holds the active one (core/clips.ts).
    */
   readonly clips?: { readonly order: readonly string[]; readonly others: Readonly<Record<string, Animation>> };
-  /** The object whose movement counts as root motion when the document has no armature. Absent = none. */
+  /**
+   * The object whose movement counts as root motion when the document has no armature. Absent = none. Not stored in
+   * files and not pruned when the object is deleted yet: whoever first sets it adds the file entry, the repair and the prune.
+   */
   readonly rootObject?: string;
   /** How the document is rendered to pictures (render.* commands; see core/render.ts). Absent = the defaults. */
   readonly render?: RenderSettings;

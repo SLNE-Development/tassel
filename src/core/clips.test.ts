@@ -104,6 +104,14 @@ describe('normalizeClips', () => {
     expect('clips' in normalizeClips({ clips: { order: [], others: {} } })).toBe(false);
   });
 
+  it('leaves a nameless single clip alone when the clips entry is empty or only repeats it', () => {
+    const lone = clip(null);
+    const empty = { animation: lone, clips: { order: [], others: {} } };
+    const next = normalizeClips(empty);
+    expect(next.animation).toBe(lone);
+    expect('clips' in next).toBe(false);
+  });
+
   it('takes the key of the others as the id of a clip, and names an active clip that has no clip entry', () => {
     const next = normalizeClips({ animation: clip(null), clips: { order: [], others: { y: clip('other') } } });
     expect(next.clips!.others.y.clip!.id).toBe('y');

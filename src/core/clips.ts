@@ -93,6 +93,9 @@ export function normalizeClips<S extends ClipState>(state: S): S & ClipState {
     const { [first]: _taken, ...rest } = others;
     others = rest;
   } else if (!clipId(active)) {
+    // A single clip stays as it is (no id, no name). Next to real other clips the nameless active clip gets a
+    // GENERATED id, so a hand-written file like that has no stable id across loads.
+    if (Object.keys(others).length === 0) return strip(state);
     active = withClip(active, newId());
   }
   const activeId = clipId(active)!;

@@ -209,6 +209,59 @@ describe('commands over all clips', () => {
   });
 });
 
+describe('commands over clips that are not active', () => {
+  /** Keys only in the clip "run"; "walk" is active and has none. */
+  function runOnly(id: string, frames: [number, number][] = [[0, 2], [10, 3]]): void {
+    setState((s) => ({ ...s, animation: named('walk', {}), clips: { order: ['walk', 'run'], others: { run: named('run', { [id]: move(frames) }) } } }));
+  }
+
+  it('keeps the active animation when only another clip loses a track', async () => {
+    const [a, b] = [await cube('A'), await cube('B')];
+    runOnly(b);
+    const before = state();
+    await run('scene.delete_objects', { ids: [b] });
+    expect(state().animation).toBe(before.animation);
+    expect(state().clips!.others.run.tracks).toEqual({});
+    expect(state().objects[a]).toBeDefined();
+  });
+
+  it('splits an unlinked asset into parts with the keys of the other clip', async () => {
+    // Two materials make two parts.
+    const red = (await run('material.create', { name: 'Rot', baseColor: '#ff0000' })).id;
+    const blue = (await run('material.create', { name: 'Blau', baseColor: '#0000ff' })).id;
+    const a = (await run('scene.add_primitive', { type: 'cube', materialId: red })).id;
+    const b = (await run('scene.add_primitive', { type: 'cube', position: [3, 0, 0], materialId: blue })).id;
+    const asset = (await run('asset.define', { fromIds: [a, b], name: 'Haus' })).id;
+    await run('scene.delete_objects', { ids: [a, b] });
+    const { id: placed } = await run('asset.place', { asset });
+    runOnly(placed);
+    const [first, second] = (await run('asset.unlink', { ids: [placed] })).objects;
+    const others = state().clips!.others.run.tracks;
+    expect(others[second]).toEqual(others[first]);
+    expect(xs(state().clips!.others.run, second)).toEqual([2, 3]);
+  });
+
+  it('converts the keys of a child of an object replaced by an asset instance in the other clip', async () => {
+    const [p, r, c] = [await cube('P', [10, 0, 0]), await cube('R', [12, 0, 0]), await cube('C', [14, 0, 0])];
+    await run('scene.set_parent', { ids: [r], parentObjectId: p });
+    await run('scene.set_parent', { ids: [c], parentObjectId: r });
+    // The same keys in both clips: whatever the conversion does, both must agree.
+    setState((s) => ({ ...s, animation: named('walk', { [c]: move([[0, 2], [10, 3]]) }), clips: { order: ['walk', 'run'], others: { run: named('run', { [c]: move([[0, 2], [10, 3]]) }) } } }));
+    await run('asset.define', { name: 'Asset', fromIds: [r], replace: true });
+    expect(state().objects[c].parentId).not.toBe(r);
+    expect(state().clips!.others.run.tracks[c]).toEqual(state().animation!.tracks[c]);
+  });
+
+  it('converts the keys of a child when its parent only changes its origin (apply_transform)', async () => {
+    const [p, c] = [await cube('P', [10, 0, 0]), await cube('C')];
+    await run('scene.set_parent', { ids: [c], parentObjectId: p });
+    await run('scene.set_transform', { items: [{ id: p, scale: [2, 2, 2] }] });
+    runOnly(c, [[0, 1], [10, 2]]);
+    await run('scene.apply_transform', { ids: [p] });
+    expect(xs(state().clips!.others.run, c)).not.toEqual([1, 2]);
+  });
+});
+
 describe('key limit', () => {
   it('counts the keys of all clips', async () => {
     const a = await cube('A');

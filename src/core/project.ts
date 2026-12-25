@@ -216,7 +216,7 @@ const projectSchema = z.object({
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
   // The clips next to the active one (`animation`), see core/clips.ts. Absent with one clip.
-  clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string(), animationSchema).default({}) }).optional(),
+  clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string().min(1), animationSchema).default({}) }).optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
