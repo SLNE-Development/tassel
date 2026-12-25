@@ -164,7 +164,7 @@ export const animCommands = [
     id: 'anim.set_range',
     title: 'Animationsbereich festlegen',
     description:
-      'Set the frame rate and/or the length of the animation of the document. `fps` = frames per second (1..120, default 24), `frameCount` = number of frames (1..100000, default 120): ' +
+      'Set the frame rate and/or the length of the ACTIVE clip (every clip has its own fps and length; clip.list shows them, clip.activate switches). `fps` = frames per second (1..120, default 24), `frameCount` = number of frames (1..100000, default 120): ' +
       'the animation plays the frames 0 .. frameCount - 1, so its duration in seconds is frameCount / fps (e.g. 5 s at 24 fps = frameCount 120); the glTF export (export.file) ends at time frameCount / fps with the value at frame frameCount, so a key on frame frameCount closes a loop, and keys after it are cut. ' +
       'Keys stay on their frame numbers: changing fps changes how fast they play, it does not move them. Shrinking frameCount keeps the keys beyond the new end (they are just not played) and reports them as `keysBeyondEnd`. ' +
       'Returns fps, frameCount, duration (seconds), animatedObjects, cameraKeys, keyCount, firstKeyFrame, lastKeyFrame. One undo step.',
@@ -294,7 +294,7 @@ export const animCommands = [
     id: 'anim.clear',
     title: 'Animation entfernen',
     description:
-      'Remove ALL keys of objects, so that they show their static transform and visibility again, and/or all camera keys. ' +
+      'Remove ALL keys of objects in the ACTIVE clip (other clips are not touched), so that they show their static transform and visibility again, and/or all camera keys. ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` removes the camera keys (alone, or together with the given objects); `all: true` removes every object track and the camera keys. ' +
       'With none of these, the tracks of the selected objects are removed. fps and frameCount stay as they are. ' +
       'Returns `ids` (objects that had keys and lost them), `cameraKeysRemoved` and `removed` (total number of keys deleted). One undo step (nothing happens if there was nothing to remove).',

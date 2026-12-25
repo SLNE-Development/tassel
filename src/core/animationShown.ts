@@ -21,3 +21,9 @@ export function shownLaterIds(state: Pick<DocState, 'objects' | 'order' | 'anima
     return [0, ...keys.map((key) => key.frame)].some((frame) => frame <= animation.frameCount && visibleAt(keys, frame, hold, false));
   });
 }
+
+/** `shownLaterIds` over several clips: the objects that any of them shows, in outliner order. */
+export function shownLaterInClips(state: Pick<DocState, 'objects' | 'order'>, ids: readonly string[] | undefined, animations: readonly Animation[]): string[] {
+  const shown = new Set(animations.flatMap((animation) => shownLaterIds(state, ids, animation)));
+  return state.order.filter((id) => shown.has(id));
+}

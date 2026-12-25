@@ -265,6 +265,18 @@ fn file_export_forwards_animations_and_returns_warnings() {
   let run = |args: Value| error_of(&call(&mock, "file_export", args));
   assert!(run(json!({ "path": glb, "animations": "no" })).contains("\"animations\" must be true or false"));
 
+  // Clips are forwarded as given (trimmed); anything but a list of names is refused.
+  let clips_mock = Mock::new();
+  let clips = call(&clips_mock, "file_export", json!({ "path": glb, "clips": ["Walk", " Run "] }));
+  assert!(!clips.is_error, "{}", clips.value);
+  assert_eq!(
+    params_of(&clips_mock, "export.file"),
+    json!({ "format": "glb", "selectionOnly": false, "name": "door", "clips": ["Walk", "Run"] })
+  );
+  assert!(run(json!({ "path": glb, "clips": [] })).contains("\"clips\" must be a list of non-empty strings"));
+  assert!(run(json!({ "path": glb, "clips": "Walk" })).contains("\"clips\" must be a list of non-empty strings"));
+  assert!(run(json!({ "path": glb, "clips": ["Walk", ""] })).contains("\"clips\" must be a list of non-empty strings"));
+
   // No warnings from the editor, none in the result.
   let plain = call(&Mock::new(), "file_export", json!({ "path": dir.path("plain.glb") }));
   assert!(plain.value.get("warnings").is_none(), "{}", plain.value);

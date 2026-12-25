@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { shownLaterIds } from '../animationShown';
+import { shownLaterInClips } from '../animationShown';
 import { flattenAssets } from '../assets/model';
+import { pickClips } from '../clips';
 import { isMinecraft } from '../formats';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { reportDropped } from '../droppedData';
@@ -18,7 +19,7 @@ export { addImported } from './importScene';
 /** Upper limit for an imported file: 256 MB of base64 (192 MB on disk). */
 export const MAX_IMPORT_BASE64 = 256 * 1024 * 1024;
 
-async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true) {
+async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOnly: boolean, name?: string, animations = true, clips?: readonly string[]) {
   const state = docState(ctx);
   if (format === 'json') {
     // Minecraft Java model: written by core itself; the export flag of elements decides, not visibility.
@@ -32,7 +33,8 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
   const ids = selectionOnly ? state.selection : state.order;
   // glTF also writes hidden objects that a key of the animation shows.
   const gltf = format === 'glb' || format === 'gltf';
-  if (!ids.some((id) => state.objects[id]?.visible) && !(gltf && animations && shownLaterIds(state, ids).length > 0)) {
+  const picked = gltf && animations ? pickClips(state, clips) : [];
+  if (!ids.some((id) => state.objects[id]?.visible) && !(gltf && animations && shownLaterInClips(state, ids, picked).length > 0)) {
     throw new Error(selectionOnly ? 'Nothing to export: all selected objects are hidden' : 'Nothing to export: the document has no visible objects');
   }
   // Placed assets and instance sets are written as plain objects (one per part and instance; core/assets).
@@ -44,9 +46,16 @@ async function exportFile(ctx: CommandContext, format: ExportFormat, selectionOn
     source: state,
     sourceIds: selectionOnly ? state.selection : undefined,
     animations,
+    ...(clips ? { clips } : {}),
   });
   return { format, ...result };
 }
+
+const clipsParam = z
+  .array(z.string().min(1))
+  .min(1)
+  .optional()
+  .describe('glb and gltf: which clips to write, by id or name (clip.list), e.g. ["Walk", "Run"]; at least one. Default: all clips, in their order. Ignored (also unknown names) when animations is false; use animations false for no clips.');
 
 const finiteVec3 = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 
@@ -77,15 +86,16 @@ export const fileCommands = [
   defineCommand({
     id: 'export.file',
     title: 'Exportieren',
-    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf also keep parents (scene.set_parent) as child nodes with local transforms and empties as nodes without a mesh; a parent that is hidden or not selected becomes such a node too, so that its children keep their place (imported again, it is a visible empty). (A document whose only visible objects are empties without parent or children is not exported.) glb and gltf also contain the keyframe animation (anim.*) as ONE glTF animation named "Animation" (animations false leaves it out): position, rotation (quaternions on the same path as the editor) and scale of every animated object, step / linear / smooth keys reproduced (smooth rotations and anything below a stretched parent are sampled per frame), its duration is frameCount / fps (keys after frameCount are cut, the value at frameCount is the last key, so a key on frame frameCount closes a loop), visibility is written as a scale of 0 on the mesh (the real scale is noted for the import), and hidden objects that a key shows are written too. The result has warnings (strings) for what could not be written: camera keys, animation of single instances, visibility keys of empties, an animation in which nothing visible moves, and any animation in obj, stl, ply and usdz, which hold the static pose only. Node names in glb and gltf are the object names; where several would become equal in other applications, all but one get a number and the original name is noted in the extras. glb and gltf bring all names back exactly on import and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
+    description: `Export the active document in a 3D file format and return the file data: base64 for the binary formats (glb, stl, ply, usdz), text for gltf and obj. Usually you want the file_export tool instead, which writes the file to disk; this command returns the whole file, which is large (every texture is included in glb, gltf and usdz, so expect at least the sum of the texture sizes) and will flood your context. Exported are the visible objects (or the visible selected ones with selectionOnly) as they look after their modifiers, with transforms, flat or smooth normals, UVs, materials and textures as far as the format has them; objects without a material get a default grey one. Groups become parent nodes in glb, gltf and usdz. glb and gltf also keep parents (scene.set_parent) as child nodes with local transforms and empties as nodes without a mesh; a parent that is hidden or not selected becomes such a node too, so that its children keep their place (imported again, it is a visible empty). (A document whose only visible objects are empties without parent or children is not exported.) glb and gltf also contain the keyframe animation (anim.*) as one glTF animation per clip, named after the clip (unique names) in the order of the clips (clip.list; a document with one clip has one animation called "Animation"; animations false leaves them all out, clips limits them; a clip with nothing to export is left out with a warning): position, rotation (quaternions on the same path as the editor) and scale of every animated object, step / linear / smooth keys reproduced (smooth rotations and anything below a stretched parent are sampled per frame), its duration is frameCount / fps (keys after frameCount are cut, the value at frameCount is the last key, so a key on frame frameCount closes a loop), visibility is written as a scale of 0 on the mesh (the real scale is noted for the import), and hidden objects that a key shows are written too. The result has warnings (strings) for what could not be written: camera keys, animation of single instances, visibility keys of empties, an animation in which nothing visible moves, and any animation in obj, stl, ply and usdz, which hold the static pose only. Node names in glb and gltf are the object names; where several would become equal in other applications, all but one get a number and the original name is noted in the extras. glb and gltf bring all names back exactly on import and, besides the triangles every glTF has, note each mesh's polygons in the primitive's extras, so that importing the file into Tessel again (import.file, scene_place_model) gives the same quads and n-gons with their UVs back and objects without a material stay without one; other applications ignore the note. Formats: ${formatNotes}. name is the file name without extension that obj uses for its side files (default: the document name).`,
     params: z.object({
       format: z.enum(exportFormats),
       selectionOnly: z.boolean().default(false),
       name: z.string().min(1).optional().describe('File name without extension, used by obj to name its .mtl and image files.'),
-      animations: z.boolean().default(true).describe('glb and gltf: write the keyframe animation (anim.*) as a glTF animation. false = the static pose only. Other formats never contain it.'),
+      animations: z.boolean().default(true).describe('glb and gltf: write the keyframe animation (anim.*) as glTF animations, one per clip. false = the static pose only. Other formats never contain it.'),
+      clips: clipsParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations);
+      return exportFile(ctx, p.format, p.selectionOnly, p.name, p.animations, p.clips);
     },
   }),
 
@@ -97,10 +107,11 @@ export const fileCommands = [
     params: z.object({
       binary: z.boolean().default(true).describe('true = GLB, false = glTF JSON'),
       selectionOnly: z.boolean().default(false),
-      animations: z.boolean().default(true).describe('Write the keyframe animation as a glTF animation (default). false = the static pose only.'),
+      animations: z.boolean().default(true).describe('Write the keyframe animation as glTF animations, one per clip (default). false = the static pose only.'),
+      clips: clipsParam,
     }),
     run(ctx, p) {
-      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations);
+      return exportFile(ctx, p.binary ? 'glb' : 'gltf', p.selectionOnly, undefined, p.animations, p.clips);
     },
   }),
 

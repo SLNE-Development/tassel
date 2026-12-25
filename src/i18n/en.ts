@@ -2020,6 +2020,15 @@ export const commandTitles: Record<string, string> = {
   'anim.check': 'Check Animation',
   'anim.clear_warnings': 'Acknowledge Animation Warnings',
 
+  'clip.list': 'List Clips',
+  'clip.create': 'Create Clip',
+  'clip.duplicate': 'Duplicate Clip',
+  'clip.rename': 'Rename Clip',
+  'clip.delete': 'Delete Clip',
+  'clip.reorder': 'Move Clip',
+  'clip.activate': 'Activate Clip',
+  'clip.update': 'Change Clip Settings',
+
   'group.create': 'Group',
   'group.ungroup': 'Ungroup',
   'group.delete': 'Delete Group',
