@@ -187,7 +187,8 @@ const toolKeys: Record<PixelTool, string> = { brush: 'B', eraser: 'E', fill: 'G'
  * grid. Ids start with "pixel.", so they are not caught by the free-only "paint." family.
  */
 export function pixelActionDefs(): Action[] {
-  const base = { formats: MINECRAFT_ONLY, available: inPixelPaint } as const;
+  // Object mode: otherwise the element actions on the same keys (X, Delete, Ctrl+A, Ctrl+D) win over these.
+  const base = { when: 'object', formats: MINECRAFT_ONLY, available: inPixelPaint } as const;
   return [
     ...pixelTools.map((tool) =>
       define({ ...base, id: `pixel.tool_${tool}`, title: (t) => t.pixel.panel.toolAction(t.pixel.panel.toolNames[tool]), keys: [toolKeys[tool]], run: () => usePixel.setState({ tool }) }),
