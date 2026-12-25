@@ -28,7 +28,8 @@ import {
 import { cuboidFaces, textureSlots } from '../types';
 import type { AppState, CuboidFaceName, Doc, DocState, Texture } from '../types';
 import { resolveTextureId } from './cuboid';
-import { replaceMaterial, shownMaterials } from './material';
+import { replaceMaterial } from './material';
+import { shownMaterials } from '../assets/model';
 import { defineCommand, docState, runCommand, updateDocState, type CommandContext } from './registry';
 
 // The texture library (core/textureLibrary.ts): browsing, importing and moving library files, and

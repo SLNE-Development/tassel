@@ -908,6 +908,11 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+    changedOnDiskTitle: 'File changed on disk',
+    changedOnDiskText: (name) =>
+      `The file of “${name}” was changed since you opened or last saved it (for example by a pull, another program or another Tessel window). Saving now replaces that newer version.`,
+    overwrite: 'Overwrite',
+    saveAsOther: 'Save As…',
   },
 
   /** Error boundaries: what is shown when part of the interface fails. */

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_KEY_FRAME, animationForFile, animationSchema, repairAnimation } from './animation';
+import { repairAssetMaterials } from './assets/model';
 import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
@@ -292,7 +293,9 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);
   const grouped = repairGroups(objects, groups);
-  const repaired = repairMaterials(grouped.objects, materials, textures);
+  const repairedObjects = repairMaterials(grouped.objects, materials, textures);
+  const repairedAssets = repairAssetMaterials(repairedObjects.objects, assets, materials);
+  const repaired = { objects: repairedAssets.objects, materials: repairedObjects.materials };
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {
@@ -317,7 +320,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       ...(animation ? { animation } : {}),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
-      ...(Object.keys(assets).length > 0 ? { assets } : {}),
+      ...(Object.keys(assets).length > 0 ? { assets: repairedAssets.assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };

@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { execute, services, useApp } from '../../app/store';
+import { openOrActivate } from '../../bridge/openFile';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { factorySidecarByName, modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
@@ -97,9 +98,8 @@ export async function openModelPaths(paths: readonly string[]): Promise<void> {
   for (const path of paths) {
     try {
       if (path.toLowerCase().endsWith('.tessel')) {
-        const json = await invoke<string>('read_text_file', { path });
         const name = path.split(/[\\/]/).pop()!.replace(/\.tessel$/i, '');
-        await execute('document.load', { json, filePath: path, name });
+        await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name });
         continue;
       }
       if (!modelFileKind(path)) {

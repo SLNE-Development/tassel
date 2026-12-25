@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { pruneAnimation } from '../animation';
 import { originStep, stepDetail } from '../history';
+import { pushHistory } from '../historyMemory';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { textureProblem } from '../materials';
 import { syncCuboids } from '../minecraft/cuboid';
@@ -129,16 +130,12 @@ export async function runCommand(def: AnyCommand, ctx: CommandContext, rawParams
       for (const doc of Object.values(app.docs)) {
         const prev = before[doc.id];
         if (prev && prev.state !== doc.state) {
-          const limit = app.preferences.undoSteps;
           const detail = stepDetail(params, result, prev.state, doc.state);
           const step: HistoryStep = detail === undefined ? { command: def.id, time } : { command: def.id, detail, time };
           next = withDoc(next, {
             ...doc,
             dirty: true,
-            past: [...prev.past, prev.state].slice(-limit),
-            pastSteps: [...prev.pastSteps, prev.step].slice(-limit),
-            future: [],
-            futureSteps: [],
+            ...pushHistory(prev, doc.state, app.preferences.undoSteps),
             step,
           });
         }
