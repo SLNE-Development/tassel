@@ -1,9 +1,10 @@
 //! The network shares the user has chosen a file from in this session. A path that stands in a file may only
 //! lead to another machine when it is on exactly such a share (`is_remote_path` refuses the rest).
 //!
-//! Only Rust records a choice: what a native dialog returns or the window receives by a drop (the file system
-//! plugin's scope, see `lib.rs`), and the files the system starts Tessel with. No command adds to the list, and
-//! it lives in memory only.
+//! Only Rust records a choice: what a native dialog returns (through the file system plugin's scope, see
+//! `lib.rs`) and the files the system starts Tessel with. No command adds to the list, and it lives in memory
+//! only. Files dropped on the window reach the webview without a path (`dragDropEnabled` is off), so they are
+//! not a choice Rust sees.
 
 use std::collections::HashSet;
 use std::path::Path;

@@ -453,10 +453,11 @@ pub fn refused_paths(paths: Vec<String>) -> Vec<bool> {
 /// assets when their file changes.
 #[tauri::command]
 pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+  let shares = shares::chosen();
   let mut times = Vec::with_capacity(paths.len());
   for path in &paths {
     require_extension(path, &["tessel"])?;
-    if shares::chosen().refuses(path) {
+    if shares.refuses(path) {
       times.push(None);
       continue;
     }

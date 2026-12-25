@@ -77,7 +77,10 @@ describe('a missing linked asset', () => {
       const assets = { b: { id: 'b', name: 'gone', path: '/gone.tessel', tags: [] } };
       return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, assets } } } } as never;
     });
+    backend.calls.length = 0;
+    await poll();
     await poll();
     expect(toast.notifyError).not.toHaveBeenCalled();
+    expect(backend.calls.filter((c) => c === 'refused_paths')).toHaveLength(1);
   });
 });

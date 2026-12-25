@@ -48,7 +48,7 @@ pub fn run() {
       }
     }))
     .plugin(tauri_plugin_dialog::init())
-    // Only for its scope, to which the dialog plugin and drops add what the user picked. It gets no `fs:`
+    // Only for its scope, to which the dialog plugin adds what the user picked. It gets no `fs:`
     // permission in `capabilities`, so the webview can call none of its commands.
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_opener::init())
