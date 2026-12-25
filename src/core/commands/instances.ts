@@ -1,7 +1,7 @@
 // Instance set commands: thousands of copies of one asset (trees, windows, lamps) as ONE object drawn instanced,
 // each copy with its own transform, visibility and animation. The model is in core/instances/model.ts.
 import { z } from 'zod';
-import { animatedState, defaultAnimation, replaceRange } from '../animation';
+import { animatedState, defaultAnimation, evaluateTrack, replaceRange } from '../animation';
 import { assetInstance, buildAsset, documentSources, installAsset } from '../assets/model';
 import { findAsset } from '../assets/refs';
 import { freshItemIds, instanceWorldPosition, instanceWorldTransform, selectInstances, type Region } from '../instances/model';
@@ -293,15 +293,15 @@ export const instanceCommands = [
     run(ctx, p) {
       const set = requireSet(docState(ctx), p.set);
       const random = seededRandom(`${p.seed}:${set.instances!.items.length}`);
-      const existing = set.instances!.items.map((i) => instanceWorldPosition(set, i));
       const r2 = p.minDistance * p.minDistance;
-      const placed: Vec3[] = [];
+      const taken = r2 > 0 ? proximityGrid(p.minDistance) : null;
+      if (taken) for (const item of set.instances!.items) taken.add(instanceWorldPosition(set, item));
       const fresh = freshItemIds(set.instances!.items.map((i) => i.id), p.points.length);
       const items: InstanceItem[] = [];
       for (const point of p.points) {
         const world: Vec3 = point.length === 2 ? [point[0], 0, point[1]] : [point[0], point[1], point[2]];
-        if (r2 > 0 && [...existing, ...placed].some((q) => (q[0] - world[0]) ** 2 + (q[2] - world[2]) ** 2 < r2)) continue;
-        placed.push(world);
+        if (taken?.crowds(world)) continue;
+        taken?.add(world);
         const s = p.scale[0] + random() * (p.scale[1] - p.scale[0]);
         const local = toSetSpace(set.transform, world);
         items.push({ id: fresh[items.length], position: local, rotation: [0, p.randomRotation ? Math.round(random() * 3600) / 10 : 0, 0], scale: [s, s, s] });
@@ -352,8 +352,8 @@ export const instanceCommands = [
     title: 'Instanzen animieren',
     description:
       'Animate instances of a set, EACH ABOUT ITS OWN ORIGIN, optionally as a wave: e.g. "all trees in the polygon fall, starting at point P" is one call: { set, inside: { polygon }, fromFrame: 0, toFrame: 20, rotate: [90, 0, 0], hide: true, stagger: { from: [x, z], secondsPerMeter: 0.05 } }. ' +
-      'Each instance moves from its pose at its start frame by `translate` (world offset, meters), `rotate` (Euler XYZ degrees about its origin) and `scale` (factor, about its origin; > 0). ' +
-      '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame (hidden before). ' +
+      'Each instance moves from its pose at its start frame by `translate` (world offset, meters; an animated set counts as it is at the instance\'s start frame, and a set that itself moves during the motion carries its instances along), `rotate` (Euler XYZ degrees about its origin, around the axes of the SET, not the world axes) and `scale` (factor, about its origin; > 0). ' +
+      '`hide: true` hides it at its end frame (after falling or shrinking), `show: true` makes it appear at its start frame, hidden before (where it already has visibility keys before the frame in front of the start, they stay and it is hidden from that frame). ' +
       '`stagger` delays each instance by its distance to `from` [x, z] times `secondsPerMeter` (converted with the animation fps) - a wave travelling outwards. Without stagger all move together. ' +
       'Which instances: `ids`, `inside` + `where`, or `selected: true`; with none, all. Existing keys of the written channels in each instance\'s motion range are replaced. ' +
       'This is the per-instance form of anim.add_motion (whole objects); anim.evaluate and instances.evaluate report per-instance visibility. Returns { instances, fromFrame, lastFrame, keysWritten }. One undo step.',
@@ -390,20 +390,32 @@ export const instanceCommands = [
       const steps = Math.max(1, Math.ceil(angle / 90));
       let keys = 0;
       let lastFrame = p.toFrame;
+      // The set itself may be animated.
+      const setTrack = own(animation.tracks, set.id);
+      const setAt = (frame: number): Transform => (setTrack ? evaluateTrack(setTrack, set.transform, set.visible, frame).transform : set.transform);
+      const atStart: SceneObject = { ...set, transform: setAt(p.fromFrame) };
       const posed = animatedInstancesAt(set, p.fromFrame);
       for (const item of posed) {
         if (!wanted.has(item.id)) continue;
-        const world = instanceWorldPosition(set, item);
+        const world = instanceWorldPosition(atStart, item);
         const delay = p.stagger ? Math.round(Math.hypot(world[0] - p.stagger.from[0], world[2] - p.stagger.from[1]) * p.stagger.secondsPerMeter * fps) : 0;
         const from = p.fromFrame + delay;
         const to = p.toFrame + delay;
         lastFrame = Math.max(lastFrame, to);
         const start: Transform = { position: item.position, rotation: item.rotation, scale: item.scale };
+        // `translate` is a world offset, the keys are in the set's space. Rounding there would be magnified by the
+        // set's scale, so only the positions of sets that are not turned or scaled are rounded.
+        const base = setAt(from);
+        const offset = p.translate && toSetSpace({ ...base, position: [0, 0, 0] }, p.translate);
+        const plain = base.rotation.every((v) => v === 0) && base.scale.every((v) => v === 1);
         const poseAt = (s: number): Transform => {
           let t = start;
           if (scale) t = { ...t, scale: roundVec3(t.scale.map((v, a) => v * (1 + (scale[a] - 1) * s))) };
           if (p.rotate) t = rotateAbout(t, t.position, eulerMatrix(p.rotate.map((a) => a * s) as Vec3));
-          if (p.translate) t = { ...t, position: roundVec3(t.position.map((v, a) => v + p.translate![a] * s)) };
+          if (offset) {
+            const position: Vec3 = [t.position[0] + offset[0] * s, t.position[1] + offset[1] * s, t.position[2] + offset[2] * s];
+            t = { ...t, position: plain ? roundVec3(position) : position };
+          }
           return t;
         };
         const samples = p.rotate ? Array.from({ length: steps + 1 }, (_, i) => i / steps) : [0, 1];
@@ -422,11 +434,17 @@ export const instanceCommands = [
           if (scale) channel('scale');
         }
         if (p.show) {
-          track.visible = replaceRange(track.visible, Math.max(0, from - 1), from, [...(from > 0 ? [{ frame: from - 1, value: false, interpolation: 'step' as const }] : []), { frame: from, value: true, interpolation: 'step' as const }]);
-          keys += from > 0 ? 2 : 1;
+          // Before the first visibility key the static visibility applies, so the "hidden" key goes on frame 0 - or,
+          // to leave earlier keys their say, directly before the start.
+          // A key on the frame before the start does not count: it is overwritten, and may be the lone "hidden" key
+          // that earlier versions wrote.
+          const off = track.visible?.some((k) => k.frame < from - 1) ? from - 1 : 0;
+          const fresh = [...(from > 0 ? [{ frame: off, value: false, interpolation: 'step' as const }] : []), { frame: from, value: true, interpolation: 'step' as const }];
+          track.visible = replaceRange(track.visible, off, from, fresh);
+          keys += fresh.length;
         }
         if (p.hide) {
-          // Before its first key a channel holds that key's value: an instance that is only hidden at `to` needs a "shown" key before.
+          // Without an earlier key, the track states at `from` what the instance looks like until it is hidden.
           const shownBefore = track.visible?.some((k) => k.frame < to) ?? false;
           const fresh = [...(shownBefore ? [] : [{ frame: from, value: item.visible !== false, interpolation: 'step' as const }]), { frame: to, value: false, interpolation: 'step' as const }];
           track.visible = replaceRange(track.visible, shownBefore ? to : from, to, fresh);
@@ -463,6 +481,38 @@ export const instanceCommands = [
   }),
 ].map((c): AnyCommand => ({ ...c, formats: FREE_ONLY }));
 
+/**
+ * Positions on the XZ plane, to ask whether one is closer than `distance` > 0 to a point. They are kept in
+ * square cells of (a hair over, for rounding) that size, so only the 3 x 3 cells around the point are searched.
+ */
+function proximityGrid(distance: number) {
+  const size = distance * 1.000001;
+  const r2 = distance * distance;
+  const columns = new Map<number, Map<number, Vec3[]>>();
+  const cell = (v: number) => Math.floor(v / size);
+  const offsets = [-1, 0, 1];
+  return {
+    add(point: Vec3): void {
+      const x = cell(point[0]);
+      const z = cell(point[2]);
+      let column = columns.get(x);
+      if (!column) columns.set(x, (column = new Map()));
+      const list = column.get(z);
+      if (list) list.push(point);
+      else column.set(z, [point]);
+    },
+    crowds(point: Vec3): boolean {
+      const x = cell(point[0]);
+      const z = cell(point[2]);
+      const near = (q: Vec3) => (q[0] - point[0]) ** 2 + (q[2] - point[2]) ** 2 < r2;
+      return offsets.some((dx) => {
+        const column = columns.get(x + dx);
+        return column !== undefined && offsets.some((dz) => column.get(z + dz)?.some(near));
+      });
+    },
+  };
+}
+
 /** Keys with at most one key per frame (the last wins). */
 function dedupe<K extends { frame: number }>(keys: K[]): K[] {
   const out: K[] = [];
@@ -479,12 +529,16 @@ function animatedInstancesAt(set: SceneObject, frame: number): readonly Instance
   return animatedState(fake, frame).objects[set.id].instances!.items;
 }
 
-/** A world point in the local space of a set with transform `t` (exact for sets that are only moved, as sets usually are). */
+/**
+ * A world point in the local space of a set with transform `t` (exact for sets that are only moved, as sets usually are).
+ * An axis the set has scaled to 0 gets 0: nothing along it can be seen.
+ */
 export function toSetSpace(t: Transform, world: Vec3): Vec3 {
   const p: Vec3 = [world[0] - t.position[0], world[1] - t.position[1], world[2] - t.position[2]];
   if (t.rotation.every((v) => v === 0) && t.scale.every((v) => v === 1)) return p;
   // Undo rotation (transpose) and scale.
   const r = eulerMatrix(t.rotation);
   const local = [0, 1, 2].map((c) => r[c] * p[0] + r[3 + c] * p[1] + r[6 + c] * p[2]);
-  return [local[0] / t.scale[0], local[1] / t.scale[1], local[2] / t.scale[2]];
+  const unscale = (i: 0 | 1 | 2) => (t.scale[i] === 0 ? 0 : local[i] / t.scale[i]);
+  return [unscale(0), unscale(1), unscale(2)];
 }

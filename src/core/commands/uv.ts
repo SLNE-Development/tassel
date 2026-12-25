@@ -1,4 +1,5 @@
 // UV commands (uv.*): unwrap, pack, transform, clear and query the texture coordinates of an object.
+import { assertOwnMesh } from '../assets/refs';
 import { resolveObjectId } from '../refs';
 import { own } from '../state';
 import { z } from 'zod';
@@ -14,11 +15,13 @@ const margin = z
   .min(0)
   .max(0.25)
   .default(0.02)
-  .describe('Gap between charts and to the border, as a fraction of the texture (0.02 = 2 %). Shrinks automatically if there are too many charts for it.');
+  .describe('Gap between charts and to the border, as a fraction of the texture (0.02 = 2 %). Reduced automatically for many charts (to at most 0.25 / sqrt(charts)); the result says which margin was used.');
 
 const scope =
   'Works in object mode and in edit mode; in edit mode on the object being edited it acts on the selected faces only ' +
   '(in vertex / edge mode: faces whose vertices are all selected), or on all faces if none is selected.';
+
+const ownMesh = 'Fails for a placed asset or instance set: its mesh belongs to the asset (asset.open, or asset.unlink for a single placed asset).';
 
 /** The object to work on and the faces the command is limited to (null = all faces). */
 function target(state: DocState, id: string | undefined): { object: SceneObject; faces: number[] | null } {
@@ -35,6 +38,8 @@ function requireUvs(object: SceneObject, command: string): void {
 }
 
 function setMesh(ctx: CommandContext, id: string, mesh: PolyMesh): void {
+  const state = docState(ctx);
+  assertOwnMesh(state, state.objects[id]);
   updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [id]: { ...s.objects[id], mesh } } }));
 }
 
@@ -45,7 +50,7 @@ export const uvCommands = [
     description:
       'Create texture coordinates (UVs) for an object, so that a material with texture maps can be shown on it. UVs are stored per face corner in the 0..1 square, v up. ' +
       "`method`: 'smart' (default, works for any shape) cuts the surface into charts of faces that point roughly the same way " +
-      '(a chart grows over neighbouring faces while their normal is within `angle` degrees of the face it started from; smaller angle = more charts with less distortion), ' +
+      '(a chart grows over neighbouring faces while their normal is within `angle` degrees of the face it started from; smaller angle = more charts with less distortion; faces that would lie on top of others, as on a spiral, go into further charts), ' +
       'projects every chart flat and packs all charts into 0..1 without overlap, all at the same texel density, with `margin` between them. ' +
       "'box' projects every face along the axis it faces most (six directions) and packs the pieces the same way; good for boxy, architectural shapes. " +
       "'planar' projects all faces along `axis` like a slide projector (faces on the far side get the same, mirrored image; the proportions are kept and the longer side fills 0..1). " +
@@ -54,7 +59,9 @@ export const uvCommands = [
       '`axis` defaults to y and only applies to planar / cylinder / sphere, `angle` and `margin` only to smart / box. ' +
       `${scope} Faces left out keep their UVs (or get 0,0 if the object had none), and smart / box pack only the unwrapped faces, which may then overlap the others. ` +
       'UVs belong to the base mesh; modifiers carry them along (boolean results have none), and mesh operations that change the topology remove them, so unwrap after modelling. ' +
-      'Returns { charts, coverage }: the number of UV islands and the share of the texture area they use.',
+      'Returns { charts, coverage }: the number of UV islands and the share of the texture area they use; smart / box also return `margin`, ' +
+      'the gap really used, which is smaller than the requested one for many charts. ' +
+      ownMesh,
     params: z.object({
       objectId,
       method: z.enum(unwrapMethods).default('smart'),
@@ -67,7 +74,7 @@ export const uvCommands = [
       if (object.mesh.faces.length === 0) throw new Error(`uv.unwrap: "${object.name}" has no faces`);
       const result = unwrap(object.mesh, { method: p.method, angle: p.angle, margin: p.margin, axis: p.axis, faces });
       setMesh(ctx, object.id, result.mesh);
-      return { charts: result.charts, coverage: result.coverage };
+      return { charts: result.charts, coverage: result.coverage, ...(result.margin !== undefined && { margin: result.margin }) };
     },
   }),
 
@@ -76,7 +83,8 @@ export const uvCommands = [
     title: 'UVs entfernen',
     description:
       'Remove the texture coordinates of an object (always of the whole mesh, also in edit mode). Texture maps of its material are then not shown on it. ' +
-      'Returns { hadUvs }; does nothing if the object has no UVs.',
+      'Returns { hadUvs }; does nothing if the object has no UVs. ' +
+      ownMesh,
     params: z.object({ objectId }),
     run(ctx, p) {
       const { object } = target(docState(ctx), p.objectId);
@@ -94,7 +102,7 @@ export const uvCommands = [
       '`translate` is an offset [u, v] (1 = the whole texture), `rotate` an angle in degrees (counter-clockwise), `scale` a factor or [u, v] factors ' +
       '(scale 2 makes the faces cover twice as much of the texture, i.e. the image appears half as large on the surface). ' +
       'Rotation and scaling happen about `pivot`, which defaults to the centre of the bounding box of the affected UVs. ' +
-      `${scope} Select the faces of one chart (see uv.get) to move a single chart. The object needs UVs (uv.unwrap).`,
+      `${scope} Select the faces of one chart (see uv.get) to move a single chart. The object needs UVs (uv.unwrap). ${ownMesh}`,
     params: z.object({
       objectId,
       translate: uv.optional(),
@@ -116,16 +124,16 @@ export const uvCommands = [
     title: 'UVs packen',
     description:
       'Re-pack the existing UV charts into the 0..1 square without overlap. A chart is a connected UV island: faces that share an edge with the same UVs on both sides. ' +
-      'Every chart is rescaled to the same texel density (UV area per surface area), may be rotated to save space, and gets `margin` distance to the others and to the border. ' +
+      'Every chart is rescaled to the same texel density (UV area per surface area), may be rotated to save space, and gets `margin` distance to the others and to the border (reduced for many charts). ' +
       'Use it after uv.transform or after mesh.delete / mesh.merge left gaps; the shape of the charts does not change. ' +
-      `${scope} The object needs UVs (uv.unwrap). Returns { charts, coverage }.`,
+      `${scope} The object needs UVs (uv.unwrap). Returns { charts, coverage, margin }, with margin the gap really used. ${ownMesh}`,
     params: z.object({ objectId, margin }),
     run(ctx, p) {
       const { object, faces } = target(docState(ctx), p.objectId);
       requireUvs(object, 'uv.pack');
       const result = packUvs(object.mesh, p.margin, faces);
       setMesh(ctx, object.id, result.mesh);
-      return { charts: result.charts, coverage: result.coverage };
+      return { charts: result.charts, coverage: result.coverage, margin: result.margin };
     },
   }),
 
