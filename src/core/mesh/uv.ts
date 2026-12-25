@@ -118,11 +118,15 @@ function neighbours(mesh: PolyMesh, faces: readonly number[]): Map<number, numbe
 
 // ---- Charts ------------------------------------------------------------------------------------
 
+/** How many pairs of triangles the overlap search has compared, so that tests can see that it stays cheap. */
+export const overlapStats = { pairTests: 0 };
+
 /**
  * True if two triangles (flat [u0, v0, u1, v1, u2, v2, then their bounds minU, maxU, minV, maxV]) reach into
  * each other by more than `eps`; a common edge or corner does not count.
  */
 function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
+  overlapStats.pairTests++;
   // Most pairs are apart already by their bounding rectangles.
   if (a[7] <= b[6] + eps || b[7] <= a[6] + eps || a[9] <= b[8] + eps || b[9] <= a[8] + eps) return false;
   // Separating axis test: they are apart if their projections onto the normal of some side do not overlap.
@@ -148,6 +152,136 @@ function trianglesOverlap(a: readonly number[], b: readonly number[], eps: numbe
   return true;
 }
 
+/** True if the point is within `eps` of the segment a-b. */
+function nearSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number, eps: number): boolean {
+  const [dx, dy] = [bx - ax, by - ay];
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy) <= eps;
+}
+
+/** True if two sides of an outline (flat [x0, y0, x1, y1, from, to]) cross or touch anywhere but at a common end. */
+function sidesMeet(a: readonly number[], b: readonly number[], eps: number): boolean {
+  const [ax, ay, bx, by] = a;
+  const [cx, cy, dx, dy] = b;
+  // Sides that follow each other may only share that vertex: neither other end may lie on the other side.
+  if (a[5] === b[4]) return nearSegment(ax, ay, cx, cy, dx, dy, eps) || nearSegment(dx, dy, ax, ay, bx, by, eps);
+  if (b[5] === a[4]) return nearSegment(cx, cy, ax, ay, bx, by, eps) || nearSegment(bx, by, cx, cy, dx, dy, eps);
+  const side = (px: number, py: number, qx: number, qy: number, x: number, y: number) => Math.sign((qx - px) * (y - py) - (qy - py) * (x - px));
+  if (side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0) return true;
+  return (
+    nearSegment(ax, ay, cx, cy, dx, dy, eps) ||
+    nearSegment(bx, by, cx, cy, dx, dy, eps) ||
+    nearSegment(cx, cy, ax, ay, bx, by, eps) ||
+    nearSegment(dx, dy, ax, ay, bx, by, eps)
+  );
+}
+
+/**
+ * True if it is certain without comparing faces that no two faces of a projected chart cover each other.
+ * With every triangle counter-clockwise, the number of triangles over a point is the winding number of
+ * the chart's outline around it. So an outline that does not meet itself, with winding number 1 just
+ * inside each of its loops, means at most one triangle everywhere. False only means "not proven".
+ * Unlike a search for pairs, this does not slow down for long, thin or very unequal faces.
+ */
+function coversOnce(mesh: PolyMesh, uvs: readonly (readonly number[])[], chart: readonly number[], eps: number): boolean {
+  const vertexCount = mesh.positions.length / 3;
+  const point = new Map<number, [number, number]>();
+  // Per edge: how often it is run from its lower to its higher vertex, minus the other way round.
+  const runs = new Map<number, number>();
+  const run = (a: number, b: number) => {
+    const key = a < b ? a * vertexCount + b : b * vertexCount + a;
+    runs.set(key, (runs.get(key) ?? 0) + (a < b ? 1 : -1));
+  };
+  const corners: number[] = [];
+  for (const f of chart) {
+    const face = mesh.faces[f];
+    const uv = uvs[f];
+    for (let i = 0; i < face.length; i++) point.set(face[i], [uv[i * 2], uv[i * 2 + 1]]);
+    corners.length = 0;
+    triangulateFaceCorners(mesh, face, corners);
+    for (let k = 0; k < corners.length; k += 3) {
+      const [i0, i1, i2] = [corners[k], corners[k + 1], corners[k + 2]];
+      const [ax, ay, bx, by, cx, cy] = [uv[i0 * 2], uv[i0 * 2 + 1], uv[i1 * 2], uv[i1 * 2 + 1], uv[i2 * 2], uv[i2 * 2 + 1]];
+      const double = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      // Clockwise and not merely thin.
+      if (double < 0 && -double > eps * Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(cx - bx, cy - by), Math.hypot(ax - cx, ay - cy))) return false;
+      run(face[i0], face[i1]);
+      run(face[i1], face[i2]);
+      run(face[i2], face[i0]);
+    }
+  }
+
+  // The outline: the edges that do not cancel out, each vertex leading to the next one.
+  const next = new Map<number, number>();
+  for (const [key, run] of runs) {
+    if (run === 0) continue;
+    const [low, high] = [Math.floor(key / vertexCount), key % vertexCount];
+    const [from, to] = run > 0 ? [low, high] : [high, low];
+    if (Math.abs(run) > 1 || next.has(from)) return false;
+    next.set(from, to);
+  }
+  // Its loops, without the vertices closer than `near` to the one before: finely graded meshes have edges
+  // far shorter than the tolerance. Leaving them out moves the outline by less than the search would notice.
+  const near = eps / 8;
+  const distance = (a: number, b: number) => Math.hypot(point.get(a)![0] - point.get(b)![0], point.get(a)![1] - point.get(b)![1]);
+  const loops: number[][][] = [];
+  const seen = new Set<number>();
+  for (const start of next.keys()) {
+    if (seen.has(start)) continue;
+    const loop: number[] = [];
+    for (let v = start; !seen.has(v); v = next.get(v)!) {
+      seen.add(v);
+      if (loop.length === 0 || distance(loop[loop.length - 1], v) > near) loop.push(v);
+    }
+    while (loop.length > 1 && distance(loop[loop.length - 1], loop[0]) <= near) loop.pop();
+    if (loop.length < 3) continue; // encloses no area to speak of
+    loops.push(loop.map((from, i) => [...point.get(from)!, ...point.get(loop[(i + 1) % loop.length])!, from, loop[(i + 1) % loop.length]]));
+    // Every loop costs a pass over the whole outline: a chart with very many holes is left to the search.
+    if (loops.length > 32) return false;
+  }
+  if (loops.length === 0) return false;
+  const sides = loops.flat();
+
+  // Sweep and prune along the axis on which fewer pairs of sides lie beside each other.
+  const sweep = (axis: number) => {
+    const lower = (side: number[]) => Math.min(side[axis], side[axis + 2]);
+    const sorted = [...sides].sort((a, b) => lower(a) - lower(b));
+    const lows = Float64Array.from(sorted, lower);
+    const ends = Float64Array.from(sorted, (side) => Math.max(side[axis], side[axis + 2]) + eps).sort();
+    let pairs = 0;
+    for (let i = 0, j = 0; i < ends.length; i++) {
+      while (j < lows.length && lows[j] <= ends[i]) j++;
+      pairs += j - i - 1;
+    }
+    return { axis, sorted, lows, pairs };
+  };
+  const [alongX, alongY] = [sweep(0), sweep(1)];
+  const { axis, sorted, lows } = alongX.pairs <= alongY.pairs ? alongX : alongY;
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    const end = Math.max(a[axis], a[axis + 2]) + eps;
+    for (let j = i + 1; j < sorted.length && lows[j] <= end; j++) {
+      if (sidesMeet(a, sorted[j], near)) return false;
+    }
+  }
+
+  // Winding number just left of one side of every loop (the longest, away from its neighbours).
+  const length = (s: number[]) => Math.hypot(s[2] - s[0], s[3] - s[1]);
+  for (const loop of loops) {
+    const longest = loop.reduce((a, b) => (length(b) > length(a) ? b : a));
+    const step = near / 4 / length(longest);
+    const x = (longest[0] + longest[2]) / 2 - (longest[3] - longest[1]) * step;
+    const y = (longest[1] + longest[3]) / 2 + (longest[2] - longest[0]) * step;
+    let winding = 0;
+    for (const [ax, ay, bx, by] of sides) {
+      if (ay <= y === by <= y || ax + ((y - ay) / (by - ay)) * (bx - ax) <= x) continue;
+      winding += by > ay ? 1 : -1;
+    }
+    if (winding !== 1) return false;
+  }
+  return true;
+}
+
 /**
  * The faces of a projected chart that can stay in it without covering each other: starting at the first
  * face and growing over edge neighbours, a face is kept if it does not overlap a face kept before it.
@@ -160,6 +294,7 @@ function withoutOverlaps(
 ): number[] {
   let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
   let sizes = 0;
+  let area = 0;
   for (const f of chart) {
     const uv = uvs[f];
     let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -170,6 +305,7 @@ function withoutOverlaps(
       top = Math.max(top, uv[i + 1]);
     }
     sizes += Math.max(right - left, top - bottom);
+    area += Math.abs(uvArea(uv));
     minU = Math.min(minU, left);
     maxU = Math.max(maxU, right);
     minV = Math.min(minV, bottom);
@@ -179,6 +315,8 @@ function withoutOverlaps(
   if (!(extent > 0)) return [...chart]; // nothing has an area
 
   const eps = extent * 1e-6;
+  // With more face area than room for it, there is certainly an overlap and no use looking for a proof.
+  if (area <= (maxU - minU) * (maxV - minV) * (1 + 1e-6) && coversOnce(mesh, uvs, chart, eps)) return [...chart];
   // A grid with cells about as large as a face; not so fine that a single large face fills millions of them.
   const cell = Math.max((1.5 * sizes) / chart.length, extent / (2 * Math.sqrt(chart.length)));
   const columns = Math.floor((maxV - minV) / cell) + 1;
