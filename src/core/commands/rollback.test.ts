@@ -5,6 +5,7 @@ import { runSandboxed } from '../../agentTools/scriptSandbox';
 import type { AgentToolsService } from '../agent/service';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
 import { linkLocation, parseTextureLocation, type TextureLibraryService, type TextureLink } from '../textureLibrary';
+import { scriptTimings } from './agentScript';
 import { commands } from './index';
 import { defineCommand, runCommand, updateDocState, type AnyCommand, type CommandContext } from './registry';
 import { runCommandOn } from './targeting';
@@ -276,9 +277,17 @@ describe('a failed command does not take back what was written after it', () => 
 
   it('when its script did not await it', async () => {
     const { t, b } = await linking(sandbox);
-    await t.run('script.run', { code: `tessel.execute('library.link_all').catch(() => {});` });
+    // The script ends with the command still running: it fails and is undone, and the command may not write any more.
+    const earlier = scriptTimings.settleMs;
+    scriptTimings.settleMs = 20;
+    try {
+      await expect(t.run('script.run', { code: `tessel.execute('library.link_all').catch(() => {});` })).rejects.toThrow(/still running/);
+    } finally {
+      scriptTimings.settleMs = earlier;
+    }
     await b.pending;
-    expect(links(t)).toBe(1);
+    // The script's rollback has put the document back already.
+    expect(links(t)).toBe(0);
     await t.run('cuboid.add', {});
     b.fail();
     await new Promise((resolve) => setTimeout(resolve, 0));

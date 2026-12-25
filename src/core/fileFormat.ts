@@ -2,11 +2,12 @@
 // instead of JSON number arrays. Used by `serializeProject(doc, { compact: true })` (what file saves write);
 // `parseProject` reads both forms, so files written before this existed open unchanged. DOM-free.
 //
-// Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32> }
+// Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32>,
+//              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
 import type { Repairs } from './fileRepair';
-import type { InstanceItem, PolyMesh } from './types';
+import type { Edge, InstanceItem, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
 
@@ -56,6 +57,18 @@ export function isCompactMesh(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && (value as Record<string, unknown>).$m === 1;
 }
 
+const packIndices = (values: readonly number[], wide: boolean) => toBase64(wide ? Uint32Array.from(values) : Uint16Array.from(values));
+
+function readIndices(base64: unknown, wide: boolean, what: string): Uint16Array | Uint32Array {
+  return wide ? fromBase64(base64, (b) => new Uint32Array(b), 4, what) : fromBase64(base64, (b) => new Uint16Array(b), 2, what);
+}
+
+/** Vertex pairs; which of them are edges is left to the project schema. */
+function readPairs(base64: unknown, wide: boolean, what: string): Edge[] {
+  const flat = readIndices(base64, wide, what);
+  return Array.from({ length: flat.length >> 1 }, (_, i): Edge => [flat[i * 2], flat[i * 2 + 1]]);
+}
+
 /** The compact form of a mesh. */
 export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   const vertexCount = mesh.positions.length / 3;
@@ -69,12 +82,14 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   const out: Record<string, unknown> = {
     $m: 1,
     p: floats(mesh.positions),
-    f: toBase64(wide ? Uint32Array.from(flat) : Uint16Array.from(flat)),
+    f: packIndices(flat, wide),
     i: wide ? 32 : 16,
     // Corner counts: one number when every face has the same, else one byte per face (faces have at most 255 corners here).
     n: uniform !== null && uniform <= 255 ? uniform : mesh.faces.every((f) => f.length <= 255) ? toBase64(Uint8Array.from(mesh.faces.map((f) => f.length))) : mesh.faces.map((f) => f.length),
   };
   if (mesh.uvs) out.uv = floats(mesh.uvs.flat());
+  if (mesh.seams) out.se = packIndices(mesh.seams.flat(), wide);
+  if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
   return out;
 }
 
@@ -87,7 +102,8 @@ export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): P
     return 0;
   };
   const positions = readFloats(value.p, 'mesh positions').map(finite);
-  const indices = value.i === 32 ? fromBase64(value.f, (b) => new Uint32Array(b), 4, 'mesh faces') : fromBase64(value.f, (b) => new Uint16Array(b), 2, 'mesh faces');
+  const wide = value.i === 32;
+  const indices = readIndices(value.f, wide, 'mesh faces');
   const counts: number[] | number =
     typeof value.n === 'number'
       ? value.n
@@ -106,7 +122,11 @@ export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): P
     }
     if (at !== indices.length) throw new Error('mesh face sizes do not add up to the number of indices');
   }
-  if (value.uv === undefined) return { positions, faces };
+  const marks = {
+    ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
+    ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
+  };
+  if (value.uv === undefined) return { positions, faces, ...marks };
   const flat = readFloats(value.uv, 'mesh uvs').map(finite);
   const uvs: number[][] = [];
   let at = 0;
@@ -115,7 +135,7 @@ export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): P
     at += face.length * 2;
   }
   if (at !== flat.length) throw new Error('mesh uvs do not match the faces');
-  return { positions, faces, uvs };
+  return { positions, faces, uvs, ...marks };
 }
 
 /** True if a JSON value is a compact instance list. */

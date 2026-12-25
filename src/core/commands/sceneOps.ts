@@ -7,8 +7,10 @@ import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
 import { itemTransform } from '../instances/model';
+import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
 import { flipFaces } from '../mesh/ops/flip';
+import { carried } from '../mesh/ops/types';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { relativeMatrix, type Mat } from '../modifiers/boolean';
@@ -84,10 +86,13 @@ const brief = (o: SceneObject) => ({ id: o.id, name: o.name, transform: o.transf
 
 /** All faces turned around; UVs follow their corners. */
 function flipAll(mesh: PolyMesh): PolyMesh {
-  return flipFaces(
+  return carried(
     mesh,
-    mesh.faces.map((_, i) => i),
-  ).mesh;
+    flipFaces(
+      mesh,
+      mesh.faces.map((_, i) => i),
+    ),
+  );
 }
 
 /** Column `j` of a 3x3 matrix. */
@@ -540,7 +545,7 @@ export const sceneOpsCommands = [
       'Give exactly ONE of: `targetId` (an existing object) or `cutter` (a temporary primitive described inline: `type` plus the shape parameters of scene.add_primitive, ' +
       'and `position` / `rotation` (Euler XYZ degrees) / `scale` in WORLD space, meters) - e.g. a cylinder cutter to drill a hole without creating and deleting a helper object. ' +
       'With `apply` true (default) the result is baked into the base mesh of the object (as modifier.apply does: the boolean acts on the base mesh, before any other modifiers of the object) ' +
-      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated and has no UVs (`uvsDropped`). Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
+      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated; it keeps the marked edges of both shapes and, if the object has UVs, the UVs of both. Faces of a shape without UVs are listed as `newUvFaces`. Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
       'With `apply` false a non-destructive boolean modifier is added instead and the target (or the cutter, which then becomes a real object) is hidden; the result contains `modifierId` and `targetId`. ' +
       'Both meshes must be closed manifolds (watertight, no open edges). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
       'Afterwards the object is the selection and the active object. Returns objectId, name, mesh statistics of the result, world `bounds` and `removed` (ids of deleted objects). One undo step.',
@@ -644,7 +649,7 @@ export const sceneOpsCommands = [
         ...meshStats(p.apply ? now.objects[id].mesh : evaluateObject(now, id).mesh),
         bounds: boundsOf(now, [id]),
         removed,
-        ...(p.apply ? (object.mesh.uvs ? { uvsDropped: true } : {}) : { modifierId: modifier.id }),
+        ...(p.apply ? newUvFaces(now.objects[id].mesh) : { modifierId: modifier.id }),
         ...(own(now.objects, target.id) ? { targetId: target.id } : {}),
       };
     },

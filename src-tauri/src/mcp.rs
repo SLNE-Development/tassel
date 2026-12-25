@@ -107,13 +107,18 @@ pub fn start(bridge: Arc<Bridge>) {
   });
 }
 
+/// Largest request body: the tools take up to 256 MB of base64 inline (import.file), plus the JSON around it.
+/// (rmcp's default is 4 MiB.)
+const MAX_REQUEST_BYTES: usize = 288 * 1024 * 1024;
+
 fn router(bridge: Arc<Bridge>) -> Router {
   let token_source = bridge.clone();
   // Stateless with plain JSON responses: every POST is answered directly, no session to keep alive.
   // rmcp additionally rejects requests whose Host header is not a loopback name.
   let config = StreamableHttpServerConfig::default()
     .with_legacy_session_mode(false)
-    .with_json_response(true);
+    .with_json_response(true)
+    .with_max_request_body_bytes(MAX_REQUEST_BYTES);
   let service = StreamableHttpService::new(
     move || Ok(TesselServer { bridge: bridge.clone() }),
     Arc::new(LocalSessionManager::default()),
@@ -286,14 +291,23 @@ impl ServerHandler for TesselServer {
     if request.name == "batch" {
       match jobs::take_async(&mut args) {
         Ok(true) => {
-          let started = jobs::spawn(self.bridge.clone(), args);
-          return Ok(to_result(ToolOutput { value: started, is_error: false, images: Vec::new() }).into());
+          let started = jobs::spawn(self.bridge.clone(), args).await;
+          return Ok(to_result(started).into());
         }
         Ok(false) => {}
         Err(message) => return Ok(to_result(ToolOutput::error(message)).into()),
       }
     }
-    let output = tools::call(self.bridge.as_ref(), &request.name, args).await;
+    // A batch may be in the middle of a transaction: it runs on its own, so that a client that disconnects or
+    // cancels the request cannot stop it before the commit or rollback.
+    let output = if request.name == "batch" {
+      let bridge = self.bridge.clone();
+      jobs::detached(async move { tools::call(bridge.as_ref(), "batch", args).await })
+        .await
+        .unwrap_or_else(|| ToolOutput::error("The batch stopped unexpectedly. Check the document before running it again."))
+    } else {
+      tools::call(self.bridge.as_ref(), &request.name, args).await
+    };
     Ok(to_result(output).into())
   }
 }

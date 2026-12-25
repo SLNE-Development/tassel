@@ -213,12 +213,13 @@ export const agentSceneCommands = [
     }),
     history: false,
     async run(ctx, p) {
+      const documentId = ctx.get().activeDocId;
       const state = await settled(ctx);
       const ids = targetIds(state, p.ids, p.groupId);
       const findings = runChecks(state, ids, p.rules, p);
       const counts = Object.fromEntries(p.rules.map((rule) => [rule, findings.filter((f) => f.rule === rule).length]));
       const shown = findings.slice(0, p.limit);
-      emitAgentEvent({ type: 'check', findings: shown, total: findings.length, rules: p.rules });
+      emitAgentEvent({ type: 'check', documentId, findings: shown, total: findings.length, rules: p.rules });
       return { total: findings.length, checked: ids.length, counts, findings: shown };
     },
   }),

@@ -15,9 +15,27 @@ use tokio::sync::oneshot;
 
 pub const MAIN_WINDOW: &str = "main";
 pub const CALL_EVENT: &str = "mcp://call";
+/// Sent when a call timed out, so the editor can drop it if it has not started yet: `{ requestId }`.
+pub const CANCEL_EVENT: &str = "mcp://cancel";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Part of the error of a call that ran out of time; the editor may still finish it.
 pub const NO_ANSWER: &str = "did not answer";
+/// The "time limit" of a call that must never be given up on or withdrawn: the calls that open and close a
+/// transaction (see `batch::transaction_call`).
+pub const UNLIMITED: Duration = Duration::MAX;
+/// What a call marked `UNLIMITED` waits at most, for an editor page that died without reloading.
+const SAFETY_LIMIT: Duration = Duration::from_secs(4 * 3600);
+/// The answer to calls the editor page was asked when it was reloaded.
+const RELOADED: &str = "The editor window was reloaded before it answered. The command may not have run, and a transaction it was part of is gone: check the document.";
+
+/// The error for a call the editor did not answer in time. The time counts from the request, also while it
+/// waited behind other commands.
+pub fn timeout_message(command: &str, timeout: Duration) -> String {
+  format!(
+    "The editor {NO_ANSWER} \"{command}\" within {} seconds. If the call was still waiting behind another command, it was withdrawn and will not run. If it had already started, it cannot be stopped and may still finish: check the document before repeating it.",
+    timeout.as_secs()
+  )
+}
 
 pub type Reply = Result<Value, String>;
 
@@ -64,10 +82,32 @@ pub struct McpStatus {
   pub error: Option<String>,
 }
 
+/// The calls sent to the editor that it has not answered yet, by request id.
+#[derive(Default)]
+struct Pending(Mutex<HashMap<String, oneshot::Sender<Reply>>>);
+
+impl Pending {
+  fn insert(&self, request_id: String, sender: oneshot::Sender<Reply>) {
+    self.0.lock().unwrap().insert(request_id, sender);
+  }
+
+  fn take(&self, request_id: &str) -> Option<oneshot::Sender<Reply>> {
+    self.0.lock().unwrap().remove(request_id)
+  }
+
+  /// Answers every waiting call with `message`: the page that would have answered them is gone.
+  fn fail_all(&self, message: &str) {
+    let all: Vec<_> = self.0.lock().unwrap().drain().collect();
+    for (_, sender) in all {
+      let _ = sender.send(Err(message.to_string()));
+    }
+  }
+}
+
 pub struct Bridge {
   app: AppHandle,
   commands: RwLock<Vec<FrontendCommand>>,
-  pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
+  pending: Pending,
   next_id: AtomicU64,
   status: RwLock<McpStatus>,
 }
@@ -77,10 +117,22 @@ impl Bridge {
     Self {
       app,
       commands: RwLock::new(Vec::new()),
-      pending: Mutex::new(HashMap::new()),
+      pending: Pending::default(),
       next_id: AtomicU64::new(1),
       status: RwLock::new(McpStatus { running: false, url: crate::mcp::url(), token, error: None }),
     }
+  }
+
+  /// The editor page is (re)loading or registered again: whatever it was asked before is lost with the old page.
+  /// Fails the waiting calls (a call without a time limit would otherwise wait for good).
+  pub fn fail_pending(&self) {
+    self.pending.fail_all(RELOADED);
+  }
+
+  /// A page load started: nothing may be sent to the page until it registers its commands again.
+  pub fn page_loading(&self) {
+    self.commands.write().unwrap().clear();
+    self.fail_pending();
   }
 
   pub fn commands(&self) -> Vec<FrontendCommand> {
@@ -121,30 +173,46 @@ impl Bridge {
 
     let request_id = format!("mcp-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
     let (tx, rx) = oneshot::channel();
-    self.pending.lock().unwrap().insert(request_id.clone(), tx);
+    self.pending.insert(request_id.clone(), tx);
 
     let payload = json!({ "requestId": request_id, "command": command, "params": params });
     if let Err(e) = window.emit_to(MAIN_WINDOW, CALL_EVENT, payload) {
-      self.pending.lock().unwrap().remove(&request_id);
+      self.pending.take(&request_id);
       return Err(format!("Could not reach the Tessel editor window: {e}"));
     }
 
+    if timeout == UNLIMITED {
+      // Never withdrawn (the commit or rollback of a transaction): the editor answers when the command has run,
+      // however long it waited behind others. Only a reload of the page (see `fail_pending`) or the safety
+      // limit, for a page that died without one, ends the wait early.
+      return match tokio::time::timeout(SAFETY_LIMIT, rx).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(_)) => Err(format!("The editor dropped the request for \"{command}\".")),
+        Err(_) => {
+          self.pending.take(&request_id);
+          Err(format!(
+            "The editor did not answer \"{command}\" within {} hours. The call was not withdrawn, so it may still run; the state of the transaction is unknown. Check the document.",
+            SAFETY_LIMIT.as_secs() / 3600
+          ))
+        }
+      };
+    }
     match tokio::time::timeout(timeout, rx).await {
       Ok(Ok(reply)) => reply,
       Ok(Err(_)) => Err(format!("The editor dropped the request for \"{command}\".")),
       Err(_) => {
-        self.pending.lock().unwrap().remove(&request_id);
-        Err(format!(
-          "The editor {NO_ANSWER} \"{command}\" within {} seconds.",
-          timeout.as_secs()
-        ))
+        self.pending.take(&request_id);
+        // Tell the editor to drop the call if it is still waiting behind another command.
+        if let Err(e) = window.emit_to(MAIN_WINDOW, CANCEL_EVENT, json!({ "requestId": request_id })) {
+          log::warn!("Could not withdraw the timed-out call {request_id}: {e}");
+        }
+        Err(timeout_message(command, timeout))
       }
     }
   }
 
   fn respond(&self, request_id: &str, reply: Reply) -> Result<(), String> {
-    let sender = self.pending.lock().unwrap().remove(request_id);
-    match sender {
+    match self.pending.take(request_id) {
       // A send error only means the MCP request was cancelled in the meantime.
       Some(tx) => {
         let _ = tx.send(reply);
@@ -180,6 +248,8 @@ impl Frontend for Bridge {
 #[tauri::command]
 pub fn mcp_register_commands(bridge: State<'_, Arc<Bridge>>, commands: Vec<FrontendCommand>) -> usize {
   let count = commands.len();
+  // A page that registers (again) has lost what it was asked before.
+  bridge.fail_pending();
   *bridge.commands.write().unwrap() = commands;
   log::info!("MCP: {count} frontend commands registered");
   count
@@ -204,4 +274,23 @@ pub fn mcp_respond(
 #[tauri::command]
 pub fn mcp_status(bridge: State<'_, Arc<Bridge>>) -> McpStatus {
   bridge.status.read().unwrap().clone()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_reloaded_editor_fails_the_calls_it_was_asked_before() {
+    let pending = Pending::default();
+    let (first, mut first_reply) = oneshot::channel();
+    let (second, mut second_reply) = oneshot::channel();
+    pending.insert("a".into(), first);
+    pending.insert("b".into(), second);
+    pending.fail_all(RELOADED);
+    assert_eq!(first_reply.try_recv().unwrap(), Err(RELOADED.to_string()));
+    assert_eq!(second_reply.try_recv().unwrap(), Err(RELOADED.to_string()));
+    // Nothing is left to answer later.
+    assert!(pending.take("a").is_none());
+  }
 }

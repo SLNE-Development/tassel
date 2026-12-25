@@ -9,6 +9,14 @@ import { execute, services, useApp } from './store';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = (id: string, params?: unknown, documentId?: string): Promise<any> => execute(id, params, documentId === undefined ? undefined : { documentId });
 
+/** A 1 x 1 PNG whose header says 16 x 16: commands refuse a baked image of another size than the texture's. */
+function bakedImage(): string {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  bytes.writeUInt32BE(16, 16);
+  bytes.writeUInt32BE(16, 20);
+  return bytes.toString('base64');
+}
+
 const app = () => useApp.getState();
 const docOf = (id: string) => app().docs[id];
 
@@ -270,6 +278,40 @@ describe('execute with documentId', () => {
     expect(docOf(visible).past).toHaveLength(3);
   });
 
+  it('drops a queued command whose signal was aborted, and lets a running one finish', async () => {
+    let release = () => {};
+    let started = () => {};
+    const baking = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    services.baker = {
+      bake: () =>
+        new Promise((resolve) => {
+          started();
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
+        }),
+    };
+    try {
+      const { id } = await run('scene.add_primitive', { type: 'plane', name: 'Low' }, background);
+      await run('uv.unwrap', { objectId: id, method: 'planar' }, background);
+      const bake = run('bake.ao', { targetId: 'Low', size: 16 }, background);
+      await baking;
+      const timedOut = new AbortController();
+      const queued = execute('scene.add_primitive', { type: 'cube', name: 'Late' }, { documentId: background, signal: timedOut.signal });
+      const queuedHandled = expect(queued).rejects.toThrow(/withdrawn before it started/);
+      timedOut.abort();
+      release();
+      await bake;
+      await queuedHandled;
+      expect(docOf(background).state.order.map((o) => docOf(background).state.objects[o].name)).toEqual(['Low']);
+      // The queue goes on afterwards.
+      await run('scene.add_primitive', { type: 'cube', name: 'After' }, background);
+      expect(docOf(background).state.order).toHaveLength(2);
+    } finally {
+      services.baker = null;
+    }
+  });
+
   it('fails clearly when the document is closed while an asynchronous command runs', async () => {
     let release = () => {};
     let started = () => {};
@@ -280,7 +322,7 @@ describe('execute with documentId', () => {
       bake: () =>
         new Promise((resolve) => {
           started();
-          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
         }),
     };
     try {

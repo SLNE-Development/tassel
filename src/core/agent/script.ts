@@ -8,6 +8,7 @@ import type { DocState } from '../types';
 import type { AnyCommand, CommandContext } from '../commands/registry';
 import { updateDocState } from '../commands/registry';
 import { withRollback } from '../commands/rollback';
+import { targetContext } from '../commands/targeting';
 import { resolveObjectId } from '../refs';
 import { addMeshes, meshSpecSchema } from './meshes';
 import { emitAgentEvent } from './events';
@@ -92,6 +93,7 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         const def = lookup(String(request.command));
         if (!def) throw new Error(`Unknown command "${String(request.command).slice(0, 80)}"`);
         if (!scriptMayRun(def.id)) throw new Error(`${def.id} cannot be run from a script`);
+        checkTarget(def, request.params, activeDoc(ctx.get()).id);
         const doc = activeDoc(ctx.get());
         if (!commandAllowedIn(def.id, def.formats, docFormat(doc.state))) throw new Error(`${def.id} is not available in this document`);
         const params = def.params.parse(request.params ?? {});
@@ -102,7 +104,12 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         try {
           result = await def.run(attempt.ctx, params);
         } catch (error) {
-          attempt.rollback();
+          try {
+            attempt.rollback();
+          } catch {
+            // The script has ended (see createScriptSession): its own rollback put the documents back and nothing
+            // may be written any more. The command's error is what the caller needs to see.
+          }
           throw error;
         }
         stats.commands++;
@@ -110,6 +117,96 @@ export function createScriptHost(ctx: CommandContext, lookup: (name: string) => 
         return result ?? { ok: true };
       }
     }
+  };
+}
+
+/**
+ * A script works in the document it was started in. A `documentId` in the params of a command would be
+ * dropped by the command's schema (and the command would silently hit the script's own document), so it is
+ * refused unless it names that document. Commands with a `documentId` parameter of their own keep it.
+ */
+function checkTarget(def: AnyCommand, params: unknown, ownId: string): void {
+  if (typeof params !== 'object' || params === null || Array.isArray(params) || !('documentId' in params)) return;
+  if (def.params.shape.documentId) return;
+  const given = (params as { documentId?: unknown }).documentId;
+  if (given === undefined || given === ownId) return;
+  throw new Error(`${def.id}: scripts cannot target other documents (documentId ${JSON.stringify(given)}); a script works only in the document it was started in. Run the command outside the script with documentId.`);
+}
+
+export interface ScriptSession {
+  /** The context the script's commands run in: bound to the script's document, read-only once the session has ended. */
+  ctx: CommandContext;
+  host: ScriptHandler;
+  /** Waits (at most `timeoutMs`) until every request that is still running has finished. */
+  settle(timeoutMs?: number): Promise<boolean>;
+  /** Ids of the documents the script's own commands added (not those somebody else opened meanwhile). */
+  readonly created: ReadonlySet<string>;
+  /** True once one of the script's commands made a document it had opened the active one. */
+  readonly activatedCreated: boolean;
+  /** From now on the script can neither write nor start commands; requests in progress fail when they try to write. */
+  end(): void;
+}
+
+/**
+ * Everything one script run works with: a context bound to the document the script was started in (so a
+ * command that opens or activates another document does not move the script), the request handler, and the
+ * means to end the run for good - after `end()` a command that is still working (a slow import, a command the
+ * script did not await) can no longer change anything, so a rollback is final.
+ */
+export function createScriptSession(base: CommandContext, docId: string, lookup: (name: string) => AnyCommand | undefined, stats: ScriptStats): ScriptSession {
+  const bound = targetContext(base, docId);
+  let ended = false;
+  const created = new Set<string>();
+  let activatedCreated = false;
+  const ctx: CommandContext = {
+    services: bound.services,
+    get: () => bound.get(),
+    set(update) {
+      if (ended) throw new Error('The script has ended: it can no longer change the document');
+      bound.set((app) => {
+        const next = update(app);
+        for (const id of Object.keys(next.docs)) if (!Object.hasOwn(app.docs, id)) created.add(id);
+        if (created.has(next.activeDocId)) activatedCreated = true;
+        return next;
+      });
+    },
+  };
+  const inner = createScriptHost(ctx, lookup, stats);
+  const running = new Set<Promise<unknown>>();
+  const host: ScriptHandler = (request) => {
+    if (ended) return request.op === 'log' ? Promise.resolve(null) : Promise.reject(new Error('The script has ended'));
+    const promise = inner(request);
+    running.add(promise);
+    const forget = () => running.delete(promise);
+    promise.then(forget, forget);
+    return promise;
+  };
+  return {
+    ctx,
+    host,
+    created,
+    get activatedCreated() {
+      return activatedCreated;
+    },
+    async settle(timeoutMs = 10_000) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, timeoutMs);
+      });
+      try {
+        while (running.size > 0 && !timedOut) await Promise.race([Promise.allSettled([...running]), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return running.size === 0;
+    },
+    end() {
+      ended = true;
+    },
   };
 }
 

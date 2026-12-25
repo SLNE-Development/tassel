@@ -94,9 +94,13 @@ describe('bevel: cube', () => {
   });
 
   it('accepts the edge in either vertex order and ignores duplicates', () => {
-    const a = bevelEdges(cube, [[2, 6]], 0.3, 1);
-    expect(bevelEdges(cube, [[6, 2]], 0.3, 1)).toEqual(a);
-    expect(bevelEdges(cube, [[6, 2], [2, 6]], 0.3, 1)).toEqual(a);
+    const built = (edges: [number, number][]) => {
+      const { mesh, faces } = bevelEdges(cube, edges, 0.3, 1);
+      return { mesh, faces };
+    };
+    const a = built([[2, 6]]);
+    expect(built([[6, 2]])).toEqual(a);
+    expect(built([[6, 2], [2, 6]])).toEqual(a);
   });
 
   it('one edge, several segments: a quarter circle', () => {
