@@ -301,3 +301,64 @@ fn a_failed_commit_leaves_the_index_as_it_was() {
   assert!(commit(&team.alice, "Locked", Some(&chosen(&["chair.tessel"])), Some(&identity())).is_err());
   assert_eq!(repo.head().unwrap().target(), head);
 }
+
+const POINTER: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+/// A repository that stores the images under `textures/` with LFS, one of them as its pointer.
+fn lfs_repository(name: &str) -> TempDir {
+  let dir = TempDir::new(name);
+  Repository::init(&dir.0).unwrap();
+  write(&dir.0, "textures/.gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+  write(&dir.0, "textures/oak.png", POINTER);
+  write(&dir.0, "chair.tessel", "{}");
+  commit(&dir.0, "Start", None, Some(&identity())).unwrap();
+  dir
+}
+
+#[test]
+fn files_that_belong_into_lfs_are_not_committed() {
+  let dir = lfs_repository("git-lfs-commit");
+  let repo = Repository::open(&dir.0).unwrap();
+  let head = repo.head().unwrap().target();
+  write(&dir.0, "textures/oak.png", "real image");
+  write(&dir.0, "textures/birch.png", "another image");
+  write(&dir.0, "chair.tessel", "{\"v\":2}");
+  let index = std::fs::read(repo.path().join("index")).unwrap();
+  for files in [None, Some(chosen(&["chair.tessel", "textures/oak.png", "textures/birch.png"]))] {
+    let error = commit(&dir.0, "Images", files.as_deref(), Some(&identity())).unwrap_err();
+    assert!(error.contains("textures/oak.png") && error.contains("textures/birch.png") && error.contains("git-lfs"), "{error}");
+    assert!(!error.contains("chair.tessel"), "{error}");
+    assert_eq!(repo.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+  }
+  // Other files can still be committed, and LFS files can be deleted.
+  commit(&dir.0, "Chair", Some(&chosen(&["chair.tessel"])), Some(&identity())).unwrap();
+  std::fs::remove_file(dir.0.join("textures/oak.png")).unwrap();
+  std::fs::remove_file(dir.0.join("textures/birch.png")).unwrap();
+  commit(&dir.0, "Delete", None, Some(&identity())).unwrap();
+  assert_eq!(committed(&dir.0), ["chair.tessel", "textures/.gitattributes"]);
+}
+
+#[test]
+fn an_lfs_pointer_staged_by_git_lfs_can_be_committed() {
+  let dir = lfs_repository("git-lfs-pointer");
+  // What `git add` with git-lfs does: the pointer in the index, the image on disk.
+  let repo = Repository::open(&dir.0).unwrap();
+  let mut index = repo.index().unwrap();
+  let mut entry = index.get_path(std::path::Path::new("textures/oak.png"), 0).unwrap();
+  entry.path = b"textures/birch.png".to_vec();
+  index.add_frombuffer(&entry, POINTER.as_bytes()).unwrap();
+  index.write().unwrap();
+  write(&dir.0, "textures/birch.png", POINTER);
+  commit(&dir.0, "Birch", None, Some(&identity())).unwrap();
+  assert!(committed(&dir.0).contains(&"textures/birch.png".to_string()));
+}
+
+#[test]
+fn clone_tells_whether_files_are_lfs_pointers() {
+  let dir = lfs_repository("git-lfs-clone");
+  let copy = TempDir::new("git-lfs-clone-copy");
+  assert!(clone(&dir.0.to_string_lossy(), &copy.0.join("a"), None).unwrap());
+  let plain = team("git-lfs-clone-plain");
+  assert!(!clone(&plain.remote, &copy.0.join("b"), None).unwrap());
+}

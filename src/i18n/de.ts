@@ -1261,6 +1261,9 @@ export const de = {
     private: 'privat',
     clone: 'Klonen',
     cloned: 'Geklont',
+    lfsTitle: 'Dieses Repository verwendet Git LFS',
+    lfsText:
+      'Mit LFS gespeicherte Bilder und Modelle sind hier nur kleine Zeigerdateien, und Tessel committet keine Änderungen daran. Für die echten Dateien und zum Committen git mit git-lfs verwenden.',
     cloneInto: 'Ziel',
     chooseCloneFolder: 'Ordner für Klone wählen',
     owner: 'Besitzer',

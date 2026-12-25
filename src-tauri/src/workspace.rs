@@ -44,6 +44,16 @@ pub struct ProjectInfo {
   pub branch: Option<String>,
 }
 
+/// A freshly cloned project.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cloned {
+  #[serde(flatten)]
+  pub info: ProjectInfo,
+  /// The repository keeps files in Git LFS; here they are only pointers.
+  pub lfs: bool,
+}
+
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
   tokio::task::spawn_blocking(work).await.map_err(|e| format!("The operation was interrupted: {e}"))?
 }
@@ -164,7 +174,7 @@ impl Workspace {
   }
 
   /// Clones a repository into `parent/name` and registers it as a project.
-  pub async fn clone_repo(&self, url: &str, parent: &str, name: &str) -> Result<ProjectInfo, String> {
+  pub async fn clone_repo(&self, url: &str, parent: &str, name: &str) -> Result<Cloned, String> {
     if !url.starts_with("https://") {
       return Err("Only https:// repository URLs can be cloned".into());
     }
@@ -179,9 +189,9 @@ impl Workspace {
     let destination = parent.join(name);
     let token = self.github.token();
     let (source, target) = (url.to_string(), destination.clone());
-    blocking(move || git::clone(&source, &target, token.as_deref())).await?;
+    let lfs = blocking(move || git::clone(&source, &target, token.as_deref())).await?;
     let project = self.projects.add(&destination.to_string_lossy(), Some(name), Some(url.to_string()))?;
-    Ok(self.info(project))
+    Ok(Cloned { info: self.info(project), lfs })
   }
 }
 
@@ -363,7 +373,7 @@ pub async fn github_create_repo(
 }
 
 #[tauri::command]
-pub async fn github_clone(ws: Ws<'_>, clone_url: String, parent: String, name: String) -> Result<ProjectInfo, String> {
+pub async fn github_clone(ws: Ws<'_>, clone_url: String, parent: String, name: String) -> Result<Cloned, String> {
   ws.clone_repo(&clone_url, &parent, &name).await
 }
 

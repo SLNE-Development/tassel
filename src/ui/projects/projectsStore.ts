@@ -206,7 +206,9 @@ export async function removeProject(id: string): Promise<void> {
 }
 
 /** Projects registered after a clone show up and become the active one. */
-export async function adoptProject(project: ProjectInfo): Promise<void> {
+export async function adoptProject(project: ProjectInfo & { lfs?: boolean }): Promise<void> {
+  // Stays until dismissed: the images and models here cannot be opened.
+  if (project.lfs) toastManager.add({ type: 'info', title: getT().projects.lfsTitle, description: getT().projects.lfsText, timeout: 0 });
   set({ projects: [...get().projects.filter((p) => p.id !== project.id), project], panelOpen: true });
   store(PANEL_KEY, '1');
   await selectProject(project.id);

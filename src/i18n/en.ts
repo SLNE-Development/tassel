@@ -1220,6 +1220,9 @@ export const en: Dictionary = {
     private: 'private',
     clone: 'Clone',
     cloned: 'Cloned',
+    lfsTitle: 'This repository uses Git LFS',
+    lfsText:
+      'Images and models stored with LFS are only small pointer files here, and Tessel does not commit changes to them. Use git with git-lfs to get the real files and to commit them.',
     cloneInto: 'Into',
     chooseCloneFolder: 'Choose a folder for clones',
     owner: 'Owner',

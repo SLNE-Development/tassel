@@ -279,6 +279,15 @@ describe('git operations and open documents', () => {
 });
 
 describe('projects panel', () => {
+  it('keeps a notice after cloning a repository that uses Git LFS', async () => {
+    const add = vi.spyOn(toastManager, 'add').mockReturnValue('');
+    await store.adoptProject({ ...project, lfs: false });
+    expect(add).not.toHaveBeenCalled();
+    await store.adoptProject({ ...project, lfs: true });
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ title: getT().projects.lfsTitle, timeout: 0 }));
+    add.mockRestore();
+  });
+
   it('selects the first project and loads its tree and git status', () => {
     expect(useProjects.getState().activeId).toBe('p1');
     expect(useProjects.getState().entries['']!.map((e) => e.path)).toEqual(['models']);

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use git2::build::{CheckoutBuilder, RepoBuilder};
 use git2::{
-  BranchType, Cred, ErrorClass, ErrorCode, FetchOptions, Index, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
+  AttrCheckFlags, BranchType, Cred, Delta, Diff, ErrorClass, ErrorCode, FetchOptions, FileMode, Index, IndexAddOption, PushOptions, RemoteCallbacks, Repository,
   RepositoryState, Signature, Status, StatusOptions,
 };
 use serde::Serialize;
@@ -278,6 +278,36 @@ fn signature(repo: &Repository, fallback: Option<&Identity>) -> Result<Signature
   Signature::now(&name, &email).map_err(describe)
 }
 
+/// Whether git attributes hand this file to Git LFS.
+fn in_lfs(repo: &Repository, path: &Path) -> bool {
+  matches!(repo.get_attr(path, "filter", AttrCheckFlags::FILE_THEN_INDEX), Ok(Some("lfs")))
+}
+
+/// libgit2 has no LFS filter: a new or changed LFS file would go into the repository as it is. Only
+/// what git-lfs staged itself (a pointer) may be committed.
+fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
+  let files: Vec<String> = diff
+    .deltas()
+    .filter(|delta| delta.status() != Delta::Deleted)
+    .filter(|delta| matches!(delta.new_file().mode(), FileMode::Blob | FileMode::BlobExecutable))
+    .filter_map(|delta| {
+      let file = delta.new_file();
+      let path = file.path().filter(|path| in_lfs(repo, path))?;
+      let blob = repo.find_blob(file.id()).ok()?;
+      let pointer = blob.content().starts_with(b"version https://git-lfs.github.com/spec/");
+      (!pointer && blob.size() > 0).then(|| path.to_string_lossy().into_owned())
+    })
+    .collect();
+  if files.is_empty() {
+    return Ok(());
+  }
+  Err(format!(
+    "Nothing was committed: {} must be stored with Git LFS, which Tessel cannot do. Commit these files with git and \
+     git-lfs installed, or leave them out of the commit.",
+    files.join(", ")
+  ))
+}
+
 /// The index changes for the chosen files: every path, and whether it is added from disk or removed.
 /// A staged rename is listed under one of its two paths; choosing it takes both.
 fn chosen_changes(repo: &Repository, root: &Path, files: &[String]) -> Result<Vec<(String, bool)>, String> {
@@ -369,13 +399,10 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   if parent.is_none() && tree.is_empty() {
     return Err("There is nothing to commit".into());
   }
-  let changed = match &parent {
-    Some(parent) => {
-      let old = parent.tree().map_err(describe)?;
-      repo.diff_tree_to_tree(Some(&old), Some(&tree), None).map_err(describe)?.deltas().len()
-    }
-    None => tree.len(),
-  };
+  let old = parent.as_ref().map(git2::Commit::tree).transpose().map_err(describe)?;
+  let diff = repo.diff_tree_to_tree(old.as_ref(), Some(&tree), None).map_err(describe)?;
+  refuse_lfs_content(&repo, &diff)?;
+  let changed = diff.deltas().len();
   let signature = signature(&repo, identity)?;
   let parents: Vec<&git2::Commit> = parent.iter().collect();
   let id = repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).map_err(describe)?;
@@ -416,16 +443,18 @@ fn fetch_options(token: Option<&str>) -> FetchOptions<'_> {
   options
 }
 
-/// Clones `url` into `destination` (which must not exist or be empty).
-pub fn clone(url: &str, destination: &Path, token: Option<&str>) -> Result<(), String> {
+/// Clones `url` into `destination` (which must not exist or be empty). True if the repository keeps
+/// files in Git LFS: they are only pointers in the clone.
+pub fn clone(url: &str, destination: &Path, token: Option<&str>) -> Result<bool, String> {
   if destination.exists() && std::fs::read_dir(destination).map(|mut d| d.next().is_some()).unwrap_or(true) {
     return Err(format!("\"{}\" already exists and is not empty", destination.display()));
   }
-  RepoBuilder::new()
+  let repo = RepoBuilder::new()
     .fetch_options(fetch_options(token))
     .clone(url, destination)
-    .map(drop)
-    .map_err(|e| remote_error(e, "clone"))
+    .map_err(|e| remote_error(e, "clone"))?;
+  let index = repo.index().map_err(describe)?;
+  Ok(index.iter().any(|entry| std::str::from_utf8(&entry.path).is_ok_and(|path| in_lfs(&repo, Path::new(path)))))
 }
 
 /// Fetches every branch of `origin` (so other branches can be switched to), without changing files.
