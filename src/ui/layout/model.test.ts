@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   closePanel,
   defaultColumnWidth,
+  shownBottomHeight,
+  setBottomHeight,
+  MIN_BOTTOM_HEIGHT,
+  DEFAULT_BOTTOM_HEIGHT,
   defaultLayout,
   isNoopMove,
   isPanelOpen,
@@ -262,12 +266,12 @@ describe('persistence', () => {
   });
 
   it('rejects what is not a layout', () => {
-    for (const raw of [null, 1, 'x', [], {}, { version: 2, left: [], right: [] }, { version: 1, left: {}, right: [] }]) expect(parseLayout(raw)).toBeNull();
+    for (const raw of [null, 1, 'x', [], {}, { version: 1, left: [], right: [] }, { version: 2, left: {}, right: [] }]) expect(parseLayout(raw)).toBeNull();
   });
 
   it('repairs damaged entries instead of failing', () => {
     const layout = parseLayout({
-      version: 1,
+      version: 2,
       left: [{ id: 'c', width: 99999, groups: [{ id: 'g', panels: ['a', 7, 'b'], active: 'zzz', weight: -1 }, { id: 'empty', panels: [] }] }, 'junk'],
       right: [{ id: 'nogroups', groups: [] }],
       closed: { x: { side: 'up' }, y: { side: 'right', columnId: 'c2', groupId: 'g2', columnIndex: -3, groupIndex: 1.5 } },
@@ -298,5 +302,99 @@ describe('persistence', () => {
     const fixed = reconcile(damaged, defs);
     expect(shape(fixed, 'right')).toEqual([[['outliner', 'inspector'], ['properties', 'paint', 'from-a-plugin']]]);
     expect(fixed.closed.outliner).toBeUndefined();
+  });
+});
+
+describe('bottom zone', () => {
+  const panels: PanelDefaults[] = [...defs, { id: 'timeline', side: 'bottom', column: 'bottom', group: 'timeline', order: 5 }];
+  const start = () => defaultLayout(panels);
+  const bottom = (layout: DockLayout) => layout.bottom.groups.map((g) => g.panels);
+  const toBottom = (layout: DockLayout, id: string) => movePanel(layout, id, { kind: 'bottom', index: layout.bottom.groups.length });
+
+  it('holds the panels that default to it', () => {
+    expect(bottom(start())).toEqual([['timeline']]);
+    expect(start().bottom.height).toBe(DEFAULT_BOTTOM_HEIGHT);
+  });
+
+  it('takes panels as groups side by side and as tabs, and gives them back', () => {
+    let layout = toBottom(start(), 'properties');
+    expect(bottom(layout)).toEqual([['timeline'], ['properties']]);
+    const [timeline, properties] = layout.bottom.groups;
+    layout = movePanel(layout, 'outliner', { kind: 'split', groupId: timeline.id, edge: 'left' });
+    expect(bottom(layout)).toEqual([['outliner'], ['timeline'], ['properties']]);
+    layout = movePanel(layout, 'outliner', { kind: 'split', groupId: properties.id, edge: 'right' });
+    expect(bottom(layout)).toEqual([['timeline'], ['properties'], ['outliner']]);
+    layout = movePanel(layout, 'outliner', { kind: 'tab', groupId: timeline.id });
+    expect(bottom(layout)).toEqual([['timeline', 'outliner'], ['properties']]);
+    layout = movePanel(layout, 'outliner', { kind: 'column', side: 'left', index: 0 });
+    expect(shape(layout, 'left')).toEqual([[['outliner']]]);
+    expect(layout.left[0].width).toBe(272);
+  });
+
+  it('reopens a closed panel where it was at the bottom', () => {
+    let layout = toBottom(start(), 'properties');
+    layout = closePanel(layout, 'properties');
+    expect(layout.closed.properties.side).toBe('bottom');
+    layout = openPanel(layout, 'properties', def('properties'), { max: 0 });
+    expect(bottom(layout)).toEqual([['timeline'], ['properties']]);
+  });
+
+  it('keeps its height while empty', () => {
+    let layout = setBottomHeight(start(), 320);
+    layout = closePanel(layout, 'timeline');
+    expect(layout.bottom).toEqual({ height: 320, groups: [] });
+  });
+
+  it('ignores moves that change nothing', () => {
+    const layout = start();
+    expect(isNoopMove(layout, 'timeline', { kind: 'bottom', index: 0 })).toBe(true);
+    expect(isNoopMove(layout, 'timeline', { kind: 'bottom', index: 1 })).toBe(true);
+    expect(isNoopMove(layout, 'outliner', { kind: 'bottom', index: 1 })).toBe(false);
+  });
+
+  it('resizes neighbours by width and collapses them', () => {
+    let layout = toBottom(start(), 'properties');
+    const [a, b] = layout.bottom.groups;
+    layout = resizeGroupPair(layout, a.id, b.id, 100, 1000);
+    expect(layout.bottom.groups[0].weight / layout.bottom.groups[1].weight).toBeCloseTo(MIN_COLUMN_WIDTH / (1000 - MIN_COLUMN_WIDTH));
+    expect(setCollapsed(layout, b.id, true).bottom.groups[1].collapsed).toBe(true);
+  });
+
+  it('survives storing and is not added a second time by reconcile', () => {
+    const layout = toBottom(setBottomHeight(start(), 200), 'properties');
+    const back = reconcile(parseLayout(JSON.parse(JSON.stringify(layout)))!, panels);
+    expect(back).toEqual(layout);
+  });
+
+  it('clamps the stored height and shows it smaller in a small window', () => {
+    expect(setBottomHeight(start(), 10).bottom.height).toBe(MIN_BOTTOM_HEIGHT);
+    expect(shownBottomHeight(300, 1000)).toBe(300);
+    expect(shownBottomHeight(900, 1000)).toBe(700);
+    // The views keep 200.
+    expect(shownBottomHeight(300, 440)).toBe(240);
+    expect(shownBottomHeight(300, 150)).toBe(0);
+  });
+});
+
+describe('beside', () => {
+  const extra: PanelDefaults = { id: 'mesh', side: 'left', column: 'mesh', group: 'mesh', order: 90, beside: 'properties' };
+  const old = () => defaultLayout(defs);
+
+  it('adds an unknown panel as a tab next to its neighbour, not in front', () => {
+    const layout = reconcile(old(), [...defs, extra]);
+    const at = locatePanel(layout, 'mesh')!;
+    expect(at.group.panels).toEqual(['properties', 'paint', 'mesh']);
+    expect(at.group.active).toBe('properties');
+  });
+
+  it('adds it closed, to the same place, when the neighbour is closed', () => {
+    const layout = reconcile(closePanel(old(), 'properties'), [...defs, extra]);
+    expect(isPanelOpen(layout, 'mesh')).toBe(false);
+    expect(layout.closed.mesh).toEqual(layout.closed.properties);
+  });
+
+  it('falls back to the default place without the neighbour', () => {
+    const layout = reconcile(defaultLayout([]), [extra]);
+    expect(shape(layout, 'left')).toEqual([[['mesh']]]);
   });
 });

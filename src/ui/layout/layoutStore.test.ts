@@ -40,6 +40,8 @@ const panel = (id: string, extra: Partial<PanelDef> = {}): PanelDef => ({
 });
 
 async function load() {
+  // Fresh modules each time: a second load is a restart, with the same storage.
+  vi.resetModules();
   const store = await import('./layoutStore');
   const registry = await import('./registry');
   const model = await import('./model');
@@ -57,7 +59,7 @@ describe('layout store', () => {
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
     vi.advanceTimersByTime(300);
     const stored = JSON.parse(storage.getItem(STORAGE_KEY)!);
-    expect(model.isPanelOpen(stored.layout, 'outliner')).toBe(false);
+    expect(model.isPanelOpen(stored.areas.modeling, 'outliner')).toBe(false);
   });
 
   it('restores the stored layout and saved layouts on the next start', async () => {
@@ -87,6 +89,7 @@ describe('layout store', () => {
 
   it('falls back to the default layout when the stored one is unreadable', async () => {
     storage.setItem('tessel.layout', '{not json');
+    storage.setItem('tessel.layout.v2', '{not json');
     const { registerPanel, initLayout, useLayout, model } = await load();
     registerPanel(panel('outliner'));
     initLayout();
@@ -131,6 +134,7 @@ describe('layout store', () => {
     let s = await load();
     s.registerPanel(panel('outliner'));
     s.initLayout();
+    s.setColumnWidth('sidebar', 300);
     vi.advanceTimersByTime(300);
     s = await load();
     const projects = create(() => ({ open: true }));
@@ -161,11 +165,11 @@ describe('stored layouts', () => {
   it('round-trips and drops broken saved layouts', async () => {
     const { parseStoredLayouts, serializeLayouts, model } = await load();
     const layout = model.defaultLayout([{ id: 'a', side: 'left', column: 'c', group: 'g', order: 1 }]);
-    const text = serializeLayouts({ layout, saved: { Mine: layout }, current: 'Mine' });
-    expect(parseStoredLayouts(JSON.parse(text))).toEqual({ version: 1, layout, saved: { Mine: layout }, current: 'Mine' });
-    const broken = { layout, saved: { Bad: { version: 9 }, '   ': layout }, current: 'Bad' };
-    expect(parseStoredLayouts(broken)).toEqual({ version: 1, layout, saved: {}, current: null });
-    expect(parseStoredLayouts({ layout: null })).toBeNull();
+    const text = serializeLayouts({ layout, area: 'uv', areas: { paint: layout }, saved: { Mine: layout }, current: 'Mine' });
+    expect(parseStoredLayouts(JSON.parse(text))).toEqual({ version: 2, areas: { paint: layout, uv: layout }, saved: { Mine: layout }, current: 'Mine', lost: 0 });
+    const broken = { version: 2, areas: { uv: layout, paint: 3 }, saved: { Bad: { version: 9 }, '   ': layout }, current: 'Bad' };
+    expect(parseStoredLayouts(broken)).toEqual({ version: 2, areas: { uv: layout }, saved: {}, current: null, lost: 3 });
+    expect(parseStoredLayouts({ version: 1, layout })).toBeNull();
   });
 
   it('ignores saved panels that no longer exist, also as the active tab', async () => {
@@ -173,10 +177,100 @@ describe('stored layouts', () => {
     const defs = [panel('outliner'), panel('properties', { order: 20 })];
     const saved = model.defaultLayout([...defs, panel('gone', { group: 'properties', order: 30 }), panel('alone', { side: 'left', order: 40 })]);
     saved.right[0].groups[1].active = 'gone';
-    const parsed = parseStoredLayouts(JSON.parse(serializeLayouts({ layout: saved, saved: {}, current: null })))!;
-    const layout = model.reconcile(parsed.layout, defs);
+    const parsed = parseStoredLayouts(JSON.parse(serializeLayouts({ layout: saved, area: 'modeling', areas: {}, saved: {}, current: null })))!;
+    const layout = model.reconcile(parsed.areas.modeling, defs);
     const context = { format: 'free' } as Parameters<typeof isShown>[1];
     const shown = [...layout.left, ...layout.right].flatMap((c) => c.groups).map((g) => g.panels.filter((id) => isShown(defs.find((d) => d.id === id), context))).filter((ids) => ids.length > 0);
     expect(shown).toEqual([['outliner'], ['properties']]);
+  });
+});
+
+describe('work areas', () => {
+  /** The panels with a flag of their own, as registered by the app: history (closed by default) and timeline (open, at the bottom). */
+  const flags = () => ({ history: create(() => ({ open: false })), library: create(() => ({ open: false })), timeline: create(() => ({ open: true })) });
+  type Flags = ReturnType<typeof flags>;
+  const bound = (store: Flags[keyof Flags]) => ({ isOpen: () => store.getState().open, setOpen: (open: boolean) => store.setState({ open }), subscribe: (l: () => void) => store.subscribe(l) });
+
+  async function start(stores = flags()) {
+    const s = await load();
+    const { useApp } = await import('../../app/store');
+    s.registerPanel(panel('outliner'));
+    s.registerPanel(panel('history', { column: 'history', order: 20, open: false, binding: bound(stores.history) }));
+    s.registerPanel(panel('library', { side: 'left', column: 'library', order: 25, open: false, binding: bound(stores.library) }));
+    s.registerPanel(panel('timeline', { side: 'bottom', column: 'bottom', order: 30, binding: bound(stores.timeline) }));
+    s.initLayout();
+    const open = () => ['history', 'library', 'timeline'].filter((id) => s.model.isPanelOpen(s.useLayout.getState().layout, id));
+    const flagged = () => (['history', 'library', 'timeline'] as const).filter((id) => stores[id].getState().open);
+    return { ...s, stores, open, flagged, useApp };
+  }
+  const settle = () => vi.advanceTimersByTime(300);
+
+  it('keeps each area its own panels, and the flags follow the area on screen without being written back', async () => {
+    const s = await start();
+    s.openPanel('history');
+    s.showArea('invented');
+    expect(s.open()).toEqual(['timeline']);
+    expect(s.flagged()).toEqual(['timeline']);
+    s.openPanel('library');
+    s.stores.timeline.setState({ open: false });
+    s.showArea('modeling');
+    expect(s.open()).toEqual(['history', 'timeline']);
+    expect(s.flagged()).toEqual(['history', 'timeline']);
+    s.showArea('invented');
+    expect(s.open()).toEqual(['library']);
+    expect(s.flagged()).toEqual(['library']);
+  });
+
+  it('follows the work area of the app and restores every area after a reload', async () => {
+    let s = await start();
+    s.openPanel('history');
+    s.useApp.setState({ workspace: 'uv' });
+    expect(s.useLayout.getState().area).toBe('uv');
+    s.closePanel('timeline');
+    settle();
+    s = await start();
+    expect(s.open()).toEqual(['timeline', 'history'].sort());
+    s.showArea('uv');
+    expect(s.open()).toEqual([]);
+    expect(s.flagged()).toEqual([]);
+    // A name this version does not know stays stored.
+    s.showArea('later');
+    s.openPanel('library');
+    settle();
+    s = await start();
+    s.showArea('later');
+    expect(s.open()).toEqual(['library', 'timeline']);
+  });
+
+  it('does not store an area the user has not changed', async () => {
+    const s = await start();
+    s.showArea('uv');
+    s.showArea('paint');
+    s.openPanel('history');
+    s.showArea('modeling');
+    settle();
+    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas)).toEqual(['paint']);
+  });
+
+  it('resets, saves and applies on the area on screen only', async () => {
+    const s = await start();
+    s.openPanel('history');
+    s.saveLayout('With history');
+    s.showArea('uv');
+    s.openPanel('library');
+    s.applyLayout('With history');
+    expect(s.open()).toEqual(['history', 'timeline']);
+    s.resetLayout();
+    expect(s.open()).toEqual(['timeline']);
+    s.showArea('modeling');
+    expect(s.open()).toEqual(['history', 'timeline']);
+  });
+
+  it('uses the differing defaults of an area', async () => {
+    const s = await start();
+    s.registerPanel(panel('tools', { column: 'tools', order: 40, open: false, areas: { invented: { open: true } } }));
+    expect(s.model.isPanelOpen(s.useLayout.getState().layout, 'tools')).toBe(false);
+    s.showArea('invented');
+    expect(s.model.isPanelOpen(s.useLayout.getState().layout, 'tools')).toBe(true);
   });
 });
