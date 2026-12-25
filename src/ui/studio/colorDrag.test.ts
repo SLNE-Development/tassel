@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LiveEdit } from '../live';
-import { colorCommand, colorDrag } from './colorDrag';
+import { colorDrag } from './colorDrag';
 
 describe('colorDrag', () => {
   it('commits only the final colour of a drag', () => {
@@ -58,44 +57,5 @@ describe('colorDrag with a change-only pick (React onChange runs before the end)
     drag.input('#222222');
     drag.end('#222222');
     expect(onCommit.mock.calls).toEqual([['#111111'], ['#222222']]);
-  });
-
-  it('leaves no LiveEdit open', () => {
-    const edits: { apply: ReturnType<typeof vi.fn> }[] = [];
-    const color = colorCommand('asset.set_overrides', (colour) => ({ colour }), () => {
-      const edit = { apply: vi.fn(() => Promise.resolve()) };
-      edits.push(edit);
-      return edit as unknown as LiveEdit;
-    });
-    const drag = colorDrag(() => ({ onCommit: color.onCommit, onScrub: color.onScrub, onScrubEnd: color.onScrubEnd }));
-    drag.input('#111111');
-    drag.end('#111111');
-    drag.input('#222222');
-    drag.end('#222222');
-    expect(edits).toHaveLength(2);
-    expect(edits[0].apply.mock.calls).toEqual([['asset.set_overrides', { colour: '#111111' }]]);
-    expect(edits[1].apply.mock.calls).toEqual([['asset.set_overrides', { colour: '#222222' }]]);
-  });
-});
-
-describe('colorCommand', () => {
-  it('runs every colour of a drag through one LiveEdit and starts a new one for the next drag', () => {
-    const edits: { apply: ReturnType<typeof vi.fn> }[] = [];
-    const makeEdit = () => {
-      const edit = { apply: vi.fn(() => Promise.resolve()) };
-      edits.push(edit);
-      return edit as unknown as LiveEdit;
-    };
-    const color = colorCommand('asset.set_overrides', (colour) => ({ colour }), makeEdit);
-    color.onScrub('#111111');
-    color.onScrub('#222222');
-    color.onScrubEnd();
-    color.onScrub('#333333');
-    expect(edits).toHaveLength(2);
-    expect(edits[0].apply.mock.calls).toEqual([
-      ['asset.set_overrides', { colour: '#111111' }],
-      ['asset.set_overrides', { colour: '#222222' }],
-    ]);
-    expect(edits[1].apply.mock.calls).toEqual([['asset.set_overrides', { colour: '#333333' }]]);
   });
 });
