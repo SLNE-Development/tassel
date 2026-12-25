@@ -143,3 +143,52 @@ describe('tools on an animated texture', () => {
     expect(usePixel.getState().selection!.mask).toEqual(mask);
   });
 });
+
+describe('Shift+click', () => {
+  const painted = async (id: string) => {
+    const pixels = await bytes(id);
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 255 && pixels[i + 1] === 0) count++;
+    return count;
+  };
+
+  it('draws a line from the end of the last stroke on the same texture', async () => {
+    const a = await addTexture('a', 16, 16, 100);
+    await show(a);
+    await drag(a, [1, 1]);
+    await drag(a, [8, 1], [8, 1], true);
+    expect(await painted(a)).toBe(8);
+  });
+
+  it('paints one pixel after switching to another texture', async () => {
+    const a = await addTexture('a', 16, 16, 100);
+    const b = await addTexture('b', 16, 16, 100);
+    await show(a);
+    await drag(a, [1, 1]);
+    await show(b);
+    await drag(b, [8, 1], [8, 1], true);
+    expect(await painted(b)).toBe(1);
+  });
+
+  it('paints one pixel after switching the frame', async () => {
+    const id = await addTexture('fire', 16, 32, 100);
+    await execute('texture.set_animation', { id, animation: { frametime: 1, interpolate: false } });
+    await show(id);
+    await drag(id, [1, 1]);
+    usePixel.setState({ frame: 1 });
+    await drag(id, [8, 17], [8, 17], true);
+    expect(await painted(id)).toBe(2);
+  });
+
+  it('paints one pixel in another document holding the same texture', async () => {
+    const a = await addTexture('a', 16, 16, 100);
+    await show(a);
+    await drag(a, [1, 1]);
+    const copy = state();
+    await execute('document.new', { format: 'minecraft_java' });
+    useApp.setState((s) => ({ docs: { ...s.docs, [s.activeDocId]: { ...s.docs[s.activeDocId], state: copy } } }));
+    await show(a);
+    await drag(a, [8, 8], [8, 8], true);
+    expect(await painted(a)).toBe(2);
+  });
+});

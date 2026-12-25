@@ -79,8 +79,8 @@ const rectBetween = (a: Px, b: Px): PixelRect => ({
 
 class PixelToolController {
   private drag: Drag | null = null;
-  /** Where the last stroke ended: Shift+click draws a straight line from there. */
-  private lastPoint: Px | null = null;
+  /** Where the last stroke ended and on what: Shift+click draws a straight line from there, on the same target. */
+  private lastPoint: { at: Px; target: string } | null = null;
 
   get active(): boolean {
     return this.drag !== null;
@@ -88,6 +88,11 @@ class PixelToolController {
 
   private frame(): number {
     return shownFrame(pixelSession.texture ?? undefined);
+  }
+
+  /** The image being painted on: texture ids repeat across documents (a project opened twice). */
+  private target(): string {
+    return `${useApp.getState().activeDocId}/${pixelSession.texture?.id}/${this.frame()}`;
   }
 
   /** Alt+click (or the picker tool): takes the colour under the pointer. Right button: the secondary colour. */
@@ -110,7 +115,7 @@ class PixelToolController {
     switch (ui.tool) {
       case 'brush':
       case 'eraser': {
-        const points: Px[] = p.shift && this.lastPoint ? [this.lastPoint, at] : [at];
+        const points: Px[] = p.shift && this.lastPoint?.target === this.target() ? [this.lastPoint.at, at] : [at];
         this.drag = { kind: 'stroke', tool: ui.tool, points, breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null };
         break;
       }
@@ -195,7 +200,7 @@ class PixelToolController {
       pixelSession.show(null);
       return;
     }
-    if (drag.kind === 'stroke') this.lastPoint = drag.points[drag.points.length - 1];
+    if (drag.kind === 'stroke') this.lastPoint = { at: drag.points[drag.points.length - 1], target: this.target() };
     if (drag.kind === 'move' && ui.selection) this.shiftSelection(drag.dx, drag.dy, drag.within);
     void pixelSession.commit(commit.id, commit.params);
   }
