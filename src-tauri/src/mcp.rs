@@ -296,7 +296,16 @@ impl ServerHandler for TesselServer {
         Err(message) => return Ok(to_result(ToolOutput::error(message)).into()),
       }
     }
-    let output = tools::call(self.bridge.as_ref(), &request.name, args).await;
+    // A batch may be in the middle of a transaction: it runs on its own, so that a client that disconnects or
+    // cancels the request cannot stop it before the commit or rollback.
+    let output = if request.name == "batch" {
+      let bridge = self.bridge.clone();
+      jobs::detached(async move { tools::call(bridge.as_ref(), "batch", args).await })
+        .await
+        .unwrap_or_else(|| ToolOutput::error("The batch stopped unexpectedly. Check the document before running it again."))
+    } else {
+      tools::call(self.bridge.as_ref(), &request.name, args).await
+    };
     Ok(to_result(output).into())
   }
 }

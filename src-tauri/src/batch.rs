@@ -906,7 +906,26 @@ impl<F: Frontend> Frontend for Tagged<'_, F> {
   }
 }
 
+/// Sorted indexes as ranges: `[1, 2, 3, 7]` -> `"1-3, 7"` (both ends included).
+fn index_ranges(indexes: &[usize]) -> String {
+  let mut parts: Vec<String> = Vec::new();
+  let mut start = 0;
+  while start < indexes.len() {
+    let mut end = start;
+    while end + 1 < indexes.len() && indexes[end + 1] == indexes[end] + 1 {
+      end += 1;
+    }
+    parts.push(if end == start { indexes[start].to_string() } else { format!("{}-{}", indexes[start], indexes[end]) });
+    start = end + 1;
+  }
+  parts.join(", ")
+}
+
 /// Undo bracket around a transaction batch (history.begin_transaction / commit / rollback in the frontend).
+/// Without a time limit, so that it is never withdrawn from the editor's queue: a begin that was withdrawn on
+/// our side but ran leaves the transaction open for good, and a rollback or commit that never runs leaves the
+/// batch's changes in place with the transaction still open. It may wait long behind a bake, so a batch can
+/// take that long to report.
 async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Options) -> Result<Value, String> {
   let mut params = Map::new();
   if let Some(id) = &options.document_id {
@@ -914,7 +933,7 @@ async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Op
   }
   params.insert("label".into(), json!(options.job_id));
   params.insert(TRANSACTION_FIELD.into(), json!(options.transaction_tag));
-  frontend.call(command, Value::Object(params), tools::FILE_TIMEOUT).await
+  frontend.call(command, Value::Object(params), crate::bridge::UNLIMITED).await
 }
 
 async fn execute<F: Frontend>(
@@ -973,10 +992,13 @@ async fn execute<F: Frontend>(
   let mut cancelled_at: Option<usize> = None;
   let mut last_report = Instant::now();
   let mut executed = 0usize;
+  // Commands at or after resumeFrom that the checkpoint says succeeded before: not run again.
+  let mut not_repeated: Vec<usize> = Vec::new();
 
   for index in options.resume_from..total {
     // Done by an earlier run (resumeFrom after continueOnError): not repeated.
     if index < earlier.reached && !earlier.failed.contains(&index) {
+      not_repeated.push(index);
       match earlier.results.get(&index) {
         Some(result) => {
           saved.insert(index.to_string(), result.clone());
@@ -1120,6 +1142,15 @@ async fn execute<F: Frontend>(
   if options.resume_from > 0 {
     value.insert("resumedFrom".into(), json!(options.resume_from));
   }
+  if !not_repeated.is_empty() {
+    let ranges = index_ranges(&not_repeated);
+    value.insert("notRepeated".into(), json!(ranges));
+    let how = checkpoint.map_or(String::new(), |path| format!(" To run them again, delete the checkpoint file {path} and run the batch from the start (without resumeFrom): resuming without the checkpoint loses the earlier results that $label references use."));
+    value.insert(
+      "notRepeatedNote".into(),
+      json!(format!("Commands {ranges} succeeded in an earlier run (they are in the checkpoint) and were not run again.{how}")),
+    );
+  }
   if let Some(reason) = &cancelled {
     value.insert("cancelled".into(), json!(reason));
   }
@@ -1140,14 +1171,9 @@ async fn execute<F: Frontend>(
       if let Some(path) = checkpoint {
         value.insert("checkpoint".into(), json!(path));
       }
-      let skipping = if checkpoint.is_some() && options.continue_on_error {
-        " Commands that already succeeded are skipped according to the checkpoint."
-      } else {
-        ""
-      };
       value.insert(
         "resumeHint".into(),
-        json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint.{skipping}")),
+        json!(format!("Fix the problem and run the same batch again with \"resumeFrom\": {next} to continue where it stopped; results of earlier commands (for $label references) are read from the checkpoint. Commands the checkpoint lists as succeeded are not run again; to repeat them, delete the checkpoint file and run the batch from the start, without resumeFrom.")),
       );
     }
   }
