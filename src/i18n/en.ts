@@ -2,6 +2,7 @@ import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { studioCommandTitles, studioEn } from './studio.en';
+import { viewportNoticesEn } from './viewportNotices.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -845,6 +846,7 @@ export const en: Dictionary = {
       resizeMode: 'Type',
       resizeModes: { canvas: 'Canvas size', scale: 'Scale' },
       onSelection: 'Only affects the selection.',
+      allFrames: 'All frames',
       nothingSelected: 'Nothing selected',
       nothingSelectedHint: 'Select an area of the texture first.',
       noTexture: 'No texture',
@@ -1881,6 +1883,9 @@ export const en: Dictionary = {
     actionViewport: 'Renderer: Viewport',
     actionStudio: 'Renderer: Studio',
   },
+
+  // Messages of the 3D viewport (viewport/engine.ts, viewport/Viewport.tsx).
+  viewportNotices: viewportNoticesEn,
 };
 
 /**
