@@ -1,7 +1,7 @@
 // The Projects panel's actions against a fake desktop side: what is written where, and what the editor does with it.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, useApp } from '../../app/store';
-import { createAppState } from '../../core/state';
+import { createAppState, withDoc } from '../../core/state';
 import { getT } from '../../i18n';
 import { toastManager } from '../toast';
 
@@ -191,6 +191,22 @@ describe('git operations and open documents', () => {
     await store.pull();
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
     expect(objects(id)).toBe(1);
+  });
+
+  it('does not close a document that got edits while its new version was loading', async () => {
+    const id = await openChair(false);
+    const remote = await remoteVersion();
+    onGit = () => {
+      files['models/chair.tessel'] = remote;
+      const count = Object.keys(useApp.getState().docs).length;
+      const stop = useApp.subscribe((app) => {
+        if (Object.keys(app.docs).length === count) return;
+        stop();
+        useApp.setState(withDoc(app, { ...app.docs[id]!, dirty: true }));
+      });
+    };
+    await store.pull();
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
   });
 
   it('unlinks changed unsaved documents when the pull fails after writing', async () => {
