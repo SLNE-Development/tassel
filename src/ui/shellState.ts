@@ -3,14 +3,15 @@
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
 import { withoutHistory } from '../core/historyMemory';
-import { peekFileTime, restoreFileTime, type Remembered } from '../bridge/fileTimes';
+import { fileHolds } from '../bridge/fileHolds';
+import { peekFileTime, restoreFileTime, unchangedSince, type Remembered } from '../bridge/fileTimes';
 import { findOpenDoc } from '../bridge/openFile';
 import { projectToScene } from '../core/commands/importScene';
 import { objectClipboard, setObjectClipboard } from '../core/objectClipboard';
 import { serializeProject } from '../core/project';
 import { withDoc } from '../core/state';
 import { sameFileContent } from '../core/savedState';
-import type { Doc } from '../core/types';
+import type { Doc, DocState, Texture } from '../core/types';
 import { getT } from '../i18n';
 import { notifyInfo } from './toast';
 
@@ -51,6 +52,28 @@ export function canReopenClosed(): boolean {
   return closed.length > 0;
 }
 
+/** What a library refresh changes of a linked texture without making the document unsaved (library.ts replaceImage). */
+const LIBRARY_IMAGE_FIELDS: ReadonlySet<string> = new Set(['data', 'width', 'height', 'animation']);
+
+/** Texture `a` is `b`, or a linked texture that differs only in the image the library file gave it. */
+function sameUpToImage(a: Texture, b: Texture): boolean {
+  if (a === b) return true;
+  if (!a.link || !b.link) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Texture>;
+  return [...keys].every((key) => LIBRARY_IMAGE_FIELDS.has(key) || a[key] === b[key]);
+}
+
+/**
+ * Whether `now` is still what was loaded: `sameFileContent`, except that a linked texture may have got a newer
+ * image from its library file meanwhile (a refresh queued when the tab opened), which is no edit of the user's.
+ */
+function sameUpToLibraryImages(now: DocState, loaded: DocState): boolean {
+  if (sameFileContent(now, loaded)) return true;
+  if (!sameFileContent({ ...now, textures: loaded.textures }, loaded)) return false;
+  const ids = Object.keys(now.textures);
+  return ids.length === Object.keys(loaded.textures).length && ids.every((id) => loaded.textures[id] && sameUpToImage(now.textures[id], loaded.textures[id]));
+}
+
 /** Ctrl+Shift+T: opens the most recently closed tab again (from its last state, without its undo history). */
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
@@ -60,12 +83,22 @@ export async function reopenClosed(): Promise<void> {
   if (open && (!doc.dirty || sameFileContent(doc.state, open.state))) return void (await execute('document.switch', { id: open.id }));
   // Otherwise as a tab of its own that is not tied to the file, so that it cannot overwrite the open tab's file.
   const path = doc.filePath && !open ? { filePath: doc.filePath } : {};
-  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...path })) as { id: string };
+  // Unsaved until its file is known to hold it (also without a file). Nothing is awaited before this: quick presses keep their order.
+  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, unsaved: true, ...path })) as { id: string };
   // The file is as the closed tab last knew it, not as it is now: no fresh time.
   const time = closedTimes.get(doc);
   if (time && !open) restoreFileTime(opened.id, time);
-  // Not tied to a file and the only copy of what the closed tab held: closing it later must ask.
-  if (open && doc.dirty) useApp.setState((app) => (app.docs[opened.id] ? withDoc(app, { ...app.docs[opened.id]!, dirty: true }) : app));
+  const loaded = useApp.getState().docs[opened.id];
+  if (!loaded || open || !doc.filePath || doc.dirty) return;
+  // It was saved: still so if its file was not written since, or holds its content.
+  if (!((time && (await unchangedSince(time))) || (await fileHolds(doc)))) return;
+  useApp.setState((app) => {
+    const now = app.docs[opened.id];
+    // Only the tab as it was loaded: what happened to it since may not be in the file.
+    const untouched =
+      now && !now.savedState && now.name === loaded.name && now.filePath === loaded.filePath && now.past.length === 0 && now.future.length === 0 && sameUpToLibraryImages(now.state, loaded.state);
+    return untouched ? withDoc(app, { ...now, dirty: false, savedState: now.state }) : app;
+  }, true);
 }
 
 /** Ctrl+C: keeps the selected objects of the active document as they are now. */
