@@ -79,15 +79,18 @@ const at = (p: readonly number[], v: number): Vec3 => [p[v * 3], p[v * 3 + 1], p
  * coordinates in the nearest triangle of the face. The tolerance allows for positions stored as float32.
  */
 export function locate(mesh: PolyMesh, face: readonly number[], point: Vec3): Blend {
-  const corners = face.map((v) => at(mesh.positions, v));
+  const p = mesh.positions;
+  const first = face[0] * 3;
   let size = 0;
   let far = 0;
-  for (const c of corners) {
-    size = Math.max(size, Math.hypot(...sub(c, corners[0])));
-    far = Math.max(far, Math.abs(c[0]), Math.abs(c[1]), Math.abs(c[2]));
+  for (const v of face) {
+    size = Math.max(size, Math.hypot(p[v * 3] - p[first], p[v * 3 + 1] - p[first + 1], p[v * 3 + 2] - p[first + 2]));
+    far = Math.max(far, Math.abs(p[v * 3]), Math.abs(p[v * 3 + 1]), Math.abs(p[v * 3 + 2]));
   }
   const tolerance = 1e-5 * size + 5e-7 * far;
-  for (let i = 0; i < face.length; i++) if (Math.hypot(...sub(point, corners[i])) <= tolerance) return [[face[i], 1]];
+  // Most points are corners: found before anything is built.
+  for (const v of face) if (Math.hypot(point[0] - p[v * 3], point[1] - p[v * 3 + 1], point[2] - p[v * 3 + 2]) <= tolerance) return [[v, 1]];
+  const corners = face.map((v) => at(p, v));
   for (let i = 0; i < face.length; i++) {
     const j = (i + 1) % face.length;
     const side = sub(corners[j], corners[i]);

@@ -294,9 +294,21 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
   const chosen = new Int32Array(vertices.length);
   const marked = markNames.map((name) => new Set((before[name] ?? []).map(([a, b]) => `${a}:${b}`)));
   const overrides = { seams: [] as [number, number][], sharp: [] as [number, number][] };
+  const anyMarked = marked.some((set) => set.size > 0);
+  // The triangles of one source face share their vertices: every vertex is looked up in it once.
+  const located = new Map<number, Blend>();
+  const find = (v: number, f: number): Blend => {
+    const key = v * before.faces.length + f;
+    let found = located.get(key);
+    if (!found) {
+      found = locate(before, before.faces[f], [result.positions[v * 3], result.positions[v * 3 + 1], result.positions[v * 3 + 2]]);
+      located.set(key, found);
+    }
+    return found;
+  };
   result.faces.forEach((face, t) => {
     const source = before.faces[faces[t]];
-    const found: Blend[] = face.map((v) => locate(before, source, [result.positions[v * 3], result.positions[v * 3 + 1], result.positions[v * 3 + 2]]));
+    const found: Blend[] = face.map((v) => find(v, faces[t]));
     face.forEach((v, i) => {
       const old = vertices[v]?.from.length ?? Infinity;
       if (found[i].length < old || (found[i].length === old && faces[t] < chosen[v])) {
@@ -305,6 +317,7 @@ function carryBoolean(result: PolyMesh, out: Mesh, meshId: number, mesh: PolyMes
       }
     });
     // Looked at face by face: a cut can follow a marked edge of one shape across the inside of the other.
+    if (!anyMarked) return;
     face.forEach((v, i) => {
       const j = (i + 1) % face.length;
       const ends = [...new Set([...found[i], ...found[j]].map(([w]) => w))].sort((a, b) => a - b);
