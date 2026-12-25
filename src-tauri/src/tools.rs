@@ -254,7 +254,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         batch is undone, and on success the whole batch is ONE undo step. \
         RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
         the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
-        $label references are taken from the checkpoint. \
+        $label references are taken from the checkpoint. Commands the checkpoint says succeeded are never run \
+        again, also after resumeFrom (the result lists them as notRepeated); delete the checkpoint to repeat them. \
         async: true returns { jobId } at once and runs in the background (progress in the editor's activity \
         list; poll job_status { jobId }, stop with job_cancel). Every batch shows up in the activity list, and the \
         user can cancel it there (the result then has cancelled: reason). \
@@ -319,7 +320,7 @@ pub fn native_tools() -> Vec<NativeTool> {
           "resumeFrom": {
             "type": "integer",
             "minimum": 0,
-            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run."
+            "description": "Index (0-based, across all files) of the first command to run; earlier commands count as done and their results come from the checkpoint file of an earlier run. Commands from this index on that the checkpoint says succeeded are NOT run again (the result lists them as notRepeated); to repeat them, delete the checkpoint file."
           },
           "async": {
             "type": "boolean",

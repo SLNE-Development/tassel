@@ -213,7 +213,9 @@ pub fn run_python(
       let _ = stderr_done_tx.send(());
     });
   }
-  let (line_tx, line_rx) = mpsc::channel::<String>();
+  // Bounded: a script that prints faster than the lines are handled makes the reader wait, and the pipe (so the
+  // script) with it, instead of growing memory without limit. A reader that waits ends when this function returns.
+  let (line_tx, line_rx) = mpsc::sync_channel::<String>(STDOUT_LINES_BUFFERED);
   std::thread::spawn(move || {
     let mut reader = BufReader::new(stdout);
     let mut buffer = Vec::new();
@@ -291,6 +293,8 @@ pub fn run_python(
   Ok(PythonRun { exit_code: status.and_then(|s| s.code()), stderr, timed_out, lines })
 }
 
+/// How many stdout lines may wait to be handed over before the reader stops reading the pipe.
+const STDOUT_LINES_BUFFERED: usize = 4096;
 /// How often the run is checked for its end or its deadline.
 const POLL: Duration = Duration::from_millis(20);
 /// How long output is still collected after the process ended (a grandchild may keep the pipes open).

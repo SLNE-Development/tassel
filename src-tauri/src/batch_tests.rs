@@ -1025,6 +1025,43 @@ fn a_transaction_commits_or_rolls_back_everything() {
 }
 
 #[test]
+fn the_calls_that_open_and_close_a_transaction_are_never_given_up_on() {
+  // A rollback that waits behind a long command (a bake) must not be withdrawn after the usual limit: the
+  // batch's changes would stay and the transaction would stay open. So the three calls have no time limit.
+  let unlimited = vec![Duration::MAX];
+  let mock = Mock::new();
+  batch(&mock, json!({ "transaction": true, "commands": [add("a")] }));
+  assert_eq!(mock.timeouts_of("history.begin_transaction"), unlimited);
+  assert_eq!(mock.timeouts_of("history.commit_transaction"), unlimited);
+  let failing = Mock::new();
+  batch(&failing, json!({ "transaction": true, "commands": [add("a"), { "tool": "scene_fail" }] }));
+  assert_eq!(failing.timeouts_of("history.rollback_transaction"), unlimited);
+  // The commands in between keep their own limits.
+  assert_ne!(mock.timeouts_of("scene.add_primitive"), unlimited);
+}
+
+#[test]
+fn resuming_before_the_first_failure_says_which_commands_were_not_repeated() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-resume-earlier");
+  let file = dir.file("early.json", json!([add("a"), add("b"), add("c"), { "tool": "scene_fail" }, add("e")]).to_string());
+  let first = batch(&mock, json!({ "file": file }));
+  assert_eq!(first.value["resumeFrom"], 3);
+  dir.file("early.json", json!([add("a"), add("b"), add("c"), add("d"), add("e")]).to_string());
+  // Asked to start at 1 although 1 and 2 succeeded: they are not run again, and the answer says so.
+  let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 1 }));
+  assert!(!resumed.is_error, "{}", resumed.value);
+  assert_eq!(mock.calls_of("scene.add_primitive").len(), 3 + 2);
+  assert_eq!(resumed.value["notRepeated"], "1..2");
+  let note = resumed.value["notRepeatedNote"].as_str().unwrap_or_else(|| panic!("no note in {}", resumed.value));
+  assert!(note.contains("succeeded in an earlier run") && note.contains("checkpoint"), "{note}");
+  // Nothing skipped, nothing said.
+  let fresh = Mock::new();
+  let plain = batch(&fresh, json!({ "commands": [add("a"), add("b")] }));
+  assert!(plain.value.get("notRepeated").is_none());
+}
+
+#[test]
 fn a_transaction_labels_its_commands_so_the_editor_can_tell_them_from_other_edits() {
   let mock = Mock::new();
   let done = batch(&mock, json!({ "transaction": true, "jobId": "build", "commands": [add("a"), { "tool": "scene_transform" }] }));

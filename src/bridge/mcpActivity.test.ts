@@ -107,4 +107,38 @@ describe('MCP calls and the activity per document', () => {
       services.baker = null;
     }
   });
+
+  it('never withdraws the rollback of a transaction, however long it waited in the queue', async () => {
+    let release = () => {};
+    let started = () => {};
+    const baking = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    services.baker = {
+      bake: () =>
+        new Promise((resolve) => {
+          started();
+          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+        }),
+    };
+    try {
+      await execute('scene.add_primitive', { type: 'plane', name: 'Low' });
+      await execute('uv.unwrap', { objectId: 'Low', method: 'planar' });
+      const tag = { transactionLabel: 'tx' };
+      await handleCall({ requestId: 'begin', command: 'history.begin_transaction', params: { label: 'job', ...tag } });
+      await handleCall({ requestId: 'edit', command: 'scene.add_primitive', params: { type: 'cube', name: 'Batch', ...tag } });
+      const bake = execute('bake.ao', { targetId: 'Low', size: 16 });
+      await baking;
+      const queued = handleCall({ requestId: 'rollback', command: 'history.rollback_transaction', params: { label: 'job', ...tag } });
+      cancelCall('rollback');
+      release();
+      await bake;
+      await queued;
+      expect(responses.at(-1)).toMatchObject({ requestId: 'rollback', ok: true, result: { rolledBack: true } });
+      const doc = useApp.getState().docs[stone];
+      expect(doc.state.order.map((o) => doc.state.objects[o].name)).not.toContain('Batch');
+    } finally {
+      services.baker = null;
+    }
+  });
 });

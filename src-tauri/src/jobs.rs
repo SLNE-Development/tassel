@@ -114,9 +114,30 @@ pub async fn spawn(bridge: Arc<Bridge>, mut args: Value) -> ToolOutput {
   ToolOutput { value, is_error: false, images: Vec::new() }
 }
 
+/// Runs `future` on the runtime on its own and waits for its output. When the caller is dropped meanwhile (the MCP
+/// client went away or cancelled its request), `future` still runs to its end: a batch that is stopped between
+/// `begin_transaction` and the commit or rollback would leave the transaction open.
+pub async fn detached<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> Option<T> {
+  tauri::async_runtime::spawn(future).await.ok()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_dropped_caller_does_not_stop_the_detached_work() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    tauri::async_runtime::block_on(async {
+      let waiting = detached(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        sender.send("rolled back").unwrap();
+      });
+      // The caller gives up after a moment, as when the MCP request is cancelled.
+      let _ = tokio::time::timeout(std::time::Duration::from_millis(10), waiting).await;
+      assert_eq!(receiver.recv_timeout(std::time::Duration::from_secs(5)), Ok("rolled back"));
+    });
+  }
 
   #[test]
   fn a_refused_output_file_says_how_to_open_it() {

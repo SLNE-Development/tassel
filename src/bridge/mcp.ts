@@ -41,6 +41,13 @@ const CANCEL_EVENT = 'mcp://cancel';
 /** Calls that have been received and not yet answered, by request id. */
 const inflight = new Map<string, AbortController>();
 
+/**
+ * The calls that open and close a transaction batch. They are never withdrawn: a begin that ran but was
+ * withdrawn on the backend leaves the transaction open, and a commit or rollback that never runs leaves the
+ * batch's changes in place with the transaction still open.
+ */
+const TRANSACTION_BRACKET = new Set(['history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']);
+
 /** The backend reported a time-out for this request: a call still waiting in the command queue must not run later. */
 export function cancelCall(requestId: string): void {
   inflight.get(requestId)?.abort();
@@ -133,7 +140,8 @@ function errorMessage(error: unknown): string {
 export async function handleCall({ requestId, command, params }: McpCall): Promise<void> {
   let response: { requestId: string; ok: boolean; result: unknown; error: string | null };
   const controller = new AbortController();
-  inflight.set(requestId, controller);
+  const withdrawable = !TRANSACTION_BRACKET.has(command);
+  if (withdrawable) inflight.set(requestId, controller);
   try {
     const tagged = splitTransactionLabel(params ?? {});
     const call = splitDocumentId(command, tagged.params);
@@ -143,7 +151,7 @@ export async function handleCall({ requestId, command, params }: McpCall): Promi
     // The label tells an open transaction which commands are the batch's own (see ExecuteOptions.transaction).
     const result = await execute(command, call.params, {
       origin: 'agent',
-      signal: controller.signal,
+      ...(withdrawable ? { signal: controller.signal } : {}),
       ...(call.documentId === undefined ? {} : { documentId: call.documentId }),
       ...(tagged.transaction === undefined ? {} : { transaction: tagged.transaction }),
     });

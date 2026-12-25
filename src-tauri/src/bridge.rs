@@ -18,6 +18,9 @@ pub const CALL_EVENT: &str = "mcp://call";
 /// Sent when a call timed out, so the editor can drop it if it has not started yet: `{ requestId }`.
 pub const CANCEL_EVENT: &str = "mcp://cancel";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The "time limit" of a call that must never be given up on or withdrawn: the calls that open and close a
+/// transaction (see `batch::transaction_call`).
+pub const UNLIMITED: Duration = Duration::MAX;
 
 /// The error for a call the editor did not answer in time. The time counts from the request, also while it
 /// waited behind other commands.
@@ -138,6 +141,14 @@ impl Bridge {
       return Err(format!("Could not reach the Tessel editor window: {e}"));
     }
 
+    if timeout == UNLIMITED {
+      // Never given up on and never withdrawn (the commit or rollback of a transaction): the editor answers when
+      // the command has run, however long it waited behind others.
+      return match rx.await {
+        Ok(reply) => reply,
+        Err(_) => Err(format!("The editor dropped the request for \"{command}\".")),
+      };
+    }
     match tokio::time::timeout(timeout, rx).await {
       Ok(Ok(reply)) => reply,
       Ok(Err(_)) => Err(format!("The editor dropped the request for \"{command}\".")),
