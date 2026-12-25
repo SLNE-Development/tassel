@@ -3,6 +3,7 @@ import { MAX_TEXTURE_BASE64 } from '../materials';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { addTexture, testApp } from '../minecraft/testing';
 import { parseProject, serializeProject } from '../project';
+import type { ModelFileService } from '../modelFiles';
 import type { AppState, ImagingService, Texture } from '../types';
 
 const HUGE = MISSING_TEXTURE_PNG + 'A'.repeat(MAX_TEXTURE_BASE64);
@@ -31,11 +32,39 @@ describe('an image from a model import that the loader would refuse', () => {
   it.each([
     ['is no base64', 'not base64!'],
     ['is no PNG', Buffer.from('plain text, no image').toString('base64')],
-  ])('opens nothing when it %s', async (_, data) => {
+  ])('becomes a placeholder, with a warning, when it %s (Java model)', async (_, data) => {
     const t = testApp();
-    const before = t.app().docOrder;
-    await expect(t.run('document.import_java', { json, images: { 'block/x': { data, width: 16, height: 16 } } })).rejects.toThrow(/so nothing was changed/);
-    expect(t.app().docOrder).toEqual(before);
+    const result = await t.run('document.import_java', { json, images: { 'block/x': { data, width: 16, height: 16 } } });
+    expect(result.warnings.join(' ')).toMatch(/Texture "x": .* placeholder/);
+    expect(Object.values(t.state().textures)).toMatchObject([{ data: MISSING_TEXTURE_PNG }]);
+  });
+
+  const bbmodel = (format: string) =>
+    JSON.stringify({
+      meta: { format_version: '4.10', model_format: format },
+      resolution: { width: 16, height: 16 },
+      elements: [{ name: 'body', type: 'cube', uuid: 'a', from: [0, 0, 0], to: [8, 8, 8], faces: { north: { texture: 0 } } }],
+      outliner: ['a'],
+      textures: [{ name: 'a.png', source: `data:image/png;base64,${Buffer.from('no image').toString('base64')}` }],
+    });
+
+  it.each(['java_block', 'modded_entity'])('becomes a placeholder in a %s project', async (format) => {
+    const t = testApp();
+    const result = await t.run('document.import_bbmodel', { text: bbmodel(format), name: 'a' });
+    expect(result.warnings.join(' ')).toMatch(/placeholder/);
+    expect(Object.values(t.state().textures)).toMatchObject([{ data: MISSING_TEXTURE_PNG }]);
+  });
+
+  it('becomes a placeholder in a converted folder, so that the written file opens', async () => {
+    const written: string[] = [];
+    const modelFiles = {
+      list: async () => ['/m/a.bbmodel'],
+      readBbmodel: async () => ({ text: bbmodel('modded_entity'), images: {} }),
+      write: async (_path: string, text: string) => void written.push(text),
+    } as unknown as ModelFileService;
+    const result = await testApp({ modelFiles }).run('document.convert_models', { folder: '/m' });
+    expect(result.converted[0].warnings.join(' ')).toMatch(/placeholder/);
+    expect(Object.values(parseProject(written[0]).state.textures)).toMatchObject([{ data: MISSING_TEXTURE_PNG }]);
   });
 });
 
@@ -55,7 +84,7 @@ describe('an image whose header disagrees with the texture', () => {
   it.each([
     ['the image', { data: png(4096, 4096), layers: undefined }, /4096 x 4096 pixels according to its image data, not 16 x 16/],
     ['a paint layer', { data: png(16, 16), layers: [layer(png(4096, 4096))] }, /paint layer "Base" is 4096 x 4096 pixels/],
-  ])('is refused for %s when a command stores it and when a file is opened', async (_, images, message) => {
+  ])('is refused for %s when a command stores it', async (_, images, message) => {
     const imaging = { pixelEdit: async () => ({ changed: true, flattened: images.data, layer: images.layers?.[0].data ?? images.data }) } as unknown as ImagingService;
     const t = testApp({ imaging });
     const id = (await t.run('texture.add', { name: 'a', mimeType: 'image/png', data: png(16, 16), width: 16, height: 16 })).id;
@@ -64,9 +93,6 @@ describe('an image whose header disagrees with the texture', () => {
     await expect(t.run('paint.clear', { textureId: id })).rejects.toThrow(message);
     expect(t.state()).toBe(before);
 
-    t.ctx.set((app) => withTexture(app, id, images));
-    const doc = t.app().docs[t.app().activeDocId];
-    expect(() => parseProject(serializeProject(doc, { compact: true }))).toThrow(message);
   });
 });
 

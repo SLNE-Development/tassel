@@ -4,6 +4,10 @@ import { base64ImageSize } from './imageInfo';
 import { textureSlots } from './types';
 import type { Material, SceneObject, Texture, TextureSlot } from './types';
 
+/** A 16 x 16 magenta and black checker PNG, for textures whose image is not available. */
+export const MISSING_TEXTURE_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAI0lEQVR42mP4wfDjPz7MwMCAH48aMCwMIKSACAtGDRj6BgAA9VT3EP8L2v4AAAAASUVORK5CYII=';
+
 export const defaultMaterial: Omit<Material, 'id' | 'name'> = {
   baseColor: '#b9b5ae',
   metallic: 0,
@@ -126,6 +130,19 @@ export function textureProblem(texture: Omit<Texture, 'id' | 'name' | 'java' | '
     if (size.width !== texture.width || size.height !== texture.height) return `paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`;
   }
   return null;
+}
+
+/** A model's images that no file could hold become the placeholder, so that the rest of the model still opens. */
+export function replaceUnusableImages(textures: Readonly<Record<string, Texture>>, warnings: string[]): Record<string, Texture> {
+  return Object.fromEntries(
+    Object.entries(textures).map(([id, texture]) => {
+      const problem = textureProblem(texture);
+      if (!problem) return [id, texture];
+      warnings.push(`Texture "${texture.name}": ${problem}; a placeholder is shown instead`);
+      const { layers: _layers, animation: _animation, ...rest } = texture;
+      return [id, { ...rest, mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 }];
+    }),
+  );
 }
 
 /** Size of the encoded image file in bytes. */

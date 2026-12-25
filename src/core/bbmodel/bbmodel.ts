@@ -1,7 +1,7 @@
 // Blockbench project (.bbmodel, plain JSON) -> a Tessel document. Written from the public description of the
 // JSON layout only. java_block projects become Minecraft Java documents (through the Java model importer);
 // every other model format becomes a free document with the group rotations baked into the objects.
-import { defaultMaterial, imageDimensions } from '../materials';
+import { defaultMaterial, imageDimensions, replaceUnusableImages } from '../materials';
 import { cuboidMesh, freeName, syncCuboidObject } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG, importJavaModel } from '../minecraft/javaImport';
 import { emptyDocState, newId, uniqueName } from '../state';
@@ -265,7 +265,7 @@ export function importBbmodel(text: string, opts: { name?: string; images?: BbIm
   const ctx: Ctx = { root, elements, textures, tree, res, boxUvDefault: meta.box_uv === true, warnings, name: opts.name };
   const result = isJava ? buildJava(ctx) : buildFree(ctx);
   return {
-    state: result.state,
+    state: { ...result.state, textures: replaceUnusableImages(result.state.textures, warnings) },
     report: { format: isJava ? 'minecraft_java' : 'free', modelFormat, formatVersion, elements: result.count, dropped, warnings },
   };
 }

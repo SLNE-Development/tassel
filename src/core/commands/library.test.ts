@@ -1160,3 +1160,13 @@ describe('a library file that is no usable PNG', () => {
     expect(t.state().textures[rock].link).toBeUndefined();
   });
 });
+
+describe('a linked texture that became the placeholder on opening', () => {
+  it('is not written over its library file by saving', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    patchTexture(t, id, { data: MISSING_TEXTURE_PNG });
+    await t.run('document.mark_saved', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
+  });
+});
