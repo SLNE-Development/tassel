@@ -58,7 +58,7 @@ function AddButton() {
   );
 }
 
-const meshTools = ['mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge_menu', 'mesh.fill', 'mesh.flip_normals', 'mesh.delete'];
+const meshTools = ['mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.knife', 'mesh.slide', 'mesh.subdivide', 'mesh.merge_menu', 'mesh.fill', 'mesh.flip_normals', 'mesh.delete'];
 
 /** The mesh operations of edit mode. Each runs at once; its parameters follow in the "Letzte Aktion" panel. */
 function MeshTools() {

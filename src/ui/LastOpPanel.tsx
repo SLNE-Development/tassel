@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
+import { selectActiveDoc, useApp } from '../app/store';
 import { commandsById } from '../core/commands';
 import { commandTitle, useT } from '../i18n';
 import { PickMenu, Switch } from './controls';
@@ -9,7 +10,7 @@ import { ScrubField } from './ScrubField';
 import { XyzRow } from './XyzRow';
 
 /** Parameters a command shows in the panel when not all of them make sense. */
-const shown: Record<string, (params: Record<string, unknown>) => readonly string[]> = {
+export const shown: Record<string, (params: Record<string, unknown>) => readonly string[]> = {
   'scene.add_primitive': (params) => [
     ...({
       cube: ['size', 'dimensions'],
@@ -33,6 +34,14 @@ const shown: Record<string, (params: Record<string, unknown>) => readonly string
     'align',
     'position',
   ],
+  // Cleaning up dissolves vertices that are left between two edges; dissolving vertices does that anyway.
+  'mesh.dissolve': (params) => {
+    const mode = selectActiveDoc(useApp.getState()).state.edit?.elementMode;
+    const kind = params.kind ?? (mode === 'vertex' ? 'vertices' : mode === 'edge' ? 'edges' : 'faces');
+    return kind === 'vertices' ? ['kind'] : ['kind', 'cleanup'];
+  },
+  // `toward` only says which neighbour a single vertex slides to; the factor is the tweak.
+  'mesh.slide': () => ['factor'],
   'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],
@@ -58,7 +67,7 @@ interface JsonProp {
 }
 
 /** The fields the panel can render for a command, from its parameter schema. Everything else is skipped. */
-function fieldsOf(commandId: string): Field[] {
+export function fieldsOf(commandId: string): Field[] {
   const def = commandsById.get(commandId);
   if (!def) return [];
   let props: Record<string, JsonProp>;
