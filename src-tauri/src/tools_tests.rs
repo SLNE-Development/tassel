@@ -373,7 +373,8 @@ fn file_import_and_open_forward_the_document() {
   assert_eq!(params["json"], r#"{"textures":{"0":"mymod:item/gear"}}"#);
   assert_eq!(params["name"], "gear");
   assert_eq!(params["fileName"], "gear");
-  assert_eq!(params["filePath"], model.as_str());
+  assert_eq!(params["sourcePath"], model.as_str());
+  assert!(params.get("filePath").is_none(), "{params}");
   assert_eq!(params["activate"], false);
   assert_eq!(params["images"]["mymod:item/gear"]["width"], 16);
   assert_eq!(output.value["opened"], true);
@@ -381,41 +382,46 @@ fn file_import_and_open_forward_the_document() {
 }
 
 #[test]
-fn file_open_and_export_handle_factory_sidecars() {
+fn file_open_and_export_leave_factory_sidecars_alone() {
   let dir = TempDir::new("factory");
   let model = dir.file("crusher.json", r#"{"elements":[]}"#);
   let sidecar = dir.file("crusher.factory.json", r#"{"schema_version":1}"#);
 
-  // Opening the model or the sidecar opens both as a factory document, named after the model.
-  for path in [&model, &sidecar] {
+  // A model with a sidecar next to it opens as a plain Java model.
+  let mock = Mock::new();
+  let output = call(&mock, "file_open", json!({ "path": model }));
+  assert!(!output.is_error, "{}", output.value);
+  let params = params_of(&mock, "document.import_java");
+  assert_eq!(params["json"], r#"{"elements":[]}"#);
+  assert_eq!(params["name"], "crusher");
+  assert!(params.get("sidecar").is_none(), "{params}");
+
+  // The sidecar itself is refused before anything reaches the editor, with or without its model.
+  let lonely = dir.file("lonely.Factory.JSON", "{}");
+  for (path, name) in [(&sidecar, "crusher.json"), (&lonely, "lonely.json")] {
     let mock = Mock::new();
-    let output = call(&mock, "file_open", json!({ "path": path }));
-    assert!(!output.is_error, "{}", output.value);
-    let params = params_of(&mock, "document.import_factory");
-    assert_eq!(params["json"], r#"{"elements":[]}"#);
-    assert_eq!(params["sidecar"], r#"{"schema_version":1}"#);
-    assert_eq!(params["name"], "crusher");
-    assert_eq!(params["fileName"], "crusher");
+    let message = error_of(&call(&mock, "file_open", json!({ "path": path })));
+    assert!(message.contains("no longer supports") && message.contains(&format!("Open the model \"{name}\"")), "{message}");
+    assert!(mock.calls().is_empty());
   }
 
-  // A sidecar without its model is refused; a model without a sidecar stays a plain Java model.
-  let lonely = dir.file("lonely.factory.json", "{}");
-  assert!(error_of(&call(&Mock::new(), "file_open", json!({ "path": lonely }))).contains("must be next to it"));
-  let plain = dir.file("plain.json", "{}");
-  let mock = Mock::new();
-  assert!(!call(&mock, "file_open", json!({ "path": plain })).is_error);
-  assert_eq!(params_of(&mock, "document.import_java")["name"], "plain");
-
-  // Exporting a factory document writes the sidecar next to the model, named after the chosen file.
-  let mock = Mock::new();
-  std::fs::create_dir_all(dir.0.join("out")).unwrap();
-  let target = dir.0.join("out").join("press.json").to_string_lossy().into_owned();
-  let output = call(&mock, "file_export", json!({ "path": target }));
+  // Exporting over a model writes the model only; a sidecar in the editor's answer is ignored.
+  dir.file("crusher.json", "{}");
+  let mock = Mock::with(|command, _| {
+    (command == "export.file").then(|| Ok(json!({ "format": "json", "text": "{\"elements\":[]}", "sidecar": { "text": "{\"schema_version\":2}" } })))
+  });
+  let output = call(&mock, "file_export", json!({ "path": model }));
   assert!(!output.is_error, "{}", output.value);
-  let written = dir.0.join("out").join("press.factory.json").to_string_lossy().into_owned();
-  assert_eq!(output.value["files"], json!([target, written]));
-  assert_eq!(std::fs::read_to_string(&written).unwrap(), r#"{"schema_version":1}"#);
-  assert_eq!(std::fs::read_to_string(&target).unwrap(), r#"{"elements":[]}"#);
+  assert_eq!(output.value["files"], json!([model]));
+  assert_eq!(std::fs::read_to_string(&model).unwrap(), r#"{"elements":[]}"#);
+  assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), r#"{"schema_version":1}"#);
+
+  // A sidecar name is no export target.
+  let mock = Mock::new();
+  let message = error_of(&call(&mock, "file_export", json!({ "path": sidecar })));
+  assert!(message.contains("Export to \"crusher.json\""), "{message}");
+  assert!(mock.calls().is_empty());
+  assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), r#"{"schema_version":1}"#);
 }
 
 #[test]
