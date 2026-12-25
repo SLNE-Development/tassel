@@ -51,9 +51,10 @@ export const guards: Readonly<Record<string, Guard>> = {
     requestCloseDoc(id);
     done();
   },
-  'preferences.reset': (_params, run, ask) => {
+  'preferences.reset': (params, run, ask) => {
     const t = getT().paletteConfirm;
-    ask({ title: t.resetPreferencesTitle, text: t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
+    const fields = Array.isArray(params.fields) ? params.fields.map(String) : null;
+    ask({ title: t.resetPreferencesTitle, text: fields ? t.resetFieldsText(fields) : t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
   },
   'preferences.theme_delete': generic,
   'uv.clear': (params, run, ask) => {

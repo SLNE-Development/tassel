@@ -93,15 +93,12 @@ export const en: Dictionary = {
     title: 'Keyboard shortcuts',
     search: 'Search command or key …',
     none: 'No matching commands.',
-    resetAll: 'Reset all',
     conflict: 'used twice',
     conflictWith: (list) => `Same key as: ${list}`,
     remove: (combo) => `Remove ${combo}`,
     add: 'Add shortcut',
     pressKeys: 'Press keys …',
     resetOne: 'Restore default',
-    prefLabel: 'All shortcuts',
-    edit: 'Edit …',
   },
 
   updates: {
@@ -338,9 +335,7 @@ export const en: Dictionary = {
   },
 
   preferences: {
-    title: 'Preferences',
-    reset: 'Reset to defaults',
-    appearance: 'Appearance',
+    title: 'Settings',
     accent: 'Accent color',
     accents: {
       brass: 'Brass',
@@ -353,16 +348,13 @@ export const en: Dictionary = {
     accentCustom: 'Pick a custom color',
     uiScale: 'UI scale',
     fontScale: 'Text size',
-    language: 'Language',
     languageLabel: 'Interface language',
-    viewport: 'Viewport',
     showGrid: 'Grid',
     showAxes: 'Axes',
     fieldOfView: 'Field of view',
     orbitSpeed: 'Orbit speed',
     zoomSpeed: 'Zoom speed',
     invertZoom: 'Invert zoom',
-    editing: 'Editing',
     undoSteps: 'Undo steps',
     undoStepsField: 'Steps',
     undoStepsHint: 'per document',
@@ -892,8 +884,9 @@ export const en: Dictionary = {
   paletteConfirm: {
     resetPreferencesTitle: 'Reset all preferences?',
     resetPreferencesText:
-      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source all go back to their defaults. Own themes, camera angles and display presets are kept. Open documents are not changed.',
     resetPreferencesConfirm: 'Reset preferences',
+    resetFieldsText: (fields: readonly string[]) => `These preferences go back to their defaults: ${fields.join(', ')}. Open documents are not changed.`,
   },
 
   dialogs: {

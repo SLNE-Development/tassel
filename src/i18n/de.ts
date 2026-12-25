@@ -141,15 +141,12 @@ export const de = {
     title: 'Tastenkürzel',
     search: 'Befehl oder Taste suchen …',
     none: 'Keine passenden Befehle.',
-    resetAll: 'Alle zurücksetzen',
     conflict: 'doppelt belegt',
     conflictWith: (list: string) => `Gleiche Taste wie: ${list}`,
     remove: (combo: string) => `${combo} entfernen`,
     add: 'Kürzel hinzufügen',
     pressKeys: 'Tasten drücken …',
     resetOne: 'Standard wiederherstellen',
-    prefLabel: 'Alle Kürzel',
-    edit: 'Bearbeiten …',
   },
 
   /** Updates and version. */
@@ -395,8 +392,6 @@ export const de = {
 
   preferences: {
     title: 'Einstellungen',
-    reset: 'Auf Standard zurücksetzen',
-    appearance: 'Darstellung',
     accent: 'Akzentfarbe',
     accents: {
       brass: 'Messing',
@@ -409,16 +404,13 @@ export const de = {
     accentCustom: 'Eigene Farbe wählen',
     uiScale: 'GUI-Skalierung',
     fontScale: 'Schriftgröße',
-    language: 'Sprache',
     languageLabel: 'Sprache der Oberfläche',
-    viewport: 'Ansichtsfenster',
     showGrid: 'Raster',
     showAxes: 'Achsen',
     fieldOfView: 'Sichtfeld',
     orbitSpeed: 'Orbit-Geschwindigkeit',
     zoomSpeed: 'Zoom-Geschwindigkeit',
     invertZoom: 'Zoom umkehren',
-    editing: 'Bearbeiten',
     undoSteps: 'Undo-Schritte',
     undoStepsField: 'Schritte',
     undoStepsHint: 'je Dokument',
@@ -961,8 +953,9 @@ export const de = {
   paletteConfirm: {
     resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
     resetPreferencesText:
-      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle werden auf die Standardwerte zurückgesetzt. Eigene Themen, Kameraperspektiven und Display-Vorlagen bleiben erhalten. Offene Dokumente bleiben unverändert.',
     resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+    resetFieldsText: (fields: readonly string[]) => `Diese Einstellungen gehen auf die Standardwerte zurück: ${fields.join(', ')}. Offene Dokumente bleiben unverändert.`,
   },
 
   dialogs: {

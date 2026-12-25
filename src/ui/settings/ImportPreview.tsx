@@ -37,9 +37,7 @@ function noteText(note: PlanNote, t: Dictionary): string {
     case 'skippedKeys':
       return s.noteSkippedKeys(note.names.join(', '));
     case 'layouts':
-      return s.noteLayouts(note.saved, note.areas.length);
-    case 'lost':
-      return s.noteLost(note.count);
+      return s.noteLayouts(note.saved, note.areas.length, note.replaced);
   }
 }
 

@@ -105,7 +105,7 @@ describe('importing settings', () => {
     expect(part(plan, 'keymap').status).toBe('absent');
     expect(store.useApp.getState().preferences.showGrid).toBe(true);
     expect(local.getLocal().parentMode).toBe('ask');
-    expect(transfer.applyImport(plan)).toEqual(['local', 'updates']);
+    expect(transfer.applyImport(plan)).toEqual({ done: ['local', 'updates'], failed: [] });
     // The invalid part is skipped as a whole, even its valid fields.
     expect(store.useApp.getState().preferences.showGrid).toBe(true);
     expect(store.useApp.getState().preferences.language).toBe('de');
@@ -194,13 +194,49 @@ describe('importing settings', () => {
     expect(keymap.useKeymap.getState().overrides).toEqual({ 'edit.undo': ['Ctrl+Alt+Z'] });
   });
 
-  it('adds saved layouts to the ones there are and names broken entries', () => {
-    layouts.useLayout.setState({ saved: { Mine: layouts.useLayout.getState().layout } });
-    const layout = JSON.parse(layouts.serializeLayouts({ ...layouts.useLayout.getState(), saved: { Theirs: layouts.useLayout.getState().layout, Broken: {} as never }, current: null }));
-    const plan = transfer.planImport(file({ layouts: layout }));
-    expect(part(plan, 'layouts')).toMatchObject({ status: 'valid', notes: expect.arrayContaining([{ kind: 'lost', count: 1 }, expect.objectContaining({ kind: 'layouts', saved: ['Theirs'] })]) });
+  it('adds saved layouts to the ones there are, says which it replaces, and refuses a part with broken entries', () => {
+    const layout0 = layouts.useLayout.getState().layout;
+    layouts.useLayout.setState({ saved: { Mine: layout0, Same: layout0 } });
+    const sections = (saved: Record<string, unknown>) => JSON.parse(layouts.serializeLayouts({ ...layouts.useLayout.getState(), saved: saved as never, current: null }));
+    const plan = transfer.planImport(file({ layouts: sections({ Theirs: layout0, Same: layout0 }) }));
+    expect(part(plan, 'layouts')).toMatchObject({ status: 'valid', notes: [expect.objectContaining({ kind: 'layouts', saved: ['Same', 'Theirs'], replaced: ['Same'] })] });
     transfer.applyImport(plan);
-    expect(Object.keys(layouts.useLayout.getState().saved).sort()).toEqual(['Mine', 'Theirs']);
+    expect(Object.keys(layouts.useLayout.getState().saved).sort()).toEqual(['Mine', 'Same', 'Theirs']);
+    // One entry that cannot be read: nothing of the part is applied.
+    const broken = transfer.planImport(file({ layouts: sections({ Late: layout0, Broken: {} }) }));
+    expect(part(broken, 'layouts')).toMatchObject({ status: 'invalid', problem: expect.stringContaining('cannot be read') });
     expect(part(transfer.planImport(file({ layouts: { version: 7 } })), 'layouts').status).toBe('invalid');
+  });
+
+  it('refuses a keymap with a preset this version does not know', () => {
+    const plan = transfer.planImport(file({ keymap: { format: 'lowpo-keymap', version: 1, preset: 'emacs', keymap: {} } }));
+    expect(part(plan, 'keymap').status).toBe('invalid');
+  });
+
+  it('adds no more own themes than the list holds', () => {
+    const make = (id: string) => ({ id, name: id, base: 'dark', colors: Object.fromEntries(themeColorKeys.map((key) => [key, '#123456'])) });
+    const have = Array.from({ length: 49 }, (_, i) => make(`have${i}`));
+    setPrefs({ customThemes: have as never });
+    const plan = transfer.planImport(file({ preferences: { customThemes: [make('a'), make('b'), make('c')] } }));
+    expect(part(plan, 'preferences').notes).toContainEqual({ kind: 'added', field: 'customThemes', count: 1 });
+    transfer.applyImport(plan);
+    expect(store.useApp.getState().preferences.customThemes).toHaveLength(50);
+  });
+
+  it('does not let an own command carry a path of this machine', () => {
+    own.setOwnCommands([{ id: 'own:p', title: 'Skin', command: 'preferences.set', params: { previewSkin: 'C:/s.png' } }]);
+    expect(JSON.parse(transfer.exportSettings()).ownCommands.commands).toEqual([]);
+    const commands = [{ title: 'Skin', command: 'preferences.set', params: { previewSkin: 'C:/s.png' } }];
+    const plan = transfer.planImport(file({ ownCommands: { format: 'lowpo-commands', version: 1, commands } }));
+    expect(part(plan, 'ownCommands').notes).toContainEqual({ kind: 'skippedCommands', skipped: [{ title: 'Skin', reason: 'files' }] });
+  });
+
+  it('reports a part that fails to apply and goes on with the others', () => {
+    const plan = transfer.planImport(file({ local: { parentMode: 'merge' }, updates: { channel: 'beta' } }));
+    part(plan, 'local').apply = () => {
+      throw new Error('disk full\nmore');
+    };
+    expect(transfer.applyImport(plan)).toEqual({ done: ['updates'], failed: [{ id: 'local', message: 'disk full' }] });
+    expect(updater.useUpdater.getState().settings.channel).toBe('beta');
   });
 });

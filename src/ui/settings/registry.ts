@@ -29,7 +29,7 @@ interface Choice {
 
 export type Control =
   | { type: 'switch' }
-  | { type: 'segmented'; options: readonly Choice[]; /** Moves below the label when it does not fit beside it. */ wrap?: boolean }
+  | { type: 'segmented'; options: readonly Choice[]; /** Moves below the label when it does not fit beside it. */ wrap?: boolean; /** The value in words next to the choices (the options show bare numbers). */ readout?: (value: string | number) => string }
   | { type: 'slider'; min: number; max: number; step: number; unit: 'px' | 'percent' | 'degrees' | 'times'; /** Writes on every move; else once on release. */ live?: boolean }
   | { type: 'integer'; min: number; max: number; /** The small label inside the field. */ unit: Text }
   | { type: 'accent' }
@@ -115,6 +115,7 @@ export const settings: readonly SettingDef[] = [
     control: {
       type: 'segmented',
       wrap: true,
+      readout: percent,
       options: uiScaleSteps.map((value) => ({ value, title: () => String(Math.round(value * 100)), ariaLabel: percent })),
     },
   },

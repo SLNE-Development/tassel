@@ -61,7 +61,9 @@ export const defaultPreferences: Preferences = preferencesSchema.parse({});
 
 /** Kept by `preferences.reset`: what the user made, not how they set the app up. */
 export const keptOnReset = ['customThemes', 'cameraAngles', 'displayPresets'] as const;
-const keptLimits = { customThemes: MAX_CUSTOM_THEMES, cameraAngles: MAX_CAMERA_ANGLES, displayPresets: MAX_DISPLAY_PRESETS };
+/** Preferences that hold a path of this machine: chosen, not set. Never exported or imported, and not reset by "reset all". */
+export const pathPreferences: readonly string[] = ['minecraftAssets', 'previewSkin'];
+export const keptLimits = { customThemes: MAX_CUSTOM_THEMES, cameraAngles: MAX_CAMERA_ANGLES, displayPresets: MAX_DISPLAY_PRESETS };
 
 /** Parses stored preferences. Unknown or invalid fields fall back to their defaults one by one. */
 export function parsePreferences(raw: unknown): Preferences {

@@ -48,9 +48,11 @@ export const settingsEn: typeof settingsDe = {
   resetAll: 'Reset all',
   resetAllTitle: 'Reset all settings?',
   resetAllConfirm: 'Reset all',
-  resetAllText: 'Settings, local settings, keyboard shortcuts, the update channel and the arrangement of the panels go back to the defaults.',
+  resetAllText:
+    'Back to the defaults: all settings, the folder for GitHub projects and the parent model on opening, the update channel and check at start, all keyboard shortcuts with their preset, and the arrangement of the panels in all work areas.',
   keptTitle: 'This is kept:',
-  kept: ['Own colour themes', 'Saved layouts', 'Own commands', 'Camera angles', 'Display presets'],
+  kept: ['Own colour themes', 'Saved layouts', 'Own commands and their keys', 'Camera angles', 'Display presets', 'Minecraft assets source and skin (chosen paths)'],
+  resetShortcuts: 'Reset all shortcuts',
   resetArrangement: 'Reset arrangement',
 
   import: 'Import',
@@ -85,9 +87,9 @@ export const settingsEn: typeof settingsDe = {
   skipReasons: { invalid: 'invalid', unknown: 'unknown command', files: 'file or script' },
   noteKeys: (count: number, preset: string | null) => `${count === 1 ? '1 binding changes' : `${count} bindings change`}${preset ? `, preset “${preset}”` : ''}`,
   noteSkippedKeys: (names: string) => `Not taken over: ${names}`,
-  noteLayouts: (saved: readonly string[], areas: number) =>
-    `${saved.length === 0 ? 'No saved layouts' : `Saved layouts: ${list(saved)}`}; arrangement of ${areas} work areas`,
-  noteLost: (count: number) => `${count} entries could not be read and are missing`,
+  noteLayouts: (saved: readonly string[], areas: number, replaced: readonly string[]) =>
+    `${saved.length === 0 ? 'No saved layouts' : `Saved layouts are added: ${list(saved)}`}${replaced.length > 0 ? `; existing ones of the same name are replaced: ${list(replaced)}` : ''}; the arrangement of ${areas} work areas is replaced`,
+  applyFailed: (names: string) => `Not applied: ${names}`,
 
   importTheme: 'Import theme',
   exportTheme: 'Export theme',

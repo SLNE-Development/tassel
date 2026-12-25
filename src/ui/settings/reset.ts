@@ -1,5 +1,6 @@
 import { resetLocal, type LocalField } from '../../app/localSettings';
 import { setUpdateSettings, useUpdater } from '../../app/updater';
+import { defaultPreferences, keptOnReset, pathPreferences } from '../../core/preferences';
 import { dispatch } from '../actions';
 import { setOverrides, setPreset, useKeymap } from '../keymap';
 import { resetAllLayouts } from '../layout/layoutStore';
@@ -10,10 +11,19 @@ import { isChanged, resetPlan, settings, type CategoryId, type PageId, type Sett
 
 const defaultUpdates = { channel: 'stable', checkOnStart: true } as const;
 
-/** The keymap without the changes of the user; the keys of own commands stay with the commands. */
+const isOwnKey = ([id]: [string, unknown]) => id.startsWith('own:');
+
+/** Whether the user changed the keys of an action (the keys of own commands do not count). */
+export const hasShortcutOverrides = (): boolean => Object.keys(useKeymap.getState().overrides).some((id) => !id.startsWith('own:'));
+
+/** The default keys again for every action; the preset stays, and so do the keys of own commands. */
+export function clearShortcutOverrides(): void {
+  setOverrides(Object.fromEntries(Object.entries(useKeymap.getState().overrides).filter(isOwnKey)));
+}
+
+/** The keymap without the changes of the user, and the default preset; the keys of own commands stay with the commands. */
 export function resetShortcuts(): void {
-  const own = Object.fromEntries(Object.entries(useKeymap.getState().overrides).filter(([id]) => id.startsWith('own:')));
-  setOverrides(own);
+  clearShortcutOverrides();
   setPreset('lowpo');
 }
 
@@ -25,8 +35,8 @@ function resetUpdates(): void {
 const pageResets: Partial<Record<PageId, { changed(): boolean; reset(): void }>> = {
   shortcuts: {
     changed: () => {
-      const { overrides, preset } = useKeymap.getState();
-      return preset !== 'lowpo' || Object.keys(overrides).some((id) => !id.startsWith('own:'));
+      const { preset } = useKeymap.getState();
+      return preset !== 'lowpo' || hasShortcutOverrides();
     },
     reset: resetShortcuts,
   },
@@ -56,9 +66,12 @@ export async function resetSettings(defs: readonly SettingDef[]): Promise<void> 
   for (const def of defs) pageOf(def)?.reset();
 }
 
-/** Both stores, the layout of the work areas and the keymap. */
+/** Every preference that reset-all puts back: not what the user made, not the paths that were chosen. */
+export const resettableOnAll: readonly string[] = Object.keys(defaultPreferences).filter((field) => !(keptOnReset as readonly string[]).includes(field) && !pathPreferences.includes(field));
+
+/** Both stores, the update settings, the keymap and the layout of all work areas. Kept: see the text of the question in the window. */
 export async function resetEverything(): Promise<void> {
-  await dispatch('preferences.reset');
+  await dispatch('preferences.reset', { fields: resettableOnAll });
   resetLocal();
   resetShortcuts();
   resetUpdates();

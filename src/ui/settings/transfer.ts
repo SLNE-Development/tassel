@@ -5,7 +5,7 @@
 import { getLocal, localSchema, pathFields, setLocal, type LocalSettings } from '../../app/localSettings';
 import { useApp } from '../../app/store';
 import { setUpdateSettings, useUpdater } from '../../app/updater';
-import { keptOnReset, parsePreferences, preferencesSchema, type Preferences } from '../../core/preferences';
+import { keptLimits, keptOnReset, parsePreferences, pathPreferences, preferencesSchema, type Preferences } from '../../core/preferences';
 import { updateChannels } from '../../core/update';
 import { parseStoredLayouts, replaceLayouts, serializeLayouts, useLayout, type StoredLayouts } from '../layout/layoutStore';
 import { setOverrides, setPreset, useKeymap } from '../keymap';
@@ -18,8 +18,6 @@ export const MAX_SETTINGS_BYTES = 2 * 1024 * 1024;
 export const partIds = ['preferences', 'local', 'keymap', 'ownCommands', 'layouts', 'updates'] as const;
 export type PartId = (typeof partIds)[number];
 
-/** Preference fields that hold a path of this machine. */
-export const pathPreferences: readonly string[] = ['minecraftAssets', 'previewSkin'];
 
 // ---- export
 
@@ -72,8 +70,8 @@ export type PlanNote =
   | { kind: 'skippedCommands'; skipped: { title: string; reason: SkipReason }[] }
   | { kind: 'keys'; count: number; preset: string | null }
   | { kind: 'skippedKeys'; names: string[] }
-  | { kind: 'layouts'; saved: string[]; areas: string[] }
-  | { kind: 'lost'; count: number };
+  /** `replaced`: saved layouts of the same name that are there and are overwritten. Work area arrangements are always replaced. */
+  | { kind: 'layouts'; saved: string[]; areas: string[]; replaced: string[] };
 
 export interface ImportPlan {
   parts: PartPlan[];
@@ -121,7 +119,9 @@ function planPreferences(raw: unknown): PartPlan {
     if (!mergedLists.includes(field)) continue;
     const have = (current as Record<string, unknown>)[field] as unknown[];
     const keys = new Set(have.map(entryKey));
-    const extra = (accepted[field] as unknown[]).filter((entry) => !keys.has(entryKey(entry)));
+    // Only as many as the list may hold: what the plan says is added is what is added.
+    const room = Math.max(0, keptLimits[field as keyof typeof keptLimits] - have.length);
+    const extra = (accepted[field] as unknown[]).filter((entry) => !keys.has(entryKey(entry))).slice(0, room);
     accepted[field] = [...have, ...extra];
     if (extra.length > 0) added.push({ field, count: extra.length });
     else delete accepted[field];
@@ -226,8 +226,10 @@ function planLayouts(raw: unknown): PartPlan {
   const stored = parseStoredLayouts(raw);
   if (!stored) return invalid('layouts', 'not a layouts section');
   const have = useLayout.getState().saved;
-  const notes: PlanNote[] = [{ kind: 'layouts', saved: Object.keys(stored.saved).sort(), areas: Object.keys(stored.areas).sort() }];
-  if (stored.lost > 0) notes.push({ kind: 'lost', count: stored.lost });
+  // All or nothing: a file with entries that cannot be read is not applied in part.
+  if (stored.lost > 0) return invalid('layouts', `${stored.lost} entries cannot be read`);
+  const names = Object.keys(stored.saved).sort();
+  const notes: PlanNote[] = [{ kind: 'layouts', saved: names, areas: Object.keys(stored.areas).sort(), replaced: names.filter((name) => name in have) }];
   return {
     id: 'layouts',
     status: 'valid',
@@ -295,13 +297,18 @@ export function planImport(text: string): ImportPlan {
   };
 }
 
-/** Applies the valid parts of a plan; returns the ones applied. */
-export function applyImport(plan: ImportPlan): PartId[] {
+/** Applies the valid parts of a plan; a part that fails is reported and does not stop the others. */
+export function applyImport(plan: ImportPlan): { done: PartId[]; failed: { id: PartId; message: string }[] } {
   const done: PartId[] = [];
+  const failed: { id: PartId; message: string }[] = [];
   for (const part of plan.parts) {
     if (part.status !== 'valid') continue;
-    part.apply();
-    done.push(part.id);
+    try {
+      part.apply();
+      done.push(part.id);
+    } catch (error) {
+      failed.push({ id: part.id, message: error instanceof Error ? firstLine(error.message) : String(error) });
+    }
   }
-  return done;
+  return { done, failed };
 }

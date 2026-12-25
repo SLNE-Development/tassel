@@ -11,7 +11,7 @@ import { presetIds, type PresetId } from '../shortcuts/presets';
 import { comboOfTrigger, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from '../shortcuts/triggers';
 import { useUi } from '../uiStore';
 import { Confirm } from './Confirm';
-import { resetShortcuts } from './reset';
+import { clearShortcutOverrides } from './reset';
 
 const chip = 'tnum inline-flex h-5.5 items-center gap-1 rounded border border-line-strong bg-raised px-1.5 text-[calc(11.5px*var(--font-scale))] text-text';
 const smallButton = 'flex size-6 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text';
@@ -260,12 +260,12 @@ export function ShortcutsPage() {
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[calc(12px*var(--font-scale))] text-faint">
         <button
-          disabled={Object.keys(overrides).length === 0}
+          disabled={!Object.keys(overrides).some((id) => !id.startsWith('own:'))}
           className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] whitespace-nowrap text-dim hover:bg-raised hover:text-text disabled:text-faint/60 disabled:hover:bg-transparent"
-          onClick={resetShortcuts}
+          onClick={clearShortcutOverrides}
         >
           <RotateCcw size={14} strokeWidth={1.75} />
-          {t.keymap.resetAll}
+          {t.settings.resetShortcuts}
         </button>
         <label className="flex shrink-0 items-center gap-1.5">
           {t.shortcuts.preset}

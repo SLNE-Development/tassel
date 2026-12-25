@@ -165,7 +165,8 @@ function CategoryPage({ category }: { category: CategoryId }) {
 
 type Question = null | 'all' | 'category' | { plan: ImportPlan };
 
-function SettingsBody() {
+/** Everything inside the window's frame (exported for the test). */
+export function SettingsBody() {
   const t = useT();
   const s = t.settings;
   const category = useUi((state) => state.settingsCategory) as CategoryId;
@@ -185,7 +186,7 @@ function SettingsBody() {
     useUi.setState({ settingsCategory: next });
   };
   useEffect(() => {
-    main.current?.scrollTo({ top: 0 });
+    if (main.current) main.current.scrollTop = 0;
   }, [current, searching]);
   const fullBleed = !searching && current === 'shortcuts';
 
@@ -203,6 +204,10 @@ function SettingsBody() {
     } catch (error) {
       notifyError(s.importFailed(error instanceof Error ? error.message : String(error)));
     }
+  };
+  const finishImport = ({ done, failed }: ReturnType<typeof applyImport>) => {
+    if (done.length > 0) notifySuccess(s.imported(done.length));
+    if (failed.length > 0) notifyError(s.applyFailed(failed.map((f) => `${s.parts[f.id]} (${f.message})`).join(', ')));
   };
   const plan = typeof question === 'object' && question !== null ? question.plan : null;
 
@@ -255,7 +260,7 @@ function SettingsBody() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-line py-2 pr-2.5 pl-5">
-          <Dialog.Title className="font-display text-[calc(17px*var(--font-scale))] font-semibold text-text">{searching ? s.results : s.categories[current]}</Dialog.Title>
+          <h2 className="font-display text-[calc(17px*var(--font-scale))] font-semibold text-text">{searching ? s.results : s.categories[current]}</h2>
           {!searching && (
             <button type="button" disabled={changed.length === 0} className={`${smallButton} ml-2`} onClick={() => setQuestion('category')}>
               <RotateCcw size={12} />
@@ -301,7 +306,7 @@ function SettingsBody() {
           ))}
         </ul>
       </Confirm>
-      <Confirm open={plan !== null} title={s.importTitle} confirmLabel={s.importConfirm} confirmDisabled={!plan?.parts.some((part) => part.status === 'valid')} onClose={() => setQuestion(null)} onConfirm={() => plan && notifySuccess(s.imported(applyImport(plan).length))}>
+      <Confirm open={plan !== null} title={s.importTitle} confirmLabel={s.importConfirm} confirmDisabled={!plan?.parts.some((part) => part.status === 'valid')} onClose={() => setQuestion(null)} onConfirm={() => plan && finishImport(applyImport(plan))}>
         {plan && <ImportPreview plan={plan} />}
       </Confirm>
     </>
@@ -311,11 +316,12 @@ function SettingsBody() {
 /** The settings window: categories and search on the left, the page on the right. Every change applies at once. */
 export function SettingsWindow() {
   const open = useUi((state) => state.preferencesOpen);
+  const title = useT().preferences.title;
   return (
     <Dialog.Root open={open} onOpenChange={(preferencesOpen) => useUi.setState({ preferencesOpen })}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
-        <Dialog.Popup className="anim-pop fixed inset-0 z-50 m-auto flex h-[min(46rem,calc(100%-2rem))] w-[min(72rem,calc(100%-2rem))] overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none">
+        <Dialog.Popup aria-label={title} className="anim-pop fixed inset-0 z-50 m-auto flex h-[min(46rem,calc(100%-2rem))] w-[min(72rem,calc(100%-2rem))] overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none">
           {open && <SettingsBody />}
         </Dialog.Popup>
       </Dialog.Portal>

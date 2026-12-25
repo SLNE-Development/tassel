@@ -57,10 +57,12 @@ describe('the local settings', () => {
   it('are not reachable by any command', async () => {
     const { commands } = await import('../core/commands');
     const text = commands.map((c) => `${c.id} ${c.description}`).join(' ');
-    expect(text).not.toContain('tessel.local');
-    // No module of core reads the store.
+    for (const key of ['tessel.local', 'tessel.parentMode', 'tessel.projects.cloneFolder']) expect(text).not.toContain(key);
+    // No module of core (where the commands are) or of app (the stores the commands run against) reads the store or its keys.
     const { readdirSync, readFileSync } = await import('node:fs');
-    const files = readdirSync('src/core', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
-    for (const file of files) expect(readFileSync(`src/core/${file}`, 'utf8'), file).not.toMatch(/localSettings|tessel\.local/);
+    for (const dir of ['src/core', 'src/app']) {
+      const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'localSettings.ts');
+      for (const file of files) expect(readFileSync(`${dir}/${file}`, 'utf8'), `${dir}/${file}`).not.toMatch(/localSettings|tessel\.local|tessel\.parentMode|tessel\.projects\.cloneFolder/);
+    }
   });
 });

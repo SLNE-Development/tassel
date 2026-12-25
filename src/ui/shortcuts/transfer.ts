@@ -4,14 +4,14 @@
 import { z } from 'zod';
 import { setOverrides, setPreset, sanitize, useKeymap, type KeymapOverrides } from '../keymap';
 import { newOwnId, ownCommandSchema, setOwnCommands, useOwnCommands, type OwnCommand } from './ownCommands';
-import { bindableCommand, takesFilePath, validateParams } from './params';
+import { bindableCommand, paramsNamePath, takesFilePath, validateParams } from './params';
 import { presetIds } from './presets';
 import { refusedTrigger } from './triggers';
 
 const MAX_BYTES = 256 * 1024;
 const MAX_COMMANDS = 500;
 
-const keymapFile = z.object({ format: z.literal('lowpo-keymap'), version: z.literal(1), preset: z.enum(presetIds).catch('lowpo'), keymap: z.record(z.string(), z.unknown()) });
+const keymapFile = z.object({ format: z.literal('lowpo-keymap'), version: z.literal(1), preset: z.enum(presetIds).default('lowpo'), keymap: z.record(z.string(), z.unknown()) });
 const commandsFile = z.object({ format: z.literal('lowpo-commands'), version: z.literal(1), commands: z.array(z.unknown()).max(MAX_COMMANDS) });
 
 function read<T>(schema: z.ZodType<T>, text: string): T {
@@ -56,7 +56,7 @@ export function importKeymap(text: string): { skipped: string[] } {
 export function ownCommandsForFile(): { title: string; command: string; params: Record<string, unknown> }[] {
   return useOwnCommands
     .getState()
-    .commands.filter((c) => !takesFilePath(c.command))
+    .commands.filter((c) => !takesFilePath(c.command) && !paramsNamePath(c.params))
     .map(({ title, command, params }) => ({ title, command, params }));
 }
 
@@ -77,7 +77,7 @@ export function readOwnCommands(text: string): { added: OwnCommand[]; skipped: {
     const skip = (reason: SkipReason) => skipped.push({ title: parsed.success ? parsed.data.title : '?', reason });
     if (!parsed.success) skip('invalid');
     else if (!bindableCommand(parsed.data.command)) skip('unknown');
-    else if (takesFilePath(parsed.data.command)) skip('files');
+    else if (takesFilePath(parsed.data.command) || paramsNamePath(parsed.data.params)) skip('files');
     else if (!validateParams(parsed.data.command, parsed.data.params).ok) skip('invalid');
     else added.push({ ...parsed.data, id: newOwnId(), disabled: true });
   }

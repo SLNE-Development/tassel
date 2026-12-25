@@ -1,5 +1,5 @@
 import { Copy, Download, TriangleAlert, Trash2, Upload } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAppearance } from '../../app/preferences';
 import { useApp } from '../../app/store';
 import type { Preferences } from '../../core/preferences';
@@ -83,8 +83,24 @@ const hexValue = /^#[0-9a-fA-F]{6}$/;
 /** One colour: a picker and the hex value, which can be typed. */
 function ColorField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange(value: string): void }) {
   const [text, setText] = useState(value);
+  // While the picker is open its colour is only shown; the theme is saved when the choice is made (the `change` event).
+  const [picked, setPicked] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const latest = useRef(onChange);
+  latest.current = onChange;
   useEffect(() => {
     setText(value);
+    setPicked(null);
+  }, [value]);
+  useEffect(() => {
+    const element = picker.current;
+    if (!element) return;
+    const done = () => {
+      setPicked(null);
+      if (element.value.toLowerCase() !== value.toLowerCase()) latest.current(element.value);
+    };
+    element.addEventListener('change', done);
+    return () => element.removeEventListener('change', done);
   }, [value]);
   const commit = () => {
     const next = text.startsWith('#') ? text : `#${text}`;
@@ -93,8 +109,8 @@ function ColorField({ id, label, value, onChange }: { id: string; label: string;
   };
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <label className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-md ring-1 ring-line-strong ring-inset focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent" style={{ background: value }}>
-        <input type="color" aria-label={label} className="absolute inset-0 size-full cursor-pointer opacity-0" value={value} onChange={(event) => onChange(event.currentTarget.value)} />
+      <label className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-md ring-1 ring-line-strong ring-inset focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent" style={{ background: picked ?? value }}>
+        <input ref={picker} type="color" aria-label={label} className="absolute inset-0 size-full cursor-pointer opacity-0" value={picked ?? value} onChange={(event) => setPicked(event.currentTarget.value)} />
       </label>
       <div className="flex min-w-0 flex-1 flex-col">
         <label htmlFor={id} className="truncate text-[calc(12px*var(--font-scale))] text-dim">
@@ -198,7 +214,6 @@ export function ThemesPage() {
   const preferences = useApp((state) => state.preferences);
   const choices = useThemeChoices();
   const [confirm, setConfirm] = useState(false);
-  const own = preferences.customThemes.find((theme) => CUSTOM_PREFIX + theme.id === preferences.theme);
 
   /** The theme on screen as a theme: for "system" the one it resolves to. */
   const shown = (): { theme: Theme; from: string } => {
@@ -206,6 +221,9 @@ export function ThemesPage() {
     const from = preferences.theme === 'system' ? (isBuiltInThemeId(id) ? id : CUSTOM_PREFIX + id) : preferences.theme;
     return { from, theme: findTheme(from, preferences.customThemes, getAppearance().base) };
   };
+  // Also under "system": the own theme that is on screen now can be edited.
+  const { from: shownId } = shown();
+  const own = preferences.customThemes.find((theme) => CUSTOM_PREFIX + theme.id === shownId);
 
   const duplicate = async () => {
     const { from } = shown();

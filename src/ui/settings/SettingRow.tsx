@@ -164,14 +164,17 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
       return <Switch checked={value as boolean} label={label} onChange={write} />;
     case 'segmented':
       return (
-        <div className="min-w-0 flex-1">
-          <Segmented
-            label={label}
-            value={value as string | number}
-            options={control.options.map((option) => ({ value: option.value, title: option.title(t), ariaLabel: option.ariaLabel?.(option.value) }))}
-            onChange={write}
-          />
-        </div>
+        <>
+          <div className="min-w-0 flex-1">
+            <Segmented
+              label={label}
+              value={value as string | number}
+              options={control.options.map((option) => ({ value: option.value, title: option.title(t), ariaLabel: option.ariaLabel?.(option.value) }))}
+              onChange={write}
+            />
+          </div>
+          {control.readout && <span className="tnum min-w-12 shrink-0 text-right whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-text">{control.readout(value as string | number)}</span>}
+        </>
       );
     case 'slider':
       return <PreferenceSlider label={label} value={value as number} min={control.min} max={control.max} step={control.step} live={control.live} format={formatter(control.unit, language)} onChange={write} />;

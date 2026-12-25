@@ -50,9 +50,11 @@ export const settingsDe = {
   resetAll: 'Alles zurücksetzen',
   resetAllTitle: 'Alle Einstellungen zurücksetzen?',
   resetAllConfirm: 'Alles zurücksetzen',
-  resetAllText: 'Einstellungen, lokale Einstellungen, Tastenkürzel, Update-Kanal und die Anordnung der Paneele gehen auf den Standard zurück.',
+  resetAllText:
+    'Auf den Standard gehen zurück: alle Einstellungen, Ordner für GitHub-Projekte und Eltern-Modell beim Öffnen, Update-Kanal und Prüfung beim Start, alle Tastenkürzel samt Vorlage und die Anordnung der Paneele in allen Arbeitsbereichen.',
   keptTitle: 'Das bleibt erhalten:',
-  kept: ['Eigene Farbthemen', 'Gespeicherte Layouts', 'Eigene Befehle', 'Kameraperspektiven', 'Display-Presets'],
+  kept: ['Eigene Farbthemen', 'Gespeicherte Layouts', 'Eigene Befehle und ihre Tasten', 'Kameraperspektiven', 'Display-Presets', 'Minecraft-Assets-Quelle und Skin (gewählte Pfade)'],
+  resetShortcuts: 'Alle Tastenkürzel zurücksetzen',
   resetArrangement: 'Anordnung zurücksetzen',
 
   // Import and export
@@ -88,9 +90,9 @@ export const settingsDe = {
   skipReasons: { invalid: 'ungültig', unknown: 'unbekannter Befehl', files: 'Datei oder Skript' },
   noteKeys: (count: number, preset: string | null) => `${count === 1 ? '1 Belegung ändert sich' : `${count} Belegungen ändern sich`}${preset ? `, Voreinstellung „${preset}“` : ''}`,
   noteSkippedKeys: (names: string) => `Nicht übernommen: ${names}`,
-  noteLayouts: (saved: readonly string[], areas: number) =>
-    `${saved.length === 0 ? 'Keine gespeicherten Layouts' : `Gespeicherte Layouts: ${list(saved)}`}; Anordnung von ${areas} Arbeitsbereichen`,
-  noteLost: (count: number) => `${count} Einträge waren nicht lesbar und fehlen`,
+  noteLayouts: (saved: readonly string[], areas: number, replaced: readonly string[]) =>
+    `${saved.length === 0 ? 'Keine gespeicherten Layouts' : `Gespeicherte Layouts werden hinzugefügt: ${list(saved)}`}${replaced.length > 0 ? `; gleichnamige vorhandene werden ersetzt: ${list(replaced)}` : ''}; die Anordnung von ${areas} Arbeitsbereichen wird ersetzt`,
+  applyFailed: (names: string) => `Nicht übernommen: ${names}`,
 
   // Themes
   importTheme: 'Thema importieren',
