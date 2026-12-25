@@ -147,6 +147,28 @@ describe('cuboid commands', () => {
     expect(box(t).from).toEqual([0, 0, 0]);
   });
 
+  it('keeps a rotated element in place when its pivot moves', async () => {
+    const t = await minecraftApp();
+    await t.run('cuboid.add', { from: [0, 0, 0], to: [4, 4, 4], origin: [8, 8, 8], rotation: [20, 45, 10] });
+    const corners = () => {
+      const { from, to, origin, rotation } = box(t);
+      const m = eulerMatrix(rotation);
+      const out: Vec3[] = [];
+      for (const x of [from[0], to[0]]) for (const y of [from[1], to[1]]) for (const z of [from[2], to[2]]) {
+        const d = [x - origin[0], y - origin[1], z - origin[2]];
+        out.push([0, 1, 2].map((r) => origin[r] + m[r * 3] * d[0] + m[r * 3 + 1] * d[1] + m[r * 3 + 2] * d[2]) as Vec3);
+      }
+      return out;
+    };
+    const before = corners();
+    await t.run('cuboid.set_pivot', { center: true });
+    const { from, to, origin } = box(t);
+    for (let k = 0; k < 3; k++) expect(origin[k]).toBeCloseTo((from[k] + to[k]) / 2, 2);
+    for (const [i, c] of corners().entries()) for (let k = 0; k < 3; k++) expect(c[k]).toBeCloseTo(before[i][k], 2);
+    await t.run('cuboid.set_pivot', { origin: [1, 2, 3] });
+    for (const [i, c] of corners().entries()) for (let k = 0; k < 3; k++) expect(c[k]).toBeCloseTo(before[i][k], 2);
+  });
+
   it('moves, resizes per side and from the centre, and centres', async () => {
     const t = await minecraftApp();
     await t.run('cuboid.add', { from: [0, 0, 0], to: [4, 4, 4] });

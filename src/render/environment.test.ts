@@ -66,6 +66,17 @@ describe('procedural environments', () => {
     }
   });
 
+  it('a strong sun keeps its strength at low softness', () => {
+    const base = irradiance(buildEnvironment(env, noSun, 1024), sunDirection(30, 40));
+    for (const [intensity, softness] of [[30, 0.5], [50, 0.5], [50, 2]]) {
+      const image = buildEnvironment(env, { enabled: true, azimuth: 30, elevation: 40, intensity, softness }, 2048);
+      const facing = irradiance(image, sunDirection(30, 40)) - base;
+      expect(facing / (intensity * sunColor.outdoor[1])).toBeGreaterThan(0.95);
+      expect(facing / (intensity * sunColor.outdoor[1])).toBeLessThan(1.15);
+      expect(image.data.reduce((a, b) => Math.max(a, b), 0)).toBeLessThan(65000);
+    }
+  });
+
   it('lights from the sun side: a wall facing the sun is brighter than one facing away', () => {
     const sun = { enabled: true, azimuth: 90, elevation: 20, intensity: 4, softness: 2 };
     const image = buildEnvironment(env, sun, 1024);

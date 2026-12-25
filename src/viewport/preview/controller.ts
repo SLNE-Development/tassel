@@ -292,12 +292,13 @@ export class PreviewController {
 
   private rebuildTerrain(): void {
     const kind = this.look()?.terrain ?? null;
+    // Whatever is still being built is outdated now, also when this scene has no terrain.
+    const run = ++this.generation;
     if (this.terrain?.kind === kind) return;
     this.terrain?.dispose();
     this.terrain = null;
     this.terrainGroup.clear();
     if (!kind) return;
-    const run = ++this.generation;
     const kit = this.kit;
     buildTerrain(generateTerrain(kind), kit).then(
       (built) => {

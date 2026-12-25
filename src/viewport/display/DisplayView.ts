@@ -33,6 +33,7 @@ import { GeometryStore } from '../geometry';
 import { loadSkin } from '../preview/controller';
 import { BlockKit } from '../preview/terrain';
 import { SurfaceMaterials } from '../surfaces';
+import { LatestBuild } from './latestBuild';
 import { buildBlocks, buildFox, buildFrame, buildGui, buildHolder, buildShelf, guiLayouts, type Built, type GuiKind } from './references';
 import {
   FIRST_PERSON_FOV,
@@ -164,8 +165,18 @@ export class DisplayView {
 
   private assets: MinecraftAssets | null = getMinecraftAssets();
   private kit = new BlockKit(this.assets);
-  private built: (Built & { key: string }) | null = null;
-  private generation = 0;
+  /** The reference scene of the selected slot; a build of an outdated slot never replaces it. */
+  private readonly referenceBuild = new LatestBuild<Built>(
+    (built) => {
+      this.reference.add(built.group);
+      this.invalidate();
+    },
+    (built) => {
+      releaseObjects(built.group);
+      this.reference.remove(built.group);
+    },
+    (error) => console.error('Display reference scene could not be built', error),
+  );
   private docState: DocState | null = null;
   private copiesOf: DocState | null = null;
   private slot: DisplaySlot = 'thirdperson_righthand';
@@ -285,7 +296,7 @@ export class DisplayView {
     this.gizmo.dispose();
     this.orbit.dispose();
     this.orthoOrbit.dispose();
-    this.disposeReference();
+    this.referenceBuild.close();
     this.clearCopies();
     this.docScene.dispose();
     this.kit.dispose();
@@ -483,34 +494,12 @@ export class DisplayView {
   // ---- Reference scenes --------------------------------------------------------------------------------
 
   private disposeReference(): void {
-    this.generation++;
-    if (!this.built) return;
-    releaseObjects(this.built.group);
-    this.reference.remove(this.built.group);
-    this.built.dispose();
-    this.built = null;
+    this.referenceBuild.reset();
   }
 
   private ensureReference(prefs: ViewPrefs): void {
-    const key = sceneKey(prefs);
-    if (this.built?.key === key || this.pendingKey === key) return;
-    this.pendingKey = key;
-    const generation = ++this.generation;
-    void this.buildReference(prefs).then(
-      (built) => {
-        if (this.disposed || generation !== this.generation) return built.dispose();
-        this.disposeReference();
-        this.generation = generation;
-        this.pendingKey = null;
-        this.built = { ...built, key };
-        this.reference.add(built.group);
-        this.invalidate();
-      },
-      (error) => console.error('Display reference scene could not be built', error),
-    );
+    this.referenceBuild.ensure(sceneKey(prefs), () => this.buildReference(prefs));
   }
-
-  private pendingKey: string | null = null;
 
   private async buildReference(p: ViewPrefs): Promise<Built> {
     const parts: Built[] = [];
