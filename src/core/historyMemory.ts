@@ -3,7 +3,7 @@
 // States are immutable and share what did not change, so a snapshot only costs what the next newer one does
 // not share with it: the two are compared by reference, and only what differs is looked into. The numbers are
 // estimates for the webview's heap, not measurements.
-import { cachedEvaluation } from './modifiers/evaluate';
+import { unsharedEvaluation } from './modifiers/evaluate';
 import type { Doc, DocState, PolyMesh, SceneObject } from './types';
 
 /**
@@ -61,13 +61,13 @@ function held(value: unknown, other: unknown, seen: Seen): number {
     if (key === 'mesh' && record.asset !== undefined) continue;
     bytes += PROPERTY + held(record[key], newer[key], seen);
   }
-  if (record.modifiers !== undefined && (record.mesh !== newer.mesh || record.modifiers !== newer.modifiers)) bytes += heldByEvaluation(record, seen);
+  if (record.modifiers !== undefined) bytes += heldByEvaluation(record, other as Fields | undefined, seen);
   return bytes;
 }
 
 /** The evaluated modifier stack stays cached as long as the object it was computed for. */
-function heldByEvaluation(object: Fields, seen: Seen): number {
-  const evaluated: PolyMesh | undefined = cachedEvaluation(object as unknown as SceneObject);
+function heldByEvaluation(object: Fields, newer: Fields | undefined, seen: Seen): number {
+  const evaluated: PolyMesh | undefined = unsharedEvaluation(object as unknown as SceneObject, newer as unknown as SceneObject | undefined);
   return evaluated && evaluated !== object.mesh ? held(evaluated, undefined, seen) : 0;
 }
 

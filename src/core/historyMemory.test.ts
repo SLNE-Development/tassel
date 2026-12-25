@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createImagingService } from '../imaging';
 import { commands } from './commands';
 import { defineCommand, runCommand, updateDocState, type AnyCommand, type CommandContext } from './commands/registry';
 import { HISTORY_BUDGET, MIN_STEPS, historyLimits, pushHistory, retainedBytes, withoutHistory } from './historyMemory';
-import { evaluateObject } from './modifiers/evaluate';
+import { createPrimitive } from './mesh/primitives';
+import { cachedEvaluation, evaluateObject, initModifiers } from './modifiers/evaluate';
 import { activeDoc, createAppState, emptyDocState, withDoc } from './state';
 import type { AppState, DocState, PolyMesh, SceneObject, Texture } from './types';
 
@@ -213,6 +214,51 @@ describe('retainedBytes', () => {
     evaluateObject(a, 'a');
     // The cost is not cached here: ten copies of the positions came with the evaluation.
     expect(retainedBytes(a, moved) - plain).toBeGreaterThanOrEqual(10 * POSITIONS);
+  });
+
+  describe('boolean modifier', () => {
+    const cube = createPrimitive('cube');
+    // Subdivided, so that the result is far larger than what an object itself weighs.
+    const subdivision = { id: 's', type: 'subdivision' as const, enabled: true, levels: 3 };
+    const boolean = { id: 'm', type: 'boolean' as const, enabled: true, operation: 'union' as const, targetId: 'b' };
+    const at = (o: SceneObject, x: number): SceneObject => ({ ...o, transform: { ...o.transform, position: [x, 0, 0] } });
+    const scene = () => state({ objects: { a: { ...object('a', cube), modifiers: [boolean, subdivision] }, b: at(object('b', cube), 0.5) }, order: ['a', 'b'] });
+    const withObject = (s: DocState, o: SceneObject): DocState => ({ ...s, objects: { ...s.objects, [o.id]: o } });
+    /** The evaluated mesh of `a`, computed and therefore cached. */
+    const evaluated = (s: DocState) => evaluateObject(s, 'a').mesh;
+    const size = (m: PolyMesh) => m.positions.length * 8;
+    beforeAll(() => initModifiers());
+
+    // The viewport evaluates on the next frame: the newer object usually is not yet when its step is weighed.
+    for (const newerEvaluated of [false, true]) {
+      const when = newerEvaluated ? 'evaluated' : 'not yet evaluated';
+
+      it(`counts the result left behind by moving the object, the newer one ${when}`, () => {
+        const before = scene();
+        const result = evaluated(before);
+        const after = withObject(before, at(before.objects.a, 0.1));
+        if (newerEvaluated) expect(evaluated(after)).not.toBe(result);
+        expect(retainedBytes(before, after)).toBeGreaterThanOrEqual(size(result));
+      });
+
+      it(`counts nothing for a rename, the newer object ${when}`, () => {
+        const before = scene();
+        const result = evaluated(before);
+        const after = withObject(before, { ...before.objects.a, name: 'z' });
+        if (newerEvaluated) expect(evaluated(after)).toBe(result);
+        expect(retainedBytes(before, after)).toBeLessThan(size(result));
+      });
+    }
+
+    it('keeps one result for an object whose target moved: there is nothing more to count', () => {
+      const before = scene();
+      const first = evaluated(before);
+      const after = withObject(before, at(before.objects.b, 0.7));
+      const second = evaluated(after);
+      expect(second).not.toBe(first);
+      expect(cachedEvaluation(before.objects.a)).toBe(second);
+      expect(retainedBytes(before, after)).toBeLessThan(size(second));
+    });
   });
 
   it('counts inherited images and animation keys', () => {
