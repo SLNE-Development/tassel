@@ -352,7 +352,8 @@ fn chosen_changes(repo: &Repository, head: Option<&Tree>, root: &Path, files: &[
   let index = repo.index().map_err(describe)?;
   let untracked_on_purpose = |file: &str| {
     head.is_some_and(|tree| tree.get_path(Path::new(file)).is_ok())
-      && index.get_path(Path::new(file), 0).is_none()
+      // Stages 1 to 3 are the sides of a conflict: such a file is still tracked.
+      && (0..=3).all(|stage| index.get_path(Path::new(file), stage).is_none())
       && repo.is_path_ignored(file).unwrap_or(false)
   };
   let on_disk = |file: &str| root.join(file).exists() && !untracked_on_purpose(file);
@@ -395,11 +396,23 @@ fn apply_changes(index: &mut Index, changes: &[(String, bool)]) -> Result<(), St
   Ok(())
 }
 
-/// The commit exists, but the index still shows the state before it.
-fn index_behind(commit: &str, error: &str) -> String {
+/// The commit exists, but the index still shows the state before it. With chosen files only those are
+/// reset: a plain `git reset` would also unstage what was not part of the commit.
+fn index_behind(commit: &str, error: &str, chosen: Option<&[(String, bool)]>) -> String {
+  let plain = |path: &str| path.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+  let repair = match chosen {
+    None => "Run `git reset`".to_string(),
+    Some(paths) if paths.len() <= 5 => {
+      let paths: Vec<String> = paths.iter().map(|(path, _)| if plain(path) { path.clone() } else { format!("\"{path}\"") }).collect();
+      format!("Run `git reset -- {}`", paths.join(" "))
+    }
+    Some(_) => format!(
+      "List the committed files with `git show --name-only --no-renames {commit}` and run `git reset -- <paths>` with them"
+    ),
+  };
   format!(
-    "The commit {commit} was made, but the git index could not be updated: {error}. Run `git reset` in the project \
-     folder to repair the index; it keeps your files."
+    "The commit {commit} was made, but the git index could not be updated: {error}. {repair} in the project folder to \
+     repair the index; it keeps your files."
   )
 }
 
@@ -468,7 +481,7 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
     }
     index.write().map_err(describe)
   };
-  update_index().map_err(|e| index_behind(&id.to_string(), &e))?;
+  update_index().map_err(|e| index_behind(&id.to_string(), &e, changes.as_deref()))?;
   let (branch, _) = current_branch(&repo);
   Ok(CommitResult { commit: id.to_string(), branch, files: changed })
 }

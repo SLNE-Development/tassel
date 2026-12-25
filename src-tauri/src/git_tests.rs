@@ -455,8 +455,47 @@ fn a_file_taken_out_of_the_index_but_not_ignored_is_committed_from_disk() {
 
 #[test]
 fn an_index_left_behind_is_explained() {
-  let message = index_behind("1a2b3c", "the index is locked");
-  for part in ["1a2b3c was made", "the index is locked", "`git reset`", "keeps your files"] {
+  let message = index_behind("1a2b3c", "the index is locked", None);
+  for part in ["1a2b3c was made", "the index is locked", "Run `git reset` ", "keeps your files"] {
     assert!(message.contains(part), "{message}");
   }
+}
+
+#[test]
+fn repairing_the_index_after_chosen_files_keeps_other_staged_files() {
+  // A plain `git reset` would unstage what was never part of the commit.
+  let changes = [("chair.tessel".to_string(), false), ("models/old stool.tessel".to_string(), true)];
+  let message = index_behind("1a2b3c", "locked", Some(&changes));
+  assert!(message.contains("`git reset -- chair.tessel \"models/old stool.tessel\"`"), "{message}");
+  assert!(!message.contains("`git reset`"), "{message}");
+
+  let many: Vec<(String, bool)> = (0..200).map(|n| (format!("models/{n}.tessel"), true)).collect();
+  let message = index_behind("1a2b3c", "locked", Some(&many));
+  assert!(message.len() < 500, "{message}");
+  assert!(message.contains("git show --name-only --no-renames 1a2b3c") && message.contains("`git reset -- <paths>`"), "{message}");
+  assert!(!message.contains("`git reset`"), "{message}");
+}
+
+#[test]
+fn an_ignored_file_in_conflict_is_committed_from_disk() {
+  let team = team("git-conflicted-ignored");
+  write(&team.alice, "secret.txt", "base");
+  commit(&team.alice, "Secret", None, Some(&identity())).unwrap();
+  write(&team.alice, ".gitignore", "secret.txt\n");
+  // What `git stash pop` leaves after a conflict: stages 1 to 3 and no stage 0, in a clean repository.
+  let repo = Repository::open(&team.alice).unwrap();
+  let mut index = repo.index().unwrap();
+  let entry = index.get_path(std::path::Path::new("secret.txt"), 0).unwrap();
+  index.remove_path(std::path::Path::new("secret.txt")).unwrap();
+  for stage in 1..=3 {
+    let mut side = git2::IndexEntry { path: entry.path.clone(), ..entry };
+    side.flags = (side.flags & !0x3000) | (stage << 12);
+    index.add(&side).unwrap();
+  }
+  index.write().unwrap();
+  write(&team.alice, "secret.txt", "resolved");
+
+  commit(&team.alice, "Resolve", Some(&chosen(&["secret.txt"])), Some(&identity())).unwrap();
+  assert_eq!(committed(&team.alice), ["chair.tessel", "secret.txt"]);
+  assert!(!Repository::open(&team.alice).unwrap().index().unwrap().has_conflicts());
 }
