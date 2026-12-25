@@ -208,11 +208,12 @@ export const documentCommands = [
     id: 'document.load',
     title: 'Dokument laden',
     description:
-      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
+      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId"). A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
     params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      return open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      const opened = open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      return project.warnings.length > 0 ? { ...opened, warnings: project.warnings } : opened;
     },
   }),
 

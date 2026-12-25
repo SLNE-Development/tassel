@@ -124,7 +124,7 @@ export const setCommands = [
     id: 'set.insert',
     title: 'Set einfügen',
     description:
-      'Include a set in the document BY REFERENCE (not a copy): adds one object that stands for the set\'s whole content, placed by position/rotation/scale, with parameter values for this inclusion. The viewport, screenshots, renders and videos show the set\'s content (with the set\'s own animation); when the set file is saved again every document that includes it shows the new version. ' +
+      'Include a set in the document BY REFERENCE (not a copy): adds one object that stands for the set\'s whole content, placed by position/rotation/scale, with parameter values for this inclusion. The viewport, screenshots and renders show the set\'s content (with the set\'s own animation); when the set file is saved again every document that includes it shows the new version. ' +
       SET_PATH_HINT +
       ' Returns { id, name, path, params (resolved, with defaults) }. Edit the set itself with set_open.',
     params: z.object({
@@ -488,7 +488,7 @@ export const setCommands = [
     description:
       "Show another set for a stretch of the document's timeline (frames from..to): the picture then shows that set with ITS OWN sky, sun and ground, through the document's camera keys, which during the shot are read in the set's coordinates (set_list_outputs gives its cameras and anchors). This is how a shot cuts from set \"Stadt\" into set \"Karte NRW\". " +
       SET_PATH_HINT +
-      ' The viewport shows shots in camera view (timeline camera toggle); screenshots/renders/videos at a frame always show them. Returns the shot.',
+      ' The viewport shows shots in camera view (timeline camera toggle); screenshots/renders at a frame always show them. Returns the shot.',
     params: z.object({
       from: z.number().int().min(0),
       to: z.number().int().min(0),

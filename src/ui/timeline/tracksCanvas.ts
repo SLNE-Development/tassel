@@ -12,8 +12,6 @@ export interface Row {
   lists: readonly Frames[];
   /** Shown / hidden spans of an object with visibility keys, drawn as a bar (`to` exclusive, Infinity = to the end). */
   visibility?: readonly { from: number; to: number; visible: boolean }[];
-  /** Named stretches drawn behind the keys (the shots of the camera row; `to` exclusive). */
-  segments?: readonly { from: number; to: number; label: string }[];
   /** Frame ranges with a problem (anim.check), underlined in red. */
   warnings?: readonly { from: number; to: number }[];
   /** What is wrong on those frames, for the row's tooltip. */
@@ -200,32 +198,8 @@ function spanX(scale: Scale, frame: number, frameCount: number): number {
   return Math.max(-2, Math.min(scale.width + 2, frameX(scale, f)));
 }
 
-/** Shot segments, the visibility bar and warning underlines of a row, behind its keys. */
-function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, top: number, frameCount: number, fontScale: number, palette: Palette): void {
-  if (row.segments) {
-    context.font = `${11 * fontScale}px ${palette.font}`;
-    context.textBaseline = 'middle';
-    row.segments.forEach((segment, i) => {
-      const x0 = spanX(scale, segment.from, frameCount);
-      const x1 = spanX(scale, segment.to, frameCount);
-      if (x1 <= 0 || x0 >= scale.width) return;
-      context.fillStyle = i % 2 === 0 ? palette.raised : palette.lineStrong;
-      context.globalAlpha = 0.9;
-      context.fillRect(x0, top + 2, Math.max(1, x1 - x0 - 1), ROW_HEIGHT - 5);
-      context.globalAlpha = 1;
-      context.fillStyle = palette.accent;
-      context.fillRect(x0, top + 2, 2, ROW_HEIGHT - 5);
-      if (x1 - x0 > 24) {
-        context.save();
-        context.beginPath();
-        context.rect(x0 + 4, top, x1 - x0 - 6, ROW_HEIGHT);
-        context.clip();
-        context.fillStyle = palette.text;
-        context.fillText(segment.label, Math.max(x0 + 5, 4), top + ROW_HEIGHT / 2);
-        context.restore();
-      }
-    });
-  }
+/** The visibility bar and warning underlines of a row, behind its keys. */
+function drawExtras(context: CanvasRenderingContext2D, scale: Scale, row: Row, top: number, frameCount: number, palette: Palette): void {
   if (row.visibility) {
     const y = top + ROW_HEIGHT - 6;
     for (const span of row.visibility) {
@@ -266,8 +240,6 @@ export interface RowsView {
   frameCount: number;
   playhead: number;
   selected: { row: string; frame: number } | null;
-  /** UI font scale for the labels of segments. */
-  fontScale?: number;
   /** A key being dragged: drawn at `to` instead of `from`. */
   drag: { row: string; from: number; to: number } | null;
 }
@@ -288,7 +260,7 @@ export function drawRows(canvas: HTMLCanvasElement, scale: Scale, view: RowsView
     context.fillStyle = palette.line;
     context.fillRect(0, Math.round(top + ROW_HEIGHT) - 1, scale.width, 1);
 
-    drawExtras(context, scale, row, top, view.frameCount, view.fontScale ?? 1, palette);
+    drawExtras(context, scale, row, top, view.frameCount, palette);
 
     marks.fill(0);
     for (const keys of row.lists) mark(keys, scale);

@@ -3,7 +3,6 @@ import { Tooltip } from '@base-ui/react/tooltip';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
-import { VideoDialog } from './timeline/VideoDialog';
 import { CommandPalette } from './CommandPalette';
 import { Dialogs } from './Dialogs';
 import { NewDocDialog } from './minecraft/NewDocDialog';
@@ -59,7 +58,6 @@ export function App() {
         <Preferences />
         <BakeDialog />
         <RenderDialog />
-        <VideoDialog />
         <GitHubDialog />
         <ProjectDialogs />
         <LayoutsDialog />

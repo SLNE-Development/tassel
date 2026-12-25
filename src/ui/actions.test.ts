@@ -27,7 +27,7 @@ describe('actions per document format', () => {
   });
 
   it('offers the free-form tools only in free documents', () => {
-    for (const id of ['add.cube', 'add.text', 'mesh.extrude', 'mode.toggle', 'mode.edit', 'element.vertex', 'uv.pack', 'uv.rotate_right', 'paint.fill', 'bake.open', 'timeline.toggle', 'video.export', 'tool.scale', 'file.import', 'file.export_obj', 'file.export_usdz']) {
+    for (const id of ['add.cube', 'add.text', 'mesh.extrude', 'mode.toggle', 'mode.edit', 'element.vertex', 'uv.pack', 'uv.rotate_right', 'paint.fill', 'bake.open', 'timeline.toggle', 'tool.scale', 'file.import', 'file.export_obj', 'file.export_usdz']) {
       expect(byId(id), id).toBeDefined();
       expect(free.has(id), `${id} in free`).toBe(true);
       expect(minecraft.has(id), `${id} in minecraft`).toBe(false);

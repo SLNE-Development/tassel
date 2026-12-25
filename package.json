@@ -20,13 +20,11 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "lucide-react": "^1.91.0",
     "manifold-3d": "^3.5.5",
-    "mp4-muxer": "^5.2.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
     "three-gpu-pathtracer": "0.0.28",
     "three-mesh-bvh": "0.9.18",
-    "webm-muxer": "^5.1.4",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },

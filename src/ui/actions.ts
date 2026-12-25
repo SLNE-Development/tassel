@@ -85,7 +85,7 @@ export const inEditMode = () => selectDocState(useApp.getState()).edit !== null;
  * Actions that are only offered in free documents, by id prefix; for the action families that are built
  * from other modules (UV, painting, the timeline) and do not all stand for a registry command.
  */
-const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'video.', 'bake.'];
+const freeOnlyPrefixes = ['uv.', 'paint.', 'timeline.', 'bake.'];
 
 /** Whether the action works in a document of this format: its own `formats`, and what its registry command allows. */
 export function actionAllowedIn(action: Pick<Action, 'id' | 'formats' | 'command'>, format: DocFormat): boolean {

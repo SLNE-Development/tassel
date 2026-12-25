@@ -100,7 +100,7 @@ export interface SetShot {
   readonly params: Readonly<Record<string, SetParamValue>>;
   /** The set's own animation runs from this frame at the start of the shot. Default 0. */
   readonly setFrame?: number;
-  /** How the shot begins: a hard cut, or (viewport video only: a cut as well, see docs) a fade. */
+  /** How the shot begins: a hard cut, or a fade (drawn as a cut as well, see docs). */
   readonly transition: SetTransition;
 }
 

@@ -79,8 +79,7 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
   const percent = job.total ? Math.min(100, (job.done / job.total) * 100) : null;
   const elapsed = job.startedAt ? ((job.endedAt ?? now) - job.startedAt) / 1000 : null;
   const finished = isFinished(job.status);
-  const unit = job.kind === 'render' ? a.frames : job.kind === 'batch' ? a.commands : a.steps;
-  const isVideo = job.outputPath !== undefined && /\.(mp4|webm)$/i.test(job.outputPath);
+  const unit = job.kind === 'render' ? a.samples : job.kind === 'batch' ? a.commands : a.steps;
 
   return (
     <li className="group rounded-md border border-line bg-ink/40 px-2 py-1.5 text-[calc(12px*var(--font-scale))]">
@@ -99,7 +98,6 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
       </div>
 
       <div className="mt-1 flex gap-2">
-        {job.preview && <img src={job.preview} alt={a.preview} className="h-14 w-auto shrink-0 rounded border border-line object-contain" />}
         <div className="min-w-0 flex-1 space-y-0.5 text-dim">
           {docName && <div className="truncate">{a.document}: {docName}</div>}
           {job.detail && (
@@ -116,7 +114,7 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
           {job.status !== 'queued' && (
             <div className="tnum truncate">
               {job.total !== null ? a.progress(job.done, job.total, unit) : a.progressOpen(job.done, unit)}
-              {job.rate ? ` · ${job.kind === 'render' ? a.fps(job.rate) : a.perSecond(job.rate)}` : ''}
+              {job.rate ? ` · ${a.perSecond(job.rate)}` : ''}
             </div>
           )}
           {job.current && !finished && <div className="truncate text-faint">{job.current}</div>}
@@ -185,20 +183,11 @@ function JobEntry({ job, now }: { job: Job; now: number }) {
         )}
         <span className="flex-1" />
         {job.outputPath && (
-          <>
-            <Tip label={a.openFolder}>
-              <button aria-label={a.openFolder} className={iconButton} disabled={job.status !== 'done'} onClick={() => revealPath(job.outputPath!)}>
-                <FolderOpen size={13} />
-              </button>
-            </Tip>
-            {isVideo && (
-              <Tip label={a.playVideo}>
-                <button aria-label={a.playVideo} className={iconButton} disabled={job.status !== 'done'} onClick={() => openPath(job.outputPath!)}>
-                  <Play size={13} />
-                </button>
-              </Tip>
-            )}
-          </>
+          <Tip label={a.openFolder}>
+            <button aria-label={a.openFolder} className={iconButton} disabled={job.status !== 'done'} onClick={() => revealPath(job.outputPath!)}>
+              <FolderOpen size={13} />
+            </button>
+          </Tip>
         )}
       </div>
     </li>

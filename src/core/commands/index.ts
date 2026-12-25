@@ -31,14 +31,12 @@ import { renderCommands } from './render';
 import { sceneCommands } from './scene';
 import { sceneOpsCommands } from './sceneOps';
 import { shapeCommands } from './shapes';
-import { shotCommands } from './shots';
 import { studioRenderCommands } from './studioRender';
 import { textureCommands } from './texture';
 import { transactionCommands } from './transaction';
 import { appInfoCommands } from './appInfo';
 import { uvCommands } from './uv';
 import { createValidateCommands } from './validate';
-import { videoCommands } from './video';
 import { viewCommands } from './view';
 import { worldCommands } from './world';
 import { setCommands } from './sets';
@@ -81,8 +79,6 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...animToolCommands,
-  ...shotCommands,
-  ...videoCommands,
   ...studioRenderCommands,
   ...jobCommands,
   ...clipboardCommands,

@@ -101,11 +101,9 @@ describe('job helpers', () => {
     expect(reorder(items, 'B', 1, (s) => s, movable)).toBeNull();
   });
 
-  it('summarises a job without its preview picture', () => {
+  it('summarises a job with its progress in percent', () => {
     const job = startJob({ kind: 'render', title: 'v', total: 4 });
-    job.update({ preview: 'data:image/jpeg;base64,xx', done: 1 });
-    const summary = jobSummary(getJob(job.id)!);
-    expect(summary.preview).toBeUndefined();
-    expect(summary.percent).toBe(25);
+    job.update({ done: 1 });
+    expect(jobSummary(getJob(job.id)!)).toMatchObject({ id: job.id, done: 1, total: 4, percent: 25 });
   });
 });

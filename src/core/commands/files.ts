@@ -143,8 +143,10 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
       }
       const fallbackName = stem(p.name) || 'Import';
       let scene: ImportedScene;
+      let dropped: string[] = [];
       if (p.format === 'tessel') {
-        const project = parseProject(p.text ?? utf8FromBase64(p.base64 ?? '')).state;
+        const { state: project, warnings } = parseProject(p.text ?? utf8FromBase64(p.base64 ?? ''));
+        dropped = warnings;
         if (project.order.length === 0) throw new Error('The project contains no objects, so there is nothing to import (for its materials alone use material.import)');
         scene = projectToScene(project);
       } else {
@@ -162,7 +164,7 @@ Returns objects, groups, materials and textures as { id, name } (materials and t
         reuseMaterials: p.reuseMaterials,
       });
       updateDocState(ctx, () => state);
-      return result;
+      return dropped.length > 0 ? { ...result, warnings: [...dropped, ...result.warnings] } : result;
     },
   }),
 

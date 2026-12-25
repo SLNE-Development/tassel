@@ -67,11 +67,10 @@ const formatsByCommand: Readonly<Record<string, readonly DocFormat[]>> = {
   'mesh.': FREE_ONLY,
   'uv.': FREE_ONLY,
   'modifier.': FREE_ONLY,
-  // PBR materials, baking, keyframe animation and video. (Texture painting, paint.*, works in every format.)
+  // PBR materials, baking, keyframe animation. (Texture painting, paint.*, works in every format.)
   'material.': FREE_ONLY,
   'bake.': FREE_ONLY,
   'anim.': FREE_ONLY,
-  'render.video': FREE_ONLY,
   'texture.normal_from_height': FREE_ONLY,
   // Free-form objects: primitives, text, tubes, raw meshes, booleans, smoothing, baking transforms.
   'scene.add_primitive': FREE_ONLY,

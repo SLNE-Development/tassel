@@ -18,14 +18,14 @@ function requireJob(jobs: JobService, id: string) {
 }
 
 const JOB_FIELDS =
-  '{ id, kind, title, detail?, documentId, documentName?, origin ("agent" = started over MCP, "user"), status (queued | running | paused | done | failed | cancelled), done, total, percent, current?, createdAt, startedAt?, endedAt?, rate (units per second, e.g. frames per second), eta (seconds left), renderer?, width?, height?, outputPath?, result?, error?, errors?, canPause, canCancel }';
+  '{ id, kind, title, detail?, documentId, documentName?, origin ("agent" = started over MCP, "user"), status (queued | running | paused | done | failed | cancelled), done, total, percent, current?, createdAt, startedAt?, endedAt?, rate (units per second), eta (seconds left), renderer?, width?, height?, outputPath?, result?, error?, errors?, canPause, canCancel }';
 
 /** The activity list over MCP: long renders, batches, generators and checks with their progress. */
 export const jobCommands = [
   defineCommand({
     id: 'jobs.list',
     title: 'Aktivitäten auflisten',
-    description: `List the entries of the activity list (what the user sees in the "Aktivität" panel): renders, batches, generators, checks, imports, saves and updates, in queue order, with progress. Each entry: ${JOB_FIELDS}. render_video and batch with "async": true return a jobId at once; poll job_status with it.`,
+    description: `List the entries of the activity list (what the user sees in the "Aktivität" panel): renders, batches, generators, checks, imports, saves and updates, in queue order, with progress. Each entry: ${JOB_FIELDS}. batch with "async": true returns a jobId at once; poll job_status with it.`,
     params: z.object({
       status: z.array(z.enum(jobStatuses)).optional().describe('Only jobs with one of these statuses.'),
       kind: z.array(z.enum(jobKinds)).optional().describe('Only jobs of these kinds.'),
@@ -41,7 +41,7 @@ export const jobCommands = [
   defineCommand({
     id: 'job.status',
     title: 'Aktivität abfragen',
-    description: `The state of one job of the activity list: ${JOB_FIELDS}. A finished render_video job has its file at outputPath; a finished batch job has the batch result in result.`,
+    description: `The state of one job of the activity list: ${JOB_FIELDS}. A finished render job that wrote a file has it at outputPath; a finished batch job has the batch result in result.`,
     params: z.object({ jobId: z.string().min(1) }),
     history: false,
     run(ctx, p) {
@@ -52,7 +52,7 @@ export const jobCommands = [
     id: 'job.cancel',
     title: 'Aktivität abbrechen',
     description:
-      'Cancel a queued or running job (render, batch, ...). A queued job is removed from the queue at once; a running one stops as soon as it can (a batch after the current command, a video after the current frame) and its call fails with a cancellation message. Returns { cancelled }.',
+      'Cancel a queued or running job (render, batch, ...). A queued job is removed from the queue at once; a running one stops as soon as it can (a batch after the current command) and its call fails with a cancellation message. Returns { cancelled }.',
     params: z.object({ jobId: z.string().min(1), reason: z.string().max(200).optional().describe('Shown in the activity list.') }),
     history: false,
     run(ctx, p) {
@@ -66,7 +66,7 @@ export const jobCommands = [
   defineCommand({
     id: 'job.pause',
     title: 'Aktivität pausieren',
-    description: 'Pause (paused: true) or resume (paused: false) a running job that supports it (video renders). Returns { jobId, paused }.',
+    description: 'Pause (paused: true) or resume (paused: false) a running job that supports it (canPause). Returns { jobId, paused }.',
     params: z.object({ jobId: z.string().min(1), paused: z.boolean().default(true) }),
     history: false,
     run(ctx, p) {

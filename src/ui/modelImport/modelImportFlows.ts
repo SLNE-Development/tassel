@@ -7,6 +7,7 @@ import { execute, services } from '../../app/store';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
+import { loadDocument } from '../loadDocument';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 
 const PARENT_MODE_KEY = 'tessel.parentMode';
@@ -72,7 +73,7 @@ export async function openModelPaths(paths: readonly string[]): Promise<void> {
       if (path.toLowerCase().endsWith('.tessel')) {
         const json = await invoke<string>('read_text_file', { path });
         const name = path.split(/[\\/]/).pop()!.replace(/\.tessel$/i, '');
-        await execute('document.load', { json, filePath: path, name });
+        await loadDocument({ json, filePath: path, name });
         continue;
       }
       if (!modelFileKind(path)) {
@@ -110,7 +111,7 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
       }
       const text = await file.text();
       if (kind === 'tessel') {
-        await execute('document.load', { json: text, name: stem });
+        await loadDocument({ json: text, name: stem });
         continue;
       }
       const result = (

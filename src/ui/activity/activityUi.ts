@@ -35,7 +35,7 @@ export function revealPath(path: string): void {
   invoke('reveal_path', { path }).catch(notifyError);
 }
 
-/** Opens a file with the program the system uses for it (a video in the video player). */
+/** Opens a file with the program the system uses for it. */
 export function openPath(path: string): void {
   if (!isTauri()) return;
   invoke('open_path', { path }).catch(notifyError);

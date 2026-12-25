@@ -5,6 +5,7 @@ import { execute, selectDocState, useApp } from '../app/store';
 import { serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
+import { loadDocument } from './loadDocument';
 import { notifyInfo } from './toast';
 
 /** Tabs that can be reopened, the most recently closed last. */
@@ -47,7 +48,7 @@ export function canReopenClosed(): boolean {
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
   if (!doc) return notifyInfo(getT().shell.nothingClosed);
-  await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
+  await loadDocument({ json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
 }
 
 /** Ctrl+C: remembers the selected objects of the active document. */

@@ -297,7 +297,6 @@ export function MenuBar() {
         </Submenu>
         <ActionItem id="item.check" />
         <ActionItem id="render.open" />
-        <ActionItem id="video.export" />
         <MenuSeparator />
         <ActionItem id="preferences.open" />
         <MenuSeparator />
