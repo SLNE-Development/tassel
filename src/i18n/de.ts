@@ -177,6 +177,7 @@ export const de = {
     unsaved: (names: readonly string[]) => `Ungespeichert: ${names.join(', ')} – wird vorher gespeichert.`,
     later: 'Später',
     saveAndRestart: 'Speichern und neu starten',
+    notRestarted: 'Nicht neu gestartet: Es gibt ungespeicherte Änderungen',
     restart: 'Neu starten und installieren',
     rollbackTitle: 'Neue Version startet nicht richtig',
     rollbackText: (current: string, previous: string) =>
@@ -990,6 +991,7 @@ export const de = {
   toasts: {
     failed: 'Das hat nicht geklappt',
     saved: 'Gespeichert',
+    savedStillUnsaved: 'Gespeichert, aber es gibt noch ungespeicherte Änderungen',
     exported: 'Exportiert',
     glbWritten: 'GLB-Datei geschrieben',
     gltfWritten: 'glTF-Datei geschrieben',

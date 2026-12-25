@@ -2,17 +2,17 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Download, RotateCcw, X } from 'lucide-react';
 import { useApp } from '../app/store';
 import { deferUpdate, downloadUpdate, installUpdate, keepVersion, rollback, skipUpdate, useUpdater } from '../app/updater';
-import { documentName, useT } from '../i18n';
+import { documentName, getT, useT } from '../i18n';
 import { saveActiveDoc } from './actions';
 import { execute } from '../app/store';
-import { notifyError } from './toast';
+import { notifyError, notifyInfo } from './toast';
 
 const buttonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
 const quietButton = `${buttonBase} text-dim hover:bg-raised hover:text-text`;
 const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-110`;
 
-/** Saves every document with unsaved changes (asking for a path where there is none). False if one was not saved. */
-async function saveAll(): Promise<boolean> {
+/** Saves every document with unsaved changes (asking for a path where there is none). False if one is still unsaved. */
+export async function saveAll(): Promise<boolean> {
   const app = useApp.getState();
   const previous = app.activeDocId;
   for (const id of app.docOrder) {
@@ -22,7 +22,11 @@ async function saveAll(): Promise<boolean> {
     if (!(await saveActiveDoc()) || useApp.getState().docs[id]?.dirty) return false;
   }
   if (useApp.getState().docs[previous]) await execute('document.switch', { id: previous });
-  return true;
+  // A document saved earlier, or not unsaved at the start, may have changed while the others were written.
+  const { docOrder, docs } = useApp.getState();
+  const unsaved = docOrder.filter((id) => docs[id].dirty).map((id) => documentName(docs[id], getT()));
+  if (unsaved.length > 0) notifyInfo(getT().updates.notRestarted, unsaved.join(', '));
+  return unsaved.length === 0;
 }
 
 function UpdateBody() {

@@ -128,6 +128,7 @@ export const en: Dictionary = {
     unsaved: (names) => `Unsaved: ${names.join(', ')} - will be saved first.`,
     later: 'Later',
     saveAndRestart: 'Save and restart',
+    notRestarted: 'Not restarted: there are unsaved changes',
     restart: 'Restart and install',
     rollbackTitle: 'The new version does not start properly',
     rollbackText: (current, previous) => `Version ${current} failed to start properly several times after the update. Restore the previous version ${previous}?`,
@@ -918,6 +919,7 @@ export const en: Dictionary = {
   toasts: {
     failed: 'That didn’t work',
     saved: 'Saved',
+    savedStillUnsaved: 'Saved, but there are still unsaved changes',
     exported: 'Exported',
     glbWritten: 'GLB file written',
     gltfWritten: 'glTF file written',

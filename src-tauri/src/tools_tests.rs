@@ -209,6 +209,14 @@ fn file_save_reports_the_rename_and_the_object_count() {
   call(&revised, "file_save", json!({ "path": same }));
   assert_eq!(params_of(&revised, "document.mark_saved")["revision"], "r1");
 
+  // What the editor says about the save reaches the caller.
+  let library = json!({ "written": [], "failed": [], "skipped": [{ "textureId": "t1", "location": "a:block/b", "reason": "newer" }] });
+  let marked = json!({ "ok": true, "unsavedChanges": true, "library": library });
+  let reported = Mock::with(move |command, _| (command == "document.mark_saved").then(|| Ok(marked.clone())));
+  let output = call(&reported, "file_save", json!({ "path": same }));
+  assert_eq!(output.value["unsavedChanges"], json!(true));
+  assert_eq!(output.value["library"], library);
+
   // The document's own path must be a project file too: nothing is written over another one.
   let model = dir.path("block.json");
   std::fs::write(&model, "model").unwrap();

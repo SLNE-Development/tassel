@@ -151,15 +151,31 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
   return report;
 }
 
-/** Writes the linked textures of a document whose pixels changed back into their library files. */
+/** What the library files of a state's linked textures hold, as far as this session knows. */
+export function linkedBaselines(lib: TextureLibraryService, state: DocState): Map<string, string | undefined> {
+  const locations = Object.values(state.textures).flatMap((t) => (t.link ? [linkLocation(t.link)] : []));
+  return new Map(locations.map((location) => [location, lib.baseline(location)]));
+}
+
+/**
+ * Writes the linked textures of a document whose pixels changed back into their library files. A file that no
+ * longer holds what `serialized` says (default: what it holds now) has newer pixels, which stay.
+ */
 export async function writeLinkedTextures(
   ctx: CommandContext,
   doc: Doc,
   only?: string,
-): Promise<{ written: { textureId: string; location: string; file: string }[]; failed: { textureId: string; location: string; error: string }[] }> {
+  serialized?: ReadonlyMap<string, string | undefined>,
+): Promise<{
+  written: { textureId: string; location: string; file: string }[];
+  failed: { textureId: string; location: string; error: string }[];
+  skipped?: { textureId: string; location: string; reason: string }[];
+}> {
   const lib = library(ctx);
   const written: { textureId: string; location: string; file: string }[] = [];
   const failed: { textureId: string; location: string; error: string }[] = [];
+  const skipped: { textureId: string; location: string; reason: string }[] = [];
+  const expected = serialized ?? linkedBaselines(lib, doc.state);
   const candidates = only ? [doc.state.textures[only]].filter(Boolean) : pendingWrites(doc.state.textures, (l) => lib.baseline(l));
   for (const texture of candidates) {
     if (!texture.link) continue;
@@ -167,10 +183,12 @@ export async function writeLinkedTextures(
     try {
       if (texture.mimeType !== 'image/png') throw new Error('Only PNG textures can be written to the library');
       const before = lib.baseline(location);
-      // `doc` may be the state a project file was written from. If the library file got newer pixels of this
-      // texture since then (saved or synced meanwhile), they stay.
-      const now = own(ctx.get().docs[doc.id]?.state.textures ?? {}, texture.id);
-      if (now && now.data !== texture.data && now.data === before) continue;
+      // `doc` may be the state a project file was written from: saved or synced since then, the file stays.
+      if (before !== expected.get(location)) {
+        // A texture that had nothing to write then is not worth naming.
+        if (texture.data !== expected.get(location)) skipped.push({ textureId: texture.id, location, reason: 'The library file has newer pixels' });
+        continue;
+      }
       const entry = await lib.write(texture.link, texture.data);
       written.push({ textureId: texture.id, location, file: entry.file });
       // Wherever another open texture linked to the same file still shows the old pixels (now or in its
@@ -194,7 +212,7 @@ export async function writeLinkedTextures(
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { written, failed };
+  return { written, failed, ...(skipped.length > 0 ? { skipped } : {}) };
 }
 
 /** A new texture linked to a library file (with a Java location in Minecraft documents). */

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { testApp, type TestApp } from './minecraft/testing';
-import { MAX_REVISIONS, sameFileContent } from './savedState';
+import { MAX_REVISIONS, revisionOf, sameFileContent } from './savedState';
 import { emptyDocState } from './state';
 
 let t: TestApp;
@@ -71,6 +71,22 @@ describe('document.mark_saved with a revision', () => {
     await t.run('history.goto', { index: 1 });
     await t.run('document.mark_saved', { revision });
     expect(doc().dirty).toBe(true);
+  });
+
+  it('says when the document still has unsaved changes', async () => {
+    await cube();
+    const { revision } = await serialize();
+    await cube();
+    expect(await t.run('document.mark_saved', { revision })).toEqual({ ok: true, unsavedChanges: true });
+    expect(await t.run('document.mark_saved', {})).toEqual({ ok: true });
+  });
+
+  it('forgets the states of a closed document', async () => {
+    await cube();
+    const { id } = doc();
+    const { revision } = await serialize();
+    await t.run('document.close', {});
+    expect(revisionOf(revision, id)).toBeUndefined();
   });
 
   it('works as before without a revision and remembers what is saved', async () => {

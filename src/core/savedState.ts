@@ -16,21 +16,40 @@ export function sameFileContent(a: DocState, b: DocState): boolean {
 /** How many serialized states are remembered; agents also serialize without ever saving. */
 export const MAX_REVISIONS = 16;
 
-/** Oldest first (Map keeps insertion order). */
-const revisions = new Map<string, { docId: string; state: DocState }>();
+/** What the library file of each linked texture held (by location), as far as this session knew. */
+export type Baselines = ReadonlyMap<string, string | undefined>;
 
-/** Remembers a serialized state and returns its token; the same content of a document keeps its token. */
-export function rememberRevision(docId: string, state: DocState): string {
-  const known = [...revisions].find(([, r]) => r.docId === docId && sameFileContent(r.state, state));
+export interface Revision {
+  readonly docId: string;
+  readonly state: DocState;
+  readonly baselines: Baselines;
+}
+
+/** Oldest first (Map keeps insertion order). */
+const revisions = new Map<string, Revision>();
+
+const sameBaselines = (a: Baselines, b: Baselines): boolean => a.size === b.size && [...a].every(([location, data]) => b.has(location) && b.get(location) === data);
+
+/**
+ * Remembers a serialized state and returns its token. The same content of a document keeps its token, unless a
+ * linked library file changed in between: a save still on its way must go on seeing the files as they were.
+ */
+export function rememberRevision(docId: string, state: DocState, baselines: Baselines): string {
+  const known = [...revisions].find(([, r]) => r.docId === docId && sameFileContent(r.state, state) && sameBaselines(r.baselines, baselines));
   const token = known?.[0] ?? newId();
   revisions.delete(token);
-  revisions.set(token, { docId, state });
+  revisions.set(token, { docId, state, baselines });
   if (revisions.size > MAX_REVISIONS) revisions.delete(revisions.keys().next().value!);
   return token;
 }
 
-/** The serialized state of a token; undefined if it is unknown, forgotten or of another document. */
-export function revisionState(token: string, docId: string): DocState | undefined {
+/** What was serialized under a token; undefined if it is unknown, forgotten or of another document. */
+export function revisionOf(token: string, docId: string): Revision | undefined {
   const revision = revisions.get(token);
-  return revision?.docId === docId ? revision.state : undefined;
+  return revision?.docId === docId ? revision : undefined;
+}
+
+/** Drops the states of a closed document. */
+export function forgetRevisions(docId: string): void {
+  for (const [token, revision] of revisions) if (revision.docId === docId) revisions.delete(token);
 }

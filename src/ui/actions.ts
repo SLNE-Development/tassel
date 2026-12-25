@@ -164,8 +164,11 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 }
 
 export async function saveActiveDoc(saveAs = false): Promise<boolean> {
+  const id = useApp.getState().activeDocId;
   const saved = await saveProject({ saveAs });
-  if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
+  const doc = useApp.getState().docs[id];
+  if (saved && doc?.dirty) notifyInfo(getT().toasts.savedStillUnsaved, doc.name);
+  else if (saved) notifySuccess(getT().toasts.saved, doc?.name);
   return saved;
 }
 
