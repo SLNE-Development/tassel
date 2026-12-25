@@ -4,6 +4,8 @@ use std::path::Path;
 
 use base64::Engine;
 
+use crate::shares;
+
 pub async fn read_text(path: &str) -> Result<String, String> {
   let bytes = tokio::fs::read(path)
     .await
@@ -63,6 +65,23 @@ pub fn decode_base64(data: &str) -> Result<Vec<u8>, String> {
 
 pub fn encode_base64(bytes: &[u8]) -> String {
   base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Whether the path leads, or may lead, to another machine or to a device: two separators in front (UNC,
+/// `\\.\`, `\\?\UNC\`) or the NT prefix `\??\`; only a verbatim local drive (`\\?\C:\`) is excepted. On
+/// Windows merely looking up such a path can send the user's NTLM hash to the server, so a path that comes
+/// from the contents of a file must pass this check before the file system sees it. It only looks at the
+/// text, the same way on every system (a mapped drive letter counts as local).
+pub fn is_remote_path(path: &str) -> bool {
+  let bytes = path.as_bytes();
+  let separator = |i: usize| matches!(bytes.get(i), Some(b'/' | b'\\'));
+  if separator(0) && bytes.get(1..3) == Some(b"??".as_slice()) && separator(3) {
+    return true;
+  }
+  if !(separator(0) && separator(1)) {
+    return false;
+  }
+  !matches!(path.strip_prefix(r"\\?\").map(str::as_bytes), Some([drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic())
 }
 
 /// Lower-case file extension without the dot, or an empty string.
@@ -260,19 +279,26 @@ pub const MAX_JAVA_MODEL_BYTES: u64 = 16 * 1024 * 1024;
 /// Largest texture image of a Minecraft model that is read.
 pub const MAX_JAVA_TEXTURE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Splits `namespace:path` (namespace minecraft when absent); None for ids that try to leave their folder or
+/// whose namespace has other characters than Minecraft allows (`a-z 0-9 _ . -`).
+pub fn split_location(location: &str) -> Option<(&str, &str)> {
+  let (namespace, path) = match location.split_once(':') {
+    Some((ns, rest)) => (if ns.is_empty() { "minecraft" } else { ns }, rest),
+    None => ("minecraft", location),
+  };
+  let safe = |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':']);
+  let named = namespace.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b));
+  (named && safe(namespace) && path.split('/').all(safe)).then_some((namespace, path))
+}
+
 /// Where the image of a texture location (`namespace:folder/name`) of a model at `model_path` may be:
 /// in the resource pack the model is part of (`.../assets/<namespace>/textures/<folder>/<name>.png`),
 /// else next to the model (`<name>.png`, then `<folder>/<name>.png`). Locations that try to leave
 /// those folders (`..`, absolute paths, drive letters) have no candidates.
 pub fn java_texture_candidates(model_path: &Path, location: &str) -> Vec<std::path::PathBuf> {
-  let (namespace, texture_path) = match location.split_once(':') {
-    Some((ns, rest)) => (if ns.is_empty() { "minecraft" } else { ns }, rest),
-    None => ("minecraft", location),
-  };
-  let safe = |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['\\', ':']);
-  if !safe(namespace) || !texture_path.split('/').all(safe) {
+  let Some((namespace, texture_path)) = split_location(location) else {
     return Vec::new();
-  }
+  };
   let file = format!("{texture_path}.png");
   let mut candidates = Vec::new();
   if let Some(assets) = model_path.ancestors().find(|dir| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("assets"))) {
@@ -312,7 +338,8 @@ pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
   let mut images = serde_json::Map::new();
   let mut missing: Vec<String> = Vec::new();
   if let Some(textures) = model.get("textures").and_then(serde_json::Value::as_object) {
-    for location in textures.values().filter_map(serde_json::Value::as_str) {
+    // An entry is a location or an object with the location as "sprite".
+    for location in textures.values().filter_map(|entry| entry.get("sprite").unwrap_or(entry).as_str()) {
       if location.starts_with('#') || images.contains_key(location) || missing.iter().any(|m| m == location) {
         continue;
       }
@@ -353,6 +380,15 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
   read_text(&path).await
 }
 
+/// `read_text_file` for a path the user did not pick but that stands in a file (linked assets): it
+/// refuses network and device paths (`is_remote_path`) outside the shares the user chose (`shares`).
+#[tauri::command]
+pub async fn read_linked_text_file(path: String) -> Result<String, String> {
+  require_extension(&path, &TEXT_READ_EXTENSIONS)?;
+  shares::chosen().check(&path)?;
+  read_text(&path).await
+}
+
 /// Reads a 3D file for the UI's import flow and returns it as base64.
 #[tauri::command]
 pub async fn read_binary_file(path: String) -> Result<String, String> {
@@ -370,13 +406,37 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
   write_bytes(&path, contents.as_bytes()).await
 }
 
-/// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable. The
-/// editor polls them to reload linked assets when their file changes.
+/// Colour palettes: `.gpl` GIMP, `.txt` Paint.NET, `.hex` hex list. A list and a command of their own, so that
+/// saving a project (whose path MCP can set) can never overwrite a `.txt` file.
+const PALETTE_EXTENSIONS: [&str; 3] = ["gpl", "txt", "hex"];
+
+#[tauri::command]
+pub async fn write_palette_file(path: String, contents: String) -> Result<(), String> {
+  require_extension(&path, &PALETTE_EXTENSIONS)?;
+  write_bytes(&path, contents.as_bytes()).await
+}
+
+/// Which of these linked paths `read_linked_text_file` and `project_file_times` leave alone, so that the editor
+/// can say why an asset does not reload. Looks at the text only.
+#[tauri::command]
+pub fn refused_paths(paths: Vec<String>) -> Vec<bool> {
+  let shares = shares::chosen();
+  paths.iter().map(|path| shares.refuses(path)).collect()
+}
+
+/// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable, or on a
+/// refused network or device path (not looked at, see `refused_paths`). The editor polls them to reload linked
+/// assets when their file changes.
 #[tauri::command]
 pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+  let shares = shares::chosen();
   let mut times = Vec::with_capacity(paths.len());
   for path in &paths {
     require_extension(path, &["tessel"])?;
+    if shares.refuses(path) {
+      times.push(None);
+      continue;
+    }
     let time = tokio::fs::metadata(path)
       .await
       .ok()
@@ -411,6 +471,7 @@ pub async fn write_obj_export(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::testing::refused_spelling;
 
   #[test]
   fn large_project_files_are_gzipped_and_read_back() {
@@ -464,6 +525,126 @@ mod tests {
   }
 
   #[test]
+  fn palettes_have_extensions_of_their_own() {
+    for palette in ["C:\\a\\palette.gpl", "C:\\a\\palette.TXT", "/home/a/palette.hex"] {
+      assert!(require_extension(palette, &PALETTE_EXTENSIONS).is_ok());
+      assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_err());
+    }
+    for other in ["a.tessel", "a.json", "a.exe"] {
+      assert!(require_extension(other, &PALETTE_EXTENSIONS).is_err());
+    }
+  }
+
+  #[test]
+  fn palette_files_are_written_and_other_files_refused() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-palette-{}", std::process::id()));
+      let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+      write_palette_file(path("a.gpl"), "GIMP Palette\n".into()).await.unwrap();
+      assert_eq!(std::fs::read_to_string(dir.join("a.gpl")).unwrap(), "GIMP Palette\n");
+      assert!(write_palette_file(path("a.tessel"), "x".into()).await.is_err());
+      assert!(!dir.join("a.tessel").exists());
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
+  }
+
+  #[test]
+  fn network_and_device_paths_are_recognised_on_every_system() {
+    let remote = [
+      r"\\server\share\a.png",
+      "//server/share/a.png",
+      r"\/server\share",
+      r"/\server/share",
+      r"\\\server\share",
+      "///server/share",
+      r"\\server",
+      r"\\.\pipe\x",
+      r"\\.\C:\a.png",
+      "//./C:/a.png",
+      r"\\?\UNC\server\share",
+      r"\\?\unc\server\share",
+      r"\\?\GLOBALROOT\Device\Mup\server\share",
+      r"\\?\Volume{0}\a.png",
+      r"\\?\C:a.png",
+      "//?/C:/a.png",
+      r"\??\C:\a.png",
+      r"\??\UNC\server\share",
+      "/??/UNC/server/share",
+    ];
+    for path in remote {
+      assert!(is_remote_path(path), "{path}");
+    }
+    let local = [
+      "",
+      "a.png",
+      "../x.png",
+      r"..\textures\x.png",
+      "a//b.png",
+      "/home/me/a.png",
+      r"\Users\me\a.png",
+      r"C:\textures\a.png",
+      "C:/textures/a.png",
+      r"Z:\mapped\a.png",
+      r"\\?\C:\textures\a.png",
+      r"\\?\d:\a.png",
+      "??/a.png",
+    ];
+    for path in local {
+      assert!(!is_remote_path(path), "{path}");
+    }
+  }
+
+  #[test]
+  fn linked_files_are_not_read_from_remote_paths() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+      let dir = std::env::temp_dir().join(format!("tessel-linked-{}", std::process::id()));
+      std::fs::create_dir_all(&dir).unwrap();
+      let path = dir.join("a.tessel").to_string_lossy().into_owned();
+      std::fs::write(&path, "{}").unwrap();
+      assert_eq!(read_linked_text_file(path.clone()).await.unwrap(), "{}");
+      assert!(read_linked_text_file(dir.join("a.exe").to_string_lossy().into_owned()).await.unwrap_err().contains("must end in"));
+
+      let refused = refused_spelling(&path);
+      assert!(read_linked_text_file(refused.clone()).await.unwrap_err().contains("network"));
+      assert_eq!(project_file_times(vec![refused.clone()]).await.unwrap(), [None]);
+      assert_eq!(refused_paths(vec![refused.clone(), path.clone()]), [true, false]);
+      // A file the user picked is read as before.
+      assert_eq!(read_text_file(refused).await.unwrap(), "{}");
+      std::fs::remove_dir_all(&dir).unwrap();
+    });
+  }
+
+  #[test]
+  fn java_locations_stay_inside_the_pack() {
+    assert_eq!(split_location("block/stone"), Some(("minecraft", "block/stone")));
+    assert_eq!(split_location(":block/stone"), Some(("minecraft", "block/stone")));
+    assert_eq!(split_location("my_mod.a-1:gear"), Some(("my_mod.a-1", "gear")));
+    let refused = [
+      "//server/share:block/x",
+      "a/b:x",
+      r"a\b:x",
+      "..:x",
+      ".:x",
+      "Mod:x",
+      "a b:x",
+      "??:x",
+      "mod:../x",
+      "mod://server/share",
+      r"mod:\\server\share",
+      "mod:C:/x",
+      "mod:a//b",
+      "mod:",
+    ];
+    for location in refused {
+      assert_eq!(split_location(location), None, "{location}");
+      assert!(java_texture_candidates(Path::new("/p/assets/minecraft/models/a.json"), location).is_empty(), "{location}");
+    }
+  }
+
+  #[test]
   fn java_textures_are_looked_up_in_the_resource_pack() {
     let model = Path::new("/packs/p/assets/mymod/models/block/gear.json");
     assert_eq!(
@@ -497,6 +678,12 @@ mod tests {
       std::fs::write(textures.join("stone.png"), &png).unwrap();
       let model = models.join("thing.json");
       std::fs::write(&model, r##"{"textures": {"0": "block/stone", "1": "block/nope", "particle": "#0"}}"##).unwrap();
+      let objects = models.join("objects.json");
+      let entries = r##"{"textures": {"a": {"sprite": "block/stone", "force_translucent": true}, "b": {"sprite": "#a"}, "c": 5}}"##;
+      std::fs::write(&objects, entries).unwrap();
+      let read_objects = read_java_model(&objects.to_string_lossy()).await.unwrap();
+      assert_eq!(read_objects["images"]["block/stone"]["width"], 16);
+      assert_eq!(read_objects["missing"], serde_json::json!([]));
       let read = read_java_model(&model.to_string_lossy()).await.unwrap();
       assert_eq!(read["images"]["block/stone"]["width"], 16);
       assert_eq!(read["images"]["block/stone"]["height"], 32);

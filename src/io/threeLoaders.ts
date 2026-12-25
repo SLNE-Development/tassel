@@ -1,14 +1,16 @@
-// STL, PLY and FBX import through three's loaders.
+// STL and FBX import through three's loaders.
 import { Group, LoadingManager, Mesh } from 'three';
 import type { BufferGeometry, Color, Material as ThreeMaterial, Texture as ThreeTexture } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { defaultMaterial } from '../core/materials';
 import type { ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, toBase64 } from './bytes';
 import { imageSize, sniffImage } from './imageInfo';
 import { convertTree } from './threeImport';
+
+// PLY has a parser of its own: three's loader cannot keep its polygons.
+export { readPly } from './ply';
 
 function single(geometry: BufferGeometry, name: string, format: string): ImportedScene {
   if (!geometry.attributes.position || geometry.attributes.position.count === 0) throw new FileError(`The ${format} file contains no geometry`);
@@ -24,15 +26,6 @@ export function readStl(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
   const scene = single(new STLLoader().parse(bytes.buffer), name, 'STL');
   for (const object of scene.objects) object.smooth = false;
   return scene;
-}
-
-/** PLY (binary or ASCII): one object, with UVs (s/t or u/v, v up) if the file has them. */
-export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedScene {
-  const head = new TextDecoder().decode(bytes.subarray(0, 4));
-  if (!head.startsWith('ply')) throw new FileError('Invalid PLY file: it does not start with "ply"');
-  const geometry = new PLYLoader().parse(bytes.buffer);
-  if (!geometry.index) throw new FileError('The PLY file contains no faces (it is a point cloud), so there is nothing to import');
-  return single(geometry, name, 'PLY');
 }
 
 type FbxMaterial = ThreeMaterial & {

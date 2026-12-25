@@ -36,6 +36,17 @@ describe('element panel edits', () => {
     expect(box.origin).toEqual([4, 2, 5]);
   });
 
+  it('keeps an element inside out when its fields are edited', async () => {
+    const element = { from: [10.1, 0, 0], to: [2.3, 4, 4], faces: { north: { uv: [0, 0, 16, 16], texture: '#a' } } };
+    await execute('document.import_java', { json: JSON.stringify({ elements: [element] }) });
+    const id = selectDocState(useApp.getState()).order[0];
+    for (const [field, value] of [['position', 3.7], ['size', 5], ['pivot', 1], ['position', -0.3]] as const) {
+      const { command, params } = boxParams(current(id), field, 0, value);
+      await execute(command, params);
+      expect(current(id).cuboid.swapped).toEqual([true, false, false]);
+    }
+  });
+
   it('moves only the pivot, and rotates around it', async () => {
     const element = await newElement();
     let edit = boxParams(element, 'pivot', 2, 8);

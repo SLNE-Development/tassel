@@ -106,6 +106,11 @@ describe('link resolution', () => {
       { namespace: 'minecraft', folders: ['block'], count: 1 },
     ]);
   });
+
+  it('keeps every folder of the tree next to its parent', () => {
+    const list = ['surf:block/a', 'surf:block-old/b', 'surf:block/ore/c', 'surf:block.new/d'].map((location) => entry(location, 'project'));
+    expect(libraryTree(list)[0].folders).toEqual(['block', 'block/ore', 'block-old', 'block.new']);
+  });
 });
 
 describe('project config', () => {
