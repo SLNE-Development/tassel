@@ -20,6 +20,7 @@ let kit: {
   bindables: (typeof import('./bindables'))['bindables'];
   coveredCommands: (typeof import('./bindables'))['coveredCommands'];
   matchShortcut: (typeof import('../actions'))['matchShortcut'];
+  matchesAction: (typeof import('../actions'))['matchesAction'];
   runAction: (typeof import('../actions'))['runAction'];
   actionAllowedIn: (typeof import('../actions'))['actionAllowedIn'];
   getAction: (typeof import('../actions'))['getAction'];
@@ -131,6 +132,7 @@ describe('the list of bindables', () => {
       kit.keymap.setActionKeys(action.id, [`Test${i}`]);
       const found = kit.matchShortcut(press(`Test${i}`));
       expect(found?.id, action.id).toBe(action.id);
+      expect(kit.matchesAction(press(`Test${i}`), action.id), action.id).toBe(true);
       await kit.runAction(found!.id);
       expect(spies[0], action.id).toHaveBeenCalledOnce();
       for (const spy of spies) spy.mockRestore();
