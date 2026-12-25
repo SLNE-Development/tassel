@@ -2,7 +2,7 @@
 // commands wrote (Animation.writes), so that two motions on the same frames of the same channel are
 // reported - also later, when the second one has long replaced the keys of the first (the "sign that should
 // shrink and then pop up but ended 20 times too large" case). DOM-free, pure.
-import { holdsBefore } from './animation';
+import { clampFrameRange, holdsBefore } from './animation';
 import { own } from './state';
 import type { AnimWrite, Animation, DocState, Key } from './types';
 
@@ -41,14 +41,18 @@ export function withoutWrites(animation: Animation, drop: (write: AnimWrite) => 
   return kept.length > 0 ? { ...rest, writes: kept } : rest;
 }
 
-/** The log with the ranges of these targets moved like anim.shift_keys moves keys (`from` >= fromFrame moves by delta). */
+/**
+ * The log with the ranges of these targets moved like anim.shift_keys moves keys (`from` >= fromFrame moves by delta).
+ * Moved ranges are cut off to the frame range; entries of which nothing is left are dropped.
+ */
 export function shiftWrites(animation: Animation, targets: (write: AnimWrite) => boolean, fromFrame: number, delta: number): Animation {
   if (!animation.writes) return animation;
-  const writes = animation.writes.map((w) => {
-    if (!targets(w) || w.to < fromFrame) return w;
-    return { ...w, from: w.from >= fromFrame ? w.from + delta : w.from, to: w.to + delta };
+  const writes = animation.writes.flatMap((w) => {
+    if (!targets(w) || w.to < fromFrame) return [w];
+    return clampFrameRange({ ...w, from: w.from >= fromFrame ? w.from + delta : w.from, to: w.to + delta }, 0) ?? [];
   });
-  return { ...animation, writes };
+  const { writes: _, ...rest } = animation;
+  return writes.length > 0 ? { ...rest, writes } : rest;
 }
 
 /**
