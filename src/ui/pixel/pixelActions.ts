@@ -9,9 +9,10 @@ import { suggestedFileName } from '../../bridge/fileNames';
 import { saveImage } from '../../bridge/files';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
+import { paletteExtension, serializePalette, type PaletteFormat } from './palette';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, pixelTools, setPixelSize, swapColors, usePixel, type PixelTool } from './pixelStore';
-import { selectAll, selectionParam, selectNone } from './pixelTools';
+import { selectAll, selectNone, toolSelection } from './pixelTools';
 
 // What the pixel paint UI does: the actions (shortcuts, palette) and the commands behind its buttons.
 
@@ -76,9 +77,12 @@ export const transformTexture = (transform: Record<string, unknown>) => onTextur
 
 export const clearUnusedSpace = () => onTexture((texture) => execute('paint.clear_unused', { textureId: texture.id, ...layerParam(texture) }));
 
-/** Makes the selected pixels transparent (nothing selected: the whole layer, as the command does). */
+/** Makes the selected pixels transparent (nothing selected: the whole layer; of an animated texture only the shown frame). */
 export function clearSelectedPixels(): Promise<void> {
-  return runPixel(() => pixelSession.commit('paint.clear', { selection: selectionParam() }));
+  // While another texture or layer is still loading, the one shown is not the one meant.
+  if (!pixelSession.onTarget) return Promise.resolve();
+  const selection = toolSelection();
+  return runPixel(() => pixelSession.commit('paint.clear', { selection }, { op: 'clear', selection }));
 }
 
 /** The smallest rectangle around the selected pixels, or null when nothing is selected. */
@@ -113,7 +117,12 @@ export function cropToSelection(): Promise<void> {
 // ------------------------------------------------------------------ animation
 
 export const editFrames = (action: 'add' | 'duplicate' | 'remove' | 'move', index: number, to?: number) =>
-  onTexture((texture) => execute('paint.frames', { textureId: texture.id, action, index, ...(to === undefined ? {} : { to }) }));
+  onTexture(async (texture) => {
+    const docId = useApp.getState().activeDocId;
+    await execute('paint.frames', { textureId: texture.id, action, index, ...(to === undefined ? {} : { to }) });
+    // The selection goes with the moved frame, so that the next move takes the same one further.
+    if (action === 'move' && useApp.getState().activeDocId === docId && currentPixelTexture()?.id === texture.id) usePixel.setState({ frame: to });
+  });
 
 export const setAnimation = (texture: Texture, animation: { frametime: number; interpolate: boolean } | null) =>
   runPixel(() => execute('texture.set_animation', { id: texture.id, animation }));
@@ -158,6 +167,20 @@ export function exportTexture(textureId: string): Promise<void> {
   });
 }
 
+/** Saves the colours as a palette file; the browser build can only download it. */
+export function savePalette(colors: readonly string[], format: PaletteFormat): Promise<void> {
+  return runPixel(async () => {
+    const extension = paletteExtension[format];
+    const fileName = `palette.${extension}`;
+    const text = serializePalette(colors, format);
+    if (!isTauri()) return downloadBlob(new Blob([text], { type: 'text/plain' }), fileName);
+    let path = await save({ defaultPath: fileName, filters: [{ name: getT().pixel.panel.paletteFormats[format], extensions: [extension] }] });
+    if (!path) return;
+    if (!path.toLowerCase().endsWith(`.${extension}`)) path += `.${extension}`;
+    await invoke('write_palette_file', { path, contents: text });
+  });
+}
+
 // ------------------------------------------------------------------ actions
 
 type Text = (t: Dictionary) => string;
@@ -186,7 +209,8 @@ const toolKeys: Record<PixelTool, string> = { brush: 'B', eraser: 'E', fill: 'G'
  * grid. Ids start with "pixel.", so they are not caught by the free-only "paint." family.
  */
 export function pixelActionDefs(): Action[] {
-  const base = { formats: MINECRAFT_ONLY, available: inPixelPaint } as const;
+  // Object mode: otherwise the element actions on the same keys (X, Delete, Ctrl+A, Ctrl+D) win over these.
+  const base = { when: 'object', formats: MINECRAFT_ONLY, available: inPixelPaint } as const;
   return [
     ...pixelTools.map((tool) =>
       define({ ...base, id: `pixel.tool_${tool}`, title: (t) => t.pixel.panel.toolAction(t.pixel.panel.toolNames[tool]), keys: [toolKeys[tool]], run: () => usePixel.setState({ tool }) }),

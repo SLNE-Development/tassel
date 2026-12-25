@@ -23,6 +23,7 @@ import { brushColor, currentTarget, isScalarSlot, rememberColor, usePaint } from
 import { paintSession } from '../ui/paint/session';
 import { notifyInfo } from '../ui/toast';
 import { uvGeometry } from '../ui/uv/geometry';
+import { nearestHit, perFrame } from './paintRaycast';
 
 /** What the paint view needs from the viewport engine. */
 export interface PaintHost {
@@ -98,6 +99,8 @@ export class PaintView {
   private last: Hit | null = null;
   private pointer: { x: number; y: number } | null = null;
   private notified = 0;
+  /** The ring is cast once per frame: pointers report far more often than the screen shows. */
+  private readonly ringFrame = perFrame(() => this.updateCursor());
   /** Upload statistics for measurements in development. */
   readonly stats = { uploads: 0 };
 
@@ -122,9 +125,9 @@ export class PaintView {
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.unsubscribe = [
       paintSession.onChange(this.onPixels),
-      usePaint.subscribe(() => this.updateCursor()),
+      usePaint.subscribe(() => this.ringFrame.request()),
       useApp.subscribe((app, previous) => {
-        if (app.workspace !== previous.workspace) this.updateCursor();
+        if (app.workspace !== previous.workspace) this.ringFrame.request();
       }),
     ];
     if (import.meta.env.DEV) (window as unknown as { __tesselPaint: unknown }).__tesselPaint = { view: this, session: paintSession };
@@ -138,6 +141,7 @@ export class PaintView {
     canvas.removeEventListener('pointercancel', this.onPointerUp);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.unsubscribe.forEach((off) => off());
+    this.ringFrame.cancel();
     this.gpu.srgb?.dispose();
     this.gpu.linear?.dispose();
     this.ring.remove();
@@ -236,7 +240,7 @@ export class PaintView {
     target.solid.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), camera);
-    const first = raycaster.intersectObjects(this.host.solids(), false)[0];
+    const first = nearestHit(raycaster, this.host.solids());
     if (!first || first.object !== target.solid || !first.uv || first.faceIndex == null) return null;
 
     // Local scale: how much surface one UV unit covers, against how much surface one pixel sees.
@@ -363,7 +367,7 @@ export class PaintView {
       const events = event.getCoalescedEvents?.() ?? [];
       for (const e of events.length > 0 ? events : [event]) this.sample(e);
     }
-    this.updateCursor();
+    this.ringFrame.request();
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
@@ -376,6 +380,8 @@ export class PaintView {
 
   private readonly onPointerLeave = (): void => {
     this.pointer = null;
+    // Hidden at once, not a frame late.
+    this.ringFrame.cancel();
     this.updateCursor();
   };
 

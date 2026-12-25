@@ -176,8 +176,11 @@ export type PixelOp =
       readonly paint: Omit<PixelPaint, 'color' | 'erase'>;
       readonly selection?: readonly SelectionShape[];
     }
-  /** Moves (or copies) the selected pixels by dx, dy: they replace what is at the destination; a move leaves transparency behind. */
-  | { readonly op: 'move'; readonly selection: readonly SelectionShape[]; readonly dx: number; readonly dy: number; readonly copy: boolean }
+  /**
+   * Moves (or copies) the selected pixels by dx, dy: they replace what is at the destination; a move leaves transparency
+   * behind. `within` limits the destination: pixels that would land outside it are lost.
+   */
+  | { readonly op: 'move'; readonly selection: readonly SelectionShape[]; readonly dx: number; readonly dy: number; readonly copy: boolean; readonly within?: PixelRect }
   /**
    * Copy brush: a pixel brush stroke whose colour comes from the layer itself (as it was before the stroke).
    * copy: from the pixel at +offset (clone stamp); pattern: from `source` repeated over the whole image, aligned

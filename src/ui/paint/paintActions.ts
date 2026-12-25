@@ -53,24 +53,23 @@ export const createTexture = () =>
     if (!material) return;
     const t = getT().paint;
     const size = usePaint.getState().textureSize;
-    const start: Record<PaintSlot, { color: string; neutral?: Record<string, unknown> }> = {
-      baseColor: { color: material.baseColor, neutral: { baseColor: '#ffffff' } },
-      roughness: { color: greyHex(material.roughness), neutral: { roughness: 1 } },
-      metallic: { color: greyHex(material.metallic), neutral: { metallic: 1 } },
-      // Nothing glows until it is painted; the emission colour must be on for the map to show at all.
-      emissive: { color: '#000000', neutral: { emissive: '#ffffff' } },
-      occlusion: { color: '#ffffff' },
-      height: { color: '#808080' },
+    const start: Record<PaintSlot, string> = {
+      baseColor: material.baseColor,
+      roughness: greyHex(material.roughness),
+      metallic: greyHex(material.metallic),
+      // Nothing glows until it is painted.
+      emissive: '#000000',
+      occlusion: '#ffffff',
+      height: '#808080',
     };
-    const { color, neutral } = start[slot];
-    const bind = slot === 'height' ? {} : { materialId: material.id, slot };
-    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color, ...bind })) as { id: string; layerId: string };
+    const bind = slot === 'height' ? {} : { materialId: material.id, slot, neutralize: true };
+    // The document the material is in, even if the tab changes before the command starts.
+    const { activeDocId } = useApp.getState();
+    const { id, layerId } = (await execute('paint.create_texture', { name: t.textureName(material.name, t.slots[slot]), width: size, height: size, color: start[slot], ...bind }, { documentId: activeDocId })) as { id: string; layerId: string };
     usePaint.setState((s) => ({
       activeLayer: { ...s.activeLayer, [id]: layerId },
       heightTexture: slot === 'height' ? { ...s.heightTexture, [material.id]: id } : s.heightTexture,
     }));
-    const changed = neutral && Object.entries(neutral).some(([key, value]) => (material as unknown as Record<string, unknown>)[key] !== value);
-    if (changed) await execute('material.update', { id: material.id, ...neutral });
   });
 
 export const normalFromHeight = (strength: number) =>
@@ -125,6 +124,23 @@ export const updateLayer = (textureId: string, layerId: string, change: { name?:
 
 /** `index` counts from the bottom, like `Texture.layers`. */
 export const moveLayer = (textureId: string, layerId: string, index: number) => run(() => execute('paint.move_layer', { textureId, layerId, index }));
+
+let steps: Promise<unknown> = Promise.resolve();
+
+/** Moves a layer one step up (1) or down (-1). Steps wait for each other: a move takes time, and the next one starts where it ended. */
+export function stepLayer(textureId: string, layerId: string, by: 1 | -1): Promise<unknown> {
+  // The document of the key press, even if the tab changes while a step waits.
+  const documentId = useApp.getState().activeDocId;
+  steps = steps.then(() =>
+    run(async () => {
+      const layers = useApp.getState().docs[documentId]?.state.textures[textureId]?.layers ?? [];
+      const from = layers.findIndex((l) => l.id === layerId);
+      const index = from + by;
+      if (from >= 0 && index >= 0 && index < layers.length) await execute('paint.move_layer', { textureId, layerId, index }, { documentId });
+    }),
+  );
+  return steps;
+}
 
 export { activeLayerOf };
 
