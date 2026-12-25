@@ -449,10 +449,12 @@ export const sceneOpsCommands = [
       const chosen = new Set(given);
       for (const id of ids) {
         const obj = state.objects[id];
-        const above = chosen.has(id) || !obj.asset ? undefined : ancestorsOf(state, id).find((ancestor) => chosen.has(ancestor.id));
+        const editing = state.edit?.objectId === id;
+        const above = chosen.has(id) || !(obj.asset || editing) ? undefined : ancestorsOf(state, id).find((ancestor) => chosen.has(ancestor.id));
         if (above) {
+          const reason = editing ? 'in edit mode (edit.exit leaves it)' : `${obj.instances ? 'an instance set' : 'a placed asset'}, which cannot be mirrored`;
           throw new Error(
-            `"${obj.name}" is below "${above.name}" and would be mirrored with it, but it is ${obj.instances ? 'an instance set' : 'a placed asset'}, which cannot be mirrored. Detach it first (scene.set_parent with parentObjectId: null), or mirror a copy of "${above.name}" (duplicate: true), which leaves out what is below it.`,
+            `"${obj.name}" is below "${above.name}" and would be mirrored with it, but it is ${reason}. Detach it first (scene.set_parent with parentObjectId: null), or mirror a copy of "${above.name}" (duplicate: true), which leaves out what is below it.`,
           );
         }
         if (obj.instances) throw new Error(`"${obj.name}" is an instance set: instance sets cannot be mirrored`);

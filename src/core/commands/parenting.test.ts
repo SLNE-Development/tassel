@@ -730,6 +730,19 @@ describe('mirroring in place with a descendant that cannot be mirrored', () => {
     expect(error).toContain('duplicate: true');
     await run('scene.mirror_objects', { ids: [a], axis: 'x' });
   });
+
+  it('does so for an instance set and for the object in edit mode', async () => {
+    const [a, b, edited] = [await cube('Chosen'), await cube('B'), await cube('Edited')];
+    await run('asset.define', { name: 'T', fromIds: [b] });
+    const set = (await run('instances.add', { asset: 'T', items: [{ position: [1, 0, 0] }], name: 'Set' })).id;
+    await parent(set, a);
+    const refused = () => run('scene.mirror_objects', { ids: [a], axis: 'x', duplicate: false }).catch((e) => String(e));
+    expect(await refused()).toMatch(/"Set" is below "Chosen".*an instance set.*duplicate: true/);
+    await run('scene.set_parent', { ids: [set], parentObjectId: null });
+    await parent(edited, a);
+    await run('edit.enter', { id: edited });
+    expect(await refused()).toMatch(/"Edited" is below "Chosen".*edit\.exit.*duplicate: true/);
+  });
 });
 
 describe('key limit', () => {
