@@ -212,7 +212,7 @@ function RepoList({ parent, onParent }: { parent: string; onParent(path: string)
       ) : (
         <ul className="flex max-h-80 flex-col gap-px overflow-y-auto rounded-md bg-ink p-1 ring-1 ring-line ring-inset">
           {shown.map((repo) => (
-            <li key={repo.fullName} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-raised">
+            <li key={repo.fullName} className="flex items-center gap-2 rounded-item px-2 py-1.5 hover:bg-raised">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-[calc(13px*var(--font-scale))] text-text">
                   <span className="min-w-0 truncate">{repo.fullName}</span>
@@ -392,7 +392,7 @@ export function GitHubDialog() {
       ) : (
         <>
           <div className="flex items-center gap-2.5">
-            {user.avatarUrl && <img src={user.avatarUrl} alt="" className="size-7 rounded-full ring-1 ring-line-strong" />}
+            {user.avatarUrl && <img src={user.avatarUrl} alt="" className="size-[28px] rounded-full ring-1 ring-line-strong" />}
             <div className="min-w-0 flex-1 text-[calc(13px*var(--font-scale))]">
               <div className="truncate text-text">{user.name ?? user.login}</div>
               <div className="truncate text-faint">@{user.login}</div>

@@ -69,7 +69,7 @@ function useLayerThumbnail(layer: PaintLayer, texture: Texture): string | null {
 
 function Thumb({ url }: { url: string | null }) {
   return (
-    <span aria-hidden className="size-7 shrink-0 overflow-hidden rounded-md ring-1 ring-line-strong ring-inset" style={checker}>
+    <span aria-hidden className="size-[28px] shrink-0 overflow-hidden rounded-item ring-1 ring-line-strong ring-inset" style={checker}>
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
     </span>
   );

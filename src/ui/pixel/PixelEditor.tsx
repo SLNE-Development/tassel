@@ -565,7 +565,7 @@ export function PixelEditor() {
   }
 
   const button =
-    'grid h-7 w-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
+    'grid size-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
 
   return (
     <div ref={host} className="absolute inset-0 select-none overflow-hidden bg-[var(--ink)]">

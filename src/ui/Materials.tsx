@@ -208,7 +208,7 @@ function NameField({ material }: { material: Material }) {
 function Thumbnail({ texture }: { texture: Texture | undefined }) {
   const url = useThumbnail(texture);
   return (
-    <span className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink ring-1 ring-line ring-inset">
+    <span className="relative flex size-[28px] shrink-0 items-center justify-center overflow-hidden rounded-item bg-ink ring-1 ring-line ring-inset">
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
       {texture && <LinkBadge texture={texture} />}
     </span>

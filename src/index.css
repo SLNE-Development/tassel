@@ -121,6 +121,7 @@
  * margins stay on --spacing.
  */
 @theme {
+  --min-width-7: var(--row-h);
   --padding-0_5: calc(var(--spacing) * 0.5 * var(--pad-scale));
   --padding-1: calc(var(--spacing) * 1 * var(--pad-scale));
   --padding-1_5: calc(var(--spacing) * 1.5 * var(--pad-scale));
@@ -171,6 +172,8 @@
   --radius: calc(var(--corner) * 2 / 3);
   --radius-sm: calc(var(--corner) * 2 / 3);
   --radius-md: var(--corner);
+  /* Rows of menus and lists, small thumbnails: a pixel inside what holds them. */
+  --radius-item: max(0px, calc(var(--corner) - 1px));
   --radius-lg: calc(var(--corner) * 4 / 3);
   --radius-xl: calc(var(--corner) * 2);
 }

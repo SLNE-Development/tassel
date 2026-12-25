@@ -90,7 +90,9 @@ export const preferencesCommands = [
       base: themeSchema.shape.base.optional().describe('Dark or light; decides derived colours. Default: that of the theme the colours come from, else dark.'),
       from: z.string().optional().describe('Theme to start a new one from.'),
       colors: themeSchema.shape.colors.partial().optional().describe('Colours as "#rrggbb".'),
-    }),
+    })
+      // Without any of these there is nothing to save; the command palette then does not offer it.
+      .refine((p) => p.id !== undefined || p.name !== undefined || p.from !== undefined, { message: 'Give an id to change a theme, or a name or "from" to make one' }),
     run(ctx, p) {
       const { customThemes } = ctx.get().preferences;
       const bare = p.id?.replace(CUSTOM_PREFIX, '');

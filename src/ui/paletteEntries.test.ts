@@ -17,6 +17,10 @@ describe('command palette entries', () => {
     }
   });
 
+  it('does not offer a command that only fails without parameters', () => {
+    expect(ids.has('preferences.theme_save')).toBe(false);
+  });
+
   it('does not offer pure queries', () => {
     for (const id of [
       'app.capabilities', 'jobs.list', 'history.list', 'cuboid.list',

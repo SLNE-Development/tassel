@@ -29,7 +29,7 @@ function Color() {
               <button
                 aria-label={t.useColor(c)}
                 aria-pressed={c === color}
-                className="size-4.5 rounded-md ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
+                className="size-4.5 rounded-item ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
                 style={{ background: c }}
                 onClick={() => void set({ color: c })}
               />
@@ -47,7 +47,7 @@ function Value() {
   const t = useT().paint;
   return (
     <>
-      <span aria-hidden className="size-7 shrink-0 rounded-md ring-1 ring-line-strong ring-inset" style={{ background: greyHex(value) }} />
+      <span aria-hidden className="size-[28px] shrink-0 rounded-md ring-1 ring-line-strong ring-inset" style={{ background: greyHex(value) }} />
       <div className="w-28 shrink-0">
         <UnitSlider label={t.value} value={value} onScrub={(next) => set({ value: next })} onScrubEnd={noop} />
       </div>
