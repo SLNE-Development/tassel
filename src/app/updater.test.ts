@@ -6,30 +6,34 @@ import { useApp } from './store';
 const calls: string[] = [];
 const channels: string[] = [];
 /** Commands answered only when the test says so. */
-const held = new Map<string, () => void>();
+const held = new Map<string, (() => void)[]>();
 const hold = new Set<string>();
 let newest: string | null = '0.4.0';
+let newestBeta: string | null = null;
+const toasts: string[] = [];
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (command: string, args?: { channel?: string }) => {
     calls.push(command);
     if (args?.channel) channels.push(args.channel);
-    if (hold.has(command)) await new Promise<void>((resolve) => held.set(command, resolve));
-    if (command === 'update_check') return { current: '0.3.0', available: newest ? { version: newest, notes: '' } : null };
+    if (hold.has(command)) await new Promise<void>((resolve) => held.set(command, [...(held.get(command) ?? []), resolve]));
+    const version = args?.channel === 'beta' ? (newestBeta ?? newest) : newest;
+    if (command === 'update_check') return { current: '0.3.0', available: version ? { version, notes: '' } : null };
     return undefined;
   },
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
+vi.mock('../ui/toast', () => ({ notifyInfo: (title: string) => toasts.push(title) }));
 
-const { checkForUpdates, downloadUpdate, installUpdate, rollback, setUpdateSettings, useUpdater } = await import('./updater');
+const { checkForUpdates, deferUpdate, downloadUpdate, installUpdate, rollback, skipUpdate, setUpdateSettings, useUpdater } = await import('./updater');
 const { startJob, useJobs } = await import('./jobs');
 
 const count = (command: string) => calls.filter((c) => c === command).length;
-const release = async (command: string) => {
-  await vi.waitFor(() => expect(held.has(command)).toBe(true));
-  held.get(command)!();
-  held.delete(command);
+/** Answers the oldest held call of `command`, or the one at `index`. */
+const release = async (command: string, index = 0) => {
+  await vi.waitFor(() => expect(held.get(command)?.length ?? 0).toBeGreaterThan(index));
+  held.get(command)!.splice(index, 1)[0]();
 };
 
 beforeEach(() => {
@@ -38,6 +42,8 @@ beforeEach(() => {
   held.clear();
   hold.clear();
   newest = '0.4.0';
+  newestBeta = null;
+  toasts.length = 0;
   useApp.setState(createAppState(), true);
   useJobs.setState({ jobs: [] });
   setUpdateSettings({ channel: 'stable', skipped: null, deferred: null });
@@ -252,5 +258,91 @@ describe('the unanswered rollback question', () => {
   it('gives way to what the user asked for', async () => {
     await checkForUpdates(true);
     expect(useUpdater.getState().dialog).toBe('offer');
+  });
+});
+
+describe('a change of channel while a check runs', () => {
+  it.each([
+    ['the old answer comes first', 0],
+    ['the old answer comes last', 1],
+  ])('asks the new channel and offers its version: %s', async (_name, first) => {
+    newestBeta = '0.5.0-beta.1';
+    hold.add('update_check');
+    const stable = checkForUpdates(false);
+    setUpdateSettings({ channel: 'beta' });
+    const beta = checkForUpdates(true);
+    expect(channels).toEqual(['stable', 'beta']);
+    await release('update_check', first);
+    await release('update_check');
+    const statuses = await Promise.all([stable, beta]);
+    expect(statuses.map((s) => s.available?.version)).toEqual(['0.5.0-beta.1', '0.5.0-beta.1']);
+    expect(useUpdater.getState()).toMatchObject({ phase: 'idle', dialog: 'offer', available: { version: '0.5.0-beta.1' } });
+  });
+});
+
+describe('an abandoned download of the previous version', () => {
+  it('does not block installing the update', async () => {
+    useUpdater.setState({ dialog: 'rollback', rollbackTo: '0.2.1' });
+    hold.add('update_rollback_prepare');
+    const restore = rollback(saved);
+    useUpdater.setState({ dialog: null });
+    await installUpdate(saved);
+    expect(count('update_install')).toBe(1);
+    await release('update_rollback_prepare');
+    await restore;
+    expect(count('update_rollback_start')).toBe(0);
+  });
+});
+
+describe('a waiting offer', () => {
+  it('shows the progress when the user asks during a download', async () => {
+    await checkForUpdates(true);
+    hold.add('update_download');
+    const download = downloadUpdate();
+    useUpdater.setState({ progress: 0.42 });
+    await checkForUpdates(false);
+    expect(toasts).toEqual([]);
+    await checkForUpdates(true);
+    expect(toasts).toEqual([expect.stringContaining('42')]);
+    await release('update_download');
+    await download;
+  });
+
+  it.each([
+    ['skipped', skipUpdate],
+    ['put off to the next start', deferUpdate],
+    ['closed', () => useUpdater.setState({ dialog: null })],
+  ])('does not come back once it was %s', async (_name, answer) => {
+    const job = startJob({ kind: 'render', title: 'Still' });
+    await checkForUpdates(false);
+    await checkForUpdates(true);
+    expect(useUpdater.getState().dialog).toBe('offer');
+    answer();
+    job.finish();
+    expect(useUpdater.getState().dialog).toBeNull();
+  });
+
+  it('is dropped when the update is downloading by then', async () => {
+    const job = startJob({ kind: 'render', title: 'Still' });
+    await checkForUpdates(false);
+    hold.add('update_download');
+    const download = downloadUpdate();
+    await vi.waitFor(() => expect(count('update_download')).toBe(1));
+    job.finish();
+    expect(useUpdater.getState().dialog).toBeNull();
+    await release('update_download');
+    await download;
+  });
+
+  it('closes an open restart dialog when a check starts', async () => {
+    await checkForUpdates(true);
+    await downloadUpdate();
+    expect(useUpdater.getState().dialog).toBe('ready');
+    setUpdateSettings({ channel: 'beta' });
+    hold.add('update_check');
+    const again = checkForUpdates(false);
+    expect(useUpdater.getState()).toMatchObject({ phase: 'checking', dialog: null });
+    await release('update_check');
+    await again;
   });
 });

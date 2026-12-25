@@ -142,6 +142,8 @@ export const en: Dictionary = {
     rollback: (version) => `Restore version ${version}`,
     saveAndRollback: (version) => `Save and restore version ${version}`,
     preparing: (version) => `Downloading version ${version} …`,
+    downloading: (percent) => `Downloading update … ${percent} %`,
+    readyStatus: (version) => `Version ${version} is ready to install`,
     busyJobs: 'A render or batch is still running. Wait for it to finish or cancel it, then try again.',
     busyLocked: 'An agent has a document locked. Try again when it is done.',
     stillUnsaved: (names) => `Still unsaved: ${names.join(', ')}. Nothing was started.`,

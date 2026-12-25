@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { isFinished } from '../core/jobs';
 import { compareVersions, updateChannels, type AvailableUpdate, type UpdateChannel, type UpdateService, type UpdateStatus } from '../core/update';
 import { documentName, getT } from '../i18n';
+import { notifyInfo } from '../ui/toast';
 import { startJob, useJobs } from './jobs';
 import { useApp } from './store';
 
@@ -96,10 +97,20 @@ function offerWhenIdle(dialog: 'offer' | 'ready'): void {
     show();
     return;
   }
-  const stop = [useJobs.subscribe(check), useApp.subscribe(check)];
-  function check() {
-    if (busyReason() !== null) return;
+  const stop = [
+    useJobs.subscribe(retry),
+    useApp.subscribe(retry),
+    // The user saw this dialog meanwhile: whatever they answered stands.
+    useUpdater.subscribe((state, before) => {
+      if (state.dialog === dialog || before.dialog === dialog) done();
+    }),
+  ];
+  function done() {
     stop.forEach((unsubscribe) => unsubscribe());
+  }
+  function retry() {
+    if (busyReason() !== null) return;
+    done();
     show();
   }
 }
@@ -109,37 +120,40 @@ export function status(): UpdateStatus {
   return { current, channel, available, lastCheck, phase, ...(progress !== undefined ? { progress } : {}), ...(error ? { error } : {}) };
 }
 
-/** The check that is running, whether someone asked for it, and the channel of the last one. */
-let check: Promise<UpdateStatus> | null = null;
+/** The newest check while it runs, its number, whether someone asked, and the channel of the last answer. */
+let check: { channel: UpdateChannel; done: Promise<UpdateStatus> } | null = null;
+let checks = 0;
 let asked = false;
 let checkedChannel: UpdateChannel | null = null;
 
 /**
  * Looks for a newer version. `interactive`: the user asked, so the dialog opens even for a skipped version.
  * A download that runs or is done stays as it is; only after a change of channel a downloaded update is
- * dropped and the new channel is asked.
+ * dropped and the new channel is asked. A check of another channel overtakes a running one.
  */
 export function checkForUpdates(interactive = false): Promise<UpdateStatus> {
   if (!isTauri()) return Promise.resolve(status());
-  const { phase, settings } = useUpdater.getState();
-  if (phase === 'downloading') return Promise.resolve(status());
+  const { phase, settings, progress } = useUpdater.getState();
+  if (phase === 'downloading') {
+    if (interactive) notifyInfo(getT().updates.downloading(Math.round((progress ?? 0) * 100)));
+    return Promise.resolve(status());
+  }
   if (phase === 'ready' && settings.channel === checkedChannel) {
     if (interactive) useUpdater.setState({ dialog: 'ready' });
     return Promise.resolve(status());
   }
   asked ||= interactive;
-  check ??= runCheck().finally(() => {
-    check = null;
-    asked = false;
-  });
-  return check;
+  if (check?.channel !== settings.channel) check = { channel: settings.channel, done: runCheck(settings.channel, ++checks) };
+  return check.done;
 }
 
-async function runCheck(): Promise<UpdateStatus> {
-  const { channel } = useUpdater.getState().settings;
+async function runCheck(channel: UpdateChannel, number: number): Promise<UpdateStatus> {
+  /** A newer check took over: its answer is the one that counts. */
+  const overtaken = () => number !== checks;
   useUpdater.setState({ phase: 'checking', error: undefined, ...(useUpdater.getState().dialog === 'ready' ? { dialog: null } : {}) });
   try {
     const answer = await invoke<{ current: string; available: AvailableUpdate | null }>('update_check', { channel });
+    if (overtaken()) return check?.done ?? status();
     const newer = answer.available && compareVersions(answer.available.version, answer.current) > 0 ? answer.available : null;
     checkedChannel = channel;
     useUpdater.setState({ current: answer.current, available: newer, lastCheck: Date.now(), phase: 'idle' });
@@ -151,7 +165,13 @@ async function runCheck(): Promise<UpdateStatus> {
       else offerWhenIdle('offer');
     }
   } catch (error) {
+    if (overtaken()) return check?.done ?? status();
     useUpdater.setState({ phase: 'error', error: error instanceof Error ? error.message : String(error), lastCheck: Date.now() });
+  } finally {
+    if (!overtaken()) {
+      check = null;
+      asked = false;
+    }
   }
   return status();
 }
@@ -159,7 +179,7 @@ async function runCheck(): Promise<UpdateStatus> {
 /** Downloads the update in the background (shown in the activity list); offers the restart when done. */
 export async function downloadUpdate(): Promise<void> {
   // A check replaces what the backend would download, so wait for its answer.
-  if (check) await check;
+  if (check) await check.done;
   const available = useUpdater.getState().available;
   if (!available || useUpdater.getState().phase === 'downloading') return;
   useUpdater.setState({ phase: 'downloading', progress: 0, dialog: onItsOwn(null) });
@@ -197,13 +217,12 @@ let closing = false;
 /**
  * Runs `close`, which ends Tessel without asking: only while nothing runs, and only after `save` stored the
  * unsaved documents. Looked up right before closing and again after saving. Does nothing when saving is
- * cancelled. What takes long comes first, in `prepare`, which says whether closing is still wanted.
+ * cancelled.
  */
-async function closeSafely(save: () => Promise<boolean>, close: () => Promise<unknown>, prepare?: () => Promise<boolean>): Promise<void> {
+async function closeSafely(save: () => Promise<boolean>, close: () => Promise<unknown>): Promise<void> {
   if (closing) return;
   closing = true;
   try {
-    if (prepare && !(await prepare())) return;
     assertIdle();
     if (unsavedDocuments(useApp.getState()).length > 0) {
       if (!(await save())) return;
@@ -249,8 +268,10 @@ async function prepareRollback(version: string): Promise<boolean> {
  * installer, so a later click does not load it again.
  */
 export async function rollback(save: () => Promise<boolean>): Promise<void> {
-  const version = useUpdater.getState().rollbackTo;
-  if (version) await closeSafely(save, () => invoke('update_rollback_start'), () => prepareRollback(version));
+  const { rollbackTo, preparing } = useUpdater.getState();
+  // The download has its own guard: one whose dialog was closed must not hold up anything else.
+  if (!rollbackTo || preparing || !(await prepareRollback(rollbackTo))) return;
+  await closeSafely(save, () => invoke('update_rollback_start'));
 }
 
 /** Keeps the version that runs now: no rollback any more. */
