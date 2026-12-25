@@ -123,6 +123,28 @@ export function uniqueName(taken: Iterable<string>, base: string): string {
   }
 }
 
+/**
+ * `uniqueName` for many names in a row: each result counts as taken for the next one. Same names, without
+ * searching the taken ones from the start every time.
+ */
+export function nameAllocator(taken: Iterable<string>): (base: string) => string {
+  const set = new Set(taken);
+  // The lowest number per stem that may still be free; names are only ever added.
+  const from = new Map<string, number>();
+  return (base) => {
+    let name = base;
+    if (set.has(base)) {
+      const stem = base.replace(/\.\d{3}$/, '');
+      let i = from.get(stem) ?? 1;
+      do name = `${stem}.${String(i++).padStart(3, '0')}`;
+      while (set.has(name));
+      from.set(stem, i);
+    }
+    set.add(name);
+    return name;
+  };
+}
+
 export function withDoc(app: AppState, doc: Doc): AppState {
   return { ...app, docs: { ...app.docs, [doc.id]: doc } };
 }
