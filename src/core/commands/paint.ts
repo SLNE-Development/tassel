@@ -3,7 +3,7 @@ import { resolveMaterialId } from '../refs';
 import { colorSchema, textureBytes } from '../materials';
 import { newId, own, uniqueName } from '../state';
 import { blendModes, textureSlots } from '../types';
-import type { DocState, ImagingService, PaintLayer, Texture } from '../types';
+import type { DocState, ImagingService, Material, PaintLayer, Texture, TextureSlot } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 // Texture painting. Core never touches pixels: these commands await the ImagingService (src/imaging) and
@@ -63,6 +63,14 @@ function withLayerData(texture: Layered, index: number, edit: { layer: string; f
 
 const contributes = (layer: PaintLayer) => layer.visible && layer.opacity > 0;
 
+/** The material value of a slot at which its map shows as it is: the two are multiplied. */
+const neutralValues: Partial<Record<TextureSlot, Partial<Material>>> = {
+  baseColor: { baseColor: '#ffffff' },
+  roughness: { roughness: 1 },
+  metallic: { metallic: 1 },
+  emissive: { emissive: '#ffffff' },
+};
+
 const textureId = z.string().describe('Texture id (see texture.list)');
 const layerId = z.string().describe('Layer id (see paint.list_layers)');
 const size = z.number().int().min(16).max(MAX_PAINT_SIZE);
@@ -72,7 +80,7 @@ export const paintCommands = [
   defineCommand({
     id: 'paint.create_texture',
     title: 'Maltextur erstellen',
-    description: `Create a new texture for painting: one base layer filled with color ("#rrggbb", default mid grey). width and height are in pixels (16..${MAX_PAINT_SIZE}, default 1024). With materialId and slot (${textureSlots.join(', ')}) it is put into that material slot right away, so it shows on the objects using the material (they need UVs: uv.unwrap). Scalar maps (roughness, metallic, occlusion, height) are painted as greys. Paint with paint.stroke / paint.fill on the returned layerId. Returns { id, name, layerId }.`,
+    description: `Create a new texture for painting: one base layer filled with color ("#rrggbb", default mid grey). width and height are in pixels (16..${MAX_PAINT_SIZE}, default 1024). With materialId and slot (${textureSlots.join(', ')}) it is put into that material slot right away, so it shows on the objects using the material (they need UVs: uv.unwrap). The material's own value of a slot is multiplied with its map; neutralize: true sets it to neutral in the same step (baseColor #ffffff, roughness 1, metallic 1, emissive #ffffff; the other slots have none), so the map shows as painted. It does nothing without materialId and slot. Scalar maps (roughness, metallic, occlusion, height) are painted as greys. Paint with paint.stroke / paint.fill on the returned layerId. Returns { id, name, layerId }.`,
     params: z.object({
       name: z.string().min(1).default('Paint'),
       width: size.default(1024),
@@ -80,6 +88,7 @@ export const paintCommands = [
       color: colorSchema('Fill colour').default('#808080'),
       materialId: z.string().optional().describe('Material id or name.'),
       slot: z.enum(textureSlots).optional(),
+      neutralize: z.boolean().default(false).describe("Also set the material's own value of the slot to neutral."),
     }),
     async run(ctx, p) {
       if ((p.materialId === undefined) !== (p.slot === undefined)) throw new Error('Pass materialId and slot together, or neither');
@@ -108,7 +117,8 @@ export const paintCommands = [
         const next = { ...s, textures: { ...s.textures, [texture.id]: texture } };
         if (p.materialId === undefined || p.slot === undefined) return next;
         const material = s.materials[p.materialId];
-        return { ...next, materials: { ...s.materials, [material.id]: { ...material, maps: { ...material.maps, [p.slot]: texture.id } } } };
+        const neutral = p.neutralize ? neutralValues[p.slot] : undefined;
+        return { ...next, materials: { ...s.materials, [material.id]: { ...material, ...neutral, maps: { ...material.maps, [p.slot]: texture.id } } } };
       });
       return { id: texture.id, name: texture.name, layerId: layer.id };
     },

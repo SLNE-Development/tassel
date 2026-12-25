@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { textureLink } from '../textureLibrary';
+import { followName, withFaceTexture } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { openJavaModelWithParents, parentModes } from '../minecraft/openModel';
 import { FACTORY_SIDECAR_REASON, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, looksLikeFactorySidecar, looksLikeItemDefinition } from '../modelFiles';
@@ -11,7 +12,7 @@ import { validateJavaModel } from '../minecraft/validate';
 import { capabilities, isJavaVersion, javaVersions } from '../minecraft/versions';
 import { resolveGroupId } from '../refs';
 import { addDoc, createDoc, own, uniqueName } from '../state';
-import { guiLights } from '../types';
+import { cuboidFaces, guiLights } from '../types';
 import type { DocState, JavaModelSettings } from '../types';
 import { resolveTextureId } from './cuboid';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -35,8 +36,12 @@ function settingsResult(state: DocState) {
   };
 }
 
-function updateJava(ctx: CommandContext, update: (java: JavaModelSettings) => JavaModelSettings) {
-  updateDocState(ctx, (s) => ({ ...s, java: update(requireJava(s)) }));
+/** `follow`: a variable that the change gives another texture; the faces that use it go along. */
+function updateJava(ctx: CommandContext, update: (java: JavaModelSettings) => JavaModelSettings, follow?: string) {
+  updateDocState(ctx, (s) => {
+    const next = { ...s, java: update(requireJava(s)) };
+    return follow === undefined ? next : followName(s, next, follow);
+  });
 }
 
 export const minecraftCommands = [
@@ -76,13 +81,19 @@ export const minecraftCommands = [
       const { particle: _p, ...rest } = p;
       const set = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
       const parentChanged = p.parent !== undefined && p.parent !== state.java?.parent;
+      // Setting the particle replaces the reference the file had for it, and takes the "#particle" faces along.
+      const particleSet = particle !== undefined && (particle === null || particle !== state.java?.particle);
       updateJava(ctx, (java) => {
-        const next = { ...java, ...set, ...(particle !== undefined ? { particle } : {}) };
+        let next = { ...java, ...set, ...(particle !== undefined ? { particle } : {}) };
+        if (particleSet && java.textureRefs?.particle !== undefined) {
+          const { particle: _ref, ...textureRefs } = java.textureRefs;
+          next = { ...next, textureRefs };
+        }
         // A snapshot of the old parent chain no longer applies.
         if (!parentChanged || !next.inherited) return next;
         const { inherited: _old, ...without } = next;
         return without;
-      });
+      }, particleSet ? 'particle' : undefined);
       // It was shown: show the new parent instead.
       if (parentChanged && state.java?.inherited && p.parent) await refreshParent(ctx).catch(() => undefined);
       return settingsResult(docState(ctx));
@@ -93,7 +104,7 @@ export const minecraftCommands = [
     id: 'minecraft.set_texture',
     title: 'Texturpfad setzen',
     description:
-      'Set where a texture of a Minecraft Java model lives: namespace (e.g. "minecraft" or your mod id), folder (e.g. "block" or "item/tools"; "" = directly under textures/), key (the texture variable faces refer to as "#key"; unique in the model) and name (the file name without .png). The model refers to it as "namespace:folder/name" (namespace left out for minecraft). Returns the texture with its location.',
+      'Set where a texture of a Minecraft Java model lives: namespace (e.g. "minecraft" or your mod id), folder (e.g. "block" or "item/tools"; "" = directly under textures/), key (the texture variable faces refer to as "#key"; unique in the model; "aliases" are its other variables, which move with it; address the texture by one of them to rename that one. To give one variable another texture, set it as the key of that texture: only the faces using it follow) and name (the file name without .png). The model refers to it as "namespace:folder/name" (namespace left out for minecraft). Returns the texture with its location.',
     params: z.object({
       texture: z.string().describe('Texture id, name or variable.'),
       namespace: z.string().min(1).optional(),
@@ -105,21 +116,60 @@ export const minecraftCommands = [
       const state = docState(ctx);
       const id = resolveTextureId(state, p.texture);
       const texture = state.textures[id];
-      if (p.key !== undefined && p.key !== texture.java?.key && Object.values(state.textures).some((t) => t.java?.key === p.key)) {
-        throw new Error(`The texture variable "${p.key}" is already used by another texture`);
+      const reference = p.texture !== 'particle' && p.texture !== texture.name && state.java?.textureRefs?.[p.texture] !== undefined;
+      if (p.key !== undefined && reference) {
+        throw new Error(`"${p.texture}" is a reference to another variable; address the texture by its id to rename its variable`);
       }
+      // Addressed by an alias, `key` renames that variable; otherwise the texture's own.
+      const alias = p.key !== undefined && texture.java?.aliases?.includes(p.texture) ? p.texture : undefined;
+      const oldKey = texture.java?.key;
+      const renamed = alias ?? oldKey;
+      // A variable can be taken from a texture that keeps another one.
+      const owner = p.key !== undefined && p.key !== oldKey ? Object.values(state.textures).find((t) => t.java?.key === p.key) : undefined;
+      if (owner && !owner.java!.aliases?.length) throw new Error(`The texture variable "${p.key}" is already used by another texture`);
       if (p.key === 'particle' || p.key === 'missing') throw new Error(`"${p.key}" cannot be used as a texture variable`);
+      const key = (alias ? oldKey : p.key) ?? oldKey ?? '0';
+      const { aliases: _aliases, ...ref } = texture.java ?? {};
+      const aliases = [...new Set(texture.java?.aliases?.map((a) => (a === alias ? p.key! : a)))].filter((a) => a !== key);
       const java = {
+        ...ref,
         namespace: p.namespace ?? texture.java?.namespace ?? 'minecraft',
         folder: (p.folder ?? texture.java?.folder ?? 'block').replace(/^\/+|\/+$/g, ''),
-        key: p.key ?? texture.java?.key ?? '0',
+        key,
+        ...(aliases.length > 0 ? { aliases } : {}),
       };
       updateDocState(ctx, (s) => {
         const next = { ...s.textures[id], java, ...(p.name ? { name: p.name } : {}) };
         // A linked texture follows its new location (the library may not have a file there yet: it then shows as missing).
         const moved = next.link && (p.namespace !== undefined || p.folder !== undefined || p.name !== undefined);
         const link = moved ? textureLink({ java: next.java, name: next.name }) : null;
-        return { ...s, textures: { ...s.textures, [id]: link ? { ...next, link } : next } };
+        const textures = { ...s.textures, [id]: link ? { ...next, link } : next };
+        if (p.key === undefined || p.key === renamed) return { ...s, textures };
+        // The variable is taken from whichever texture had it.
+        for (const other of Object.values(textures)) {
+          if (other.id === id || !other.java || (other.java.key !== p.key && !other.java.aliases?.includes(p.key))) continue;
+          const { aliases: names = [], ...theirs } = other.java;
+          const rest = names.filter((a) => a !== p.key);
+          const theirKey = theirs.key === p.key ? rest.shift()! : theirs.key;
+          textures[other.id] = { ...other, java: { ...theirs, key: theirKey, ...(rest.length > 0 ? { aliases: rest } : {}) } };
+        }
+        // References to the renamed variable follow it, and so do the faces that name it. "#particle" stays: it
+        // means the particle, whatever the variable of its texture is.
+        const refs = { ...s.java?.textureRefs };
+        delete refs[p.key];
+        const objects = { ...s.objects };
+        if (renamed !== undefined && renamed !== 'particle') {
+          for (const [name, value] of Object.entries(refs)) if (value === `#${renamed}`) refs[name] = `#${p.key}`;
+          for (const obj of Object.values(s.objects)) {
+            const named = cuboidFaces.filter((f) => obj.cuboid?.faces[f].variable === renamed && obj.cuboid.faces[f].texture === id);
+            if (named.length === 0) continue;
+            const faces = { ...obj.cuboid!.faces };
+            for (const f of named) faces[f] = withFaceTexture(faces[f], id, p.key === key ? undefined : p.key);
+            objects[obj.id] = { ...obj, cuboid: { ...obj.cuboid!, faces } };
+          }
+        }
+        const settings = s.java && { ...s.java, ...(s.java.textureRefs ? { textureRefs: refs } : {}) };
+        return followName(s, { ...s, objects, textures, ...(settings ? { java: settings } : {}) }, p.key);
       });
       const updated = docState(ctx).textures[id];
       return { id, name: updated.name, ...updated.java, location: textureLocation(updated), linked: !!updated.link };
@@ -142,7 +192,7 @@ export const minecraftCommands = [
     id: 'minecraft.validate',
     title: 'Modell prüfen',
     description:
-      'Check a Minecraft Java model for problems the game would reject or show wrongly: texture names, namespaces and folders outside [a-z0-9._/-], elements outside the allowed coordinate range (-16..32 px), rotations the target version cannot express, faces with a UV of zero width or height, faces without a texture, and elements under a generated parent. Returns { valid (no errors), issues: [{ severity, code, message, objectId?, textureId? }] }.',
+      'Check a Minecraft Java model for problems the game would reject or show wrongly: texture names, namespaces and folders outside [a-z0-9._/-], elements outside the allowed coordinate range (-16..32 px), rotations the target version cannot express, faces with a UV of zero width or height, faces without a texture, texture variables that lead nowhere (in a model without a parent), and elements under a generated parent. Returns { valid (no errors), issues: [{ severity, code, message, objectId?, textureId? }] }.',
     params: z.object({}),
     history: false,
     run(ctx) {

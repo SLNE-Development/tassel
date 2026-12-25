@@ -22,6 +22,7 @@ import { createRenderer } from './render';
 import { installTextureLibrary, startLibraryWatch } from './texlib';
 import { registerStudioPanels } from './ui/studio/studioPanels';
 import { App } from './ui/App';
+import { AppErrorBoundary } from './ui/ErrorFallbacks';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
@@ -74,6 +75,8 @@ if (import.meta.env.DEV) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </StrictMode>,
 );

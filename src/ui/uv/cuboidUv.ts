@@ -63,5 +63,22 @@ export function dragBox(start: Box, handle: Handle, dx: number, dy: number, step
   return { x: tidy(left), y: tidy(top), w: tidy(right - left), h: tidy(bottom - top) };
 }
 
+/**
+ * The UV rectangle while dragging from `start`, the rectangle at the start of the drag: its mirroring
+ * holds for the whole movement, also through zero size, where a rectangle cannot say which way it faces.
+ */
+export const dragUv = (start: UvRect, handle: Handle, dx: number, dy: number, step: number, size: readonly [number, number]): UvRect =>
+  boxToUv(dragBox(uvToBox(start), handle, dx, dy, step, size), start);
+
+/**
+ * Where the image of a texture goes so that the UV area of `size` shows frame `frame` of its `frames`:
+ * animation frames are stacked top to bottom and a face's UVs address one of them. The rest is clipped.
+ */
+export const frameImage = (size: readonly [number, number], frames: number, frame: number): { y: number; width: number; height: number } => ({
+  y: tidy(-frame * size[1]),
+  width: size[0],
+  height: size[1] * frames,
+});
+
 /** Which edge of the rectangle the top of the texture lies on after a clockwise rotation. */
 export const topEdge = (rotation: number): 'n' | 'e' | 's' | 'w' => (['n', 'e', 's', 'w'] as const)[(rotation / 90) % 4];

@@ -5,6 +5,8 @@ import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
 import { CommandPalette } from './CommandPalette';
 import { Dialogs } from './Dialogs';
+import { DialogErrorBoundary } from './ErrorFallbacks';
+import { useUi } from './uiStore';
 import { NewDocDialog } from './minecraft/NewDocDialog';
 import { ModelImportDialogs } from './modelImport/ModelImportDialogs';
 import { Preferences } from './Preferences';
@@ -17,7 +19,7 @@ import { useFormatGuards } from './formatGuards';
 import { useShortcuts } from './useShortcuts';
 import { GitHubDialog } from './projects/GitHubDialog';
 import { ProjectDialogs } from './projects/ProjectDialogs';
-import { DockMenu, DockOverlay, DockSide } from './layout/Dock';
+import { DockFit, DockMenu, DockOverlay, DockSide } from './layout/Dock';
 import { LayoutsDialog } from './layout/LayoutMenu';
 import { KeymapDialog } from './KeymapDialog';
 import { UpdateDialog } from './UpdateDialog';
@@ -43,22 +45,50 @@ export function App() {
             <Centre />
             <DockSide side="right" />
           </div>
+          <DockFit />
           <StatusBar />
         </div>
-        <CommandPalette />
+        {/* A dialog that fails renders a small bar instead of taking the app down; dialogs with an open flag in the ui store can be dismissed through it. */}
+        <DialogErrorBoundary onDismiss={() => useUi.setState({ paletteOpen: false })}>
+          <CommandPalette />
+        </DialogErrorBoundary>
         <Dialogs />
-        <NewDocDialog />
-        <ModelImportDialogs />
-        <Preferences />
-        <BakeDialog />
-        <RenderDialog />
-        <GitHubDialog />
-        <ProjectDialogs />
-        <LayoutsDialog />
-        <KeymapDialog />
-        <UpdateDialog />
-        <AgentToolDialogs />
-        <SceneDialogs />
+        <DialogErrorBoundary onDismiss={() => useUi.setState({ newDocOpen: false })}>
+          <NewDocDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <ModelImportDialogs />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary onDismiss={() => useUi.setState({ preferencesOpen: false })}>
+          <Preferences />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <BakeDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <RenderDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <GitHubDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <ProjectDialogs />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <LayoutsDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary onDismiss={() => useUi.setState({ keymapOpen: false })}>
+          <KeymapDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <UpdateDialog />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <AgentToolDialogs />
+        </DialogErrorBoundary>
+        <DialogErrorBoundary>
+          <SceneDialogs />
+        </DialogErrorBoundary>
         <DockMenu />
         <DockOverlay />
         <Toasts />

@@ -24,7 +24,7 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
-import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
+import { effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
@@ -400,6 +400,13 @@ export function dispatch(id: string, params?: unknown): Promise<unknown> {
   return execute(id, params).catch(notifyError);
 }
 
+/** Unlinks a placed asset (the properties panel's button). */
+export async function unlinkAsset(id: string): Promise<void> {
+  const result = (await dispatch('asset.unlink', { ids: [id] })) as { warnings?: string[] } | undefined;
+  // The texts come from the command, like error messages.
+  if (result?.warnings) notifyInfo(getT().prefabs.unlink, result.warnings.join(' '));
+}
+
 // --- Shortcuts -------------------------------------------------------------------------------
 
 interface Combo {
@@ -410,16 +417,15 @@ interface Combo {
 }
 
 function parseCombo(text: string): Combo {
-  const parts = text.split('+');
-  const key = parts.pop()!;
+  const parts = splitCombo(text);
+  const key = parts.pop() ?? '';
   return { key: key.toLowerCase(), ctrl: parts.includes('Ctrl'), shift: parts.includes('Shift'), alt: parts.includes('Alt') };
 }
 
 /** Label for a combo in the current UI language: "Ctrl+Shift+Z" becomes "Strg+Umschalt+Z" in German. */
 export function formatCombo(text: string): string {
   const { numpad, ...names } = getT().keys;
-  return text
-    .split('+')
+  return splitCombo(text)
     .map((part) => (names as Record<string, string>)[part] ?? part.replace(/^Numpad/, numpad))
     .join('+');
 }
@@ -427,8 +433,19 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && action.editKeys) || effectiveKeys(action);
-  return keys?.[0] ? formatCombo(keys[0]) : undefined;
+  const editKeys = edit ? editModeKeys(action) : undefined;
+  // The user's keys apply in edit mode too, but a key the mode gives to another action (F: Fill) is not this one's.
+  const key = editKeys ? editKeys.find((k) => !takenInEditMode(action, k)) : effectiveKeys(action)?.[0];
+  return key ? formatCombo(key) : undefined;
+}
+
+/** Whether edit mode runs another action for this combo (bindings are tried in this order, see `matchShortcut`). */
+function takenInEditMode(action: Action, text: string): boolean {
+  const combo = parseCombo(text);
+  const first = bindings.find(
+    (b) => b.mode === 'edit' && b.combo.key === combo.key && b.combo.ctrl === combo.ctrl && b.combo.shift === combo.shift && b.combo.alt === combo.alt,
+  );
+  return first !== undefined && first.action !== action;
 }
 
 /**
@@ -441,10 +458,16 @@ export function shortcutLabel(actionId: string): string | undefined {
 
 type Mode = 'object' | 'edit';
 
+/** The keys of an action in edit mode: its own `editKeys`, unless the user assigned keys, which then apply there too. */
+function editModeKeys(action: Action, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
+  if (!action.editKeys) return undefined;
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.editKeys;
+}
+
 function buildBindings(overrides: KeymapOverrides) {
   return actions.flatMap((action) => {
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
-    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
 
@@ -453,6 +476,40 @@ let bindings = buildBindings(useKeymap.getState().overrides);
 useKeymap.subscribe((state) => {
   bindings = buildBindings(state.overrides);
 });
+
+/** The part of the Keyboard Map API (`navigator.keyboard.getLayoutMap()`) the Option matching needs. */
+export interface LayoutMap {
+  get(code: string): string | undefined;
+}
+
+// Option+letter is matched by the layout's base character of the physical key. Chromium (WebView2) offers the
+// Keyboard Map API; Safari/WKWebView on macOS does not, and there the match falls back to assuming a QWERTY
+// layout (event.code "KeyA" is "a"), which is wrong on e.g. AZERTY or QWERTZ for the keys that differ.
+let layoutMap: LayoutMap | null = null;
+
+/** Replaces the cached layout map (tests inject one; null restores the QWERTY fallback). */
+export function setLayoutMap(map: LayoutMap | null): void {
+  layoutMap = map;
+}
+
+type KeyboardApi = { getLayoutMap?(): Promise<LayoutMap>; addEventListener?(type: 'layoutchange', listener: () => void): void };
+
+function loadLayoutMap(keyboard: KeyboardApi): void {
+  keyboard
+    .getLayoutMap?.()
+    .then((map) => {
+      layoutMap = map;
+    })
+    .catch(() => {});
+}
+
+if (typeof navigator !== 'undefined') {
+  const keyboard = (navigator as Navigator & { keyboard?: KeyboardApi }).keyboard;
+  if (keyboard?.getLayoutMap) {
+    loadLayoutMap(keyboard);
+    keyboard.addEventListener?.('layoutchange', () => loadLayoutMap(keyboard));
+  }
+}
 
 /** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
 const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
@@ -472,7 +529,16 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
     (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
     combo.alt === event.altKey &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key);
+    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && (combo.key === key || altCodeMatch(combo.key)));
+  // With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
+  // Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
+  const altCodeMatch = (comboKey: string) => {
+    if (!event.altKey || event.ctrlKey || /^[a-z0-9]$/i.test(event.key) || !/^[a-z0-9]$/.test(comboKey)) return false;
+    // The layout's own base character for this physical key (AZERTY: KeyQ is "a"), when the browser can tell.
+    const base = layoutMap?.get(event.code)?.toLowerCase();
+    if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
+    return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
+  };
   // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
   return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

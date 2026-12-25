@@ -1,11 +1,12 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { PickMenu } from '../controls';
-import { LiveEdit } from '../live';
+import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
+import { layerRowKeyDown } from '../rowKeys';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { AnimationPanel } from './AnimationPanel';
@@ -13,6 +14,7 @@ import { ColorPanel } from './ColorPanel';
 import { ImageMenu } from './ImageMenu';
 import { addPixelLayer, flattenPixelLayers, mergePixelLayerDown, removePixelLayer, selectPixelLayer, updatePixelLayer } from './pixelActions';
 import { pixelLayer, usePixel, usePixelTexture } from './pixelStore';
+import { selectNone } from './pixelTools';
 
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 const sectionTitle = 'text-[calc(12px*var(--font-scale))] font-semibold text-dim';
@@ -40,7 +42,10 @@ function TextureRow({ texture, active }: { texture: Texture; active: boolean }) 
       <button
         aria-current={active}
         className={`flex h-9 w-full items-center gap-2 rounded-md pr-2 pl-1 text-left ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
-        onClick={() => usePixel.setState({ textureId: texture.id, frame: 0, playing: false, selection: null })}
+        onClick={() => {
+          selectNone();
+          usePixel.setState({ textureId: texture.id, frame: 0, playing: false });
+        }}
       >
         <Thumb url={thumbnail} />
         <span className="min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] text-text">{texture.name}</span>
@@ -75,28 +80,7 @@ function Textures({ current }: { current: Texture | undefined }) {
 
 // ------------------------------------------------------------------ layers
 
-/**
- * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command re-encodes
- * the texture, so the next drag waits for it instead of running into it.
- */
-function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
-  const state = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous: Promise<void> }>({ edit: null, last: Promise.resolve(), previous: Promise.resolve() });
-  return {
-    scrub(params) {
-      const s = state.current;
-      const edit = (s.edit ??= new LiveEdit());
-      s.last = s.previous.then(() => edit.apply('paint.update_layer', params));
-      return s.last;
-    },
-    end() {
-      const s = state.current;
-      s.previous = s.last;
-      s.edit = null;
-    },
-  };
-}
-
-function LayerRow({ texture, layer, active }: { texture: Texture; layer: PaintLayer; active: boolean }) {
+function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer: PaintLayer; active: boolean; tabStop: boolean }) {
   // The layer's image as a texture of its own: the thumbnail cache follows the object, which changes with the layer.
   const asTexture = useMemo<Texture>(() => ({ ...texture, id: layer.id, data: layer.data, mimeType: 'image/png', layers: undefined, animation: undefined }), [layer.data, layer.id, texture.width, texture.height]);
   const thumbnail = useThumbnail(asTexture);
@@ -105,8 +89,10 @@ function LayerRow({ texture, layer, active }: { texture: Texture; layer: PaintLa
   return (
     <li
       aria-current={active}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      tabIndex={tabStop ? 0 : -1}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectPixelLayer(texture.id, layer.id)}
+      onKeyDown={(e) => layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id) })}
     >
       {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
@@ -187,8 +173,8 @@ function Layers({ texture }: { texture: Texture }) {
         </div>
       ) : (
         <ul aria-label={t.paint.layers} className="flex flex-col gap-px">
-          {[...layers].reverse().map((layer) => (
-            <LayerRow key={layer.id} texture={texture} layer={layer} active={layer === active} />
+          {[...layers].reverse().map((layer, row) => (
+            <LayerRow key={layer.id} texture={texture} layer={layer} active={layer === active} tabStop={active ? layer === active : row === 0} />
           ))}
         </ul>
       )}

@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { partMaterial, syncInstance } from '../assets/model';
 import { defaultMaterial, materialFields } from '../materials';
 import { REFS_HINT, resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { textureSlots } from '../types';
-import type { DocState, Material, TextureSlot } from '../types';
+import type { AssetDef, DocState, Material, SceneObject, TextureSlot } from '../types';
 import { defineCommand, docState, updateDocState } from './registry';
 
 /** The material for an id or a name (exact, or a glob that matches exactly one material). */
@@ -19,11 +20,93 @@ function materialNames(state: DocState, exceptId?: string): string[] {
     .map((m) => m.name);
 }
 
-/** Returns `state` with the material assigned to the objects; objects that already have it keep their identity. */
+// A placed asset takes its materials from the asset's parts and its own `asset.overrides` (part name or '*' ->
+// material id); its `materialId` is derived from them. So the commands here change the overrides of such an
+// object, never its `materialId` alone and never the asset definition (except when a material is deleted).
+
+type Overrides = Readonly<Record<string, string>>;
+
+function placedAsset(state: DocState, obj: SceneObject): AssetDef | undefined {
+  return obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
+}
+
+/** The material of every part of a placed asset, else the object's one material. */
+export function shownMaterials(state: DocState, obj: SceneObject): (string | null)[] {
+  const asset = placedAsset(state, obj);
+  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : [obj.materialId];
+}
+
+/** The placed asset with these overrides (the key stays away when there are none). */
+function withOverrides(obj: SceneObject, asset: AssetDef, overrides: Overrides): SceneObject {
+  return syncInstance({ ...obj, asset: { id: asset.id, ...(Object.keys(overrides).length > 0 ? { overrides } : {}) } }, asset);
+}
+
+/** The overrides under which every part that showed `from` shows `to`. */
+function replacedOverrides(asset: AssetDef, overrides: Overrides, from: string | null, to: string | null): Overrides {
+  // An override cannot say "no material": removing the ones for `from` is all that can be done.
+  if (to === null) return Object.fromEntries(Object.entries(overrides).filter(([, id]) => id !== from));
+  const next: Record<string, string> = Object.fromEntries(Object.entries(overrides).map(([part, id]) => [part, id === from ? to : id]));
+  for (const part of asset.parts) {
+    if (partMaterial(part, overrides) !== from) continue;
+    if (partMaterial(part, next) !== to) next[part.name] = to;
+    if (Object.hasOwn(next, part.name) && next[part.name] === (next['*'] ?? part.materialId)) delete next[part.name];
+  }
+  if (overrides['*'] === from && asset.parts.every((part) => Object.hasOwn(next, part.name) || part.materialId === to)) delete next['*'];
+  return next;
+}
+
+/** The object with `to` wherever it showed `from`; the same object when it looks as before. */
+export function replaceMaterial(state: DocState, obj: SceneObject, from: string | null, to: string | null): SceneObject {
+  const asset = placedAsset(state, obj);
+  if (!asset) return obj.materialId === from ? { ...obj, materialId: to } : obj;
+  const next = withOverrides(obj, asset, replacedOverrides(asset, obj.asset!.overrides ?? {}, from, to));
+  const before = shownMaterials(state, obj);
+  return shownMaterials(state, next).some((id, i) => id !== before[i]) ? next : obj;
+}
+
+/**
+ * Returns `state` with the material assigned to the objects; objects that already have it keep their identity.
+ * On a placed asset it overrides every part; null removes its overrides.
+ */
 function assign(state: DocState, objectIds: readonly string[], materialId: string | null): DocState {
   const objects = { ...state.objects };
-  for (const id of objectIds) if (objects[id].materialId !== materialId) objects[id] = { ...objects[id], materialId };
+  for (const id of objectIds) {
+    const obj = objects[id];
+    const asset = placedAsset(state, obj);
+    if (!asset) {
+      if (obj.materialId !== materialId) objects[id] = { ...obj, materialId };
+      continue;
+    }
+    const current = Object.entries(obj.asset!.overrides ?? {});
+    const same = materialId === null ? current.length === 0 : current.length === 1 && current[0][0] === '*' && current[0][1] === materialId;
+    if (!same) objects[id] = withOverrides(obj, asset, materialId === null ? {} : { '*': materialId });
+  }
   return { ...state, objects };
+}
+
+/** `state` without the material: nothing (object, override or asset part) refers to it any more. */
+function removeMaterial(state: DocState, materialId: string): DocState {
+  const materials = { ...state.materials };
+  delete materials[materialId];
+  let assets = state.assets;
+  for (const asset of Object.values(state.assets ?? {})) {
+    if (!asset.parts.some((part) => part.materialId === materialId)) continue;
+    const parts = asset.parts.map((part) => (part.materialId === materialId ? { ...part, materialId: null } : part));
+    assets = { ...assets, [asset.id]: { ...asset, parts } };
+  }
+  const objects = { ...state.objects };
+  for (const id of state.order) {
+    const obj = state.objects[id];
+    const asset = obj.asset ? own(assets ?? {}, obj.asset.id) : undefined;
+    if (!asset) {
+      if (obj.materialId === materialId) objects[id] = { ...obj, materialId: null };
+      continue;
+    }
+    const current = Object.entries(obj.asset!.overrides ?? {});
+    const kept = current.filter(([, value]) => value !== materialId);
+    if (kept.length < current.length || asset !== state.assets![asset.id]) objects[id] = withOverrides(obj, asset, Object.fromEntries(kept));
+  }
+  return { ...state, materials, objects, ...(assets ? { assets } : {}) };
 }
 
 // All optional: material.create fills in the defaults, material.update leaves omitted fields alone.
@@ -49,7 +132,7 @@ export const materialCommands = [
     id: 'material.create',
     title: 'Material erstellen',
     description:
-      'Create a PBR material (metallic-roughness, as in glTF). Colours are "#rrggbb" in sRGB. Defaults: baseColor #b9b5ae, metallic 0, roughness 0.6, emissive #000000, emissiveStrength 1, normalScale 1. Pass assignTo to give it to objects right away; otherwise use material.assign. An object has at most one material, and many objects can share one. Texture maps are set afterwards with material.update. Names are made unique among all materials. Returns the new material id.',
+      'Create a PBR material (metallic-roughness, as in glTF). Colours are "#rrggbb" in sRGB. Defaults: baseColor #b9b5ae, metallic 0, roughness 0.6, emissive #000000, emissiveStrength 1, normalScale 1. Pass assignTo to give it to objects right away (as material.assign does); otherwise use material.assign. An object has at most one material (a placed asset one per part), and many objects can share one. Texture maps are set afterwards with material.update. Names are made unique among all materials. Returns the new material id.',
     params: z.object({
       name: z.string().min(1).default('Material'),
       ...optionalFields,
@@ -101,17 +184,13 @@ export const materialCommands = [
     id: 'material.delete',
     title: 'Material löschen',
     description:
-      'Delete a material. Objects that used it fall back to no material (the default clay look); its textures stay in the document. Returns the ids of the objects that lost it.',
+      'Delete a material. Objects that used it fall back to no material (the default clay look), asset parts too; material overrides of placed assets that point to it are removed, so those parts show the object\'s override for all parts ("*") if it has one, else the asset\'s own material. Its textures stay in the document. Returns the ids of the objects that lost it.',
     params: z.object({ id: materialRef }),
     run(ctx, p) {
       const state = docState(ctx);
       p.id = requireMaterial(state, p.id).id;
-      const users = state.order.filter((id) => state.objects[id].materialId === p.id);
-      updateDocState(ctx, (s) => {
-        const materials = { ...s.materials };
-        delete materials[p.id];
-        return { ...assign(s, users, null), materials };
-      });
+      const users = state.order.filter((id) => shownMaterials(state, state.objects[id]).includes(p.id));
+      updateDocState(ctx, (s) => removeMaterial(s, p.id));
       return { deleted: p.id, unassigned: users };
     },
   }),
@@ -135,7 +214,7 @@ export const materialCommands = [
     id: 'material.assign',
     title: 'Material zuweisen',
     description:
-      'Give objects (defaults to the current selection) a material, or remove their material with materialId null. An object has exactly one material or none.',
+      'Give objects (defaults to the current selection) a material, or remove their material with materialId null. A plain object has exactly one material or none. On a placed asset or instance set the material is stored as an override for all its parts (see asset.set_overrides); null removes all its overrides, so it shows the materials of the asset again (returned in showAssetMaterials) instead of none.',
     params: z.object({
       materialId: z.string().nullable().describe('Material id or name, or null for no material.'),
       ids: z.array(z.string()).optional().describe(`Objects: ${REFS_HINT}. Defaults to the current selection.`),
@@ -145,8 +224,10 @@ export const materialCommands = [
       const materialId = p.materialId === null ? null : requireMaterial(state, p.materialId).id;
       const ids = p.ids ? resolveObjectIds(state, p.ids) : state.selection;
       if (ids.length === 0) throw new Error('No objects given and nothing is selected');
-      updateDocState(ctx, (s) => assign(s, ids, materialId));
-      return { materialId, ids: [...new Set(ids)] };
+      const unique = [...new Set(ids)];
+      updateDocState(ctx, (s) => assign(s, unique, materialId));
+      const showAssetMaterials = materialId === null ? unique.filter((id) => placedAsset(state, state.objects[id])) : [];
+      return { materialId, ids: unique, ...(showAssetMaterials.length > 0 ? { showAssetMaterials } : {}) };
     },
   }),
 
@@ -154,7 +235,7 @@ export const materialCommands = [
     id: 'material.replace',
     title: 'Material ersetzen',
     description:
-      'Replace one material by another on all objects that use it, in one undo step: every object whose material is "from" gets "to" instead. from and to are material ids or names; from null means "objects without a material", to null removes the material (default clay look). With ids only those objects are considered (they keep their material unless it is "from"). The material "from" itself is not deleted (see material.delete). The selection does not change. Returns { from, to } as material ids and "ids": the objects that were changed, in outliner order (empty if no object used "from").',
+      'Replace one material by another on all objects that use it, in one undo step: every object whose material is "from" gets "to" instead. from and to are material ids or names; from null means "objects without a material", to null removes the material (default clay look). On placed assets and instance sets every part that shows "from" gets "to" as a material override (the asset itself is not changed); to null can only remove overrides that point to "from", so those parts show what is underneath, and a material the asset itself brings stays. With ids only those objects are considered (they keep their material unless it is "from"). The material "from" itself is not deleted (see material.delete). The selection does not change. Returns { from, to } as material ids and "ids": the objects that were changed, in outliner order (empty if nothing changed).',
     params: z.object({
       from: z.string().nullable().describe('The material to replace: id or name; null = objects that have no material.'),
       to: z.string().nullable().describe('The material they get instead: id or name; null = no material.'),
@@ -166,8 +247,16 @@ export const materialCommands = [
       const to = p.to === null ? null : requireMaterial(state, p.to).id;
       if (from === to) throw new Error('from and to are the same material; nothing to replace');
       const scope = p.ids ? new Set(resolveObjectIds(state, p.ids)) : null;
-      const ids = state.order.filter((id) => state.objects[id].materialId === from && (!scope || scope.has(id)));
-      if (ids.length > 0) updateDocState(ctx, (s) => assign(s, ids, to));
+      const objects: Record<string, SceneObject> = {};
+      const ids: string[] = [];
+      for (const id of state.order) {
+        if (scope && !scope.has(id)) continue;
+        const next = replaceMaterial(state, state.objects[id], from, to);
+        if (next === state.objects[id]) continue;
+        objects[id] = next;
+        ids.push(id);
+      }
+      if (ids.length > 0) updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...objects } }));
       return { from, to, ids };
     },
   }),
@@ -176,14 +265,14 @@ export const materialCommands = [
     id: 'material.list',
     title: 'Materialien auflisten',
     description:
-      'All materials of the active document with their values, maps (texture id per used slot; see texture.list) and objectIds (the objects using the material; empty for unused materials).',
+      'All materials of the active document with their values, maps (texture id per used slot; see texture.list) and objectIds (the objects using the material, placed assets included when a part shows it; empty for unused materials).',
     params: z.object({}),
     run(ctx) {
       const state = docState(ctx);
       return {
         materials: Object.values(state.materials).map((material) => ({
           ...material,
-          objectIds: state.order.filter((id) => state.objects[id].materialId === material.id),
+          objectIds: state.order.filter((id) => shownMaterials(state, state.objects[id]).includes(material.id)),
         })),
       };
     },

@@ -1,13 +1,14 @@
 // Properties panel sections of the asset tools: the asset an object places (with material overrides), the
 // instances of an instance set, and the object's metadata.
 import { Brush, Eraser, FolderOpen, Lasso, MousePointerClick, Package, Replace, Trash2, Unlink, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../../app/store';
-import type { MetaValue } from '../../core/types';
 import { useT } from '../../i18n';
-import { dispatch } from '../actions';
+import { dispatch, unlinkAsset } from '../actions';
 import { PickMenu } from '../controls';
+import { useLiveEdit } from '../live';
+import { metaChange, parseMetaValue } from '../metaValue';
 import { toggleTool, useSceneUi } from './sceneUi';
 
 const headingClass = 'mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim';
@@ -15,21 +16,44 @@ const inputClass =
   'h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';
 const chipButton = 'flex h-7 items-center gap-1.5 rounded-md px-2 text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line-strong ring-inset hover:bg-raised disabled:opacity-40';
 
-/** A typed value from what was typed: numbers and true/false become numbers and booleans. */
-export function parseMetaValue(text: string): MetaValue {
-  const trimmed = text.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (trimmed !== '' && Number.isFinite(Number(trimmed))) return Number(trimmed);
-  return text;
-}
-
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
       <h3 className={headingClass}>{title}</h3>
       {children}
     </div>
+  );
+}
+
+/**
+ * Colour picker of an asset part's override. React's onChange fires for every step of a drag in the
+ * picker; each step replaces the previous one (LiveEdit), so a drag is one undo step and leaves one
+ * material. The native `change` event marks the end of the drag.
+ */
+function OverrideColor({ label, onPreview }: { label: string; onPreview(color: string): Record<string, unknown> }) {
+  const live = useLiveEdit();
+  const picker = useRef<HTMLInputElement>(null);
+  const end = useRef(live.end);
+  end.current = live.end;
+  useEffect(() => {
+    const input = picker.current;
+    if (!input) return;
+    const onEnd = () => {
+      end.current();
+      // The picker's input would swallow the next shortcut (undo!).
+      input.blur();
+    };
+    input.addEventListener('change', onEnd);
+    return () => input.removeEventListener('change', onEnd);
+  }, []);
+  return (
+    <input
+      ref={picker}
+      type="color"
+      aria-label={label}
+      className="size-7 shrink-0 cursor-pointer rounded bg-transparent"
+      onChange={(e) => live.scrub('asset.set_overrides', onPreview(e.currentTarget.value))}
+    />
   );
 }
 
@@ -67,7 +91,7 @@ function AssetSection({ id }: { id: string }) {
           <Replace size={13} /> {t.prefabs.replaceWith}
         </button>
         {!isSet && (
-          <button className={chipButton} onClick={() => void dispatch('asset.unlink', { ids: [id] })}>
+          <button className={chipButton} onClick={() => void unlinkAsset(id)}>
             <Unlink size={13} /> {t.prefabs.unlink}
           </button>
         )}
@@ -82,12 +106,7 @@ function AssetSection({ id }: { id: string }) {
                 {part.name}
               </span>
               <PickMenu label={part.name} value={override} options={materials} placeholder={t.prefabs.ownMaterial} onChange={(m) => setOverride(part.name, m)} />
-              <input
-                type="color"
-                aria-label={t.prefabs.overrideColor(part.name)}
-                className="size-7 shrink-0 cursor-pointer rounded bg-transparent"
-                onChange={(e) => void dispatch('asset.set_overrides', { ids: [id], overrides: { ...ref.overrides, [part.name]: e.currentTarget.value } })}
-              />
+              <OverrideColor label={t.prefabs.overrideColor(part.name)} onPreview={(color) => ({ ids: [id], overrides: { ...ref.overrides, [part.name]: color } })} />
               {override && (
                 <button aria-label={t.prefabs.clearOverride} className="col-start-3 text-faint hover:text-text" onClick={() => setOverride(part.name, null)}>
                   <X size={13} />
@@ -181,8 +200,8 @@ function MetaSection({ id }: { id: string }) {
               defaultValue={String(v)}
               className={inputClass}
               onBlur={(e) => {
-                const next = parseMetaValue(e.currentTarget.value);
-                if (next !== v) void dispatch('scene.set_meta', { ids: [id], meta: { [k]: next } });
+                const change = metaChange(e.currentTarget.value, v);
+                if (change) void dispatch('scene.set_meta', { ids: [id], meta: { [k]: change.value } });
               }}
               onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             />

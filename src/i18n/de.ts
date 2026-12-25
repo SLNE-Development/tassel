@@ -183,6 +183,13 @@ export const de = {
       `Version ${current} ist nach dem Update mehrmals nicht richtig gestartet. Soll die vorherige Version ${previous} wiederhergestellt werden?`,
     keep: 'Diese Version behalten',
     rollback: (version: string) => `Version ${version} wiederherstellen`,
+    saveAndRollback: (version: string) => `Speichern und Version ${version} wiederherstellen`,
+    preparing: (version: string) => `Version ${version} wird heruntergeladen …`,
+    downloading: (percent: number) => `Update wird heruntergeladen … ${percent} %`,
+    readyStatus: (version: string) => `Version ${version} ist bereit zur Installation`,
+    busyJobs: 'Es läuft noch ein Rendering oder Batch. Warte, bis alles fertig ist, oder brich es ab und versuche es erneut.',
+    busyLocked: 'Ein Agent hat ein Dokument gesperrt. Versuche es erneut, sobald er fertig ist.',
+    stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}. Es wurde nichts gestartet.`,
   },
 
   common: {
@@ -761,6 +768,7 @@ export const de = {
     heightPreview: 'Die Ansicht zeigt die Höhe als Graustufen, solange dieser Kanal gewählt ist.',
     textureSize: 'Texturgröße',
     createTexture: 'Maltextur erstellen',
+    existingTexture: 'Vorhandene Textur verwenden',
     textureName: (material: string, slot: string) => `${material} ${slot}`,
     normalFromHeight: 'Normal Map erzeugen',
     normalStrength: 'Stärke',
@@ -947,6 +955,13 @@ export const de = {
     executed: 'Ausgeführt',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
+    resetPreferencesText:
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+    resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+  },
+
   dialogs: {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
@@ -961,6 +976,30 @@ export const de = {
           : `${num(names.length)} Dokumente haben ungespeicherte Änderungen: ${names.join(', ')}.`
       } Beim Beenden gehen sie verloren.`,
     quitWithoutSaving: 'Beenden ohne Speichern',
+  },
+
+  /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */
+  crash: {
+    panelTitle: (panel: string) => `Das Panel „${panel}“ ist ausgefallen`,
+    closePanel: 'Panel schließen',
+    dialogTitle: 'Ein Dialog ist ausgefallen',
+    retry: 'Erneut versuchen',
+    dismiss: 'Schließen',
+    quitWithoutSaving: 'Beenden ohne Speichern',
+    saveCancelled: 'Das Speichern wurde abgebrochen.',
+    saveError: (message: string) => `Speichern fehlgeschlagen: ${message}`,
+    appTitle: 'Etwas ist schiefgelaufen',
+    appText: 'Die Oberfläche funktioniert nicht mehr. Deine Dokumente sind noch im Speicher: Speichere sie, bevor du neu lädst.',
+    saveAll: 'Alle speichern',
+    saved: 'Alle Dokumente sind gespeichert.',
+    reload: 'Neu laden',
+    unknownError: 'Unbekannter Fehler',
+    unsavedDocuments: (names: string[]) => `Ungespeicherte Änderungen: ${names.join(', ')}.`,
+    closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
+    reloadConfirm: 'Neu laden und Änderungen verwerfen?',
+    quitConfirm: 'Beenden und Änderungen verwerfen?',
+    reloadCancel: 'Abbrechen',
+    unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },
 
   /** File formats: import and export actions, file dialogs and their toasts. */
@@ -1180,6 +1219,18 @@ export const de = {
     trashTitle: 'In den Papierkorb verschieben?',
     trashText: (path: string) => `„${path}“ wird in den Papierkorb verschoben.`,
     trashed: 'In den Papierkorb verschoben',
+    replaceTitle: 'Datei ersetzen?',
+    replaceText: (path: string) => `„${path}“ gibt es schon. Beim Ersetzen geht der bisherige Inhalt verloren.`,
+    replace: 'Ersetzen',
+    unsavedTitle: 'Trotz ungespeicherter Änderungen fortfahren?',
+    unsavedBeforeGit: (names: readonly string[]) =>
+      `Ungespeicherte Änderungen: ${names.join(', ')}. Ändert sich dabei die Datei eines dieser Dokumente, wird es von ihr gelöst und du wählst beim Speichern einen Ort.`,
+    proceed: 'Fortfahren',
+    unlinkedTitle: 'Dokument von der Datei gelöst',
+    unlinkedText: (names: readonly string[]) =>
+      `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
+    replacedText: (names: readonly string[]) =>
+      `Die Datei wurde mit einem anderen Dokument überschrieben: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
     ok: 'OK',
     projectRoot: 'Projektordner',
     inFolder: (folder: string) => `In: ${folder}`,
@@ -1214,6 +1265,7 @@ export const de = {
     filesToCommit: (chosen: number, total: number) => `${num(chosen)} von ${num(total)} ${total === 1 ? 'Datei' : 'Dateien'}`,
     selectAll: 'Alle wählen',
     selectNone: 'Keine wählen',
+    conflictsLeftOut: 'Dateien mit Konflikt lassen sich nicht übernehmen. Löse sie mit einem anderen Git-Programm und markiere sie als gelöst (git add).',
     unsavedDocs: (names: readonly string[]) =>
       names.length === 1
         ? `„${names[0]}“ hat ungespeicherte Änderungen, die nicht im Commit landen. Speichere zuerst.`
@@ -1226,6 +1278,8 @@ export const de = {
       merged: 'Änderungen geholt und zusammengeführt',
     },
     signIn: 'Mit GitHub anmelden',
+    loginExpired: 'Deine GitHub-Anmeldung ist nicht mehr gültig. Bitte melde dich erneut an.',
+    tryAgain: 'Erneut versuchen',
     signInText:
       'Melde dich an, um deine Repositorys – auch private und die deiner Organisationen – zu klonen und Änderungen hochzuladen. Die Anmeldung wird im Schlüsselspeicher des Betriebssystems abgelegt.',
     enterCode: 'Gib diesen Code auf der GitHub-Seite ein, die sich im Browser geöffnet hat:',
@@ -1244,6 +1298,9 @@ export const de = {
     private: 'privat',
     clone: 'Klonen',
     cloned: 'Geklont',
+    lfsTitle: 'Dieses Repository verwendet Git LFS',
+    lfsText:
+      'Mit LFS gespeicherte Bilder und Modelle sind hier nur kleine Zeigerdateien, und Tessel committet keine Änderungen daran. Für die echten Dateien und zum Committen git mit git-lfs verwenden.',
     cloneInto: 'Ziel',
     chooseCloneFolder: 'Ordner für Klone wählen',
     owner: 'Besitzer',
@@ -1343,6 +1400,11 @@ export const de = {
     saveToLibrary: 'In die Bibliotheksdatei schreiben',
     savedToLibrary: 'In die Bibliothek geschrieben',
     addedToLibrary: 'In die Bibliothek aufgenommen',
+    outdatedShort: 'Weicht ab',
+    outdated: (location: string) => `Die Bibliotheksdatei hat ein anderes Bild: ${location}. Beim Speichern des Dokuments wird dieses nicht geschrieben.`,
+    takeLibraryVersion: 'Bibliotheksversion übernehmen (verwirft die Malebenen, rückgängig machbar)',
+    outdatedTitle: 'Textur weicht von der Bibliothek ab',
+    outdatedKept: (locations: string) => `${locations} hat in der Bibliothek ein anderes Bild. Wegen der Malebenen wurde nichts ersetzt, und beim Speichern des Dokuments wird dein Bild nicht geschrieben. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Malst du weiter und speicherst, wird die Datei ebenfalls überschrieben.`,
     onlyPng: 'Nur PNG-Texturen können in die Bibliothek.',
     fromLibrary: 'Aus Bibliothek…',
     linkAll: 'Mit Bibliothek verknüpfen',
@@ -1518,6 +1580,7 @@ export const de = {
       out_of_range: 'Das Element liegt außerhalb des erlaubten Bereichs (−16 bis 32 px).',
       rotation: 'Die Drehung kann in der Zielversion nicht ausgedrückt werden.',
       missing_texture: 'Eine Fläche hat keine Textur.',
+      undefined_variable: 'Eine Texturvariable ist nicht definiert; ohne ein Kindmodell, das sie setzt, fehlt die Textur.',
       generated_with_elements: 'Das Elternmodell „generated“ ignoriert Elemente.',
     },
 
@@ -1784,6 +1847,7 @@ export const de = {
     delete: 'Löschen',
     unlink: 'Verknüpfung lösen',
     reloaded: (n: number) => (n === 1 ? 'Asset neu geladen' : `${num(n)} Assets neu geladen`),
+    linkRefused: (path: string, more: number) => `Tessel öffnet „${path}“${more > 0 ? ` und ${num(more)} weitere verknüpfte ${more === 1 ? 'Datei' : 'Dateien'}` : ''} wegen des Netzwerkpfads nicht von selbst. Zum erneuten Verknüpfen die Datei über „Asset aus Datei …“ an diesem Netzwerkpfad noch einmal auswählen (nicht über einen Laufwerksbuchstaben). Die Verknüpfung bleibt im Dokument erhalten.`,
     asset: 'Asset',
     pickAsset: 'Asset wählen',
     overrides: 'Material pro Teil',

@@ -8,11 +8,26 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError, notifySuccess } from '../toast';
-import { paletteExtension, paletteFormats, parsePalette, serializePalette, type PaletteFormat } from './palette';
+import { paletteFormats, parsePalette } from './palette';
+import { savePalette } from './pixelActions';
 import { defaultPalette, setPalette, setPrimary, swapColors, usePixel } from './pixelStore';
 
 const iconButton = 'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 const sectionTitle = 'text-[calc(12px*var(--font-scale))] font-semibold text-dim';
+
+/**
+ * Delete on a focused palette colour removes it. It is claimed, or the global shortcut would act on it too; for the
+ * same reason the focus moves to a neighbour first, so that the next Delete does not clear pixels.
+ */
+export function paletteKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }, swatches: () => ArrayLike<{ focus(): void }>, index: number, remove: () => void): void {
+  if (e.key !== 'Delete') return;
+  e.preventDefault();
+  // A held key would otherwise walk through the whole palette.
+  if (e.repeat) return;
+  const all = swatches();
+  (all[index + 1] ?? all[index - 1])?.focus();
+  remove();
+}
 
 type Hsv = readonly [h: number, s: number, v: number];
 type Which = 'primary' | 'secondary';
@@ -162,15 +177,6 @@ function Swatches({ which, onSelect }: { which: Which; onSelect(which: Which): v
   );
 }
 
-function download(text: string, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 function Palette({ current }: { current: string }) {
   const palette = usePixel((s) => s.palette);
   const primary = usePixel((s) => s.primary);
@@ -186,7 +192,6 @@ function Palette({ current }: { current: string }) {
       notifyError(new Error(t.paletteUnreadable(file.name)));
     }
   };
-  const saveAs = (format: PaletteFormat) => download(serializePalette(palette, format), `palette.${paletteExtension[format]}`);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -212,7 +217,7 @@ function Palette({ current }: { current: string }) {
             <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-50 outline-none">
               <Menu.Popup className={popupClass}>
                 {paletteFormats.map((format) => (
-                  <Menu.Item key={format} className={itemClass} onClick={() => saveAs(format)}>
+                  <Menu.Item key={format} className={itemClass} onClick={() => void savePalette(palette, format)}>
                     {t.paletteFormats[format]}
                   </Menu.Item>
                 ))}
@@ -238,7 +243,7 @@ function Palette({ current }: { current: string }) {
         />
       </div>
       <div role="group" aria-label={t.palette} className="flex flex-wrap gap-1">
-        {palette.map((color) => (
+        {palette.map((color, index) => (
           <Tip key={color} label={`${color} - ${t.paletteHint}`}>
             <button
               aria-label={t.useColor(color)}
@@ -254,7 +259,8 @@ function Palette({ current }: { current: string }) {
                 usePixel.setState({ secondary: color });
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Delete') setPalette(palette.filter((c) => c !== color));
+                const group = e.currentTarget.closest('[role="group"]')!;
+                paletteKeyDown(e, () => group.querySelectorAll('button'), index, () => setPalette(palette.filter((c) => c !== color)));
               }}
             />
           </Tip>

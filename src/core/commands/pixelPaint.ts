@@ -338,7 +338,7 @@ export const pixelPaintCommands = [
     id: 'paint.move_pixels',
     title: 'Auswahl verschieben',
     description:
-      'Move the selected pixels by dx, dy (copy: true leaves the originals in place). Moved pixels are drawn over what is at the destination; a move leaves transparency behind. Pixels moved outside the image are lost.',
+      'Move the selected pixels by dx, dy (copy: true leaves the originals in place). Moved pixels are drawn over what is at the destination; a move leaves transparency behind. Pixels moved outside the image are lost, as are those moved outside the rectangle `within` if given (e.g. one frame of an animated texture).',
     params: z.object({
       textureId,
       layerId,
@@ -346,9 +346,10 @@ export const pixelPaintCommands = [
       dx: coord,
       dy: coord,
       copy: z.boolean().default(false),
+      within: rectSchema.optional().describe('Moved pixels outside this rectangle are lost'),
     }),
     run(ctx, p) {
-      return edit(ctx, p, () => (p.dx === 0 && p.dy === 0 ? null : { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy }));
+      return edit(ctx, p, () => (p.dx === 0 && p.dy === 0 ? null : { op: 'move', selection: p.selection, dx: p.dx, dy: p.dy, copy: p.copy, within: p.within }));
     },
   }),
 

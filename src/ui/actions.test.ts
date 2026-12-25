@@ -92,11 +92,57 @@ describe('the active document decides', () => {
   });
 });
 
+describe('Option+letter on another layout', () => {
+  const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: true, ...init }) as KeyboardEvent;
+  const azerty = { get: (code: string) => ({ KeyQ: 'a', KeyA: 'q' })[code] };
+
+  it('matches the layout character of the physical key, and falls back to QWERTY without a map', async () => {
+    const { setLayoutMap } = await import('./actions');
+    // macOS Option+A types "å" on QWERTY: the physical KeyA is the "a" of Alt+A.
+    expect(matchShortcut(key({ key: 'å', code: 'KeyA' }))?.id).toBe('edit.deselect');
+    expect(matchShortcut(key({ key: 'œ', code: 'KeyQ' }))).toBeUndefined();
+    setLayoutMap(azerty);
+    try {
+      expect(matchShortcut(key({ key: 'œ', code: 'KeyQ' }))?.id).toBe('edit.deselect');
+      expect(matchShortcut(key({ key: 'å', code: 'KeyA' }))).toBeUndefined();
+    } finally {
+      setLayoutMap(null);
+    }
+  });
+});
+
 describe('format guards', () => {
   it('moves the app-wide tool and workspace off what a Minecraft document does not have', () => {
     expect(fallbackFor({ tool: 'scale', workspace: 'paint' }, true)).toEqual({ tool: 'move' });
     expect(fallbackFor({ tool: 'move', workspace: 'paint' }, true)).toBeNull();
     expect(fallbackFor({ tool: 'rotate', workspace: 'uv' }, true)).toBeNull();
     expect(fallbackFor({ tool: 'scale', workspace: 'paint' }, false)).toBeNull();
+  });
+});
+
+describe('unlinking a placed asset', () => {
+  it.each([
+    ['intersect', 1],
+    ['difference', 0],
+  ])('shows the warning of the command (%s: %i notice)', async (operation, notices) => {
+    const { unlinkAsset } = await import('./actions');
+    const { execute } = await import('../app/store');
+    const { toastManager } = await import('./toast');
+    const run = async (id: string, params: unknown) => (await execute(id, params)) as { id: string };
+    const parts: string[] = [];
+    for (const [name, x] of [['A', 0], ['B', 3]] as const) {
+      const materialId = (await run('material.create', { name })).id;
+      parts.push((await run('scene.add_primitive', { type: 'cube', position: [x, 0, 0], materialId })).id);
+    }
+    const asset = (await run('asset.define', { fromIds: parts, name: `Haus ${operation}` })).id;
+    const placed = (await run('asset.place', { asset })).id;
+    const wall = (await run('scene.add_primitive', { type: 'cube', name: 'Wand' })).id;
+    await run('modifier.add', { objectId: wall, type: 'boolean', operation, targetId: placed });
+    const add = vi.spyOn(toastManager, 'add');
+
+    await unlinkAsset(placed);
+
+    expect(add.mock.calls.map(([toast]) => toast.description)).toEqual(Array(notices).fill(expect.stringContaining('"Wand"')));
+    add.mockRestore();
   });
 });

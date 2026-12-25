@@ -143,6 +143,7 @@ export function restoreDocuments(
 export const transactionCommands = [
   defineCommand({
     id: 'history.begin_transaction',
+    internal: true,
     title: 'Transaktion beginnen',
     description:
       'Start an all-or-nothing change (used by batch { transaction: true }): remembers every open document as it is now. End it with history_commit_transaction (all changes since then become one undo step per document) or history_rollback_transaction (they are undone, documents opened since then are closed).',
@@ -158,6 +159,7 @@ export const transactionCommands = [
   }),
   defineCommand({
     id: 'history.commit_transaction',
+    internal: true,
     title: 'Batch-Transaktion',
     description: 'End a transaction started with history_begin_transaction: every change since then becomes ONE undo step per changed document (a document somebody else - the user in the editor - edited meanwhile is left as it is, without folding, so their edits do not join the batch step; calls of another MCP client count as the batch\'s own).',
     params: z.object({ label: labelParam }),
@@ -194,6 +196,7 @@ export const transactionCommands = [
   }),
   defineCommand({
     id: 'history.rollback_transaction',
+    internal: true,
     title: 'Transaktion zurücknehmen',
     description:
       'End a transaction started with history_begin_transaction by undoing every change since then in EVERY document: changed documents are exactly as before (including their undo history), documents opened since then are closed. ' +

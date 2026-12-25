@@ -1,17 +1,20 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
-import { LiveEdit } from '../live';
+import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
+import { layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
-import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, unwrapTarget, updateLayer } from './paintActions';
-import { paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
+import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
+import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
+import { createThumbnailCache } from './thumbnailCache';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -30,7 +33,7 @@ const checker = {
 const THUMBNAIL_SIZE = 56;
 const THUMBNAILS_KEPT = 48;
 /** Small previews by the layer's PNG text: a layer keeps its image while only its opacity or name changes. */
-const thumbnails = new Map<string, string | Promise<string>>();
+const thumbnails = createThumbnailCache(THUMBNAILS_KEPT);
 
 async function makeThumbnail(data: string, width: number, height: number): Promise<string> {
   const scale = THUMBNAIL_SIZE / Math.max(width, height);
@@ -47,36 +50,21 @@ async function makeThumbnail(data: string, width: number, height: number): Promi
 
 function useLayerThumbnail(layer: PaintLayer, texture: Texture): string | null {
   const { data } = layer;
-  const [, setReady] = useState<string | null>(null);
+  const [, setReady] = useState<{ data: string } | null>(null);
   useEffect(() => {
-    if (typeof thumbnails.get(data) === 'string') return;
-    let pending = thumbnails.get(data) as Promise<string> | undefined;
-    if (!pending) {
-      pending = makeThumbnail(data, texture.width, texture.height);
-      thumbnails.set(data, pending);
-      pending.then(
-        (url) => {
-          thumbnails.set(data, url);
-          // The oldest go first; a layer that is still shown simply makes its preview again.
-          for (const key of thumbnails.keys()) {
-            if (thumbnails.size <= THUMBNAILS_KEPT) break;
-            thumbnails.delete(key);
-          }
-        },
-        () => thumbnails.delete(data),
-      );
-    }
     let mounted = true;
-    pending.then(
-      () => mounted && setReady(data),
-      () => undefined,
-    );
+    thumbnails
+      .retain(data, () => makeThumbnail(data, texture.width, texture.height))
+      .then(
+        () => mounted && setReady({ data }),
+        () => undefined,
+      );
     return () => {
       mounted = false;
+      thumbnails.release(data);
     };
   }, [data, texture.width, texture.height]);
-  const cached = thumbnails.get(data);
-  return typeof cached === 'string' ? cached : null;
+  return thumbnails.get(data) ?? null;
 }
 
 function Thumb({ url }: { url: string | null }) {
@@ -101,8 +89,20 @@ function Fix({ title, hint, children }: { title: string; hint: string; children?
   );
 }
 
+/** Which texture holds a material's height is not saved with the document, so an existing one can be picked again. */
+function ExistingHeight({ materialId, options }: { materialId: string; options: Texture[] }) {
+  const t = useT().paint;
+  if (options.length === 0) return null;
+  return (
+    <div className="w-full">
+      <PickMenu label={t.existingTexture} value={null} placeholder={t.existingTexture} options={options.map((tex) => ({ value: tex.id, title: tex.name }))} onChange={(id) => chooseHeightTexture(materialId, id)} />
+    </div>
+  );
+}
+
 function Problem({ target }: { target: PaintTarget }) {
   const size = usePaint((s) => s.textureSize);
+  const documentState = useApp(selectDocState);
   const t = useT().paint;
   const name = target.object?.name ?? '';
   switch (target.problem) {
@@ -141,6 +141,7 @@ function Problem({ target }: { target: PaintTarget }) {
           <button className={primaryButton} onClick={() => void createTexture()}>
             {t.createTexture}
           </button>
+          {target.slot === 'height' && <ExistingHeight materialId={target.material!.id} options={heightTextureOptions(documentState)} />}
         </Fix>
       );
     default:
@@ -189,11 +190,15 @@ function Target({ target }: { target: PaintTarget }) {
 }
 
 /** The height texture is not bound to the material; a normal map generated from it is. */
-function Height() {
+function Height({ materialId, textureId }: { materialId: string; textureId: string }) {
   const [strength, setStrength] = useState(2);
-  const t = useT().paint;
+  const documentState = useApp(selectDocState);
+  const dictionary = useT();
+  const t = dictionary.paint;
+  const options = [...heightTextureOptions(documentState, textureId).map((tex) => ({ value: tex.id, title: tex.name })), { value: '', title: dictionary.materials.noTexture }];
   return (
     <div className="flex flex-col gap-1.5 rounded-md bg-ink px-2.5 py-2 ring-1 ring-line ring-inset">
+      <PickMenu label={t.slots.height} value={textureId} placeholder="" options={options} onChange={(id) => chooseHeightTexture(materialId, id)} />
       <p className="text-[calc(12px*var(--font-scale))] leading-snug text-dim">{t.heightPreview}</p>
       <div className="flex items-center gap-1.5">
         <div className="w-24 shrink-0">
@@ -208,28 +213,6 @@ function Height() {
 }
 
 // --- Layers ----------------------------------------------------------------------------------
-
-/**
- * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command
- * re-encodes the texture, so it is still running when the next drag (or key press) starts: that one
- * waits for it instead of running into it.
- */
-function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
-  const state = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous: Promise<void> }>({ edit: null, last: Promise.resolve(), previous: Promise.resolve() });
-  return {
-    scrub(params) {
-      const s = state.current;
-      const edit = (s.edit ??= new LiveEdit());
-      s.last = s.previous.then(() => edit.apply('paint.update_layer', params));
-      return s.last;
-    },
-    end() {
-      const s = state.current;
-      s.previous = s.last;
-      s.edit = null;
-    },
-  };
-}
 
 function ActionButton({ id, icon, disabled }: { id: string; icon: ReactNode; disabled?: boolean }) {
   const { title } = getAction(id);
@@ -246,6 +229,7 @@ function LayerRow({
   texture,
   layer,
   active,
+  tabStop,
   drop,
   onDragStart,
   onDragOver,
@@ -255,6 +239,7 @@ function LayerRow({
   texture: Texture;
   layer: PaintLayer;
   active: boolean;
+  tabStop: boolean;
   /** Where a dragged layer would land relative to this row. */
   drop: 'above' | 'below' | null;
   onDragStart(): void;
@@ -265,14 +250,24 @@ function LayerRow({
   const thumbnail = useLayerThumbnail(layer, texture);
   const [renaming, setRenaming] = useState(false);
   const reverting = useRef(false);
+  const row = useRef<HTMLLIElement>(null);
   const t = useT().paint;
   const toggle = layer.visible ? t.hideLayer(layer.name) : t.showLayer(layer.name);
   return (
     <li
+      ref={row}
       draggable={!renaming}
       aria-current={active}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      tabIndex={tabStop ? 0 : -1}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
+      onKeyDown={(e) =>
+        layerRowKeyDown(e, {
+          select: () => selectLayer(texture.id, layer.id),
+          rename: () => setRenaming(true),
+          move: (by) => void stepLayer(texture.id, layer.id, by),
+        })
+      }
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', layer.name);
@@ -317,11 +312,11 @@ function LayerRow({
             setRenaming(false);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-            if (e.key === 'Escape') {
-              reverting.current = true;
-              e.currentTarget.blur();
-            }
+            if (e.key !== 'Enter' && e.key !== 'Escape') return;
+            e.preventDefault();
+            reverting.current = e.key === 'Escape';
+            // Back to the row for the next key; leaving the field commits or reverts.
+            row.current?.focus();
           }}
         />
       ) : (
@@ -386,6 +381,7 @@ function Layers({ texture, active }: { texture: Texture; active: PaintLayer | un
               texture={texture}
               layer={layer}
               active={layer === active}
+              tabStop={active ? layer === active : row === 0}
               drop={drag && drag.gap === row ? 'above' : drag && drag.gap === row + 1 && row === shown.length - 1 ? 'below' : null}
               onDragStart={() => setDrag({ id: layer.id, gap: null })}
               onDragOver={(e) => {
@@ -420,7 +416,7 @@ export function PaintPanel() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <Target target={target} />
         {problem && <Problem target={target} />}
-        {!problem && texture && target.slot === 'height' && <Height />}
+        {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
         {!problem && texture && <Layers texture={texture} active={target.layer} />}
       </div>
     </section>

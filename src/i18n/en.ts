@@ -133,6 +133,13 @@ export const en: Dictionary = {
     rollbackText: (current, previous) => `Version ${current} failed to start properly several times after the update. Restore the previous version ${previous}?`,
     keep: 'Keep this version',
     rollback: (version) => `Restore version ${version}`,
+    saveAndRollback: (version) => `Save and restore version ${version}`,
+    preparing: (version) => `Downloading version ${version} …`,
+    downloading: (percent) => `Downloading update … ${percent} %`,
+    readyStatus: (version) => `Version ${version} is ready to install`,
+    busyJobs: 'A render or batch is still running. Wait for it to finish or cancel it, then try again.',
+    busyLocked: 'An agent has a document locked. Try again when it is done.',
+    stillUnsaved: (names) => `Still unsaved: ${names.join(', ')}. Nothing was started.`,
   },
 
   common: {
@@ -692,6 +699,7 @@ export const en: Dictionary = {
     heightPreview: 'The view shows the height in greys while this channel is selected.',
     textureSize: 'Texture size',
     createTexture: 'Create paint texture',
+    existingTexture: 'Use an existing texture',
     textureName: (material: string, slot: string) => `${material} ${slot.toLowerCase()}`,
     normalFromHeight: 'Generate normal map',
     normalStrength: 'Strength',
@@ -878,6 +886,13 @@ export const en: Dictionary = {
     executed: 'Done',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Reset all preferences?',
+    resetPreferencesText:
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+    resetPreferencesConfirm: 'Reset preferences',
+  },
+
   dialogs: {
     cancel: 'Cancel',
     unsavedTitle: 'Save changes?',
@@ -892,6 +907,30 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+  },
+
+  /** Error boundaries: what is shown when part of the interface fails. */
+  crash: {
+    panelTitle: (panel: string) => `The “${panel}” panel failed`,
+    closePanel: 'Close Panel',
+    dialogTitle: 'A dialog failed',
+    retry: 'Try Again',
+    dismiss: 'Dismiss',
+    quitWithoutSaving: 'Quit Without Saving',
+    saveCancelled: 'Saving was cancelled.',
+    saveError: (message: string) => `Saving failed: ${message}`,
+    appTitle: 'Something went wrong',
+    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload.',
+    saveAll: 'Save All',
+    saved: 'All documents are saved.',
+    reload: 'Reload',
+    unknownError: 'Unknown error',
+    unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
+    closeBlocked: 'The window was not closed because of unsaved changes. Save them, or quit without saving.',
+    reloadConfirm: 'Reload and discard changes?',
+    quitConfirm: 'Quit and discard changes?',
+    reloadCancel: 'Cancel',
+    unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
   files: {
@@ -1104,6 +1143,16 @@ export const en: Dictionary = {
     trashTitle: 'Move to trash?',
     trashText: (path) => `“${path}” will be moved to the trash.`,
     trashed: 'Moved to trash',
+    replaceTitle: 'Replace file?',
+    replaceText: (path) => `“${path}” already exists. Replacing it discards its current content.`,
+    replace: 'Replace',
+    unsavedTitle: 'Continue with unsaved changes?',
+    unsavedBeforeGit: (names) =>
+      `Unsaved changes: ${names.join(', ')}. If the file of one of these documents changes, the document is detached from it and you choose a location when you save.`,
+    proceed: 'Continue',
+    unlinkedTitle: 'Document detached from its file',
+    unlinkedText: (names) => `The file was changed or removed: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
+    replacedText: (names) => `The file was overwritten with another document: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
     ok: 'OK',
     projectRoot: 'project folder',
     inFolder: (folder) => `In: ${folder}`,
@@ -1138,6 +1187,7 @@ export const en: Dictionary = {
     filesToCommit: (chosen, total) => `${num(chosen)} of ${num(total)} ${total === 1 ? 'file' : 'files'}`,
     selectAll: 'Select all',
     selectNone: 'Select none',
+    conflictsLeftOut: 'Files in conflict cannot be committed. Resolve them with another git tool and mark them as resolved (git add).',
     unsavedDocs: (names) =>
       names.length === 1
         ? `“${names[0]}” has unsaved changes that will not be in the commit. Save first.`
@@ -1150,6 +1200,8 @@ export const en: Dictionary = {
       merged: 'Got the latest changes and merged them',
     },
     signIn: 'Sign in with GitHub',
+    loginExpired: 'Your GitHub login is no longer valid. Sign in again.',
+    tryAgain: 'Try again',
     signInText:
       'Sign in to clone your repositories – private and organisation ones included – and to push changes. The login is kept in the operating system’s credential store.',
     enterCode: 'Enter this code on the GitHub page that opened in your browser:',
@@ -1168,6 +1220,9 @@ export const en: Dictionary = {
     private: 'private',
     clone: 'Clone',
     cloned: 'Cloned',
+    lfsTitle: 'This repository uses Git LFS',
+    lfsText:
+      'Images and models stored with LFS are only small pointer files here, and Tessel does not commit changes to them. Use git with git-lfs to get the real files and to commit them.',
     cloneInto: 'Into',
     chooseCloneFolder: 'Choose a folder for clones',
     owner: 'Owner',
@@ -1267,6 +1322,11 @@ export const en: Dictionary = {
     saveToLibrary: 'Write to the library file',
     savedToLibrary: 'Written to the library',
     addedToLibrary: 'Added to the library',
+    outdatedShort: 'Differs',
+    outdated: (location: string) => `The library file has a different image: ${location}. Saving the document does not write this one.`,
+    takeLibraryVersion: 'Take the library version (drops the paint layers, can be undone)',
+    outdatedTitle: 'Texture differs from the library',
+    outdatedKept: (locations: string) => `${locations} has a different image in the library. Because of its paint layers nothing was replaced, and saving the document does not write it. Next to the texture, take the library version (can be undone) or write your image to the library file. Painting on and saving also overwrites the file.`,
     onlyPng: 'Only PNG textures can go into the library.',
     fromLibrary: 'From library…',
     linkAll: 'Link to library',
@@ -1440,6 +1500,7 @@ export const en: Dictionary = {
       out_of_range: 'The element is outside the allowed range (−16 to 32 px).',
       rotation: 'The target version cannot express this rotation.',
       missing_texture: 'A face has no texture.',
+      undefined_variable: 'A texture variable is not defined; it shows as missing unless a child model defines it.',
       generated_with_elements: 'The parent model “generated” ignores elements.',
     },
 
@@ -1703,6 +1764,7 @@ export const en: Dictionary = {
     delete: 'Delete',
     unlink: 'Unlink',
     reloaded: (n) => (n === 1 ? 'Asset reloaded' : `${num(n)} assets reloaded`),
+    linkRefused: (path, more) => `Tessel does not open "${path}"${more > 0 ? ` and ${num(more)} more linked ${more === 1 ? 'file' : 'files'}` : ''} on its own, because of the network location. To relink, choose the file again with "Asset from File…" at that network location (not through a mapped drive letter). The link stays in the document.`,
     asset: 'Asset',
     pickAsset: 'Choose an asset',
     overrides: 'Material per part',

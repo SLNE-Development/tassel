@@ -331,6 +331,14 @@ export function countKeys(animation: Animation): number {
   return n;
 }
 
+/** Throws when the animation holds more keys than a document may have (a file with more does not open again). */
+export function checkKeyLimit(animation: Animation, hint = 'Use fewer objects or remove keys with anim.clear.'): void {
+  const count = countKeys(animation);
+  if (count > MAX_KEYS) {
+    throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. ${hint}`);
+  }
+}
+
 /** Ids of the objects that have a track, in outliner order. */
 export function animatedObjectIds(state: DocState): string[] {
   const tracks = state.animation?.tracks;
@@ -382,6 +390,16 @@ export function withKey<K extends { readonly frame: number }>(keys: readonly K[]
 export function replaceRange<K extends { readonly frame: number }>(keys: readonly K[] | undefined, fromFrame: number, toFrame: number, fresh: readonly K[]): K[] {
   if (!keys || keys.length === 0) return [...fresh];
   return [...keys.filter((k) => k.frame < fromFrame), ...fresh, ...keys.filter((k) => k.frame > toFrame)];
+}
+
+/**
+ * A write-log range (both ends included) cut off to the frames 0..MAX_KEY_FRAME; null when none of it lies there or it ends before it starts.
+ */
+export function clampFrameRange<R extends { readonly from: number; readonly to: number }>(range: R): R | null {
+  if (range.to < 0 || range.from > MAX_KEY_FRAME) return null;
+  const from = Math.max(0, range.from);
+  const to = Math.min(MAX_KEY_FRAME, range.to);
+  return to >= from ? { ...range, from, to } : null;
 }
 
 /** The track without empty channels (and `holdBefore` only for channels that have keys), or null if no channel has a key. */
@@ -443,7 +461,7 @@ export function pruneAnimation(state: DocState): DocState {
 /**
  * The animation with the tracks of the source objects copied to their copies ([sourceId, copyId] pairs);
  * `offset` is added to the copied position keys (the copies were moved by it). Returns the same animation
- * (or undefined) when no source is animated.
+ * (or undefined) when no source is animated. Throws when the copies take the animation over the key limit.
  */
 export function duplicateTracks(animation: Animation | undefined, pairs: readonly (readonly [string, string])[], offset: Vec3 = [0, 0, 0]): Animation | undefined {
   if (!animation) return animation;
@@ -458,7 +476,10 @@ export function duplicateTracks(animation: Animation | undefined, pairs: readonl
         ? { ...track, position: track.position.map((k) => ({ ...k, value: [k.value[0] + offset[0], k.value[1] + offset[1], k.value[2] + offset[2]] as Vec3 })) }
         : track;
   }
-  return tracks ? { ...animation, tracks } : animation;
+  if (!tracks) return animation;
+  const next = { ...animation, tracks };
+  checkKeyLimit(next);
+  return next;
 }
 
 /**
@@ -481,6 +502,8 @@ export function animationWarning(state: DocState, ids: readonly string[], what: 
 const finite = z.number().finite();
 const vec3 = z.tuple([finite, finite, finite]);
 const frame = z.number().int().min(0).max(MAX_KEY_FRAME);
+// Ends of write ranges: earlier versions could save them outside the frame range, repairAnimation cuts them off.
+const rangeFrame = z.number().int();
 const interpolation = z.enum(keyInterpolations).default('smooth');
 const keyOf = <T extends z.ZodType>(value: T) => z.object({ frame, value, interpolation });
 const scaleValue = vec3.refine((v) => v.every((s) => s !== 0), 'animation: a scale key must not be 0 on any axis');
@@ -498,8 +521,8 @@ const holdBeforeSchema = z
 const writeSchema = z.object({
   id: z.string(),
   channel: z.enum(['position', 'rotation', 'scale', 'visible', 'camera']),
-  from: frame,
-  to: frame,
+  from: rangeFrame,
+  to: rangeFrame,
   by: z.string().max(200),
 });
 
@@ -543,7 +566,8 @@ function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[]
 
 /**
  * Makes a parsed `animation` entry consistent with the document: tracks of objects that do not exist are
- * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed. Throws when
+ * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed, write
+ * ranges are cut off to the frame range (see `clampFrameRange`). Throws when
  * the file holds more than MAX_KEYS keys.
  */
 export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, { readonly visible?: boolean } | unknown>>): Animation {
@@ -572,7 +596,7 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
     });
     if (clean) tracks[id] = clean;
   }
-  const writes: AnimWrite[] | undefined = parsed.writes?.filter((w) => w.to >= w.from && (w.id === '' || Object.hasOwn(objects, w.id)));
+  const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? (clampFrameRange(w) ?? []) : []));
   return {
     fps: parsed.fps,
     frameCount: parsed.frameCount,

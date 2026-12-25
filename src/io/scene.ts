@@ -2,8 +2,10 @@
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
 import { newell, triangulate } from '../core/mesh/polymesh';
+import { meshFaceIndex } from '../core/minecraft/cuboid';
+import { frameCount } from '../core/minecraft/paintRegions';
 import { evaluateObject } from '../core/modifiers/evaluate';
-import type { DocState, Material, PolyMesh, Transform } from '../core/types';
+import { cuboidFaces, type Cuboid, type DocState, type Material, type PolyMesh, type Texture, type Transform } from '../core/types';
 
 export interface ExportItem {
   id: string;
@@ -12,25 +14,78 @@ export interface ExportItem {
   mesh: PolyMesh;
   smooth: boolean;
   transform: Transform;
-  /** The object's material, or `fallbackMaterial` if it has none. */
+  /** The object's material, or `fallbackMaterial` if it has none. Cuboid elements: the face texture's. */
   material: Material;
+  /** Pixel art (the texture of cuboid faces): sampled nearest-neighbour, transparent pixels cut out. */
+  pixelated?: boolean;
+  /**
+   * A face of a cuboid element: seen from its front only, as the game draws it (the opposite face, if
+   * enabled, is the back). Everything else is seen from both sides, as in the editor.
+   */
+  oneSided?: boolean;
   groupId: string | null;
 }
 
 /** Stands in for "no material": the editor's default clay look. */
 export const fallbackMaterial: Material = { id: '', name: 'Default', ...defaultMaterial };
 
-/** The visible objects (limited to `ids` if given) that have geometry, in outliner order. */
+/** What a cuboid face with this texture looks like: the image as it is, without shine. */
+const faceMaterial = (texture: Texture): Material => ({ ...fallbackMaterial, name: texture.name, baseColor: '#ffffff', roughness: 1, maps: { baseColor: texture.id } });
+
+/**
+ * A cuboid element's enabled faces, one mesh per texture (null: the faces without one). The edge faces of a
+ * flat element have no area, hence no normal, and are left out. The UVs of an animated texture are moved to its
+ * first frame, the top one of the image.
+ */
+function cuboidParts(state: DocState, cuboid: Cuboid, mesh: PolyMesh): Map<Texture | null, PolyMesh> {
+  const parts = new Map<Texture | null, { positions: number[]; faces: number[][]; uvs: number[][] }>();
+  for (const name of cuboidFaces) {
+    const face = cuboid.faces[name];
+    const f = meshFaceIndex(name);
+    if (!face.enabled || Math.hypot(...newell(mesh.positions, mesh.faces[f])) < 1e-12) continue;
+    const texture = (face.texture !== null && state.textures[face.texture]) || null;
+    let part = parts.get(texture);
+    if (!part) parts.set(texture, (part = { positions: [], faces: [], uvs: [] }));
+    const base = part.positions.length / 3;
+    for (const v of mesh.faces[f]) part.positions.push(...mesh.positions.slice(v * 3, v * 3 + 3));
+    part.faces.push(mesh.faces[f].map((_, i) => base + i));
+    const frames = texture?.animation ? frameCount(texture) : 1;
+    part.uvs.push(mesh.uvs![f].map((c, i) => (i % 2 === 1 ? (frames - 1 + c) / frames : c)));
+  }
+  return parts;
+}
+
+/**
+ * The visible objects (limited to `ids` if given) that have geometry, in outliner order. A cuboid element
+ * comes as one item per texture, next to each other and with the same `id`.
+ */
 export function collectItems(state: DocState, ids?: readonly string[]): ExportItem[] {
   const only = ids ? new Set(ids) : null;
   const items: ExportItem[] = [];
+  // Shared between elements, because the writers tell materials apart by object.
+  const faceMaterials = new Map<Texture, Material>();
+  const parts = new Map<Cuboid, Map<Texture | null, PolyMesh>>();
   for (const id of state.order) {
     const obj = state.objects[id];
     if (!obj || !obj.visible || (only && !only.has(id))) continue;
     const mesh = evaluateObject(state, id).mesh;
     if (mesh.faces.length === 0) continue;
-    const material = (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial;
-    items.push({ id, name: obj.name, mesh, smooth: obj.smooth, transform: obj.transform, material, groupId: obj.groupId });
+    const item = { id, name: obj.name, smooth: obj.smooth, transform: obj.transform, groupId: obj.groupId };
+    if (!obj.cuboid) {
+      items.push({ ...item, mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
+      continue;
+    }
+    let own = parts.get(obj.cuboid);
+    if (!own) parts.set(obj.cuboid, (own = cuboidParts(state, obj.cuboid, mesh)));
+    for (const [texture, part] of own) {
+      if (!texture) {
+        items.push({ ...item, mesh: part, material: fallbackMaterial, oneSided: true });
+        continue;
+      }
+      let material = faceMaterials.get(texture);
+      if (!material) faceMaterials.set(texture, (material = faceMaterial(texture)));
+      items.push({ ...item, mesh: part, material, pixelated: true, oneSided: true });
+    }
   }
   return items;
 }

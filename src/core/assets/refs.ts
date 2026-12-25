@@ -1,7 +1,7 @@
 // Resolving asset references (id, exact name or glob) as commands accept them. DOM-free.
 import { globMatcher, isGlob } from '../refs';
 import { own } from '../state';
-import type { AssetDef, DocState } from '../types';
+import type { AssetDef, DocState, SceneObject } from '../types';
 
 /** The asset for an id, an exact name or a glob that matches exactly one asset; undefined if none matches. Throws if several match. */
 export function findAsset(state: DocState, ref: string): AssetDef | undefined {
@@ -24,4 +24,16 @@ export function resolveAsset(state: DocState, ref: string): AssetDef {
   if (asset) return asset;
   const names = Object.values(state.assets ?? {}).map((a) => `"${a.name}"`);
   throw new Error(`Asset "${ref}" does not exist${names.length > 0 ? `; the document has ${names.slice(0, 10).join(', ')}` : ' (define one with asset.define)'}`);
+}
+
+/**
+ * Throws if the object places an asset. Its mesh is then the asset's shared one and is not saved with the object,
+ * so every command that edits or writes a base mesh of an existing object calls this first.
+ */
+export function assertOwnMesh(state: DocState, obj: SceneObject): void {
+  if (!obj.asset) return;
+  const asset = JSON.stringify(state.assets?.[obj.asset.id]?.name ?? obj.asset.id);
+  // Instance sets cannot be unlinked.
+  const unlink = obj.instances ? '' : ', or make the object independent first (asset.unlink)';
+  throw new Error(`"${obj.name}" places the asset ${asset}: open the asset to edit it (asset.open)${unlink}`);
 }

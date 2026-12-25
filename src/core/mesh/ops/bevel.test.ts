@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Edge, PolyMesh, Vec3 } from '../../types';
-import { edges as allEdges } from '../polymesh';
+import { checkMesh } from '../check';
+import { edges as allEdges, faceNormal, triangulateFaceCorners } from '../polymesh';
 import { createPrimitive } from '../primitives';
+import { edgeKey } from '../topology';
 import { bevelEdges } from './bevel';
-import { expectOutward, expectSolid, outwardProblem, position, signedVolume, solidProblem, vertexCount } from './bevel-testkit';
+import { expectOutward, expectSolid, L_OUTLINE, outwardProblem, position, prism, signedVolume, solidProblem, T_OUTLINE, U_OUTLINE, vertexCount, type Outline } from './bevel-testkit';
 import type { MeshOpResult } from './types';
+import { cross, dot, faceArea, sub } from './util';
 
 interface Expectation {
   /** Euler characteristic, default 2. */
@@ -428,5 +431,195 @@ describe('bevel: torus (genus 1)', () => {
       if (problem) throw new Error(`edges ${JSON.stringify(subset)}: ${problem}`);
       expect(signedVolume(result.mesh)).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('bevel at inner corners', () => {
+  const HEIGHT = 1;
+  const length = (mesh: PolyMesh, [a, b]: Edge) => Math.hypot(...position(mesh, a).map((c, i) => c - position(mesh, b)[i]));
+
+  /** +1 for a convex edge (the bevel removes material), -1 for a concave one (it adds some). */
+  function sense(outline: Outline, [a, b]: Edge): number {
+    const n = outline.length;
+    if (Math.abs(a - b) !== n) return 1; // an edge of a cap
+    const i = a % n;
+    const [px, py] = outline[(i + n - 1) % n];
+    const [x, y] = outline[i];
+    const [nx, ny] = outline[(i + 1) % n];
+    return Math.sign((x - px) * (ny - y) - (y - py) * (nx - x));
+  }
+
+  /** Closed, consistently wound, nothing without area, flat original faces and no face folded over itself. */
+  function expectSound(mesh: PolyMesh, result: PolyMesh, segments: number) {
+    expect(checkMesh(result)).toMatchObject({ closed: true, flippedFaceCount: 0, degenerateFaces: 0, unusedVertices: 0, warnings: [] });
+    expectSolid(result, 2);
+    result.faces.forEach((face, f) => {
+      // The rounded caps are curved; everything else is flat.
+      const flat = segments === 1 || f < mesh.faces.length;
+      const normal = faceNormal(result, face);
+      const corners: number[] = [];
+      triangulateFaceCorners(result, face, corners);
+      let total = 0;
+      for (let t = 0; t < corners.length; t += 3) {
+        const [a, b, c] = corners.slice(t, t + 3).map((i) => position(result, face[i]));
+        const n = cross(sub(b, a), sub(c, a));
+        if (flat) expect(dot(n, normal), `triangle of face ${f} turned around`).toBeGreaterThan(-1e-12);
+        total += Math.hypot(...n) / 2;
+      }
+      if (!flat) return;
+      // Triangles that overlap would cover more than the face has.
+      expect(total).toBeCloseTo(faceArea(result, face), 9);
+      for (const v of face) expect(dot(sub(position(result, v), position(result, face[0])), normal), `face ${f} planar`).toBeCloseTo(0, 9);
+    });
+  }
+
+  const shapes: [string, Outline][] = [['L', L_OUTLINE], ['T', T_OUTLINE], ['U', U_OUTLINE]];
+
+  describe.each(shapes)('%s solid', (_, outline) => {
+    const mesh = prism(outline, HEIGHT);
+    const list = allEdges(mesh);
+
+    it.each([1, 3])('bevels every edge on its own with %i segments', (segments) => {
+      expect(list).toHaveLength(outline.length * 3);
+      // Cross section between a right-angled corner and its bevel: a triangle, or with three segments what a quarter circle leaves.
+      const section = (width: number) => (segments === 1 ? width ** 2 / 2 : width ** 2 / 4);
+      for (const edge of list) {
+        const width = 0.1;
+        const result = bevelEdges(mesh, [edge], width, segments).mesh;
+        expectSound(mesh, result, segments);
+        const removed = signedVolume(mesh) - signedVolume(result);
+        expect(removed, `edge ${edge}`).toBeCloseTo(sense(outline, edge) * section(width) * length(mesh, edge), 9);
+      }
+    });
+  });
+
+  it('keeps the old corner for the edges that stay and closes it with a cap', () => {
+    const mesh = prism(L_OUTLINE, HEIGHT);
+    // The top edge from corner (2, 1) to the inner corner (1, 1), vertices 8 and 9.
+    const result = bevelEdges(mesh, [[8, 9]], 0.1, 1);
+    // A new point inside the top face, 0.1 away from the edge, next to the old corner.
+    const top = result.mesh.faces[1].map((v) => position(result.mesh, v).join());
+    expect(top).toContain('1,0.9,1');
+    expect(top).toContain('1,1,1');
+    expect(result.faces).toHaveLength(2);
+  });
+
+  it('bevels several edges that meet at an inner corner', () => {
+    const mesh = prism(L_OUTLINE, HEIGHT);
+    for (const edges of [[[8, 9], [3, 9]], [[8, 9], [9, 10]], [[8, 9], [9, 10], [3, 9]]] as Edge[][]) {
+      for (const segments of [1, 3]) expectSound(mesh, bevelEdges(mesh, edges, 0.1, segments).mesh, segments);
+    }
+  });
+
+  it('rejects a width that does not fit into the face behind the inner corner', () => {
+    const l = prism(L_OUTLINE, 5);
+    expect(() => bevelEdges(l, [[8, 9]], 1.2, 1)).toThrow('smaller than 1.');
+    // The floor of the U's notch ends at two inner corners; behind it the face is 1 deep.
+    const u = prism(U_OUTLINE, 5);
+    expect(() => bevelEdges(u, [[12, 13]], 1.2, 1)).toThrow('smaller than 1.');
+    expectSound(u, bevelEdges(u, [[12, 13]], 0.9, 1).mesh, 1);
+  });
+
+  it('says what is wrong where an edge runs straight on', () => {
+    const mesh = prism([[0, 0], [1, 0], [2, 0], [2, 1], [0, 1]]);
+    expect(() => bevelEdges(mesh, [[5, 6]], 0.1, 1)).toThrow('runs straight on from a bevelled edge or folds back onto it');
+  });
+});
+
+describe('widest bevel at inner corners', () => {
+  /** The first pair of sides of a face that cross or touch, or null for a simple polygon. */
+  function selfContact(mesh: PolyMesh, face: readonly number[]): string | null {
+    const normal = faceNormal(mesh, face);
+    const points = face.map((v) => position(mesh, v));
+    const turn = (a: Vec3, b: Vec3, c: Vec3) => dot(cross(sub(b, a), sub(c, a)), normal);
+    const within = (p: Vec3, a: Vec3, b: Vec3) => Math.abs(turn(a, b, p)) < 1e-12 && dot(sub(p, a), sub(p, b)) < 1e-15;
+    const n = face.length;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue; // neighbours
+        const [a, b, c, d] = [points[i], points[(i + 1) % n], points[j], points[(j + 1) % n]];
+        const crossing = turn(a, b, c) * turn(a, b, d) < -1e-18 && turn(c, d, a) * turn(c, d, b) < -1e-18;
+        if (crossing || within(c, a, b) || within(d, a, b) || within(a, c, d) || within(b, c, d)) return `sides ${i} and ${j} of ${face}`;
+      }
+    }
+    return null;
+  }
+
+  /** The limit named by the error for a width that is far too large. */
+  function widest(mesh: PolyMesh, edges: readonly Edge[]): number {
+    try {
+      bevelEdges(mesh, edges, 1000, 1);
+    } catch (error) {
+      return Number(/smaller than ([\d.e+-]+)\.$/.exec((error as Error).message)![1]);
+    }
+    throw new Error('no limit');
+  }
+
+  const cases: [string, Outline, Edge[], number][] = [
+    ['two notches whose floors move towards each other', [[0, 0], [1, 0], [1, 1], [3, 1], [3, 0], [4, 0], [4, 3], [3, 3], [3, 2], [1, 2], [1, 3], [0, 3]], [[14, 15], [20, 21]], 0.5],
+    ['a notch tip in the way of the moved side', [[0, 0], [1.8, 0], [2, 1.8], [2.2, 0], [4, 0], [4, 3], [3, 3], [3, 2], [1, 2], [1, 3], [0, 3]], [[18, 19]], 0.2],
+  ];
+
+  it.each(cases)('%s', (_, outline, edges, limit) => {
+    const mesh = prism(outline);
+    expect(widest(mesh, edges)).toBeCloseTo(limit, 6);
+    for (const segments of [1, 3]) {
+      const result = bevelEdges(mesh, edges, limit * 0.999, segments).mesh;
+      expect(checkMesh(result).warnings).toEqual([]);
+      expectSolid(result, 2);
+      for (const face of result.faces.slice(0, mesh.faces.length)) expect(selfContact(result, face)).toBeNull();
+      expect(() => bevelEdges(mesh, edges, limit * 1.001, segments)).toThrow(`smaller than ${limit}.`);
+    }
+  });
+
+  it('also checks the faces without a point inside them once there is an inner corner', () => {
+    // The inner corner is in the top face; the two bottom edges alone would make the bottom face cross itself.
+    const mesh = prism([[0, 1.3], [0.74, 1.3], [0.74, 1.07], [2.06, 1.07], [2.06, 1.91], [4.21, 1.91], [4.21, 3.37], [2.06, 3.37], [2.06, 2.35], [0.74, 2.35], [0.74, 3.99], [0, 3.99]]);
+    const edges: Edge[] = [[4, 5], [3, 4], [19, 20]];
+    const result = bevelEdges(mesh, edges, widest(mesh, edges) * 0.999, 1).mesh;
+    for (const face of result.faces.slice(0, mesh.faces.length)) expect(selfContact(result, face)).toBeNull();
+  });
+
+  /** Whether a face of the prism has a corner above 180 degrees with exactly one of its two sides bevelled. */
+  function hasInnerCorner(mesh: PolyMesh, edges: readonly Edge[]): boolean {
+    const bevelled = new Set(edges.map(([a, b]) => edgeKey(a, b)));
+    return mesh.faces.some((face) =>
+      face.some((v, i) => {
+        const before = face[(i + face.length - 1) % face.length];
+        const after = face[(i + 1) % face.length];
+        const reflex = dot(cross(sub(position(mesh, v), position(mesh, before)), sub(position(mesh, after), position(mesh, v))), faceNormal(mesh, face)) < 0;
+        return reflex && bevelled.has(edgeKey(before, v)) !== bevelled.has(edgeKey(v, after));
+      }),
+    );
+  }
+
+  it.each([7, 11, 99, 12345])('keeps all rewritten faces simple on random right-angled outlines (seed %i)', (seed) => {
+    const next = random(seed);
+    let checked = 0;
+    for (let run = 0; run < 60; run++) {
+      // Columns of different widths, each with its own bottom and top: notches from both sides.
+      const columns = 2 + Math.floor(next() * 4);
+      const xs = [0];
+      for (let i = 0; i < columns; i++) xs.push(xs[i] + 0.2 + next() * 2);
+      const low = xs.slice(1).map(() => next() * 2);
+      const high = xs.slice(1).map(() => 2.2 + next() * 2);
+      const outline: Outline = [
+        ...low.flatMap((y, i) => [[xs[i], y], [xs[i + 1], y]] as const),
+        ...high.map((y, i) => [[xs[i + 1], y], [xs[i], y]] as const).reverse().flat(),
+      ];
+      const mesh = prism(outline);
+      const list = allEdges(mesh);
+      const sets = [[list[Math.floor(next() * list.length)]], list.filter(() => next() < 0.2), list.filter(() => next() < 0.5)];
+      for (const edges of sets) {
+        if (!hasInnerCorner(mesh, edges)) continue;
+        checked++;
+        const width = widest(mesh, edges) * 0.99;
+        const result = bevelEdges(mesh, edges, width, 1).mesh;
+        for (const face of result.faces.slice(0, mesh.faces.length)) {
+          expect(selfContact(result, face), `run ${run}, edges ${JSON.stringify(edges)}, width ${width}`).toBeNull();
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(60);
   });
 });

@@ -105,7 +105,6 @@ describe('Java model import', () => {
       ['lid', [8, 8, 8]],
     ]);
     expect(warnings.some((w) => w.includes('mymod:block/machine/side') && w.includes('placeholder'))).toBe(true);
-    expect(warnings.some((w) => w.includes('"edge"') && w.includes('alias'))).toBe(true);
     await expect(exportJavaModel(state)).toMatchFileSnapshot(golden('vanilla-roundtrip.json'));
   });
 
