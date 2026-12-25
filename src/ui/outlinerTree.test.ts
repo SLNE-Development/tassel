@@ -203,6 +203,8 @@ describe('parents in the tree', () => {
     await parent([b], a);
     expect(parentDropIds(state(), [a, b, c], d)).toEqual([a, c]);
     expect(parentDropIds(state(), [a, d], d)).toEqual([a]);
+    // Hovering one of the dragged objects themselves changes nothing, whatever else is dragged along.
+    expect(resolveDrop(state(), { objectIds: [a, d], groupIds: [] }, { row: rowOf(d), part: 'into' })).toMatchObject({ valid: true, changes: false });
     await drop({ objectIds: [a, b], groupIds: [] }, { row: rowOf(d), part: 'into' });
     expect(state().objects[a].parentId).toBe(d);
     expect(state().objects[b].parentId).toBe(a);

@@ -38,8 +38,18 @@ describe('parentPlan', () => {
   it('needs the active object and at least one more in the selection', async () => {
     await run('scene.select', { ids: [a] });
     expect(parentPlan(state())).toBeNull();
-    expect(parentPlan({ selection: [a, b], activeId: null })).toBeNull();
-    expect(parentPlan({ selection: [a, b], activeId: c })).toBeNull();
+    const { objects } = state();
+    expect(parentPlan({ selection: [a, b], activeId: null, objects })).toBeNull();
+    expect(parentPlan({ selection: [a, b], activeId: c, objects })).toBeNull();
+  });
+
+  it('attaches only the top one of selected parents and children, like the outliner drag, and leaves the child linked', async () => {
+    await run('scene.set_parent', { ids: [b], parentObjectId: a });
+    await run('scene.select', { ids: [a, b, c] });
+    expect(parentPlan(state())).toEqual({ ids: [a], parentId: c });
+    await run('scene.set_parent', { ids: parentPlan(state())!.ids, parentObjectId: c });
+    expect(state().objects[b].parentId).toBe(a);
+    expect(state().objects[a].parentId).toBe(c);
   });
 });
 

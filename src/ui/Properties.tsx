@@ -14,7 +14,7 @@ import { Modifiers } from './Modifiers';
 import { ScrubField } from './ScrubField';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { ParentSection, TransformSpaceSwitch } from './scene/ParentSection';
-import { hasParent, transformIn } from './scene/parentLogic';
+import { transformIn } from './scene/parentLogic';
 import { useSpaceOf } from './scene/parentUi';
 import { elementCounts } from './StatusBar';
 
@@ -60,9 +60,8 @@ function NameField({ id, name }: { id: string; name: string }) {
 
 function TransformRows({ id }: { id: string }) {
   // A child shows (and edits) its values relative to its parent unless World is chosen.
-  const space = useSpaceOf(id);
+  const { space, parented } = useSpaceOf(id);
   const transform = useApp((s) => transformIn(selectDocState(s), id, space));
-  const parented = useApp((s) => hasParent(selectDocState(s), id));
   const live = useLiveEdit();
   const t = useT();
   if (!transform) return null;

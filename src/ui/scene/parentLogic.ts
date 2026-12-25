@@ -1,14 +1,18 @@
 // The pure decisions of the parenting UI: which objects an action works on, which space the transform fields show. DOM-free.
 import { localOf, parentOf } from '../../core/hierarchy';
 import type { DocState, Transform } from '../../core/types';
+import { parentDropIds } from '../outlinerTree';
 
 export type TransformSpace = 'world' | 'local';
 
-/** Ctrl+P: the selected objects become children of the active one. Null if there is no such pair. */
-export function parentPlan(state: Pick<DocState, 'selection' | 'activeId'>): { ids: string[]; parentId: string } | null {
+/**
+ * Ctrl+P: the selected objects become children of the active one. Of selected objects that are parent and child
+ * only the top one is attached (as with the outliner drag), the child keeps its link. Null if there is no such pair.
+ */
+export function parentPlan(state: Pick<DocState, 'selection' | 'activeId' | 'objects'>): { ids: string[]; parentId: string } | null {
   const { activeId } = state;
   if (!activeId || !state.selection.includes(activeId)) return null;
-  const ids = state.selection.filter((id) => id !== activeId);
+  const ids = parentDropIds(state, state.selection, activeId);
   return ids.length > 0 ? { ids, parentId: activeId } : null;
 }
 

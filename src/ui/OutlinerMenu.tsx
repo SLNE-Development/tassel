@@ -6,7 +6,7 @@ import { selectDocState, useApp } from '../app/store';
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
 import { descendantsOf } from '../core/hierarchy';
 import { useT } from '../i18n';
-import { actionAllowedIn, dispatch, formatCombo, runAction, shortcutLabel } from './actions';
+import { actionAllowedIn, dispatch, formatCombo, getAction, isAvailable, runAction, shortcutLabel } from './actions';
 import { activeFormat } from './format';
 import { parentPlan, selectedChildren } from './scene/parentLogic';
 import { newEmptyGroup, requestDeleteGroup } from './groupActions';
@@ -84,14 +84,16 @@ function HierarchyItems() {
   if (!actionAllowedIn({ id: 'parent.set', command: 'scene.set_parent' }, activeFormat())) return null;
   const plan = parentPlan(state);
   const text = t.parenting.actions;
+  // The actions work in object mode only (as their shortcuts do).
+  const off = (id: string) => !isAvailable(getAction(id));
   return (
     <>
       <MenuSeparator />
-      <Item icon={CornerDownRight} title={text.parentToActive} shortcut={shortcutLabel('parent.set')} disabled={!plan} onClick={() => runAction('parent.set')} />
-      <Item icon={CornerDownRight} title={text.parentToActiveLocal} disabled={!plan} onClick={() => runAction('parent.set_local')} />
-      <Item icon={Link2Off} title={text.clearParent} shortcut={shortcutLabel('parent.clear')} disabled={selectedChildren(state).length === 0} onClick={() => runAction('parent.clear')} />
-      <Item icon={ListTree} title={text.selectChildren} shortcut={shortcutLabel('parent.select_children')} disabled={descendantsOf(state, state.selection).length === 0} onClick={() => runAction('parent.select_children')} />
-      <Item icon={Crosshair} title={text.addEmpty} onClick={() => runAction('add.empty')} />
+      <Item icon={CornerDownRight} title={text.parentToActive} shortcut={shortcutLabel('parent.set')} disabled={!plan || off('parent.set')} onClick={() => runAction('parent.set')} />
+      <Item icon={CornerDownRight} title={text.parentToActiveLocal} disabled={!plan || off('parent.set_local')} onClick={() => runAction('parent.set_local')} />
+      <Item icon={Link2Off} title={text.clearParent} shortcut={shortcutLabel('parent.clear')} disabled={selectedChildren(state).length === 0 || off('parent.clear')} onClick={() => runAction('parent.clear')} />
+      <Item icon={ListTree} title={text.selectChildren} shortcut={shortcutLabel('parent.select_children')} disabled={descendantsOf(state, state.selection).length === 0 || off('parent.select_children')} onClick={() => runAction('parent.select_children')} />
+      <Item icon={Crosshair} title={text.addEmpty} disabled={off('add.empty')} onClick={() => runAction('add.empty')} />
     </>
   );
 }

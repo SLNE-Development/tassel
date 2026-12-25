@@ -119,14 +119,14 @@ const TOP_LEVEL = '\u0000';
 
 /**
  * Where an object's own group differs from its parent's (the row sits below the parent, so its group would not
- * be seen otherwise): the group's name, `TOP_LEVEL`, or '' if there is no difference or no parent. A primitive,
- * so that the row only re-renders when it changes.
+ * be seen otherwise): the group's id, `TOP_LEVEL`, or '' if there is no difference or no parent. A primitive,
+ * so that the row only re-renders when it changes (the name for the tooltip is looked up separately).
  */
 const otherGroupOf = (state: DocState, id: string): string => {
   const parent = parentOf(state, id);
   const groupId = state.objects[id].groupId;
   if (!parent || groupId === parent.groupId) return '';
-  return groupId === null ? TOP_LEVEL : (state.groups[groupId]?.name ?? '');
+  return groupId ?? TOP_LEVEL;
 };
 
 const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: RowProps & { hasChildren: boolean }) {
@@ -140,8 +140,9 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: R
   const parentDrop = useOutliner((s) => (s.drag?.drop?.kind === 'parent' && s.drag.drop.parentObjectId === id ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const parentName = useApp((s) => (selectDocState(s).objects[id] ? (parentOf(selectDocState(s), id)?.name ?? '') : ''));
   const otherGroup = useApp((s) => (selectDocState(s).objects[id] ? otherGroupOf(selectDocState(s), id) : ''));
+  const otherGroupName = useApp((s) => (otherGroup && otherGroup !== TOP_LEVEL ? (selectDocState(s).groups[otherGroup]?.name ?? '') : ''));
   const t = useT();
-  const groupText = otherGroup === '' ? null : otherGroup === TOP_LEVEL ? t.parenting.outliner.noGroup : t.parenting.outliner.otherGroup(otherGroup);
+  const groupText = otherGroup === '' ? null : otherGroup === TOP_LEVEL ? t.parenting.outliner.noGroup : t.parenting.outliner.otherGroup(otherGroupName);
 
   const select = (e: MouseEvent | KeyboardEvent) =>
     void dispatch('scene.select', { ids: [id], mode: e.ctrlKey || e.metaKey || e.shiftKey ? 'toggle' : 'replace' });
@@ -317,8 +318,9 @@ function dropPosition(list: HTMLElement, x: number, y: number, parenting: boolea
   // Without parenting (Minecraft documents) an object row only has a place before and after it.
   if (row.kind === 'object' && !parenting) return { row, part: at < 0.5 ? 'before' : 'after' };
   // Below an open group or parent with contents there is no "after": the next row down is inside it.
-  const next = el.nextElementSibling;
-  const open = isRow(next) && depthOf(next) > row.depth;
+  // (Only rows count: the instance list of an expanded set sits between rows.)
+  const next = rowSibling(el, 1);
+  const open = next !== null && depthOf(next) > row.depth;
   // The middle of an object row attaches the dragged objects to it; the edges are the places between rows.
   const edge = row.kind === 'object' ? 0.3 : 0.25;
   return { row, part: at < edge ? 'before' : at > 1 - edge && !open ? 'after' : 'into' };

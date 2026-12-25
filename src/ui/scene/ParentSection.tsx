@@ -15,7 +15,7 @@ const SEP = '\u0000';
 
 /** World / Local, for an object that has a parent (any other object only has world values). */
 export function TransformSpaceSwitch({ id }: { id: string }) {
-  const space = useSpaceOf(id);
+  const { space } = useSpaceOf(id);
   const t = useT();
   const text = t.parenting.properties;
   return (

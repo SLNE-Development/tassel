@@ -173,6 +173,8 @@ export function resolveDrop(state: TreeState, payload: Payload, position: DropPo
 
   const parent = parentOf(state, row);
   if (row.kind === 'object' && part === 'into' && payload.groupIds.length === 0 && payload.objectIds.length > 0) {
+    // Over one of the dragged objects themselves: nothing to attach to.
+    if (payload.objectIds.includes(row.id)) return { drop: { kind: 'parent', parentObjectId: row.id }, valid: true, changes: false };
     const ids = parentDropIds(state, payload.objectIds, row.id);
     const cycle = ids.some((id) => wouldCycle(state, id, row.id));
     return {
