@@ -1,7 +1,7 @@
 // UV unwrapping, packing and editing. Deterministic and DOM-free.
 // UVs are stored per face corner (`PolyMesh.uvs`), v pointing up, rounded to 6 decimals.
 import type { PolyMesh, Vec3 } from '../types';
-import { newell } from './polymesh';
+import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
 
 export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
@@ -26,6 +26,8 @@ export interface UvResult {
   charts: number;
   /** Share of the 0..1 square covered by the affected faces. */
   coverage: number;
+  /** Where charts were packed: the margin really used, which is smaller than the requested one for many charts. */
+  margin?: number;
 }
 
 export interface UvTransform {
@@ -117,9 +119,165 @@ function neighbours(mesh: PolyMesh, faces: readonly number[]): Map<number, numbe
 // ---- Charts ------------------------------------------------------------------------------------
 
 /**
+ * True if two triangles (flat [u0, v0, u1, v1, u2, v2, then their bounds minU, maxU, minV, maxV, ...]) reach into
+ * each other by more than `eps`; a common edge or corner does not count.
+ */
+function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
+  // Most pairs are apart already by their bounding rectangles.
+  if (a[7] <= b[6] + eps || b[7] <= a[6] + eps || a[9] <= b[8] + eps || b[9] <= a[8] + eps) return false;
+  // Separating axis test: they are apart if their projections onto the normal of some side do not overlap.
+  for (const side of [a, b]) {
+    for (let i = 0; i < 6; i += 2) {
+      const j = (i + 2) % 6;
+      const length = Math.hypot(side[j] - side[i], side[j + 1] - side[i + 1]);
+      if (length <= eps) continue;
+      const nx = (side[j + 1] - side[i + 1]) / length;
+      const ny = (side[i] - side[j]) / length;
+      let [minA, maxA, minB, maxB] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (let k = 0; k < 6; k += 2) {
+        const da = a[k] * nx + a[k + 1] * ny;
+        const db = b[k] * nx + b[k + 1] * ny;
+        minA = Math.min(minA, da);
+        maxA = Math.max(maxA, da);
+        minB = Math.min(minB, db);
+        maxB = Math.max(maxB, db);
+      }
+      if (maxA <= minB + eps || maxB <= minA + eps) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The faces of a projected chart that can stay in it without covering each other: starting at the first
+ * face and growing over edge neighbours, a face is kept if it does not overlap a face kept before it.
+ */
+function withoutOverlaps(
+  mesh: PolyMesh,
+  uvs: readonly (readonly number[])[],
+  chart: readonly number[],
+  adjacent: ReadonlyMap<number, number[]>,
+): number[] {
+  let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
+  let triangleCount = 0;
+  for (const f of chart) {
+    const uv = uvs[f];
+    let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < uv.length; i += 2) {
+      left = Math.min(left, uv[i]);
+      right = Math.max(right, uv[i]);
+      bottom = Math.min(bottom, uv[i + 1]);
+      top = Math.max(top, uv[i + 1]);
+    }
+    triangleCount += uv.length / 2 - 2;
+    minU = Math.min(minU, left);
+    maxU = Math.max(maxU, right);
+    minV = Math.min(minV, bottom);
+    maxV = Math.max(maxV, top);
+  }
+  const extent = Math.max(maxU - minU, maxV - minV);
+  if (!(extent > 0)) return [...chart]; // nothing has an area
+
+  const eps = extent * 1e-6;
+  // A grid of square cells sized by how many triangles there are, not by how long they are: a long face
+  // then reaches into many small cells rather than a few crowded ones. At most 1,000 cells along the longer side.
+  const cell = Math.max(1.5 * Math.sqrt(((maxU - minU) * (maxV - minV)) / triangleCount), extent / 1000);
+  const rows = Math.floor((maxV - minV) / cell) + 1;
+  const grid = new Map<number, number[][]>();
+  /** The grid cells a triangle reaches into: column by column, the rows between its lowest and highest point there. */
+  const cells = (t: readonly number[]): number[] => {
+    const out: number[] = [];
+    const first = Math.floor((t[6] - minU) / cell);
+    const last = Math.floor((t[7] - minU) / cell);
+    for (let x = first; x <= last; x++) {
+      if (first === last) {
+        // Within one column the triangle reaches from its lowest to its highest corner.
+        const top = Math.floor((t[9] - minV) / cell);
+        for (let y = Math.floor((t[8] - minV) / cell); y <= top; y++) out.push(x * rows + y);
+        break;
+      }
+      const left = minU + x * cell;
+      let [low, high] = [Infinity, -Infinity];
+      for (let i = 0; i < 6; i += 2) {
+        const j = (i + 2) % 6;
+        const du = t[j] - t[i];
+        // The part of this side inside the column, as fractions of the way from its start to its end.
+        let [from, to] = [0, 1];
+        if (du !== 0) {
+          const [a, b] = [(left - t[i]) / du, (left + cell - t[i]) / du];
+          from = Math.max(0, Math.min(a, b));
+          to = Math.min(1, Math.max(a, b));
+        } else if (t[i] < left || t[i] > left + cell) continue;
+        if (from > to) continue;
+        const dv = t[j + 1] - t[i + 1];
+        low = Math.min(low, t[i + 1] + dv * from, t[i + 1] + dv * to);
+        high = Math.max(high, t[i + 1] + dv * from, t[i + 1] + dv * to);
+      }
+      const top = Math.floor((high - minV) / cell);
+      for (let y = Math.floor((low - minV) / cell); y <= top; y++) out.push(x * rows + y);
+    }
+    return out;
+  };
+
+  // Numbers the triangles that are looked up, so that a kept one found in several cells is compared once.
+  let lookup = 0;
+  const covers = ({ t, keys }: { t: number[]; keys: number[] }): boolean => {
+    lookup++;
+    for (const key of keys) {
+      const list = grid.get(key);
+      if (!list) continue;
+      for (const other of list) {
+        if (other[10] === lookup) continue;
+        other[10] = lookup;
+        if (trianglesOverlap(t, other, eps)) return true;
+      }
+    }
+    return false;
+  };
+
+  const free = new Set(chart);
+  const kept: number[] = [];
+  const queue = [chart[0]];
+  free.delete(chart[0]);
+  const corners: number[] = [];
+  for (let i = 0; i < queue.length; i++) {
+    const f = queue[i];
+    const uv = uvs[f];
+    corners.length = 0;
+    triangulateFaceCorners(mesh, mesh.faces[f], corners);
+    const triangles: { t: number[]; keys: number[] }[] = [];
+    for (let k = 0; k < corners.length; k += 3) {
+      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
+      const t = [uv[a], uv[a + 1], uv[b], uv[b + 1], uv[c], uv[c + 1]];
+      // Triangles thinner than the tolerance cover nothing.
+      const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
+      if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
+      t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0); // the 0: the latest lookup that compared this triangle
+      triangles.push({ t, keys: cells(t) });
+    }
+    if (triangles.some(covers)) continue;
+    for (const { t, keys } of triangles) {
+      for (const key of keys) {
+        const list = grid.get(key);
+        if (list) list.push(t);
+        else grid.set(key, [t]);
+      }
+    }
+    kept.push(f);
+    for (const other of adjacent.get(f)!) {
+      if (!free.has(other)) continue;
+      free.delete(other);
+      queue.push(other);
+    }
+  }
+  return kept;
+}
+
+/**
  * Smart charts: starting from the largest face not yet in a chart, a chart grows over edge-adjacent
  * faces whose normal is within `angle` degrees of that first face's normal. Each chart is projected
- * onto the plane of its area-weighted average normal.
+ * onto the plane of its area-weighted average normal. Faces that would cover others in that plane
+ * are left to later charts.
  */
 function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly number[], angle: number): number[][] {
   const p = mesh.positions;
@@ -168,7 +326,15 @@ function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly
     if (sumLength > 0 && facesIt) n = [sum[0] / sumLength, sum[1] / sumLength, sum[2] / sumLength];
     else if (sl > 0) n = [s[0] / sl, s[1] / sl, s[2] / sl];
     for (const f of chart) projectFace(mesh, uvs, f, n);
-    charts.push(chart.sort((a, b) => a - b));
+
+    // Faces left out go back into the pool. None of them was free when its turn as a seed came, so
+    // they are all still ahead in `seeds`. The seed itself is always kept, so this comes to an end.
+    const kept = withoutOverlaps(mesh, uvs, chart, adjacent);
+    if (kept.length < chart.length) {
+      for (const f of chart) done.delete(f);
+      for (const f of kept) done.add(f);
+    }
+    charts.push(kept.sort((a, b) => a - b));
   }
   return charts;
 }
@@ -365,16 +531,20 @@ function skyline(widths: readonly number[], heights: readonly number[], order: r
   return { x: xs, y: ys };
 }
 
+/** The gap is at most this divided by the square root of the chart count, so that the gaps leave room for the charts. */
+const MAX_GAP_SHARE = 0.25;
+
 /**
  * Packs the charts into the 0..1 square: every chart is scaled to the same texel density (UV area
  * per surface area), turned to its smallest bounding rectangle where that saves space, and the
  * rectangles are packed without overlap with `margin` between them and to the border, as large as
- * they fit. If there are too many charts for the margin, the margin shrinks. Writes `uvs`.
+ * they fit. For many charts the margin shrinks. Writes `uvs` and returns the margin used.
  */
-function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly (readonly number[])[], margin: number): void {
-  if (charts.length === 0) return;
-  const p = mesh.positions;
+function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly (readonly number[])[], margin: number): number {
   const count = charts.length;
+  const gap = Math.min(Math.max(margin, 0), 0.25, MAX_GAP_SHARE / Math.sqrt(count));
+  if (count === 0) return gap;
+  const p = mesh.positions;
   const local: number[][][] = []; // per chart, per face: UVs relative to the chart's rectangle
   const widths: number[] = [];
   const heights: number[] = [];
@@ -433,10 +603,10 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
 
   // Tall rectangles first: that is what skyline packing likes.
   const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => heights[b] - heights[a] || widths[b] - widths[a] || a - b);
-  const largest = Math.max(...widths, ...heights);
-  let gap = Math.min(Math.max(margin, 0), 0.25);
+  // A loop: Math.max() with one argument per chart overflows the call stack.
+  let largest = 0;
+  for (let i = 0; i < count; i++) largest = Math.max(largest, widths[i], heights[i]);
   let scale = 0;
-  let layout: { x: number[]; y: number[] } | null = null;
   // Every rectangle is grown by the gap (half on each side) and packed into the square shrunk by the gap.
   const attempt = (s: number) => {
     const w = widths.map((x) => x * s + gap);
@@ -446,11 +616,8 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
     for (let i = 0; i < count; i++) area += w[i] * h[i];
     return area > size * size * (1 + 1e-9) ? null : skyline(w, h, order, size);
   };
-  for (;;) {
-    layout = attempt(0);
-    if (layout) break;
-    gap /= 2; // too many charts for this margin
-  }
+  // The gaps alone always fit, because the gap is limited by the number of charts.
+  let layout = attempt(0)!;
   if (largest > 0) {
     let high = (1 - 2 * gap) / largest;
     const atHigh = attempt(high);
@@ -481,9 +648,10 @@ function packCharts(mesh: PolyMesh, uvs: (readonly number[])[], charts: readonly
   const offsetY = gap + (1 - gap - usedY) / 2;
   charts.forEach((chart, i) => {
     chart.forEach((f, k) => {
-      uvs[f] = local[i][k].map((x, j) => round(x * scale + (j % 2 === 0 ? layout!.x[i] + offsetX : layout!.y[i] + offsetY)));
+      uvs[f] = local[i][k].map((x, j) => round(x * scale + (j % 2 === 0 ? layout.x[i] + offsetX : layout.y[i] + offsetY)));
     });
   });
+  return gap;
 }
 
 // ---- Projections -------------------------------------------------------------------------------
@@ -601,15 +769,16 @@ export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
   const faces = checkedFaces(mesh, options.faces);
   const uvs = editableUvs(mesh);
   let charts: number;
+  let margin: number | undefined;
   if (options.method === 'smart' || options.method === 'box') {
     const list = options.method === 'smart' ? smartCharts(mesh, uvs, faces, options.angle ?? 66) : boxCharts(mesh, uvs, faces);
-    packCharts(mesh, uvs, list, options.margin ?? 0.02);
+    margin = packCharts(mesh, uvs, list, options.margin ?? 0.02);
     charts = list.length;
   } else {
     project(mesh, uvs, faces, options.method, options.axis ?? 'y');
     charts = islands(mesh, uvs, faces).length;
   }
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces) };
+  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces), ...(margin !== undefined && { margin }) };
 }
 
 /** Re-packs the existing charts (connected UV islands) of the mesh, or of some of its faces, into 0..1. */
@@ -618,8 +787,8 @@ export function packUvs(mesh: PolyMesh, margin: number, faces?: readonly number[
   const list = checkedFaces(mesh, faces);
   const uvs = [...mesh.uvs];
   const charts = islands(mesh, uvs, list);
-  packCharts(mesh, uvs, charts, margin);
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts: charts.length, coverage: coverage(uvs, list) };
+  const used = packCharts(mesh, uvs, charts, margin);
+  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts: charts.length, coverage: coverage(uvs, list), margin: used };
 }
 
 /** Scales, then rotates (both about the pivot), then moves the UVs of the given faces (null = all). */

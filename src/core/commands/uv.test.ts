@@ -67,7 +67,7 @@ describe('uv.unwrap', () => {
     expect(meshOf(cube).uvs).toBeUndefined();
     const before = meshOf(cube);
     const result = await run('uv.unwrap');
-    expect(result).toEqual({ charts: 6, coverage: expect.closeTo(0.5643, 3) });
+    expect(result).toEqual({ charts: 6, coverage: expect.closeTo(0.5643, 3), margin: 0.02 });
     const mesh = meshOf(cube);
     expect(mesh.positions).toBe(before.positions);
     expect(mesh.faces).toBe(before.faces);
@@ -117,7 +117,7 @@ describe('uv.unwrap', () => {
     await run('edit.enter');
     await run('edit.set_element_mode', { mode: 'face' });
     await run('mesh.select', { indices: [4] });
-    expect(await run('uv.unwrap')).toEqual({ charts: 1, coverage: expect.closeTo(0.9216, 4) });
+    expect(await run('uv.unwrap')).toEqual({ charts: 1, coverage: expect.closeTo(0.9216, 4), margin: 0.02 });
     let uvs = meshOf(cube).uvs!;
     expect(box([uvs[4]])).toEqual({ min: [0.02, 0.02], max: [0.98, 0.98] });
     for (const f of [0, 1, 2, 3, 5]) expect(uvs[f]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
@@ -250,7 +250,7 @@ describe('uv.pack', () => {
     expect(box(meshOf(cube).uvs!).max[0]).toBeGreaterThan(1);
 
     const result = await run('uv.pack');
-    expect(result).toEqual({ charts: 6, coverage: expect.closeTo(fresh.coverage, 3) });
+    expect(result).toEqual({ charts: 6, coverage: expect.closeTo(fresh.coverage, 3), margin: 0.02 });
     const uvs = meshOf(cube).uvs!;
     const areas = uvs.map(uvArea);
     for (const area of areas) expect(area).toBeCloseTo(areas[0], 4);
