@@ -6,12 +6,33 @@ use base64::Engine;
 
 use crate::shares;
 
+mod atomic;
+
+/// The most text a project or other text file may hold, on disk and unpacked. Tessel cannot write
+/// more: a project is saved from one JavaScript string, at most 2^29 characters (1.5 GB as UTF-8) in
+/// WebView2 and 2^31 in WebKit, whose project files are nearly all one byte per character.
+pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn too_large(max: u64) -> String {
+  format!("its content is larger than {} MB, the most Tessel can open", max / (1024 * 1024))
+}
+
 pub async fn read_text(path: &str) -> Result<String, String> {
+  read_text_capped(path, MAX_TEXT_BYTES).await
+}
+
+async fn read_text_capped(path: &str, max: u64) -> Result<String, String> {
+  let meta = tokio::fs::metadata(path)
+    .await
+    .map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  if meta.len() > max {
+    return Err(format!("Could not read \"{path}\": {}", too_large(max)));
+  }
   let bytes = tokio::fs::read(path)
     .await
     .map_err(|e| format!("Could not read \"{path}\": {e}"))?;
   // Large project files are stored gzip-compressed (see `encode_project`).
-  let bytes = gunzip_if_compressed(&bytes).map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  let bytes = gunzip_if_compressed(&bytes, max).map_err(|e| format!("Could not read \"{path}\": {e}"))?;
   String::from_utf8(bytes.into_owned()).map_err(|_| format!("Could not read \"{path}\": it is not valid UTF-8 text"))
 }
 
@@ -30,31 +51,40 @@ pub fn encode_project(text: &str) -> Vec<u8> {
   encoder.finish().expect("gzip into memory")
 }
 
-/// The bytes unpacked if they are gzip data (magic 1f 8b), else the bytes themselves.
-pub fn gunzip_if_compressed(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+/// The bytes unpacked if they are gzip data (magic 1f 8b), else the bytes themselves. Unpacking stops
+/// with an error above `max` bytes.
+fn gunzip_if_compressed(bytes: &[u8], max: u64) -> Result<std::borrow::Cow<'_, [u8]>, String> {
   if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
     return Ok(std::borrow::Cow::Borrowed(bytes));
   }
   use std::io::Read;
-  let mut out = Vec::with_capacity(bytes.len() * 4);
+  // A guess only; the buffer grows as needed.
+  let mut out = Vec::with_capacity(bytes.len().saturating_mul(4).min(64 * 1024 * 1024));
   flate2::read::MultiGzDecoder::new(bytes)
+    .take(max + 1)
     .read_to_end(&mut out)
     .map_err(|e| format!("the compressed data is damaged ({e})"))?;
+  if out.len() as u64 > max {
+    return Err(too_large(max));
+  }
   Ok(std::borrow::Cow::Owned(out))
 }
 
-/// Writes a file, creating parent directories as needed.
+/// Writes a file, creating parent directories as needed. The file then holds the complete new content,
+/// or still the old one if writing failed (see `atomic` for the exceptions). Dropping the future does
+/// not stop a write that has started.
 pub async fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
-  if let Some(parent) = Path::new(path).parent()
-    && !parent.as_os_str().is_empty()
-  {
-    tokio::fs::create_dir_all(parent)
-      .await
-      .map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
-  }
-  tokio::fs::write(path, bytes)
-    .await
-    .map_err(|e| format!("Could not write \"{path}\": {e}"))
+  let (path, bytes) = (path.to_string(), bytes.to_vec());
+  tokio::task::spawn_blocking(move || {
+    if let Some(parent) = Path::new(&path).parent()
+      && !parent.as_os_str().is_empty()
+    {
+      std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
+    }
+    atomic::write(Path::new(&path), &bytes).map_err(|e| format!("Could not write \"{path}\": {e}"))
+  })
+  .await
+  .map_err(|e| format!("Could not write the file: {e}"))?
 }
 
 pub fn decode_base64(data: &str) -> Result<Vec<u8>, String> {
@@ -131,11 +161,20 @@ pub async fn read_bytes_capped(path: &str, max: u64, purpose: &str) -> Result<Ve
 /// Text of a file an AI client or a script wrote: UTF-8 with or without a byte order mark, or
 /// UTF-16 with one (what Windows PowerShell 5 writes by default).
 pub fn decode_text(bytes: &[u8]) -> Result<String, String> {
+  decode_text_capped(bytes, MAX_TEXT_BYTES)
+}
+
+/// `decode_text` for a caller with its own limit: compressed data is unpacked up to `max` bytes.
+pub fn decode_text_capped(bytes: &[u8], max: u64) -> Result<String, String> {
   // A compressed project file (see `encode_project`).
+  // Unpacked once only, so data packed over and over cannot recurse without end.
   if bytes.starts_with(&[0x1f, 0x8b]) {
-    let plain = gunzip_if_compressed(bytes)?;
-    return decode_text(&plain);
+    return decode_plain_text(&gunzip_if_compressed(bytes, max)?);
   }
+  decode_plain_text(bytes)
+}
+
+fn decode_plain_text(bytes: &[u8]) -> Result<String, String> {
   let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
     let (pairs, rest) = bytes.as_chunks::<2>();
     if !rest.is_empty() {
@@ -332,7 +371,7 @@ pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
     return Err(format!("\"{path}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"{model}\" instead."));
   }
   let bytes = read_bytes_capped(path, MAX_JAVA_MODEL_BYTES, "open").await?;
-  let json = decode_text(&bytes).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
+  let json = decode_text_capped(&bytes, MAX_JAVA_MODEL_BYTES).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
   let model: serde_json::Value =
     serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| format!("\"{path}\" is not valid JSON: {e}"))?;
   let mut images = serde_json::Map::new();
@@ -457,6 +496,9 @@ pub async fn write_obj_export(
   require_extension(&path, &["obj"])?;
   write_obj_bundle(&path, &text, &mtl_name, &mtl, &files).await
 }
+
+#[cfg(test)]
+mod size_limit_tests;
 
 #[cfg(test)]
 mod tests {

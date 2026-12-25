@@ -41,6 +41,10 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"
 
+# The access list of a file that is replaced (`files/atomic/access.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
 # Since git2 0.21 its HTTPS support uses OpenSSL on macOS too. The macOS runner has no OpenSSL for the
 # x86_64 half of the universal build, so it is built from source there; Linux keeps the system library.
 [target.'cfg(target_os = "macos")'.dependencies]
