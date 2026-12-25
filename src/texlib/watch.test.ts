@@ -71,6 +71,36 @@ async function load() {
   return { execute, notify, settled, id, docId, useApp, textureLibrary };
 }
 
+describe('syncing a newly opened document', () => {
+  it('queues its refresh at once, ahead of what is asked for next, even while another refresh runs', async () => {
+    const { execute, settled, id, docId, useApp } = await load();
+    const { setJobWrapper } = await import('../app/store');
+    const { startLibraryWatch } = await import('./watch');
+    vi.stubGlobal('window', { addEventListener: () => {}, setInterval: () => 0 });
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    let hold = true;
+    setJobWrapper((command, params, _options, run) => {
+      started.push(command === 'library.refresh' ? `refresh ${(params as { documentIds: string[] }).documentIds[0]}` : command);
+      if (!hold) return null;
+      hold = false;
+      return gate.then(run);
+    });
+    startLibraryWatch(); // refreshes the open document, and is held there
+    const doc = useApp.getState().docs[docId];
+    useApp.setState((app) => ({ docs: { ...app.docs, opened: { ...doc, id: 'opened', state: { ...doc.state, textures: { [id]: doc.state.textures[id] } }, past: [], future: [] } } }));
+    await Promise.resolve();
+    const next = execute('document.list');
+    release();
+    await next;
+    await settled();
+    setJobWrapper(null);
+    vi.unstubAllGlobals();
+    expect(started.slice(0, 3)).toEqual([`refresh ${docId}`, 'refresh opened', 'document.list']);
+  });
+});
+
 describe('telling about kept textures', () => {
   it('tells once, not again on a later refresh', async () => {
     const { execute, notify, settled, textureLibrary } = await load();

@@ -15,6 +15,7 @@ import {
   parseTextureLocation,
   pendingWrites,
   relinkedFields,
+  resolveLink,
   sameLink,
   syncDecision,
   textureLink,
@@ -114,6 +115,36 @@ function replaceImage(app: AppState, docId: string, textureId: string, link: Tex
 }
 
 /**
+ * Marks what the layered states in a texture's undo history hold, for a texture whose file changed: undo
+ * would bring back an image older than the file. Not redo: painting that was undone without being saved
+ * is a change of its own.
+ */
+function markPast(lib: TextureLibraryService, doc: Doc, textureId: string, link: TextureLink): void {
+  for (const state of doc.past) {
+    const texture = own(state.textures, textureId);
+    if (texture?.layers?.length && sameLink(texture.link, link)) lib.markOutdated(doc.id, textureId, texture.data);
+  }
+}
+
+/** False for a document as it was opened: nothing in it was painted in this session. The history's length is limited, never emptied. */
+const hasHistory = (doc: Doc) => doc.past.length > 0 || doc.future.length > 0;
+
+/**
+ * Leaves out (and marks as outdated) the painted textures of a document without history: an image that
+ * differs from its file there is an older one, e.g. from a project saved before the file changed.
+ * Read-only files stay in, so that writing them still reports why it cannot.
+ */
+async function withoutOldImages(lib: TextureLibraryService, doc: Doc, textures: Texture[]): Promise<Texture[]> {
+  if (hasHistory(doc)) return textures;
+  const entries = await lib.entries();
+  return textures.filter((t) => {
+    if (!t.layers?.length || resolveLink(entries, t.link!)?.readOnly) return true;
+    lib.markOutdated(doc.id, t.id, t.data);
+    return false;
+  });
+}
+
+/**
  * Gives a library file's new image to every open texture linked to it that still showed the old one
  * (`before`), so that saving such a texture later does not write the old image back. A texture that is
  * linked like that only in the undo or redo history counts too: undo or redo can bring it back.
@@ -134,7 +165,11 @@ function updateLinkedCopies(ctx: CommandContext, link: TextureLink, before: stri
     }
     return next;
   });
-  for (const { docId, textureId } of kept) library(ctx).markOutdated(docId, textureId, before);
+  const lib = library(ctx);
+  for (const { docId, textureId } of kept) {
+    lib.markOutdated(docId, textureId, before);
+    markPast(lib, ctx.get().docs[docId], textureId, link);
+  }
 }
 
 export interface SyncReport {
@@ -191,6 +226,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
           const image = { data: file.data, width: file.width, height: file.height };
           ctx.set((app) => replaceImage(app, doc.id, texture.id, texture.link!, before, image, file.animation, () => (kept = true)));
           if (kept) lib.markOutdated(doc.id, texture.id, before);
+          markPast(lib, ctx.get().docs[doc.id], texture.id, texture.link);
         }
         report.outdated.push(item);
         continue;
@@ -198,11 +234,20 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       let decision = syncDecision(current.data, file.data, baselines.get(location));
       // Pixels painted onto a read-only (vanilla) texture cannot be saved there: never replace them silently.
       if (decision === 'update' && file.readOnly && baselines.get(location) === undefined) decision = 'local';
+      // Painted layers that differ from the file in a just opened document are not a change of this session.
+      if ((decision === 'local' || decision === 'conflict') && !file.readOnly && current.layers?.length && !hasHistory(ctx.get().docs[doc.id])) {
+        lib.markOutdated(doc.id, texture.id, current.data);
+        report.outdated.push(item);
+        continue;
+      }
       if (decision === 'update') {
         const image = { data: file.data, width: file.width, height: file.height };
         let kept = false;
         ctx.set((app) => replaceImage(app, doc.id, texture.id, texture.link!, current.data, image, file.animation, () => (kept = true)));
-        if (kept) lib.markOutdated(doc.id, texture.id, current.data);
+        if (kept) {
+          lib.markOutdated(doc.id, texture.id, current.data);
+          markPast(lib, ctx.get().docs[doc.id], texture.id, texture.link);
+        }
         (current.layers?.length ? report.outdated : report.updated).push(item);
       } else if (decision === 'conflict') report.conflicts.push(item);
       else if (decision === 'local') report.unsaved.push(item);
@@ -221,7 +266,9 @@ export async function writeLinkedTextures(
   const written: { textureId: string; location: string; file: string }[] = [];
   const failed: { textureId: string; location: string; error: string }[] = [];
   // Writing an outdated image would undo the newer file: only asking for that texture does it.
-  const candidates = only ? [doc.state.textures[only]].filter(Boolean) : pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t));
+  const candidates = only
+    ? [doc.state.textures[only]].filter(Boolean)
+    : await withoutOldImages(lib, doc, pendingWrites(doc.state.textures, (l) => lib.baseline(l)).filter((t) => !isOutdated(lib, doc.id, t)));
   for (const texture of candidates) {
     if (!texture.link) continue;
     const location = linkLocation(texture.link);

@@ -4,7 +4,7 @@ import { createAppState } from '../../core/state';
 import type { LibraryEntry } from '../../core/textureLibrary';
 import type { Services } from '../../core/types';
 import { createImagingService } from '../../imaging/service';
-import { addLibraryTexture, importIntoLibrary, linkStatus, takeLibraryVersion } from './libraryUi';
+import { addLibraryTexture, importIntoLibrary, linkStatus, takeLibraryVersion, canSaveToLibrary } from './libraryUi';
 
 const project = vi.hoisted(() => ({ id: 'first' }));
 vi.mock('../../texlib', () => ({ libraryProject: () => Promise.resolve({ id: project.id }) }));
@@ -73,6 +73,15 @@ describe('outdated textures', () => {
     expect(linkStatus(marked, 'other', texture, entry, true)).toBe('linked');
     expect(linkStatus({ ...marked, baseline: () => 'old' }, 'd', texture, entry, true)).toBe('linked');
     expect(linkStatus(marked, 'd', texture, null, true)).toBe('missing');
+  });
+
+  it('shows as outdated where the file is read-only too, without offering to save there', () => {
+    const vanilla = { readOnly: true } as LibraryEntry;
+    expect(linkStatus(marked, 'd', texture, vanilla, true)).toBe('outdated');
+    expect(linkStatus(marked, 'other', texture, vanilla, true)).toBe('vanilla');
+    expect(canSaveToLibrary('outdated', vanilla)).toBe(false);
+    expect(canSaveToLibrary('outdated', entry)).toBe(true);
+    expect(canSaveToLibrary('linked', entry)).toBe(true);
   });
 
   it('takes the library version in that document, even from another tab', async () => {

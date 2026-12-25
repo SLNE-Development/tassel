@@ -133,8 +133,14 @@ export function linkStatus(
 ): LinkStatus {
   if (!texture.link) return 'embedded';
   if (!entry) return scanned ? 'missing' : 'linked';
-  if (entry.readOnly) return 'vanilla';
-  return isOutdated(library, documentId, texture) ? 'outdated' : 'linked';
+  // Before read-only: the message about a kept image points to the action the status offers.
+  if (isOutdated(library, documentId, texture)) return 'outdated';
+  return entry.readOnly ? 'vanilla' : 'linked';
+}
+
+/** Whether the texture bar offers to write the texture to its file. */
+export function canSaveToLibrary(status: LinkStatus, entry: LibraryEntry | null): boolean {
+  return (status === 'linked' || status === 'outdated') && !entry?.readOnly;
 }
 
 /** How a texture of the active document stands with the library. */

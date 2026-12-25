@@ -8,7 +8,7 @@ import type { Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { Tip } from '../Tip';
 import { notifyError, notifySuccess } from '../toast';
-import { droppedTexture, isTextureDrag, startRelink, takeLibraryVersion, useLinkStatus } from './libraryUi';
+import { canSaveToLibrary, droppedTexture, isTextureDrag, startRelink, takeLibraryVersion, useLinkStatus } from './libraryUi';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -88,7 +88,7 @@ export function TextureLinkBar({ texture }: { texture: Texture }) {
       {status === 'outdated' && <Action label={t.takeLibraryVersion} icon={<Download size={13} />} onClick={() => takeLibraryVersion(documentId, texture)} />}
       {(status === 'linked' || status === 'outdated' || status === 'vanilla') && (
         <>
-          {status !== 'vanilla' && <Action label={t.saveToLibrary} icon={<Save size={13} />} onClick={save} />}
+          {canSaveToLibrary(status, entry) && <Action label={t.saveToLibrary} icon={<Save size={13} />} onClick={save} />}
           <Action label={t.relink} icon={<LocateFixed size={13} />} onClick={() => startRelink(texture)} />
         </>
       )}
