@@ -38,7 +38,8 @@ class PixelSession {
   /** Increments with every change of `pixels` (buffer or contents). */
   version = 0;
   private loaded: Loaded | null = null;
-  private loading: Texture | null = null;
+  /** The load under way; its result counts only while it is still this one. */
+  private loading: { texture: Texture; layerId: string | null } | null = null;
   private committing = 0;
   private preview: PixelOp | null = null;
   private readonly listeners = new Set<() => void>();
@@ -69,6 +70,12 @@ class PixelSession {
     return this.loaded?.layerId ?? null;
   }
 
+  /** True while what is loaded is what is chosen to be painted (false e.g. while another layer is still decoding). */
+  get onTarget(): boolean {
+    const texture = currentPixelTexture();
+    return !!texture && this.loaded?.texture.id === texture.id && this.loaded.layerId === (pixelLayer(texture)?.id ?? null);
+  }
+
   /** True while a preview is shown or a commit is under way. */
   get busy(): boolean {
     return this.preview !== null || this.committing > 0;
@@ -81,6 +88,7 @@ class PixelSession {
     const minecraft = isMinecraft(selectDocState(app));
     const texture = app.workspace === 'paint' && minecraft ? currentPixelTexture() : undefined;
     if (!texture) {
+      this.loading = null;
       if (this.texture) {
         this.texture = null;
         this.loaded = null;
@@ -89,12 +97,16 @@ class PixelSession {
       return;
     }
     const layerId = pixelLayer(texture)?.id ?? null;
-    if (this.loaded?.texture === texture && this.loaded.layerId === layerId) return;
-    if (this.loading === texture) return;
-    this.loading = texture;
+    if (this.loaded?.texture === texture && this.loaded.layerId === layerId) {
+      this.loading = null;
+      return;
+    }
+    if (this.loading?.texture === texture && this.loading.layerId === layerId) return;
+    const request = { texture, layerId };
+    this.loading = request;
     this.load(texture, layerId).then(
       (loaded) => {
-        if (this.loading !== texture) return;
+        if (this.loading !== request) return;
         this.loading = null;
         if (this.committing > 0) return;
         this.loaded = loaded;
@@ -106,7 +118,7 @@ class PixelSession {
         this.changed();
       },
       (error) => {
-        if (this.loading === texture) this.loading = null;
+        if (this.loading === request) this.loading = null;
         notifyError(error);
       },
     );
