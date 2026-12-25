@@ -7,7 +7,7 @@ import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
-import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension } from './projectModel';
+import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
 
 /** A dialog of the Projects panel that asks for a name. */
 export type NamePrompt =
@@ -132,7 +132,11 @@ export async function refreshTree(): Promise<void> {
   if (!project || !project.exists) return;
   const dirs = ['', ...get().expanded];
   try {
-    const loaded = await Promise.all(dirs.map(async (dir) => [dir, await projectsApi.listDir(project.id, dir).catch(() => null)] as const));
+    // One status scan for the whole tree, however many folders are open.
+    const [loaded, status] = await Promise.all([
+      Promise.all(dirs.map(async (dir) => [dir, await projectsApi.listDir(project.id, dir).catch(() => null)] as const)),
+      gitApi.status(project.id).catch(() => null),
+    ]);
     const entries: Record<string, ProjectEntry[]> = {};
     const expanded = new Set(get().expanded);
     for (const [dir, list] of loaded) {
@@ -142,22 +146,15 @@ export async function refreshTree(): Promise<void> {
     if (activeProject()?.id !== project.id) return;
     // Folders opened while this was loading keep the listing they got then.
     for (const dir of expanded) if (!dirs.includes(dir)) entries[dir] = get().entries[dir] ?? [];
-    set({ entries, expanded });
-    await refreshStatus();
+    set({
+      entries: withGitStatus(entries, status?.files ?? []),
+      expanded,
+      status,
+      projects: get().projects.map((p) => (p.id === project.id ? { ...p, branch: status?.branch ?? null, isRepo: status?.isRepo ?? false } : p)),
+    });
   } catch (error) {
     notifyError(error);
   }
-}
-
-async function refreshStatus(): Promise<void> {
-  const project = activeProject();
-  if (!project) return;
-  const status = await gitApi.status(project.id).catch(() => null);
-  if (activeProject()?.id !== project.id) return;
-  set({
-    status,
-    projects: get().projects.map((p) => (p.id === project.id ? { ...p, branch: status?.branch ?? null, isRepo: status?.isRepo ?? false } : p)),
-  });
 }
 
 export async function toggleDir(path: string): Promise<void> {
@@ -174,7 +171,7 @@ export async function toggleDir(path: string): Promise<void> {
     if (activeProject()?.id !== project.id) return;
     // Built only now: other folders may have been opened or closed while this one was loading.
     const expanded = new Set(get().expanded).add(path);
-    set({ expanded, entries: { ...get().entries, [path]: list } });
+    set({ expanded, entries: { ...get().entries, ...withGitStatus({ [path]: list }, get().status?.files ?? []) } });
   } catch (error) {
     notifyError(error);
   }

@@ -12,6 +12,8 @@ let writeError: string | null;
 let onGit: () => void;
 /** Runs before a file is read. */
 let onRead: () => unknown;
+/** The changed files git reports. */
+let changed: { path: string; status: string; staged: boolean }[];
 /** Runs before a folder listing is answered. */
 let onList: (dir: string) => unknown;
 let calls: { command: string; args: Record<string, unknown> }[];
@@ -69,7 +71,7 @@ vi.mock('@tauri-apps/api/core', () => ({
         return to;
       }
       case 'git_status':
-        return { isRepo: true, branch: 'main', detached: false, upstream: 'origin/main', ahead: 0, behind: 0, remote: project.remote, state: 'clean', files: [] };
+        return { isRepo: true, branch: 'main', detached: false, upstream: 'origin/main', ahead: 0, behind: 0, remote: project.remote, state: 'clean', files: changed };
       case 'git_commit':
         return { commit: 'abc', branch: 'main', files: 2 };
       default:
@@ -89,6 +91,7 @@ beforeEach(async () => {
   files = { 'models/chair.tessel': '' };
   calls = [];
   writeError = null;
+  changed = [];
   onGit = () => undefined;
   onRead = () => undefined;
   onList = () => undefined;
@@ -279,6 +282,20 @@ describe('git operations and open documents', () => {
 });
 
 describe('projects panel', () => {
+  it('marks the tree from one git status per refresh, also in folders opened later', async () => {
+    const mark = (dir: string, path: string) => useProjects.getState().entries[dir]!.find((e) => e.path === path)?.git;
+    changed = [{ path: 'models/chair.tessel', status: 'new', staged: false }];
+    calls = [];
+    await store.refreshTree();
+    expect(mark('', 'models')).toBe('new');
+    await store.toggleDir('models');
+    expect(mark('models', 'models/chair.tessel')).toBe('new');
+    expect(calls.filter((c) => c.command === 'git_status')).toHaveLength(1);
+    changed = [];
+    await store.refreshTree();
+    expect([mark('', 'models'), mark('models', 'models/chair.tessel')]).toEqual([undefined, undefined]);
+  });
+
   it('keeps a notice after cloning a repository that uses Git LFS', async () => {
     const add = vi.spyOn(toastManager, 'add').mockReturnValue('');
     await store.adoptProject({ ...project, lfs: false });

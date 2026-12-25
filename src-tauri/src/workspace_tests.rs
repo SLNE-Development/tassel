@@ -55,3 +55,11 @@ fn listing_projects_reads_the_branch_without_a_status_scan() {
   assert!(info.is_repo);
   assert!(info.branch.is_some(), "a repository without commits has a branch already");
 }
+
+#[test]
+fn the_panel_listing_has_no_git_status_and_the_tool_listing_has() {
+  let (_config, _project, ws) = setup("ws-listing", true);
+  assert_eq!(ws.entries("Survival", "").unwrap()[0].git, None);
+  assert_eq!(ws.list_dir("Survival", "").unwrap()[0].git.as_deref(), Some("new"));
+  assert_eq!(ws.list_files("Survival", "").unwrap().0[0].git.as_deref(), Some("new"));
+}

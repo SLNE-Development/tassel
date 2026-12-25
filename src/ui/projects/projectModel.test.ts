@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectEntry } from '../../bridge/projects';
-import { absolutePath, fileKind, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, samePath, stemOf, treeRows, withExtension } from './projectModel';
+import { absolutePath, fileKind, folderForRepo, joinPath, movedPath, nameProblem, parentOf, relativeTo, samePath, stemOf, treeRows, withExtension, withGitStatus } from './projectModel';
 
 const entry = (path: string, kind: 'dir' | 'file' = 'file'): ProjectEntry => ({ name: path.split('/').pop()!, path, kind, size: 0, modified: 0 });
 
@@ -79,5 +79,21 @@ describe('tree rows', () => {
       ['models', 0, false],
       ['readme.json', 0, false],
     ]);
+  });
+});
+
+describe('git status in the tree', () => {
+  const entries = { '': [entry('assets', 'dir'), entry('mixed', 'dir'), entry('clean', 'dir'), entry('chair.tessel')], 'assets': [entry('assets/textures', 'dir')] };
+  const file = (path: string, status: 'new' | 'modified' | 'deleted') => ({ path, status, staged: false });
+  const marks = (result: Record<string, ProjectEntry[]>) => Object.fromEntries(Object.values(result).flat().map((e) => [e.path, e.git]));
+
+  it('marks changed files, and folders with the common status of their changes or as modified', () => {
+    const files = [file('assets/textures/oak.png', 'new'), file('assets/textures/birch.png', 'new'), file('mixed/a.json', 'new'), file('mixed/b.json', 'deleted'), file('chair.tessel', 'modified')];
+    expect(marks(withGitStatus(entries, files))).toEqual({ assets: 'new', 'assets/textures': 'new', mixed: 'modified', clean: undefined, 'chair.tessel': 'modified' });
+  });
+
+  it('removes marks of changes that are gone', () => {
+    const marked = withGitStatus(entries, [file('chair.tessel', 'new')]);
+    expect(marks(withGitStatus(marked, []))['chair.tessel']).toBeUndefined();
   });
 });

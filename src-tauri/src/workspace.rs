@@ -101,10 +101,16 @@ impl Workspace {
     Ok(self.info(project))
   }
 
+  /// Entries of one folder of a project. No git status: the panel reads that once for the whole tree.
+  pub fn entries(&self, key: &str, dir: &str) -> Result<Vec<Entry>, String> {
+    let (_, root) = self.root(key)?;
+    projects::list_dir(&root, dir)
+  }
+
   /// Entries of one folder of a project, with their git status.
   pub fn list_dir(&self, key: &str, dir: &str) -> Result<Vec<Entry>, String> {
     let (_, root) = self.root(key)?;
-    let mut entries = projects::list_dir(&root, dir)?;
+    let mut entries = self.entries(key, dir)?;
     let status = git::status_map(&root);
     for entry in &mut entries {
       entry.git = status.get(&entry.path).cloned();
@@ -234,7 +240,7 @@ pub async fn project_rename(ws: Ws<'_>, id: String, name: String) -> Result<Proj
 #[tauri::command]
 pub async fn project_list_dir(ws: Ws<'_>, project_id: String, dir: String) -> Result<Vec<Entry>, String> {
   let ws = ws.inner().clone();
-  blocking(move || ws.list_dir(&project_id, &dir)).await
+  blocking(move || ws.entries(&project_id, &dir)).await
 }
 
 #[tauri::command]
