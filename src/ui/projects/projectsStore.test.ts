@@ -152,6 +152,22 @@ describe('projects panel', () => {
     expect(doc().filePath).toBe(`${ROOT}\\furniture\\chair.tessel`);
   });
 
+  it('keeps unsaved changes unsaved when a file or its folder is renamed', async () => {
+    await store.openEntry('models/chair.tessel');
+    await execute('scene.add_primitive', { type: 'cube' });
+    await store.renameEntry('models', 'furniture', true);
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\chair.tessel`, dirty: true });
+    await store.renameEntry('furniture/chair.tessel', 'stool', false);
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\stool.tessel`, name: 'stool', dirty: true });
+    expect(calls.map((c) => c.command)).not.toContain('project_write_text');
+  });
+
+  it('keeps a saved document saved when its file is renamed', async () => {
+    await store.openEntry('models/chair.tessel');
+    await store.renameEntry('models/chair.tessel', 'stool', false);
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\stool.tessel`, name: 'stool', dirty: false });
+  });
+
   it('keeps the extension when a file is renamed without one', async () => {
     await store.renameEntry('models/chair.tessel', 'stool', false);
     expect(calls.find((c) => c.command === 'project_move')!.args).toMatchObject({ from: 'models/chair.tessel', to: 'models/stool.tessel' });

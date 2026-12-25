@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
+import { own, withDoc } from '../../core/state';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
@@ -296,6 +297,17 @@ export async function createFolder(dir: string, name: string): Promise<void> {
   }
 }
 
+/**
+ * Points an open document at another file without saving it: only path and name change, `dirty` stays.
+ * Not a command (those are MCP tools), and not `document.mark_saved`, which also writes linked textures.
+ */
+function relocateDoc(id: string, filePath: string | null, name?: string): void {
+  useApp.setState((app) => {
+    const doc = own(app.docs, id);
+    return doc ? withDoc(app, { ...doc, filePath, name: name ?? doc.name }) : app;
+  });
+}
+
 export async function renameEntry(from: string, newName: string, isDir: boolean): Promise<void> {
   const project = requireProject();
   const extension = extensionOf(from);
@@ -310,8 +322,7 @@ export async function renameEntry(from: string, newName: string, isDir: boolean)
       if (relative === null) continue;
       const moved = movedPath(relative, from, to);
       if (moved === relative) continue;
-      const filePath = absolutePath(project.path, moved);
-      await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(moved) }).catch(() => undefined);
+      relocateDoc(doc.id, absolutePath(project.path, moved), stemOf(moved));
     }
     const expanded = new Set([...get().expanded].map((p) => movedPath(p, from, to)));
     set({ expanded, selected: to });
