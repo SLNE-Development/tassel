@@ -85,12 +85,26 @@ export function installDom(extra: Record<string, unknown> = {}) {
   document.createComment = () => new FakeNode(8, '#comment', document);
   document.documentElement = element('html');
   document.body = element('body');
-  const window = { document, innerWidth: 1000, innerHeight: 800, HTMLIFrameElement: class {}, addEventListener: () => {}, removeEventListener: () => {}, location: { reload: () => {} }, ...extra };
+  // A real event target, so a test can send the window-wide pointer events the drag handling listens to.
+  const events = new EventTarget();
+  const window = {
+    document,
+    innerWidth: 1000,
+    innerHeight: 800,
+    HTMLIFrameElement: class {},
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+    location: { reload: () => {} },
+    ...extra,
+  };
   document.defaultView = window;
   vi.stubGlobal('window', window);
   vi.stubGlobal('document', document);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  return { window, container: () => element('div') };
+  /** A window-level pointer event ("pointerdown", "pointerup"). */
+  const pointer = (type: string) => void window.dispatchEvent(new Event(type));
+  return { window, pointer, container: () => element('div') };
 }
 
 export type TestElement = FakeNode;
