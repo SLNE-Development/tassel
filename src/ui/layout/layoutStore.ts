@@ -175,8 +175,7 @@ export function updateLayout(change: (layout: DockLayout) => DockLayout): void {
  */
 export function measureWidthBudget(): model.WidthBudget | undefined {
   if (typeof document === 'undefined') return undefined;
-  const centre = document.querySelector<HTMLElement>('[data-dock-centre]');
-  const shell = centre?.parentElement;
+  const shell = document.querySelector<HTMLElement>('[data-dock-shell]');
   if (!shell || shell.offsetWidth <= 0) return undefined;
   const shown = new Set([...document.querySelectorAll<HTMLElement>('[data-dock-column]')].map((el) => el.dataset.dockColumn!));
   return { max: model.budgetMax(shell.offsetWidth), shown };

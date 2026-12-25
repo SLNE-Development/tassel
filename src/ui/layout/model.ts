@@ -572,7 +572,7 @@ export function reconcile(layout: DockLayout, defs: readonly PanelDefaults[]): D
     if (def.beside) {
       const at = locatePanel(next, def.beside);
       if (at) {
-        at.group.panels.push(def.id);
+        at.group.panels.splice(at.index + 1, 0, def.id);
         continue;
       }
       const place = next.closed[def.beside];

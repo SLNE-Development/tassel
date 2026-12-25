@@ -383,7 +383,7 @@ describe('beside', () => {
   it('adds an unknown panel as a tab next to its neighbour, not in front', () => {
     const layout = reconcile(old(), [...defs, extra]);
     const at = locatePanel(layout, 'mesh')!;
-    expect(at.group.panels).toEqual(['properties', 'paint', 'mesh']);
+    expect(at.group.panels).toEqual(['properties', 'mesh', 'paint']);
     expect(at.group.active).toBe('properties');
   });
 

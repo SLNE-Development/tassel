@@ -666,7 +666,7 @@ export function DockBottom() {
 export function DockFit() {
   // Layout effect: the first paint already uses the fitted widths.
   useLayoutEffect(() => {
-    const shell = centreElement()?.parentElement;
+    const shell = document.querySelector<HTMLElement>('[data-dock-shell]');
     if (!shell) return;
     const update = () => useShellWidth.setState({ width: shell.offsetWidth });
     update();

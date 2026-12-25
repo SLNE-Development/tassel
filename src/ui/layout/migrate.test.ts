@@ -64,6 +64,20 @@ describe('version 1 layouts', () => {
     expect(isUntouchedV1(v1(movedWhileClosed))).toBe(false);
   });
 
+  it('knows every panel of version 1 as the default, closed where it was', () => {
+    const raw = untouched();
+    const place = (side: string, id: string) => ({ side, columnId: id, columnIndex: 0, groupId: id, groupIndex: 0, width: 300 });
+    Object.assign(raw.closed, {
+      assets: place('left', 'assets'),
+      'animation-tools': place('right', 'animation'),
+      scripts: place('right', 'agent'),
+      checks: place('right', 'agent'),
+      'asset-generator': place('right', 'studio'),
+    });
+    raw.known.push('assets', 'animation-tools', 'scripts', 'checks', 'asset-generator');
+    expect(isUntouchedV1(v1(raw))).toBe(true);
+  });
+
   it.each([
     { name: 'untouched, flag never set', raw: untouched, flag: null, expected: 'bottom' },
     { name: 'untouched, timeline shown', raw: untouched, flag: true, expected: 'bottom' },
