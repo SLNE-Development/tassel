@@ -804,6 +804,19 @@ describe('mesh.connect', () => {
     await expect(run('mesh.connect')).rejects.toThrow('at least two vertices (0 selected)');
     await expect(run('mesh.connect', { vertices: [4] })).rejects.toThrow();
   });
+
+  it('needs vertex mode (or explicit vertices): other modes have no order', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0] });
+    await expect(run('mesh.connect')).rejects.toThrow('in vertex mode, or pass `vertices`');
+    expect(await run('mesh.connect', { vertices: [4, 6] })).toMatchObject({ faces: 7 });
+  });
+
+  it('knife with only vertex points selects the vertices of the cut', async () => {
+    await editCube('vertex');
+    await run('mesh.knife', { points: [{ vertex: 4 }, { vertex: 6 }] });
+    expect(edit().vertices).toEqual([4, 6]);
+  });
 });
 
 describe('mesh.bridge', () => {
@@ -897,6 +910,8 @@ describe('mesh.slide', () => {
     await run('mesh.select_none');
     await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs selected edges');
     expect(mesh()).toBe(before.docs[before.activeDocId].state.objects[cube].mesh);
+    await run('mesh.select', { edges: [[6, 7]] });
+    await expect(run('mesh.slide', { factor: 0 })).rejects.toThrow('factor is 0');
     await expect(run('mesh.slide', {})).rejects.toThrow();
     await expect(run('mesh.slide', { factor: 2 })).rejects.toThrow();
   });
@@ -915,6 +930,19 @@ describe('mesh.rip', () => {
     await run('history.undo');
     expect(mesh()).toBe(before);
     expect(edit().vertices).toEqual([6]);
+  });
+
+  it('vertex mode tears only the selected vertices, not their neighbours', async () => {
+    await run('scene.add_mesh', {
+      name: 'Gitter',
+      positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0, 0, 2, 0, 1, 2, 0, 2, 2, 0],
+      faces: [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]],
+    });
+    await run('edit.enter');
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [4] });
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 12, selected: 3 });
+    expect(mesh().faces[0].includes(1) && mesh().faces[1].includes(1)).toBe(true);
   });
 
   it('edge mode tears along the selected edges and selects the edges at the copies', async () => {

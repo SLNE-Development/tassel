@@ -563,7 +563,8 @@ export const meshCommands = [
       'Remove the selected elements without leaving a hole: dissolving an edge merges the two faces it separates into one face; ' +
       'dissolving a vertex merges the faces around it (a vertex between exactly two edges is just removed from its faces); ' +
       'dissolving faces merges each connected region of selected faces into one face. ' +
-      '`kind` defaults to the current element mode. `cleanup` also removes vertices that are left between exactly two edges. ' +
+      '`kind` defaults to the current element mode. `cleanup` (edges and faces only; dissolving vertices never cleans up) also removes vertices that are left between exactly two edges; ' +
+      'this can change the outline of a face where such a vertex is a non-straight corner. ' +
       'Edges on the outline of the mesh, or that would leave a face with a hole, are skipped; the result lists them as `skipped`, and fails if nothing could be dissolved. ' +
       'Use it to clean up triangulated boolean results (select the coplanar faces, dissolve faces). Unlike mesh.delete nothing opens. ' +
       `${afterwards} the merged faces. ${addsFaces}`,
@@ -581,7 +582,7 @@ export const meshCommands = [
           ? dissolveVertices(mesh, selected as number[])
           : kind === 'edges'
             ? dissolveEdges(mesh, selected as Edge[], p)
-            : dissolveFaces(mesh, selected as number[]);
+            : dissolveFaces(mesh, selected as number[], p);
       return { ...applyOp(ctx, result), skipped: result.skipped };
     },
   }),
@@ -597,6 +598,9 @@ export const meshCommands = [
     params: z.object({ vertices: z.array(index).min(2).optional().describe('Vertex indices in the order to join them. Default: the selected vertices.') }),
     run(ctx, p) {
       const { edit, mesh } = requireEdit(docState(ctx));
+      if (!p.vertices && edit.elementMode !== 'vertex') {
+        throw new Error('mesh.connect joins vertices in order: select vertices in order in vertex mode, or pass `vertices`');
+      }
       const vertices = p.vertices ?? selectedVertices(mesh, edit);
       if (vertices.length < 2) throw new Error(`mesh.connect needs at least two vertices (${vertices.length} selected)`);
       return applyOp(ctx, connectVertices(mesh, vertices));
@@ -671,7 +675,7 @@ export const meshCommands = [
       if (edit.elementMode === 'vertex') {
         const set = new Set(selectedVertices(mesh, edit));
         if (set.size === 0) throw new Error('mesh.rip needs at least one selected vertex');
-        return applyOp(ctx, ripEdges(mesh, meshEdges(mesh).filter(([a, b]) => set.has(a) || set.has(b))));
+        return applyOp(ctx, ripEdges(mesh, meshEdges(mesh).filter(([a, b]) => set.has(a) || set.has(b)), undefined, set));
       }
       if (edit.elementMode === 'edge') {
         if (edit.edges.length === 0) throw new Error('mesh.rip needs at least one selected edge');

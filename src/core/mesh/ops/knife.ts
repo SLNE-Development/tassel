@@ -204,7 +204,8 @@ function cut(mesh: PolyMesh, points: readonly KnifePoint[], what: 'knife' | 'con
     mesh: { positions, faces: pieces.map((piece) => piece.loop) },
     sources,
     newVertices: created,
-    vertices: what === 'connect' ? [...new Set(ids.filter((v) => v >= 0))] : created,
+    // The path vertices of the runs that were cut, and the vertices created on the way.
+    vertices: what === 'connect' ? [...new Set(ids.filter((v) => v >= 0))] : [...new Set([...created, ...cuts.flat()])].sort((a, b) => a - b),
     edges: [...unique.values()],
     faces: pieces.flatMap((piece, f) => (piece.cut ? [f] : [])),
   };

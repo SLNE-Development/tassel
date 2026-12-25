@@ -31,6 +31,22 @@ describe('ripEdges', () => {
     expect(result.sources().vertices[8]).toEqual({ from: [[6, 1]], on: true });
   });
 
+  it('with `split` tears only the given vertices, not the far ends of their edges', () => {
+    // 2x2 grid: the centre vertex 4 alone.
+    const grid: PolyMesh = {
+      positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0, 0, 2, 0, 1, 2, 0, 2, 2, 0],
+      faces: [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]],
+    };
+    const result = ripEdges(grid, around(grid, 4), undefined, new Set([4]));
+    expect(result.mesh.positions.length / 3).toBe(12);
+    expect(result.vertices).toEqual([9, 10, 11]);
+    // Neighbours 1, 3, 5 and 7 are still shared.
+    expect(result.mesh.faces[0].includes(1) && result.mesh.faces[1].includes(1)).toBe(true);
+    // Cube vertices 0 and 2 share no neighbour problem: vertex 1 stays whole.
+    const cubeResult = ripEdges(cube, [...around(cube, 0), ...around(cube, 2)], undefined, new Set([0, 2]));
+    expect(cubeResult.mesh.positions.length / 3).toBe(12);
+  });
+
   it('rips along a chain of edges and leaves the end of it shared', () => {
     const result = ripEdges(cube, [[6, 7], [3, 7]]);
     // Vertex 7 has two wedges (face 4 alone and faces 0 and 3); 6 and 3 each keep one wedge, as the slit ends there.

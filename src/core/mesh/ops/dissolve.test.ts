@@ -168,6 +168,11 @@ describe('dissolveFaces', () => {
     expect(area(result.mesh)).toBeCloseTo(2, 9);
   });
 
+  it('keeps the vertices on the outline without cleanup', () => {
+    const result = dissolveFaces(grid(2, 1), [0, 1], { cleanup: false });
+    expect(result.mesh.faces[0]).toHaveLength(6);
+  });
+
   it('merges every connected region on its own', () => {
     const mesh = grid(5, 1);
     const result = dissolveFaces(mesh, [0, 1, 3, 4]);

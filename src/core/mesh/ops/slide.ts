@@ -33,6 +33,7 @@ function moveTowards(mesh: PolyMesh, moves: ReadonlyMap<number, number>, t: numb
  */
 export function slideEdges(mesh: PolyMesh, edges: readonly Edge[], factor: number, toward?: number): SlideResult {
   if (!Number.isFinite(factor) || Math.abs(factor) > 1) throw new Error('factor must be between -1 and 1');
+  if (factor === 0) throw new Error('factor is 0: nothing would move');
   if (edges.length === 0) throw new Error('Select the edges to slide');
   const uses = edgeFaces(mesh);
   for (const [a, b] of edges) if (!uses.has(edgeKey(a, b))) throw new Error(`The mesh has no edge between vertices ${a} and ${b}`);
@@ -109,6 +110,7 @@ export function slideEdges(mesh: PolyMesh, edges: readonly Edge[], factor: numbe
 /** Slides one vertex `factor` (0..1) of the way along its edge to the neighbour `toward`. */
 export function slideVertex(mesh: PolyMesh, vertex: number, toward: number, factor: number): SlideResult {
   if (!(factor >= 0 && factor <= 1)) throw new Error('factor must be between 0 and 1 when sliding a vertex');
+  if (factor === 0) throw new Error('factor is 0: nothing would move');
   const count = vertexCount(mesh);
   for (const v of [vertex, toward]) if (!(Number.isInteger(v) && v >= 0 && v < count)) throw new Error(`Vertex ${v} does not exist`);
   if (!edgeFaces(mesh).has(edgeKey(vertex, toward))) throw new Error(`Vertex ${toward} is not a neighbour of vertex ${vertex}: it has to share an edge with it`);

@@ -256,7 +256,7 @@ export function dissolveVertices(mesh: PolyMesh, vertices: readonly number[]): D
 }
 
 /** Merges every connected region of the given faces into one face (edges between two given faces are dissolved), with cleanup. */
-export function dissolveFaces(mesh: PolyMesh, faces: readonly number[]): DissolveResult {
+export function dissolveFaces(mesh: PolyMesh, faces: readonly number[], { cleanup = true } = {}): DissolveResult {
   const selected = new Set(faces);
   for (const f of selected) if (!mesh.faces[f]) throw new Error(`Face ${f} does not exist`);
   const inner: Edge[] = [];
@@ -264,5 +264,5 @@ export function dissolveFaces(mesh: PolyMesh, faces: readonly number[]): Dissolv
     if (list.length === 2 && list.every((f) => selected.has(f))) inner.push(key.split(':').map(Number) as unknown as Edge);
   }
   if (inner.length === 0) throw new Error('Nothing to dissolve: select at least two faces that share an edge');
-  return dissolve(mesh, inner, [], true, 'the selected faces');
+  return dissolve(mesh, inner, [], cleanup, 'the selected faces');
 }

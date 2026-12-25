@@ -15,7 +15,7 @@ import { vertexCount } from './util';
  * marked edges stay on both sides. Positions do not change. Selects the copies, the cut edges that use them and the faces of `region`
  * (or, without one, the faces that use copies).
  */
-export function ripEdges(mesh: PolyMesh, cutEdges: readonly Edge[], region?: readonly number[]): MeshOpResult {
+export function ripEdges(mesh: PolyMesh, cutEdges: readonly Edge[], region?: readonly number[], split?: ReadonlySet<number>): MeshOpResult {
   const count = vertexCount(mesh);
   const edgeUses = edgeFaces(mesh);
   const cut = new Set<string>();
@@ -29,7 +29,8 @@ export function ripEdges(mesh: PolyMesh, cutEdges: readonly Edge[], region?: rea
     for (const v of face) (facesAt[v] ??= []).push(f);
   });
   const touched = new Set<number>();
-  for (const [a, b] of cutEdges) touched.add(a).add(b);
+  // With `split` only these vertices are torn (vertex mode: the neighbours at the far end of a cut edge stay whole).
+  for (const [a, b] of cutEdges) for (const v of [a, b]) if (!split || split.has(v)) touched.add(v);
 
   const positions = [...mesh.positions];
   const origins = indices(count);
@@ -59,7 +60,10 @@ export function ripEdges(mesh: PolyMesh, cutEdges: readonly Edge[], region?: rea
     if (wedges.size < 2) continue;
     const groups = [...wedges.values()];
     // The first wedge in face order that has a face outside the region keeps the vertex.
-    const keep = groups.find((g) => g.some((f) => !inRegion.has(f))) ?? groups[0];
+    // Lowest unselected face wins (groups are ordered by their lowest face, but the lowest unselected one may be later in a group).
+    const lowest = (g: number[]) => Math.min(...g.filter((f) => !inRegion.has(f)));
+    const outside = groups.filter((g) => g.some((f) => !inRegion.has(f)));
+    const keep = outside.length > 0 ? outside.reduce((a, b) => (lowest(b) < lowest(a) ? b : a)) : groups[0];
     for (const group of groups) {
       if (group === keep) continue;
       const copy = positions.length / 3;
