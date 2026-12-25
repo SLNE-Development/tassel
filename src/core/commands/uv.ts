@@ -50,7 +50,7 @@ export const uvCommands = [
     description:
       'Create texture coordinates (UVs) for an object, so that a material with texture maps can be shown on it. UVs are stored per face corner in the 0..1 square, v up. ' +
       "`method`: 'smart' (default, works for any shape) cuts the surface into charts of faces that point roughly the same way " +
-      '(a chart grows over neighbouring faces while their normal is within `angle` degrees of the face it started from; smaller angle = more charts with less distortion), ' +
+      '(a chart grows over neighbouring faces while their normal is within `angle` degrees of the face it started from; smaller angle = more charts with less distortion; faces that would lie on top of others, as on a spiral, go into further charts), ' +
       'projects every chart flat and packs all charts into 0..1 without overlap, all at the same texel density, with `margin` between them. ' +
       "'box' projects every face along the axis it faces most (six directions) and packs the pieces the same way; good for boxy, architectural shapes. " +
       "'planar' projects all faces along `axis` like a slide projector (faces on the far side get the same, mirrored image; the proportions are kept and the longer side fills 0..1). " +

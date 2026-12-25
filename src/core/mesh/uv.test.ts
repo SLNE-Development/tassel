@@ -18,6 +18,7 @@ import { transformVertices } from './ops/transform';
 import { faceArea } from './ops/util';
 import { edges, polyMeshSchema, triangulate } from './polymesh';
 import { createPrimitive } from './primitives';
+import { createTube } from './tube';
 import { edgeFaces } from './topology';
 import { clearUvs, packUvs, transformUvs, unwrap, uvArea, uvCharts } from './uv';
 
@@ -361,6 +362,86 @@ describe('packing many charts', () => {
     }
     expect(unwrap(createPrimitive('plane'), { method: 'smart', margin: 0.25 }).margin).toBe(0.25);
     expect('margin' in unwrap(cube, { method: 'planar' })).toBe(false);
+  });
+});
+
+describe('smart unwrap: surfaces that lie above each other', () => {
+  /** A spiral ramp: `turns` windings of a flat band, each one higher than the one before, as one connected mesh. */
+  function spiralRamp(turns: number, steps = 48): PolyMesh {
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let i = 0; i <= turns * steps; i++) {
+      const a = (i / steps) * 2 * Math.PI;
+      for (const r of [1, 1.5, 2]) positions.push(r * Math.cos(a), i / steps, -r * Math.sin(a));
+      if (i === 0) continue;
+      for (const k of [(i - 1) * 3, (i - 1) * 3 + 1]) faces.push([k, k + 1, k + 4, k + 3]);
+    }
+    return { positions, faces };
+  }
+
+  /** A tube along a helix. */
+  function spring(turns: number): PolyMesh {
+    const points: [number, number, number][] = [];
+    for (let i = 0; i <= turns * 24; i++) {
+      const a = (i / 24) * 2 * Math.PI;
+      points.push([2 * Math.cos(a), (i / 24) * 0.8, 2 * Math.sin(a)]);
+    }
+    return createTube(points, { radius: 0.3 });
+  }
+
+  /**
+   * Rasterises the UVs: the number of texels lying strictly inside more than one face, and the share of
+   * the texels that are inside or on the border of some face.
+   */
+  function rasterise(mesh: PolyMesh, size = 1024): { overlapped: number; covered: number } {
+    const owner = new Int32Array(size * size).fill(-1);
+    const touched = new Uint8Array(size * size);
+    const overlapped = new Set<number>();
+    for (const { face, uv } of uvTriangles(mesh)) {
+      const [ax, ay, bx, by, cx, cy] = uv.map((x) => x * size);
+      const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (area === 0) continue;
+      for (let y = Math.floor(Math.min(ay, by, cy)); y < Math.min(size, Math.ceil(Math.max(ay, by, cy))); y++) {
+        for (let x = Math.floor(Math.min(ax, bx, cx)); x < Math.min(size, Math.ceil(Math.max(ax, bx, cx))); x++) {
+          const [px, py] = [x + 0.5, y + 0.5];
+          const inside = Math.min(
+            ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / area,
+            ((cx - bx) * (py - by) - (cy - by) * (px - bx)) / area,
+            ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) / area,
+          );
+          const t = y * size + x;
+          if (inside >= -1e-9) touched[t] = 1;
+          if (inside <= 1e-9) continue;
+          if (owner[t] >= 0 && owner[t] !== face) overlapped.add(t);
+          owner[t] = face;
+        }
+      }
+    }
+    return { overlapped: overlapped.size, covered: touched.reduce((a, b) => a + b, 0) / (size * size) };
+  }
+
+  it.each([
+    ['a spiral ramp with four windings', spiralRamp(4), 8],
+    ['a spring with six windings', spring(6), 120],
+  ])('%s: no texel belongs to two faces', (_, mesh, maxCharts) => {
+    const result = unwrap(mesh, { method: 'smart' });
+    const { overlapped, covered } = rasterise(result.mesh);
+    expect(overlapped).toBe(0);
+    // With nothing on top of each other, the face areas add up to the covered area.
+    const area = result.mesh.uvs!.reduce((sum, uv) => sum + Math.abs(uvArea(uv)), 0);
+    expect(covered / area).toBeGreaterThan(0.97);
+    expect(covered / area).toBeLessThan(1.03);
+    expect(result.charts).toBeLessThanOrEqual(maxCharts);
+    // The charts stay connected.
+    expect(uvCharts(result.mesh).length).toBe(result.charts);
+  });
+
+  it('a concave face and the face filling its notch are no overlap', () => {
+    // An L-shaped hexagon with the missing square as a second face, both facing up.
+    const outline = [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2, 2, 2];
+    const positions: number[] = [];
+    for (let i = 0; i < outline.length; i += 2) positions.push(outline[i], 0, -outline[i + 1]);
+    expect(unwrap({ positions, faces: [[1, 2, 3, 4, 5, 0], [3, 2, 6, 4]] }, { method: 'smart' }).charts).toBe(1);
   });
 });
 

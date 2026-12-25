@@ -1,7 +1,7 @@
 // UV unwrapping, packing and editing. Deterministic and DOM-free.
 // UVs are stored per face corner (`PolyMesh.uvs`), v pointing up, rounded to 6 decimals.
 import type { PolyMesh, Vec3 } from '../types';
-import { newell } from './polymesh';
+import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
 
 export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
@@ -119,9 +119,124 @@ function neighbours(mesh: PolyMesh, faces: readonly number[]): Map<number, numbe
 // ---- Charts ------------------------------------------------------------------------------------
 
 /**
+ * True if two triangles (flat [u0, v0, u1, v1, u2, v2, then their bounds minU, maxU, minV, maxV]) reach into
+ * each other by more than `eps`; a common edge or corner does not count.
+ */
+function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
+  // Most pairs are apart already by their bounding rectangles.
+  if (a[7] <= b[6] + eps || b[7] <= a[6] + eps || a[9] <= b[8] + eps || b[9] <= a[8] + eps) return false;
+  // Separating axis test: they are apart if their projections onto the normal of some side do not overlap.
+  for (const side of [a, b]) {
+    for (let i = 0; i < 6; i += 2) {
+      const j = (i + 2) % 6;
+      const length = Math.hypot(side[j] - side[i], side[j + 1] - side[i + 1]);
+      if (length <= eps) continue;
+      const nx = (side[j + 1] - side[i + 1]) / length;
+      const ny = (side[i] - side[j]) / length;
+      let [minA, maxA, minB, maxB] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (let k = 0; k < 6; k += 2) {
+        const da = a[k] * nx + a[k + 1] * ny;
+        const db = b[k] * nx + b[k + 1] * ny;
+        minA = Math.min(minA, da);
+        maxA = Math.max(maxA, da);
+        minB = Math.min(minB, db);
+        maxB = Math.max(maxB, db);
+      }
+      if (maxA <= minB + eps || maxB <= minA + eps) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The faces of a projected chart that can stay in it without covering each other: starting at the first
+ * face and growing over edge neighbours, a face is kept if it does not overlap a face kept before it.
+ */
+function withoutOverlaps(
+  mesh: PolyMesh,
+  uvs: readonly (readonly number[])[],
+  chart: readonly number[],
+  adjacent: ReadonlyMap<number, number[]>,
+): number[] {
+  let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
+  let sizes = 0;
+  for (const f of chart) {
+    const uv = uvs[f];
+    let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < uv.length; i += 2) {
+      left = Math.min(left, uv[i]);
+      right = Math.max(right, uv[i]);
+      bottom = Math.min(bottom, uv[i + 1]);
+      top = Math.max(top, uv[i + 1]);
+    }
+    sizes += Math.max(right - left, top - bottom);
+    minU = Math.min(minU, left);
+    maxU = Math.max(maxU, right);
+    minV = Math.min(minV, bottom);
+    maxV = Math.max(maxV, top);
+  }
+  const extent = Math.max(maxU - minU, maxV - minV);
+  if (!(extent > 0)) return [...chart]; // nothing has an area
+
+  const eps = extent * 1e-6;
+  // A grid with cells about as large as a face; not so fine that a single large face fills millions of them.
+  const cell = Math.max((1.5 * sizes) / chart.length, extent / (2 * Math.sqrt(chart.length)));
+  const columns = Math.floor((maxV - minV) / cell) + 1;
+  const grid = new Map<number, number[][]>();
+  /** The grid cells under the bounding rectangle of a triangle. */
+  const cells = (t: readonly number[]): number[] => {
+    const out: number[] = [];
+    const x1 = Math.floor((t[7] - minU) / cell);
+    const y1 = Math.floor((t[9] - minV) / cell);
+    for (let x = Math.floor((t[6] - minU) / cell); x <= x1; x++) {
+      for (let y = Math.floor((t[8] - minV) / cell); y <= y1; y++) out.push(x * columns + y);
+    }
+    return out;
+  };
+
+  const free = new Set(chart);
+  const kept: number[] = [];
+  const queue = [chart[0]];
+  free.delete(chart[0]);
+  const corners: number[] = [];
+  for (let i = 0; i < queue.length; i++) {
+    const f = queue[i];
+    const uv = uvs[f];
+    corners.length = 0;
+    triangulateFaceCorners(mesh, mesh.faces[f], corners);
+    const triangles: { t: number[]; keys: number[] }[] = [];
+    for (let k = 0; k < corners.length; k += 3) {
+      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
+      const t = [uv[a], uv[a + 1], uv[b], uv[b + 1], uv[c], uv[c + 1]];
+      // Triangles thinner than the tolerance cover nothing.
+      const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
+      if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
+      t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]));
+      triangles.push({ t, keys: cells(t) });
+    }
+    if (triangles.some(({ t, keys }) => keys.some((key) => grid.get(key)?.some((other) => trianglesOverlap(t, other, eps))))) continue;
+    for (const { t, keys } of triangles) {
+      for (const key of keys) {
+        const list = grid.get(key);
+        if (list) list.push(t);
+        else grid.set(key, [t]);
+      }
+    }
+    kept.push(f);
+    for (const other of adjacent.get(f)!) {
+      if (!free.has(other)) continue;
+      free.delete(other);
+      queue.push(other);
+    }
+  }
+  return kept;
+}
+
+/**
  * Smart charts: starting from the largest face not yet in a chart, a chart grows over edge-adjacent
  * faces whose normal is within `angle` degrees of that first face's normal. Each chart is projected
- * onto the plane of its area-weighted average normal.
+ * onto the plane of its area-weighted average normal. Faces that would cover others in that plane
+ * are left to later charts.
  */
 function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly number[], angle: number): number[][] {
   const p = mesh.positions;
@@ -170,7 +285,15 @@ function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly
     if (sumLength > 0 && facesIt) n = [sum[0] / sumLength, sum[1] / sumLength, sum[2] / sumLength];
     else if (sl > 0) n = [s[0] / sl, s[1] / sl, s[2] / sl];
     for (const f of chart) projectFace(mesh, uvs, f, n);
-    charts.push(chart.sort((a, b) => a - b));
+
+    // Faces left out go back into the pool. None of them was free when its turn as a seed came, so
+    // they are all still ahead in `seeds`. The seed itself is always kept, so this comes to an end.
+    const kept = withoutOverlaps(mesh, uvs, chart, adjacent);
+    if (kept.length < chart.length) {
+      for (const f of chart) done.delete(f);
+      for (const f of kept) done.add(f);
+    }
+    charts.push(kept.sort((a, b) => a - b));
   }
   return charts;
 }
