@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { execute } from '../../app/store';
+import { execute, useApp } from '../../app/store';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { useT } from '../../i18n';
 import { PickMenu, Switch } from '../controls';
@@ -40,20 +40,21 @@ function ParentPrompt() {
   const t = useT().modelImport.parent;
   const prompt = useModelImport((s) => s.parentPrompt);
   const [remember, setRemember] = useState(false);
+  const name = useApp((s) => (prompt ? s.docs[prompt.docId]?.name : undefined));
   const choices: { mode: ParentMode; title: string; description: string }[] = [
     { mode: 'show', title: t.show, description: t.showText },
     { mode: 'merge', title: t.merge, description: t.mergeText },
     { mode: 'reference', title: t.reference, description: t.referenceText },
   ];
   return (
-    <Frame title={t.title} open={prompt !== null} onClose={() => void answerParentPrompt('show', false)}>
+    <Frame title={t.title} open={prompt !== null} onClose={() => void answerParentPrompt('show', false, prompt)}>
       <div className="flex flex-col gap-2 px-5 py-4">
-        <p className={`${text} text-dim`}>{t.prompt(prompt?.parent ?? '')}</p>
+        <p className={`${text} text-dim`}>{t.prompt(name ?? '', prompt?.parent ?? '')}</p>
         {choices.map((choice) => (
           <button
             key={choice.mode}
             type="button"
-            onClick={() => void answerParentPrompt(choice.mode, remember)}
+            onClick={() => void answerParentPrompt(choice.mode, remember, prompt)}
             className="flex flex-col gap-0.5 rounded-lg border border-line-strong p-3 text-left hover:border-accent hover:bg-raised/60"
           >
             <span className={`${text} font-medium text-text`}>{choice.title}</span>
