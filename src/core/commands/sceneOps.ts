@@ -380,6 +380,7 @@ export const sceneOpsCommands = [
       'With `duplicate` false the objects themselves are mirrored (not allowed for the object in edit mode). ' +
       'The result is exact for any rotation and scale: the base mesh is mirrored in local space (faces re-wound so that normals still point outwards, UVs follow their corners) ' +
       'and position and rotation are adjusted; the scale stays as it is and never becomes negative through this command. ' +
+      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. ' +
       'Modifiers are kept: an array offset is mirrored too, and a boolean modifier whose target is mirrored in the same call points at the mirrored copy. ' +
       'Targets default to the current selection. Returns `ids` and `objects` (id, name, transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
     params: z.object({
@@ -395,6 +396,12 @@ export const sceneOpsCommands = [
       const groupId = p.groupId === undefined ? undefined : resolveGroupId(state, p.groupId);
       if (groupId !== undefined && !p.duplicate) throw new Error('groupId is only used with duplicate: true (use group.move to move existing objects)');
       const axis = axisIndex[p.axis];
+      // Mirroring rewrites the base mesh, which a placed asset does not own; instances cannot be mirrored.
+      for (const id of ids) {
+        const obj = state.objects[id];
+        if (obj.instances) throw new Error(`"${obj.name}" is an instance set: instance sets cannot be mirrored`);
+        assertOwnMesh(state, obj);
+      }
       if (!p.duplicate) {
         for (const id of ids) {
           if (state.edit?.objectId === id) throw new Error(`Object "${state.objects[id].name}" is in edit mode; call edit.exit before mirroring it`);

@@ -217,3 +217,16 @@ describe('mesh changes on placed assets', () => {
     await rejects('group.sync', { groupId: group, objects: [{ ...tetra, name: 'neu' }, { ...tetra, name: 'S' }] }, /instance set/);
   });
 });
+
+describe('scene.mirror_objects on assets', () => {
+  it.each([true, false])('rejects placed assets and instance sets without changing anything (duplicate: %s)', async (duplicate) => {
+    const source = (await run('scene.add_primitive', { type: 'cube' })).id;
+    const asset = (await run('asset.define', { fromIds: [source], name: 'Kiste' })).id;
+    const placed = (await run('asset.place', { asset })).id;
+    const set = (await run('instances.add', { asset, name: 'S', items: [{ position: [5, 0, 0] }] })).id;
+    const before = state();
+    await expect(run('scene.mirror_objects', { ids: [source, placed], axis: 'x', duplicate })).rejects.toThrow(/asset\.unlink/);
+    await expect(run('scene.mirror_objects', { ids: [source, set], axis: 'x', duplicate })).rejects.toThrow(/"S" is an instance set: instance sets cannot be mirrored/);
+    expect(state()).toBe(before);
+  });
+});
