@@ -112,6 +112,7 @@ export const de = {
     nothingClosed: 'Kein geschlossener Tab zum Wiederherstellen',
     copied: (n: number) => (n === 1 ? '1 Objekt kopiert' : `${num(n)} Objekte kopiert`),
     clipboardEmpty: 'Nichts zum Einfügen – erst mit Strg+C Objekte kopieren',
+    pasteNotes: (n: number) => (n === 1 ? 'Mit 1 Hinweis eingefügt' : `Mit ${num(n)} Hinweisen eingefügt`),
     reopenClosed: 'Geschlossenen Tab wieder öffnen',
     nextTab: 'Nächster Tab',
     previousTab: 'Vorheriger Tab',

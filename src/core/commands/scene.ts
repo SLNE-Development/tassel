@@ -4,11 +4,12 @@ import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { groupWithDescendants } from '../groups';
-import { transformMatrix } from '../modifiers/boolean';
+import { objectWorldBounds } from '../bounds';
+import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, uniqueName } from '../state';
-import type { DocState, SceneObject, Vec3 } from '../types';
+import type { DocState, SceneObject } from '../types';
 import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
 import { boundsResult, objectResults } from './results';
 import { elementInfo } from './cuboid';
@@ -103,24 +104,6 @@ function filterObjects(state: DocState, filter: ObjectFilter): string[] {
   });
 }
 
-/** World-space bounding box of the object as displayed (after its modifiers), or null if it has no vertices. */
-function worldBounds(state: DocState, obj: SceneObject): { min: Vec3; max: Vec3 } | null {
-  const { positions } = evaluateObject(state, obj.id).mesh;
-  if (positions.length === 0) return null;
-  const m = transformMatrix(obj.transform);
-  const min: Vec3 = [Infinity, Infinity, Infinity];
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < positions.length; i += 3) {
-    const [x, y, z] = [positions[i], positions[i + 1], positions[i + 2]];
-    for (let axis = 0; axis < 3; axis++) {
-      const v = m[axis * 4] * x + m[axis * 4 + 1] * y + m[axis * 4 + 2] * z + m[axis * 4 + 3];
-      if (v < min[axis]) min[axis] = v;
-      if (v > max[axis]) max[axis] = v;
-    }
-  }
-  return { min, max };
-}
-
 /** Combines `ids` with the object selection as scene.select does and stores the result. */
 function applySelection(ctx: CommandContext, ids: readonly string[], mode: z.infer<typeof selectMode>) {
   const state = docState(ctx);
@@ -162,7 +145,7 @@ export const sceneCommands = [
       const state = docState(ctx);
       const objects = page
         .filter((id) => state.objects[id] !== undefined)
-        .map((id) => ({ ...summary(state.objects[id]), ...(p.includeBounds ? { bounds: worldBounds(state, state.objects[id]) } : {}) }));
+        .map((id) => ({ ...summary(state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
       return { total: ids.length, objects, selection: state.selection };
     },
   }),
@@ -263,7 +246,7 @@ export const sceneCommands = [
     id: 'scene.duplicate_objects',
     title: 'Objekte duplizieren',
     description:
-      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
+      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Modifiers get new ids, and a boolean modifier whose target is duplicated in the same call points at the copy of the target (otherwise it keeps its target). Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
     params: z.object({ ids: idsParam, offset: vec3.default([0, 0, 0]).describe('Translation applied to the copies') }),
     run(ctx, p) {
       const state = docState(ctx);
@@ -271,16 +254,25 @@ export const sceneCommands = [
       // Each entry is resolved on its own: an object that is given twice is copied twice, as it always was.
       const sources = p.ids ? p.ids.flatMap((ref) => resolveObjectIds(state, [ref])) : targetIds(state, undefined);
       if (sources.length === 0) throw new Error('No objects given and nothing is selected');
-      const copies = sources.map((id): SceneObject => {
+      // The n-th copy of an object goes with the n-th copy of its boolean target (the first, if there are fewer).
+      const copiesOf = new Map<string, string[]>();
+      const ids = sources.map((id) => {
+        const copy = newId();
+        copiesOf.set(id, [...(copiesOf.get(id) ?? []), copy]);
+        return copy;
+      });
+      const copies = sources.map((id, i): SceneObject => {
         const src = state.objects[id];
+        const nth = copiesOf.get(id)!.indexOf(ids[i]);
         const name = uniqueName(taken, src.name);
         taken.push(name);
         const [x, y, z] = src.transform.position;
         return {
           ...src,
-          id: newId(),
+          id: ids[i],
           name,
           transform: { ...src.transform, position: [x + p.offset[0], y + p.offset[1], z + p.offset[2]] },
+          modifiers: copyModifiers(src.modifiers, (target) => copiesOf.get(target)?.[nth] ?? copiesOf.get(target)?.[0] ?? target),
         };
       });
       updateDocState(ctx, (s) => ({

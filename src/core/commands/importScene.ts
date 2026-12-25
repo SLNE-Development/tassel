@@ -1,16 +1,24 @@
 // Adding what an importer (or another project file) holds to a document: fresh ids, unique names,
 // references rewired, materials and textures reused where the document already has the same ones,
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
+import { countKeys, DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_KEY_FRAME, MAX_KEYS } from '../animation';
+import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
+import { isMinecraft } from '../formats';
+import { transformMatrix } from '../modifiers/boolean';
+import { copyModifiers } from '../modifiers/copy';
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
 import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
+import { uvSize } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
-import { placeObject, placementMatrix, type Placement } from '../placement';
+import { decompose, multiply, placeObject, placementMatrix, type Mat, type Placement } from '../placement';
 import { globMatcher } from '../refs';
 import { newId, own, uniqueName } from '../state';
+import { applyMat, eulerMatrix, matrixEuler, multiply3 } from '../transformMath';
 import { textureMimeTypes, textureSlots } from '../types';
-import type { DocState, Group, ImportedScene, JavaTextureRef, Material, Modifier, SceneObject, Texture, TextureSlot } from '../types';
+import { cuboidFaces } from '../types';
+import type { Animation, AssetDef, Cuboid, DocState, Group, ImportedScene, JavaTextureRef, Key, Material, ObjectTrack, SceneObject, Texture, TextureSlot, Transform, Vec3 } from '../types';
 import type { z } from 'zod';
 
 export interface ImportOptions extends Placement {
@@ -20,6 +28,8 @@ export interface ImportOptions extends Placement {
   groupName?: string;
   /** Use existing identical materials and textures instead of adding copies. Default true. */
   reuseMaterials?: boolean;
+  /** Keep a boolean target that is not part of the scene but is an object of the document (a paste within it). */
+  keepOutsideTargets?: boolean;
 }
 
 function fieldOr<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
@@ -87,7 +97,15 @@ function freeVariables(java: JavaTextureRef = { namespace: 'minecraft', folder: 
  * `nameOnly` material the name alone decides) are not added: the existing one is used. Only what was in
  * the document before counts, so two equal materials of one file stay two.
  */
-function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'materials'>, fallbackName: string, reuse: boolean, warnings: string[]) {
+function addAssets(
+  state: DocState,
+  scene: Pick<ImportedScene, 'textures' | 'materials'>,
+  fallbackName: string,
+  reuse: boolean,
+  warnings: string[],
+  /** `skip`: not added (their id is null). `id`: the id a newly added one gets instead of a random one. */
+  options: { skip?: { materials: ReadonlySet<number>; textures: ReadonlySet<number> }; materialId?: (index: number) => string | undefined; textureId?: (index: number) => string | undefined } = {},
+) {
   const existingTextures = Object.values(state.textures);
   const textures: Record<string, Texture> = { ...state.textures };
   const textureNames = existingTextures.map((t) => t.name);
@@ -95,7 +113,8 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
   // Minecraft documents: an added texture gets variables nothing in the document uses, so that no face changes.
   const variables = state.java ? usedVariables(state) : null;
   // Textures: the same rules as texture.add; one that breaks them is left out.
-  const textureIds = scene.textures.map((texture) => {
+  const textureIds = scene.textures.map((texture, index) => {
+    if (options.skip?.textures.has(index)) return null;
     const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
     const problem = !textureMimeTypes.includes(texture.mimeType)
       ? 'unsupported image type'
@@ -115,7 +134,7 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
       reusedIds.add(known.id);
       return known.id;
     }
-    const added: Texture = { ...texture, id: newId(), name: uniqueName(textureNames, texture.name || fallbackName) };
+    const added: Texture = { ...texture, id: options.textureId?.(index) ?? newId(), name: uniqueName(textureNames, texture.name || fallbackName) };
     textureNames.push(added.name);
     textures[added.id] = variables ? { ...added, java: freeVariables(added.java, variables) } : added;
     return added.id;
@@ -124,7 +143,8 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
   const existingMaterials = Object.values(state.materials);
   const materials: Record<string, Material> = { ...state.materials };
   const materialNames = existingMaterials.map((m) => m.name);
-  const materialIds = scene.materials.map((source) => {
+  const materialIds = scene.materials.map((source, position) => {
+    if (options.skip?.materials.has(position)) return null;
     const maps: Partial<Record<TextureSlot, string>> = {};
     for (const slot of textureSlots) {
       const index = source.maps[slot];
@@ -151,7 +171,7 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
         return known.id;
       }
     }
-    const added: Material = { ...material, name: uniqueName(materialNames, name) };
+    const added: Material = { ...material, id: options.materialId?.(position) ?? material.id, name: uniqueName(materialNames, name) };
     materialNames.push(added.name);
     materials[added.id] = added;
     return added.id;
@@ -174,29 +194,176 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
   };
 }
 
+/** Whether two meshes are the same geometry and UVs. */
+function sameMesh(a: AssetDef['mesh'], b: AssetDef['mesh']): boolean {
+  return a === b || JSON.stringify([a.positions, a.faces, a.uvs ?? null]) === JSON.stringify([b.positions, b.faces, b.uvs ?? null]);
+}
+
+/** The scene's materials and textures as records keyed by their position, to compare them with the document's. */
+function sceneAssetRecords(scene: ImportedScene) {
+  const textures: Record<string, Texture> = {};
+  scene.textures.forEach((t, i) => (textures[`scene:${i}`] = { ...t, id: `scene:${i}` }));
+  const materials = new Map<string, Material>();
+  scene.materialKeys?.forEach((key, i) => {
+    const maps: Partial<Record<TextureSlot, string>> = {};
+    for (const slot of textureSlots) if (scene.materials[i].maps[slot] !== undefined) maps[slot] = `scene:${scene.materials[i].maps[slot]}`;
+    materials.set(key, { ...scene.materials[i], id: key, maps });
+  });
+  return { textures, materials };
+}
+
 /**
- * Adds what an importer read to the document: new ids, names made unique, references rewired, the model
- * placed as a unit (see `ImportOptions`). Returns the new state and what was added.
+ * The asset of the document that stands for `asset` of the scene: the one of the same file, or one with the same
+ * content (geometry, parts and their materials). `differs`: same file, but not the same content.
+ */
+function findSameAsset(state: DocState, asset: AssetDef, records: ReturnType<typeof sceneAssetRecords>): { asset: AssetDef; differs: boolean } | null {
+  const textures = { ...state.textures, ...records.textures };
+  const sameContent = (other: AssetDef) =>
+    other.smooth === asset.smooth &&
+    other.parts.length === asset.parts.length &&
+    other.parts.every((part, i) => {
+      const source = asset.parts[i];
+      if (part.name !== source.name || part.faceStart !== source.faceStart || part.faceCount !== source.faceCount) return false;
+      const a = part.materialId === null ? undefined : own(state.materials, part.materialId);
+      const b = source.materialId === null ? undefined : records.materials.get(source.materialId);
+      return a && b ? sameMaterial(a, b, textures) : a === b;
+    }) &&
+    sameMesh(other.mesh, asset.mesh);
+  const existing = Object.values(state.assets ?? {});
+  const linked = asset.path === null ? undefined : existing.find((a) => a.path === asset.path);
+  if (linked) return { asset: linked, differs: !sameContent(linked) };
+  const equal = existing.find(sameContent);
+  return equal ? { asset: equal, differs: false } : null;
+}
+
+/** The keys moved to another frame rate (same time in seconds); of two keys that meet on a frame the later one stays. */
+function retimeKeys<T>(keys: readonly Key<T>[], factor: number, report: { merged: boolean; last: number }, map: (value: T) => T): Key<T>[] {
+  const out: Key<T>[] = [];
+  for (const key of keys) {
+    const frame = Math.min(MAX_KEY_FRAME, Math.round(key.frame * factor));
+    if (out.length > 0 && out[out.length - 1].frame === frame) {
+      out.pop();
+      report.merged = true;
+    }
+    out.push({ ...key, frame, value: map(key.value) });
+    report.last = Math.max(report.last, frame);
+  }
+  return out;
+}
+
+/** A track in another frame rate, moved with its object by `placement`. */
+function convertTrack(track: ObjectTrack, factor: number, report: { merged: boolean; last: number }, placement: { matrix: Mat; transform: Transform } | null = null): ObjectTrack {
+  const same = <T>(v: T) => v;
+  const position = placement ? (v: Vec3) => applyMat(placement.matrix, ...v).map((n) => Math.round(n * 1e9) / 1e9 + 0) as Vec3 : same<Vec3>;
+  const turn = placement && placement.transform.rotation.some((v) => v !== 0) ? eulerMatrix(placement.transform.rotation) : null;
+  const rotation = turn ? (v: Vec3) => matrixEuler(multiply3(turn, eulerMatrix(v))) : same<Vec3>;
+  const stretch = placement && placement.transform.scale.some((v) => v !== 1) ? placement.transform.scale : null;
+  const scale = stretch ? (v: Vec3) => v.map((n, i) => n * stretch[i]) as Vec3 : same<Vec3>;
+  return {
+    ...track,
+    ...(track.position ? { position: retimeKeys(track.position, factor, report, position) } : {}),
+    ...(track.rotation ? { rotation: retimeKeys(track.rotation, factor, report, rotation) } : {}),
+    ...(track.scale ? { scale: retimeKeys(track.scale, factor, report, scale) } : {}),
+    ...(track.visible ? { visible: retimeKeys(track.visible, factor, report, same<boolean>) } : {}),
+  };
+}
+
+/** A cuboid with its faces pointing at the textures of the document, UVs in the document's UV units. */
+function copyCuboid(cuboid: Cuboid, textures: ReadonlyMap<string, string>, from: readonly [number, number], to: readonly [number, number]): Cuboid {
+  const faces = { ...cuboid.faces };
+  for (const name of cuboidFaces) {
+    const face = faces[name];
+    const [x1, y1, x2, y2] = face.uv;
+    const [sx, sy] = [to[0] / from[0], to[1] / from[1]];
+    faces[name] = { ...face, texture: face.texture === null ? null : (textures.get(face.texture) ?? null), uv: [x1 * sx, y1 * sy, x2 * sx, y2 * sy] };
+  }
+  return { ...cuboid, faces };
+}
+
+/**
+ * Adds what an importer read (or what was copied from a document) to the document: new ids, names made unique,
+ * references rewired, the model placed as a unit (see `ImportOptions`). Returns the new state and what was added.
  */
 export function addImported(state: DocState, scene: ImportedScene, fallbackName: string, options: ImportOptions = {}) {
   const warnings = [...scene.warnings];
   const parentId = options.groupId ?? null;
   if (parentId !== null && !own(state.groups, parentId)) throw new Error(`Group "${parentId}" does not exist`);
-  const assets = addAssets(state, scene, fallbackName, options.reuseMaterials ?? true, warnings);
+  const minecraft = isMinecraft(state);
+  const reuse = options.reuseMaterials ?? true;
 
   const sources = scene.keepEmptyGroups ? scene.objects : scene.objects.filter((o) => o.mesh.faces.length > 0);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
+
+  // Asset definitions first: one the document already has brings no materials of its own.
+  const records = sceneAssetRecords(scene);
+  const assetIds = new Map<string, string>();
+  const reusedAssets = new Set<string>();
+  const newAssets: AssetDef[] = [];
+  for (const asset of minecraft ? [] : (scene.assets ?? [])) {
+    const found = findSameAsset(state, asset, records);
+    if (found) {
+      assetIds.set(asset.id, found.asset.id);
+      reusedAssets.add(asset.id);
+      if (found.differs) warnings.push(`The asset "${found.asset.name}" is already in the document (same file) with other content; the document's version is used`);
+    } else {
+      assetIds.set(asset.id, newId());
+      newAssets.push(asset);
+    }
+  }
+  // Materials and textures an asset file brought are named `<assetId>~<id>`; reloading relies on that.
+  const ownedBy = (key: string | undefined) => (scene.assets ?? []).find((a) => key?.startsWith(`${a.id}${ASSET_ID_SEPARATOR}`))?.id;
+  const ownedId = (key: string | undefined) => {
+    const owner = ownedBy(key);
+    const id = owner === undefined || reusedAssets.has(owner) ? undefined : assetIds.get(owner);
+    return id === undefined ? undefined : `${id}${key!.slice(owner!.length)}`;
+  };
+  // Those of a reused asset only come along if something else uses them.
+  const needed = new Set<string | null | undefined>();
+  for (const o of sources) {
+    if (!o.asset && o.material !== null) needed.add(scene.materialKeys?.[o.material]);
+    for (const id of Object.values(o.asset?.overrides ?? {})) needed.add(id);
+  }
+  for (const asset of newAssets) for (const part of asset.parts) needed.add(part.materialId);
+  const skip = { materials: new Set<number>(), textures: new Set<number>() };
+  scene.materialKeys?.forEach((key, i) => {
+    const owner = ownedBy(key);
+    if (owner !== undefined && reusedAssets.has(owner) && !needed.has(key)) skip.materials.add(i);
+  });
+  const usedTextures = new Set(scene.materials.flatMap((m, i) => (skip.materials.has(i) ? [] : Object.values(m.maps))));
+  scene.textureKeys?.forEach((key, i) => {
+    const owner = ownedBy(key);
+    if (owner !== undefined && reusedAssets.has(owner) && !usedTextures.has(i)) skip.textures.add(i);
+  });
+  const assets = addAssets(state, scene, fallbackName, reuse, warnings, {
+    skip,
+    materialId: (i) => ownedId(scene.materialKeys?.[i]),
+    textureId: (i) => ownedId(scene.textureKeys?.[i]),
+  });
+  const materialOfKey = new Map<string, string>();
+  scene.materialKeys?.forEach((key, i) => assets.materialIds[i] && materialOfKey.set(key, assets.materialIds[i]));
+  const textureOfKey = new Map<string, string>();
+  scene.textureKeys?.forEach((key, i) => assets.textureIds[i] && textureOfKey.set(key, assets.textureIds[i]));
+
+  const definitions: Record<string, AssetDef> = { ...state.assets };
+  const assetNames = Object.values(definitions).map((a) => a.name);
+  for (const asset of newAssets) {
+    const id = assetIds.get(asset.id)!;
+    const name = uniqueName(assetNames, asset.name);
+    assetNames.push(name);
+    definitions[id] = { ...asset, id, name, parts: asset.parts.map((p) => ({ ...p, materialId: p.materialId === null ? null : (materialOfKey.get(p.materialId) ?? null) })) };
+  }
 
   // Groups: all of them for a merged project, otherwise only those that end up with objects inside.
   const usedGroups = new Set<number>();
   for (const o of sources) {
     for (let g = o.group; g !== null && scene.groups[g] && !usedGroups.has(g); g = scene.groups[g].parent) usedGroups.add(g);
   }
+  const placement = placementMatrix(options);
   const groups: Record<string, Group> = { ...state.groups };
   const groupNames = Object.values(state.groups).map((g) => g.name);
   const newGroups: Group[] = [];
-  const addGroup = (name: string, parent: string | null) => {
-    const group: Group = { id: newId(), name: uniqueName(groupNames, name), parentId: parent };
+  const addGroup = (name: string, parent: string | null, pivot?: Vec3) => {
+    const group: Group = { id: newId(), name: uniqueName(groupNames, name), parentId: parent, ...(pivot ? { pivot } : {}) };
     groupNames.push(group.name);
     groups[group.id] = group;
     newGroups.push(group);
@@ -209,18 +376,43 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   scene.groups.forEach((source, index) => {
     if (!scene.keepEmptyGroups && !usedGroups.has(index)) return;
     // Parents come first; a parent that is missing or comes later puts the group at top level.
-    groupIds.set(index, addGroup(source.name || fallbackName, (source.parent !== null && groupIds.get(source.parent)) || top));
+    // A pivot is a point of the source model; it is only right where the model is not moved.
+    groupIds.set(index, addGroup(source.name || fallbackName, (source.parent !== null && groupIds.get(source.parent)) || top, minecraft && !placement ? source.pivot : undefined));
   });
 
-  const placement = placementMatrix(options);
+  // Animation: only free documents have one. A document without one takes over the source's timing.
+  const animated = !minecraft && sources.some((o) => o.track || o.instances?.tracks);
+  const timing = scene.animation ?? { fps: DEFAULT_FPS, frameCount: DEFAULT_FRAME_COUNT };
+  const animation: Animation | undefined = animated ? (state.animation ?? { fps: timing.fps, frameCount: timing.frameCount, tracks: {}, camera: [] }) : state.animation;
+  const factor = animated ? animation!.fps / timing.fps : 1;
+  const tracks: Record<string, ObjectTrack> = { ...animation?.tracks };
+  const report = { merged: false, last: -1 };
+
   const objects: Record<string, SceneObject> = { ...state.objects };
   const objectNames = state.order.map((id) => state.objects[id].name);
   const idOfKey = new Map<string, string>();
+  let cuboidsFlattened = 0;
+  let meshesInMinecraft = 0;
   const newObjects: SceneObject[] = sources.map((source) => {
-    const placed = placement ? placeObject(source.transform, source.mesh, placement) : { transform: source.transform, mesh: source.mesh, baked: false };
-    const object: SceneObject = {
+    const name = uniqueName(objectNames, source.name || fallbackName);
+    objectNames.push(name);
+    const definition = source.asset ? own(definitions, assetIds.get(source.asset.id) ?? '') : undefined;
+    const cuboid = minecraft ? source.cuboid : undefined;
+    if (source.cuboid && !minecraft) cuboidsFlattened++;
+    if (minecraft && !source.cuboid) meshesInMinecraft++;
+
+    let placed: { transform: Transform; mesh: SceneObject['mesh']; baked: boolean } = { transform: source.transform, mesh: source.mesh, baked: false };
+    if (placement) {
+      // A mesh that belongs to an asset (or an element) cannot take a shear: the transform is approximated instead.
+      if (definition || source.instances || cuboid) {
+        const exact = decompose(multiply(placement, transformMatrix(source.transform)));
+        if (!exact) warnings.push(`"${name}": this placement cannot be expressed exactly for ${cuboid ? 'a Minecraft element' : 'a placed asset'}; position, rotation and scale are approximated`);
+        placed = { ...placed, transform: exact ?? combine(placementTransform(options), source.transform) };
+      } else placed = placeObject(source.transform, source.mesh, placement);
+    }
+    let object: SceneObject = {
       id: newId(),
-      name: uniqueName(objectNames, source.name || fallbackName),
+      name,
       visible: source.visible ?? true,
       transform: placed.transform,
       mesh: placed.mesh,
@@ -233,20 +425,63 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       smooth: source.smooth,
       groupId: (source.group !== null && groupIds.get(source.group)) || top,
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
+      ...(source.meta ? { meta: source.meta } : {}),
     };
+    if (definition) {
+      const parts = new Set([...definition.parts.map((p) => p.name), '*']);
+      const entries = Object.entries(source.asset!.overrides ?? {});
+      const overrides = Object.fromEntries(entries.flatMap(([part, key]) => (parts.has(part) && materialOfKey.has(key) ? [[part, materialOfKey.get(key)!]] : [])));
+      if (Object.keys(overrides).length < entries.length) warnings.push(`"${name}": material overrides for parts the asset "${definition.name}" does not have were left out`);
+      object = syncInstance({ ...object, asset: { id: definition.id, ...(Object.keys(overrides).length > 0 ? { overrides } : {}) }, ...(source.instances ? { instances: source.instances } : {}) }, definition);
+    } else if (source.asset || source.instances) {
+      warnings.push(
+        source.instances && source.instances.items.length > 1
+          ? `"${name}": Minecraft documents have no instance sets; only one copy of the geometry was added`
+          : `"${name}": the link to its asset was not carried over; the object has its own copy of the geometry`,
+      );
+    }
+    if (cuboid) object = { ...object, cuboid: copyCuboid(cuboid, textureOfKey, scene.uvSize ?? uvSize(state), uvSize(state)) };
+
+    if (object.instances?.tracks && animated) {
+      const items = Object.fromEntries(Object.entries(object.instances.tracks).map(([item, track]) => [item, convertTrack(track, factor, report)]));
+      object = { ...object, instances: { ...object.instances, tracks: items } };
+    }
+    if (source.track) {
+      if (minecraft) warnings.push(`"${name}": Minecraft documents have no animation; its keys were left out`);
+      else if (placed.baked) warnings.push(`"${name}": its animation keys were left out, because the placement was baked into the vertices`);
+      else tracks[object.id] = convertTrack(source.track, factor, report, placement ? { matrix: placement, transform: placementTransform(options) } : null);
+    }
     if (placed.baked && object.modifiers.length > 0) {
       warnings.push(
         `"${object.name}": this placement (non-uniform or negative scale on a rotated object) has no position / rotation / scale form, so it was baked into the vertices; the object's modifiers now act in that baked space`,
       );
     }
     if (source.key !== undefined) idOfKey.set(source.key, object.id);
-    objectNames.push(object.name);
     return object;
   });
   for (const object of newObjects) {
-    // Boolean modifiers point at objects of the file: rewired to the new ids, or cleared.
-    const modifiers = object.modifiers.map((m): Modifier => (m.type === 'boolean' && m.targetId !== null ? { ...m, targetId: idOfKey.get(m.targetId) ?? null } : m));
+    // Boolean modifiers point at objects of the source: rewired to the new ids, or cleared.
+    let lost = false;
+    const modifiers = copyModifiers(object.modifiers, (target) => {
+      const copy = idOfKey.get(target) ?? (options.keepOutsideTargets && own(state.objects, target) ? target : null);
+      lost ||= copy === null;
+      return copy;
+    });
+    if (lost) warnings.push(`"${object.name}": the target of its boolean modifier did not come along, so the modifier has no target now`);
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
+  }
+  if (cuboidsFlattened > 0) warnings.push(`${cuboidsFlattened} Minecraft element(s) were added as plain meshes; their face textures are not carried over`);
+  if (meshesInMinecraft > 0) warnings.push(`${meshesInMinecraft} object(s) are not Minecraft elements; they are not part of an exported Minecraft model`);
+
+  let nextAnimation = animation;
+  if (animated) {
+    nextAnimation = { ...animation!, tracks };
+    const count = countKeys(nextAnimation);
+    if (count > MAX_KEYS) throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Copy fewer objects or remove keys with anim.clear.`);
+    if (factor !== 1) warnings.push(`Animation keys were converted from ${timing.fps} fps to ${animation!.fps} fps, keeping their time in seconds${report.merged ? '; keys that fell on the same frame were merged' : ''}`);
+    if (report.last >= animation!.frameCount) {
+      warnings.push(`Some animation keys lie beyond the end of the animation (frame ${report.last}; it has the frames 0..${animation!.frameCount - 1}) and are not played; extend it with anim.set_range`);
+    }
   }
 
   const ids = newObjects.map((o) => o.id);
@@ -261,6 +496,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     selection: ids,
     activeId: ids[ids.length - 1],
     edit: null,
+    ...(newAssets.length > 0 ? { assets: definitions } : {}),
+    ...(nextAnimation ? { animation: nextAnimation } : {}),
   };
   const brief = (items: readonly { id: string; name: string }[]) => items.map(({ id, name }) => ({ id, name }));
   return {
@@ -276,16 +513,24 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   };
 }
 
-/** A parsed project file as an importer's scene: everything in it, modifiers and empty groups included. */
-export function projectToScene(state: DocState): ImportedScene {
-  const textureIndex = new Map<string, number>();
-  const textures = Object.values(state.textures).map(({ id, ...texture }, index) => {
-    textureIndex.set(id, index);
+/** The placement as a transform. */
+function placementTransform({ position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Placement): Transform {
+  return { position, rotation, scale: typeof scale === 'number' ? [scale, scale, scale] : scale };
+}
+
+/**
+ * Materials and textures of a document as an importer's scene holds them (maps by index). `materialIds` /
+ * `textureIds` pick them; without `textureIds` the textures those materials use.
+ */
+function indexAssets(state: DocState, materialIds: readonly string[], textureIds?: readonly string[]) {
+  const picked = materialIds.map((id) => state.materials[id]);
+  const textureKeys = [...(textureIds ?? new Set(picked.flatMap((m) => Object.values(m.maps))))].filter((id) => own(state.textures, id));
+  const textureIndex = new Map(textureKeys.map((id, index) => [id, index]));
+  const textures = textureKeys.map((key) => {
+    const { id: _id, ...texture } = state.textures[key];
     return texture;
   });
-  const materialIndex = new Map<string, number>();
-  const materials = Object.values(state.materials).map(({ id, maps, ...material }, index) => {
-    materialIndex.set(id, index);
+  const materials = picked.map(({ id: _id, maps, ...material }) => {
     const indexed: Partial<Record<TextureSlot, number>> = {};
     for (const slot of textureSlots) {
       const texture = maps[slot] === undefined ? undefined : textureIndex.get(maps[slot]);
@@ -293,6 +538,32 @@ export function projectToScene(state: DocState): ImportedScene {
     }
     return { ...material, maps: indexed };
   });
+  return { materials, textures, materialKeys: [...materialIds], textureKeys };
+}
+
+/**
+ * A document as an importer's scene. Without `only`: everything in it (a parsed project file). With `only`:
+ * those objects with what they use, which is what Ctrl+C keeps and `scene.paste_from` adds.
+ */
+export function projectToScene(state: DocState, only?: ReadonlySet<string>): ImportedScene {
+  const chosen = state.order.flatMap((id) => {
+    const object = own(state.objects, id);
+    return object && (!only || only.has(id)) ? [object] : [];
+  });
+
+  const assetList = Object.values(state.assets ?? {}).filter((a) => !only || chosen.some((o) => o.asset?.id === a.id));
+  const used = new Set<string | null>([
+    // A placed asset's `materialId` follows from its parts and overrides.
+    ...chosen.flatMap((o) => (o.asset ? Object.values(o.asset.overrides ?? {}) : [o.materialId])),
+    ...assetList.flatMap((a) => a.parts.map((p) => p.materialId)),
+  ]);
+  const assets = indexAssets(
+    state,
+    Object.keys(state.materials).filter((id) => !only || used.has(id)),
+    only ? undefined : Object.keys(state.textures),
+  );
+  const materialIndex = new Map(assets.materialKeys.map((id, index) => [id, index]));
+
   // Parents before their children, siblings in their order.
   const groupIndex = new Map<string, number>();
   const groups: ImportedScene['groups'] = [];
@@ -302,28 +573,57 @@ export function projectToScene(state: DocState): ImportedScene {
     const group = own(state.groups, id);
     if (!group || depth > state.groupOrder.length) return null;
     const parent = group.parentId === null ? null : addGroup(group.parentId, depth + 1);
-    const index = groups.push({ name: group.name, parent }) - 1;
+    const index = groups.push({ name: group.name, parent, ...(group.pivot ? { pivot: group.pivot } : {}) }) - 1;
     groupIndex.set(id, index);
     return index;
   };
-  for (const id of state.groupOrder) addGroup(id, 0);
-  const objects: ImportedScene['objects'] = [];
-  for (const id of state.order) {
-    const object = own(state.objects, id);
-    if (!object) continue;
-    objects.push({
+  if (only) {
+    // Only the groups the objects are in, with their parents; in the document's order.
+    const wanted = new Set<string>();
+    for (const object of chosen) {
+      for (let id = object.groupId; id !== null && own(state.groups, id) && !wanted.has(id); id = state.groups[id].parentId) wanted.add(id);
+    }
+    for (const id of state.groupOrder) if (wanted.has(id)) addGroup(id, 0);
+  } else for (const id of state.groupOrder) addGroup(id, 0);
+
+  const objects: ImportedScene['objects'] = chosen.map((object) => {
+    const track = state.animation ? own(state.animation.tracks, object.id) : undefined;
+    return {
       name: object.name,
       mesh: object.mesh,
       transform: object.transform,
       smooth: object.smooth,
       visible: object.visible,
-      modifiers: object.modifiers,
-      key: id,
+      // A target that is gone already did nothing; it is not something a copy loses.
+      modifiers: object.modifiers.map((m) => (m.type === 'boolean' && m.targetId !== null && !own(state.objects, m.targetId) ? { ...m, targetId: null } : m)),
+      key: object.id,
       material: object.materialId === null ? null : (materialIndex.get(object.materialId) ?? null),
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),
-    });
+      ...(object.meta ? { meta: object.meta } : {}),
+      ...(object.asset ? { asset: object.asset } : {}),
+      ...(object.instances ? { instances: object.instances } : {}),
+      ...(object.cuboid ? { cuboid: object.cuboid } : {}),
+      ...(track ? { track } : {}),
+    };
+  });
+
+  const warnings: string[] = [];
+  if (!only) {
+    // Settings of the document rather than of an object: not merged.
+    if (state.animation?.camera.length) warnings.push('The camera animation of the project was not imported');
+    const areas = Object.keys(state.areas ?? {}).length;
+    if (areas > 0) warnings.push(`${areas} named area(s) of the project were not imported`);
   }
-  return { objects, groups, keepEmptyGroups: true, materials, textures, warnings: [] };
+  return {
+    objects,
+    groups,
+    keepEmptyGroups: true,
+    ...assets,
+    ...(assetList.length > 0 ? { assets: assetList } : {}),
+    ...(state.animation ? { animation: { fps: state.animation.fps, frameCount: state.animation.frameCount } } : {}),
+    ...(state.java ? { uvSize: state.java.textureSize } : {}),
+    warnings,
+  };
 }
 
 /**
@@ -332,38 +632,24 @@ export function projectToScene(state: DocState): ImportedScene {
  * document already has (`sameMaterial`) is reused instead of copied.
  */
 export function addMaterials(state: DocState, project: DocState, names?: readonly string[]) {
-  const scene = projectToScene(project);
-  if (scene.materials.length === 0) throw new Error('The project contains no materials');
-  let wanted = scene.materials.map((_, index) => index);
+  const all = Object.values(project.materials);
+  if (all.length === 0) throw new Error('The project contains no materials');
+  let wanted = all;
   if (names) {
-    const picked = new Set<number>();
+    const picked = new Set<string>();
     for (const pattern of names) {
-      const exact = wanted.filter((index) => scene.materials[index].name === pattern);
-      const matches = exact.length > 0 ? exact : wanted.filter((index) => globMatcher(pattern)(scene.materials[index].name));
+      const exact = all.filter((m) => m.name === pattern);
+      const matches = exact.length > 0 ? exact : all.filter((m) => globMatcher(pattern)(m.name));
       if (matches.length === 0) {
-        const available = scene.materials.slice(0, 20).map((m) => JSON.stringify(m.name));
-        throw new Error(`No material named ${JSON.stringify(pattern)} in the project. It has: ${available.join(', ')}${scene.materials.length > 20 ? ', ...' : ''}`);
+        const available = all.slice(0, 20).map((m) => JSON.stringify(m.name));
+        throw new Error(`No material named ${JSON.stringify(pattern)} in the project. It has: ${available.join(', ')}${all.length > 20 ? ', ...' : ''}`);
       }
-      for (const index of matches) picked.add(index);
+      for (const material of matches) picked.add(material.id);
     }
-    wanted = wanted.filter((index) => picked.has(index));
+    wanted = all.filter((m) => picked.has(m.id));
   }
-  // Only the textures those materials use, with the map indices following.
-  const textureOf = new Map<number, number>();
-  const textures: ImportedScene['textures'] = [];
-  const materials = wanted.map((index) => {
-    const source = scene.materials[index];
-    const maps: Partial<Record<TextureSlot, number>> = {};
-    for (const slot of textureSlots) {
-      const texture = source.maps[slot];
-      if (texture === undefined) continue;
-      if (!textureOf.has(texture)) textureOf.set(texture, textures.push(scene.textures[texture]) - 1);
-      maps[slot] = textureOf.get(texture)!;
-    }
-    return { ...source, maps };
-  });
   const warnings: string[] = [];
-  const assets = addAssets(state, { textures, materials }, 'Material', true, warnings);
+  const assets = addAssets(state, indexAssets(project, wanted.map((m) => m.id)), 'Material', true, warnings);
   const changed = assets.result.materials.some((m) => !m.reused) || assets.result.textures.some((t) => !t.reused);
   return {
     state: changed ? { ...state, materials: assets.materials, textures: assets.textures } : state,

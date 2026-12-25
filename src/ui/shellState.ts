@@ -2,6 +2,8 @@
 // the object clipboard (Ctrl+C / Ctrl+V), and stopping the work that runs in a document when its tab closes.
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
+import { projectToScene } from '../core/commands/importScene';
+import { objectClipboard, setObjectClipboard } from '../core/objectClipboard';
 import { serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
@@ -10,9 +12,6 @@ import { notifyInfo } from './toast';
 /** Tabs that can be reopened, the most recently closed last. */
 const MAX_CLOSED = 10;
 const closed: Doc[] = [];
-
-/** Objects copied with Ctrl+C: where they came from. */
-let clipboard: { documentId: string; ids: string[] } | null = null;
 
 let installed = false;
 
@@ -34,7 +33,6 @@ export function installShellWatch(): void {
         if (closed.length > MAX_CLOSED) closed.shift();
       }
       for (const job of activeJobsOf(id)) cancelJob(job.id, getT().activity.documentClosed(doc.name, job.done, job.total));
-      if (clipboard?.documentId === id) clipboard = null;
     }
   });
 }
@@ -50,23 +48,22 @@ export async function reopenClosed(): Promise<void> {
   await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
 }
 
-/** Ctrl+C: remembers the selected objects of the active document. */
+/** Ctrl+C: keeps the selected objects of the active document as they are now. */
 export function copySelection(): void {
   const app = useApp.getState();
   const state = selectDocState(app);
   if (state.selection.length === 0) return notifyInfo(getT().toasts.nothingSelected);
-  clipboard = { documentId: app.activeDocId, ids: [...state.selection] };
+  setObjectClipboard(projectToScene(state, new Set(state.selection)));
   notifyInfo(getT().shell.copied(state.selection.length));
 }
 
-/** Ctrl+V: copies what Ctrl+C remembered into the active document (also another one). */
+/** Ctrl+V: adds what Ctrl+C took to the active document (also another one). */
 export async function pasteClipboard(): Promise<unknown> {
-  if (!clipboard) return notifyInfo(getT().shell.clipboardEmpty);
-  if (!useApp.getState().docs[clipboard.documentId]) {
-    clipboard = null;
-    return notifyInfo(getT().shell.clipboardEmpty);
-  }
-  return execute('scene.paste_from', { fromDocumentId: clipboard.documentId, ids: clipboard.ids });
+  if (!objectClipboard()) return notifyInfo(getT().shell.clipboardEmpty);
+  const result = (await execute('scene.paste_from', {})) as { warnings?: string[] } | undefined;
+  // What could not be carried over; the texts come from the command, like error messages.
+  if (result?.warnings?.length) notifyInfo(getT().shell.pasteNotes(result.warnings.length), result.warnings.join(' '));
+  return result;
 }
 
 /** Ctrl+Tab / Ctrl+Shift+Tab: the next or previous tab, wrapping around. */

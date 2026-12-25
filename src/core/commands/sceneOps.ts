@@ -13,6 +13,7 @@ import { relativeMatrix } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
+import { copyModifiers } from '../modifiers/copy';
 import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
@@ -316,12 +317,8 @@ export const sceneOpsCommands = [
           id: copyOf.get(id)!,
           name,
           groupId: groupId ?? src.groupId,
-          modifiers: mirrored.modifiers.map((m) =>
-            // Fresh modifier ids; a boolean between two mirrored objects stays between their copies.
-            m.type === 'boolean' && m.targetId !== null && copyOf.has(m.targetId)
-              ? { ...m, id: newId(), targetId: copyOf.get(m.targetId)! }
-              : { ...m, id: newId() },
-          ),
+          // A boolean between two mirrored objects stays between their copies.
+          modifiers: copyModifiers(mirrored.modifiers, (target) => copyOf.get(target) ?? target),
         };
       });
       const newIds = copies.map((c) => c.id);

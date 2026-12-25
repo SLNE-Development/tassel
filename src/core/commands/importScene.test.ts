@@ -111,8 +111,8 @@ describe('import.file with a project file', () => {
     const [body, cutter, hidden] = result.objects.map((o: { id: string }) => s.objects[o.id]);
     // Modifiers are kept; the boolean points at the merged copy of its target.
     expect(body.modifiers).toEqual([
-      { ...source.objects[built.body].modifiers[0], targetId: cutter.id },
-      source.objects[built.body].modifiers[1],
+      { ...source.objects[built.body].modifiers[0], id: expect.any(String), targetId: cutter.id },
+      { ...source.objects[built.body].modifiers[1], id: expect.any(String) },
     ]);
     expect(body.mesh).toEqual(source.objects[built.body].mesh);
     expect(body.transform).toEqual(source.objects[built.body].transform);
