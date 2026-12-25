@@ -24,7 +24,8 @@ import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
-import { effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
+import { defaultKeys, effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
+import { activeRank, contextsOf } from './shortcuts/contexts';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
@@ -50,6 +51,10 @@ export interface Action {
   inInputs?: boolean;
   /** Registry command this action stands for, so the palette does not list it twice. */
   command?: string;
+  /** The action does what `command` does without parameters: the command gets no entry of its own. */
+  covers?: boolean;
+  /** Listed, but no shortcut runs it (an imported own command that was not confirmed yet). */
+  disabled?: boolean;
   /** Not listed in the command palette. */
   hidden?: boolean;
   /**
@@ -114,6 +119,7 @@ const meshOp = (id: string, title: Text, command: string, keys?: readonly string
     keys,
     when: 'edit',
     command,
+    covers: params === undefined,
     run: () => runOp(command, params, panelTitle),
   });
 
@@ -130,6 +136,7 @@ const meshSelect = (command: string, title: Text, keys: readonly string[]): Acti
     keys,
     when: 'edit',
     command,
+    covers: true,
     run: () => execute(command),
   });
 
@@ -201,25 +208,25 @@ export const actions: readonly Action[] = [
   ),
   action({ id: 'file.export_json', title: (t) => t.files.exportAs(t.files.formats.json), group: 'file', command: 'export.file', formats: MINECRAFT_ONLY, run: () => exportActiveDoc('json') }),
   action({ id: 'render.open', title: (t) => t.render.open, group: 'file', keys: ['Ctrl+R', 'F12'], inInputs: true, command: 'render.image', run: openRenderDialog }),
-  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', run: () => requestCloseDoc(useApp.getState().activeDocId) }),
+  action({ id: 'file.close', title: (t) => t.actions.close, group: 'file', keys: ['Ctrl+W'], inInputs: true, command: 'document.close', covers: true, run: () => requestCloseDoc(useApp.getState().activeDocId) }),
   ...shellActions(action),
 
   // Bearbeiten
-  action({ id: 'edit.undo', title: (t) => t.actions.undo, group: 'edit', keys: ['Ctrl+Z'], command: 'history.undo', run: () => execute('history.undo') }),
-  action({ id: 'edit.redo', title: (t) => t.actions.redo, group: 'edit', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], command: 'history.redo', run: () => execute('history.redo') }),
-  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Ctrl+D', 'Shift+D'], command: 'scene.duplicate_objects', run: onSelection(() => execute('scene.duplicate_objects')) }),
-  action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', run: onSelection(() => execute('scene.delete_objects')) }),
-  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['Ctrl+A', 'A'], command: 'scene.select_all', run: () => execute('scene.select_all') }),
+  action({ id: 'edit.undo', title: (t) => t.actions.undo, group: 'edit', keys: ['Ctrl+Z'], command: 'history.undo', covers: true, run: () => execute('history.undo') }),
+  action({ id: 'edit.redo', title: (t) => t.actions.redo, group: 'edit', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], command: 'history.redo', covers: true, run: () => execute('history.redo') }),
+  action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Ctrl+D', 'Shift+D'], command: 'scene.duplicate_objects', covers: true, run: onSelection(() => execute('scene.duplicate_objects')) }),
+  action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', covers: true, run: onSelection(() => execute('scene.delete_objects')) }),
+  action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['Ctrl+A', 'A'], command: 'scene.select_all', covers: true, run: () => execute('scene.select_all') }),
   action({ id: 'edit.deselect', when: 'object', title: (t) => t.actions.deselect, group: 'edit', keys: ['Alt+A'], run: () => execute('scene.select', { ids: [] }) }),
-  action({ id: 'edit.group', when: 'object', title: (t) => t.grouping.group, group: 'edit', keys: ['Ctrl+G'], command: 'group.create', run: groupSelection }),
+  action({ id: 'edit.group', when: 'object', title: (t) => t.grouping.group, group: 'edit', keys: ['Ctrl+G'], command: 'group.create', covers: true, run: groupSelection }),
   action({ id: 'edit.ungroup', when: 'object', title: (t) => t.grouping.ungroup, group: 'edit', keys: ['Ctrl+Shift+G'], command: 'group.ungroup', run: ungroupSelection }),
   action({ id: 'bake.open', when: 'object', title: (t) => t.bake.open, group: 'edit', run: openBakeDialog }),
   action({ id: 'edit.new_group', when: 'object', title: (t) => t.grouping.newEmpty, group: 'edit', run: () => newEmptyGroup() }),
 
   // Modus
-  action({ id: 'mode.toggle', title: (t) => t.actions.toggleEditMode, group: 'mode', keys: ['Tab'], command: 'edit.toggle', run: toggleEditMode }),
-  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', when: 'edit', command: 'edit.exit', run: () => execute('edit.exit') }),
-  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', run: toggleEditMode }),
+  action({ id: 'mode.toggle', title: (t) => t.actions.toggleEditMode, group: 'mode', keys: ['Tab'], command: 'edit.toggle', covers: true, run: toggleEditMode }),
+  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', when: 'edit', command: 'edit.exit', covers: true, run: () => execute('edit.exit') }),
+  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', covers: true, run: toggleEditMode }),
   ...elementModes.map((mode) =>
     action({
       id: `element.${mode}`,
@@ -322,7 +329,7 @@ export const actions: readonly Action[] = [
   // Renderer of the viewport (the switch in its top centre).
   action({ id: 'view.renderer_viewport', title: (t) => t.studioRender.actionViewport, group: 'view', command: 'view.set_renderer', run: () => execute('view.set_renderer', { renderer: 'viewport' }) }),
   action({ id: 'view.renderer_studio', title: (t) => t.studioRender.actionStudio, group: 'view', command: 'view.set_renderer', formats: FREE_ONLY, run: () => execute('view.set_renderer', { renderer: 'studio' }) }),
-  action({ id: 'view.frame', title: (t) => t.actions.frame, group: 'view', keys: ['F', 'NumpadDecimal'], editKeys: ['NumpadDecimal'], command: 'view.frame', run: () => execute('view.frame') }),
+  action({ id: 'view.frame', title: (t) => t.actions.frame, group: 'view', keys: ['F', 'NumpadDecimal'], editKeys: ['NumpadDecimal'], command: 'view.frame', covers: true, run: () => execute('view.frame') }),
   action({ id: 'layout.manage', title: (t) => t.layout.manage, group: 'view', run: () => useLayout.setState({ manageOpen: true }) }),
   action({ id: 'layout.reset', title: (t) => t.layout.reset, group: 'view', run: resetLayout }),
 
@@ -380,10 +387,22 @@ export const actions: readonly Action[] = [
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));
 
+/** Commands and own commands, which can have shortcuts too (shortcuts/bindables.ts registers them). */
+let extra: () => readonly Action[] = () => [];
+
+export function setExtraBindables(source: () => readonly Action[]): void {
+  extra = source;
+  bindings = buildBindings(useKeymap.getState().overrides);
+}
+
+export const findAction = (id: string): Action | undefined => actionsById.get(id) ?? extra().find((a) => a.id === id);
+
+/**
+ * The action with this id. An id nobody knows (a stored shortcut or panel of another version) gives an
+ * action that does nothing, so that it cannot take down the window.
+ */
 export function getAction(id: string): Action {
-  const action = actionsById.get(id);
-  if (!action) throw new Error(`Unknown action "${id}"`);
-  return action;
+  return findAction(id) ?? { id, title: id, group: '', run: () => undefined };
 }
 
 /** Runs an action; failures end up in an error toast instead of an unhandled rejection. */
@@ -424,7 +443,8 @@ function parseCombo(text: string): Combo {
 
 /** Label for a combo in the current UI language: "Ctrl+Shift+Z" becomes "Strg+Umschalt+Z" in German. */
 export function formatCombo(text: string): string {
-  const { numpad, ...names } = getT().keys;
+  const { numpad, ...keys } = getT().keys;
+  const names = { ...keys, ...getT().shortcuts.triggers };
   return splitCombo(text)
     .map((part) => (names as Record<string, string>)[part] ?? part.replace(/^Numpad/, numpad))
     .join('+');
@@ -439,11 +459,11 @@ export function comboLabel(action: Action, edit: boolean): string | undefined {
   return key ? formatCombo(key) : undefined;
 }
 
-/** Whether edit mode runs another action for this combo (bindings are tried in this order, see `matchShortcut`). */
+/** Whether edit mode runs another action for this combo (ranked as in `matchShortcut`). */
 function takenInEditMode(action: Action, text: string): boolean {
   const combo = parseCombo(text);
-  const first = bindings.find(
-    (b) => b.mode === 'edit' && b.combo.key === combo.key && b.combo.ctrl === combo.ctrl && b.combo.shift === combo.shift && b.combo.alt === combo.alt,
+  const first = best(
+    bindings.filter((b) => b.mode === 'edit' && b.combo.key === combo.key && b.combo.ctrl === combo.ctrl && b.combo.shift === combo.shift && b.combo.alt === combo.alt),
   );
   return first !== undefined && first.action !== action;
 }
@@ -461,17 +481,19 @@ type Mode = 'object' | 'edit';
 /** The keys of an action in edit mode: its own `editKeys`, unless the user assigned keys, which then apply there too. */
 function editModeKeys(action: Action, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
   if (!action.editKeys) return undefined;
-  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.editKeys;
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : defaultKeys(action.id, action.editKeys);
 }
 
 function buildBindings(overrides: KeymapOverrides) {
-  return actions.flatMap((action) => {
-    const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
+  return [...actions, ...extra()].flatMap((action) => {
+    if (action.disabled) return [];
+    const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) =>
+      (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode, contexts: contextsOf(action, mode) }));
     return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
 
-// Rebuilt whenever the user changes a shortcut (keymap.ts).
+// Rebuilt whenever the user changes a shortcut or the preset (keymap.ts).
 let bindings = buildBindings(useKeymap.getState().overrides);
 useKeymap.subscribe((state) => {
   bindings = buildBindings(state.overrides);
@@ -514,14 +536,27 @@ if (typeof navigator !== 'undefined') {
 /** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
 const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
 
-/** The action bound to a keyboard event, if any. */
-export function matchShortcut(event: KeyboardEvent): Action | undefined {
+/**
+ * The binding that wins: the highest-ranked context that is active; among equals the one tied to a mode,
+ * then the first of the list.
+ */
+function best(candidates: ReturnType<typeof buildBindings>) {
+  let winner: (typeof candidates)[number] | undefined;
+  let score = 0;
+  for (const binding of candidates) {
+    const next = activeRank(binding.contexts) * 2 + (binding.mode ? 1 : 0);
+    if (next > score) [winner, score] = [binding, next];
+  }
+  return winner;
+}
+
+/** The action bound to a key event, or to a mouse or wheel trigger of the same shape, if any. */
+export function matchShortcut(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): Action | undefined {
   const key = event.key.toLowerCase();
   const code = event.code.toLowerCase();
   const ctrl = event.ctrlKey || event.metaKey;
   const mode: Mode = inEditMode() ? 'edit' : 'object';
   const numpad = code.startsWith('numpad');
-  const matches = (when: Mode | undefined) => (binding: (typeof bindings)[number]) => binding.mode === when && fits(binding);
   const fits = ({ combo, action }: (typeof bindings)[number]) =>
     isAllowedHere(action) &&
     (action.available?.() ?? true) &&
@@ -539,6 +574,5 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
     if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
     return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
   };
-  // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
-  return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
+  return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)))?.action;
 }

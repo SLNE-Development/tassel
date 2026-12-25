@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
 import { matchShortcut, runAction } from './actions';
+// Also registers the shortcuts of commands and own commands.
+import './shortcuts/bindables';
+import { comboOfTrigger, createWheelSteps, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from './shortcuts/triggers';
 import { useUi } from './uiStore';
 
 const typingSelector = 'input, textarea, select, [contenteditable="true"]';
@@ -119,7 +122,19 @@ export function currentEnv(tracker: InputTracker): ShortcutEnv {
   };
 }
 
-/** Global keyboard shortcuts. The bindings themselves live in `actions.ts`. */
+/** The 3D view's own canvas: elsewhere the wheel belongs to lists, fields and the 2D editors. */
+export const overViewport = (target: TargetLike | null) => target?.tagName === 'CANVAS' && !!target.closest('[data-viewport-3d]');
+
+/** Runs what a mouse or wheel trigger is bound to. Returns false when the event stays with the page. */
+export function triggerShortcut(trigger: TriggerEvent, target: TargetLike | null, env: () => ShortcutEnv, run: (id: string) => void): boolean {
+  if (refusedTrigger(comboOfTrigger(trigger))) return false;
+  const action = matchShortcut(trigger);
+  if (!action || shortcutBlocked(action, trigger, target, env())) return false;
+  run(action.id);
+  return true;
+}
+
+/** Global keyboard, mouse button and wheel shortcuts. The bindings themselves live in `actions.ts`. */
 export function useShortcuts(): void {
   useEffect(() => {
     const tracker = createInputTracker();
@@ -142,10 +157,50 @@ export function useShortcuts(): void {
         tracker.keyHandled();
       }
     };
+    const elementOf = (event: Event) => (event.target instanceof Element ? event.target : null);
+    const env = () => currentEnv(tracker);
+    const run = (id: string) => void runAction(id);
+    /** A button whose press was taken: its release must not navigate back or forward either. */
+    let taken: number | null = null;
+    const onMouseDown = (event: MouseEvent) => {
+      const trigger = mouseTrigger(event);
+      if (event.defaultPrevented || !trigger || !triggerShortcut(trigger, elementOf(event), env, run)) return;
+      taken = event.button;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== taken) return;
+      taken = null;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const steps = createWheelSteps();
+    const onWheel = (event: WheelEvent) => {
+      const trigger = wheelTrigger(event);
+      const target = elementOf(event);
+      if (event.defaultPrevented || !trigger || !overViewport(target)) return;
+      const action = matchShortcut(trigger);
+      // A trackpad sends many small steps: the camera and the page zoom stay still for all of them.
+      const fire = (id: string) => {
+        if (steps(event)) run(id);
+      };
+      if (!action || !triggerShortcut(trigger, target, env, fire)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // Capture and not passive: before the camera and the browser's own zoom and history.
+    const wheelOptions = { capture: true, passive: false } as const;
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('wheel', onWheel, wheelOptions);
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+      window.removeEventListener('wheel', onWheel, wheelOptions);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('keydown', onKeyDown);

@@ -3,6 +3,7 @@
 
 import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
+import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
 
 const locale = 'de-DE';
@@ -139,7 +140,6 @@ export const de = {
     search: 'Befehl oder Taste suchen …',
     none: 'Keine passenden Befehle.',
     resetAll: 'Alle zurücksetzen',
-    hint: '+ drücken, dann die Tasten; Esc bricht ab.',
     conflict: 'doppelt belegt',
     conflictWith: (list: string) => `Gleiche Taste wie: ${list}`,
     remove: (combo: string) => `${combo} entfernen`,
@@ -1823,6 +1823,8 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Triggers, own commands and command dialogs (shortcuts.de.ts). */
+  shortcuts: shortcutsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',

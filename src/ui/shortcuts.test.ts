@@ -7,10 +7,12 @@ vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: 
 let actions: readonly Action[];
 let matchShortcut: (typeof import('./actions'))['matchShortcut'];
 let keymap: typeof import('./keymap');
+let clashesOf: (typeof import('./shortcuts/conflicts'))['clashesOf'];
 
 beforeAll(async () => {
   ({ actions, matchShortcut } = await import('./actions'));
   keymap = await import('./keymap');
+  ({ clashesOf } = await import('./shortcuts/conflicts'));
 });
 
 const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, code: '', ...init }) as KeyboardEvent;
@@ -94,21 +96,17 @@ describe('changing shortcuts', () => {
   it('ignores a stored shortcut of an action that no longer exists', () => {
     keymap.setActionKeys('studio.new_episode', ['Ctrl+J']);
     expect(matchShortcut(key({ key: 'j', code: 'KeyJ', ctrlKey: true }))?.id).toBe('activity.toggle');
-    expect(keymap.findConflicts(actions, keymap.useKeymap.getState().overrides).has('activity.toggle')).toBe(false);
+    expect(clashesOf(actions, keymap.useKeymap.getState().overrides).get('activity.toggle')?.conflicts ?? []).toEqual([]);
     keymap.setActionKeys('studio.new_episode', null);
   });
 
   it('reports actions that share a key in the same mode', () => {
-    const list = [
-      { id: 'a', keys: ['Ctrl+B'] },
-      { id: 'b', keys: ['ctrl+b'] },
-      { id: 'c', keys: ['X'], when: 'object' },
-      { id: 'd', keys: ['X'], when: 'edit' },
-    ];
-    const conflicts = keymap.findConflicts(list, {});
-    expect(conflicts.get('a')).toEqual(['b']);
-    expect(conflicts.has('c')).toBe(false);
-    expect(keymap.findConflicts(list, { b: ['Ctrl+Q'] }).has('a')).toBe(false);
+    const bound = (id: string, keys: string[], when?: 'object' | 'edit') => ({ id, title: id, group: '', keys, when, run: () => undefined });
+    const list = [bound('a', ['Ctrl+B']), bound('b', ['ctrl+b']), bound('c', ['X'], 'object'), bound('d', ['X'], 'edit')];
+    const clashes = clashesOf(list, {});
+    expect(clashes.get('a')?.conflicts).toEqual(['b']);
+    expect(clashes.has('c')).toBe(false);
+    expect(clashesOf(list, { b: ['Ctrl+Q'] }).has('a')).toBe(false);
   });
 });
 

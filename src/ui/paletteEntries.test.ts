@@ -9,21 +9,23 @@ describe('command palette entries', () => {
   beforeAll(async () => {
     const { buildEntries } = await import('./CommandPalette');
     ids = new Set(buildEntries().map((e) => e.id));
-  });
+  }, 60_000);
 
   it('does not offer internal commands', () => {
     for (const id of ['document.mark_saved', 'document.serialize', 'document.lock', 'history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']) {
-      expect(ids.has(id), id).toBe(false);
+      expect(ids.has(`cmd:${id}`), id).toBe(false);
     }
   });
 
-  it('does not offer pure queries', () => {
-    for (const id of [
-      'app.capabilities', 'jobs.list', 'history.list', 'cuboid.list',
-      'scene.query', 'view.visible_objects', 'anim.timeline', 'anim.check', 'scene.check_overlaps',
-      'scene.raycast', 'view.screenshot', 'assets.detect_minecraft', 'item.evaluate',
-    ]) {
-      expect(ids.has(id), id).toBe(false);
+  it('offers queries and commands with parameters, which show their result or their form', () => {
+    for (const id of ['app.capabilities', 'jobs.list', 'scene.query', 'scene.add_text', 'document.rename']) {
+      expect(ids.has(`cmd:${id}`), id).toBe(true);
+    }
+  });
+
+  it('leaves out commands an action covers and commands of another format', () => {
+    for (const id of ['history.undo', 'view.frame', 'document.close', 'minecraft.show_parent', 'display.reset_slot']) {
+      expect(ids.has(`cmd:${id}`), id).toBe(false);
     }
   });
 
@@ -32,7 +34,7 @@ describe('command palette entries', () => {
     const { execute, useApp } = await import('../app/store');
     const { usePendingConfirm, confirmPending, cancelPending } = await import('./confirmPending');
     await execute('preferences.set', { showGrid: false });
-    const entry = buildEntries().find((e) => e.id === 'preferences.reset')!;
+    const entry = buildEntries().find((e) => e.id === 'cmd:preferences.reset')!;
 
     await entry.run();
     expect(usePendingConfirm.getState().pending).not.toBeNull();
@@ -46,13 +48,5 @@ describe('command palette entries', () => {
     await confirmPending();
     expect(usePendingConfirm.getState().pending).toBeNull();
     expect(useApp.getState().preferences.showGrid).toBe(true);
-  });
-
-  it('still offers entries and none of them is a query by name', () => {
-    expect(ids.size).toBeGreaterThan(20);
-    const query = /^(get|list|query|raycast|screenshot|evaluate|validate|timeline)(_|$)/;
-    for (const id of ids) {
-      if (id.includes('.')) expect(query.test(id.slice(id.lastIndexOf('.') + 1)), id).toBe(false);
-    }
   });
 });

@@ -2,14 +2,11 @@ import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { execute } from '../app/store';
-import { commands } from '../core/commands';
-import { commandAllowedIn } from '../core/formats';
-import { commandTitle, getT, useT } from '../i18n';
-import { actions, comboLabel, inEditMode, isAvailable } from './actions';
-import { cancelPending, confirmPending, requestConfirm, usePendingConfirm } from './confirmPending';
-import { activeFormat } from './format';
-import { notifyError, notifyInfo } from './toast';
+import { getT, useT } from '../i18n';
+import { comboLabel, inEditMode, isAvailable } from './actions';
+import { cancelPending, confirmPending, usePendingConfirm } from './confirmPending';
+import { bindables } from './shortcuts/bindables';
+import { notifyError } from './toast';
 import { useUi } from './uiStore';
 
 interface Entry {
@@ -22,58 +19,20 @@ interface Entry {
   run(): unknown;
 }
 
-/**
- * Commands that only return information (`jobs.list`, `app.version`, `item.validate`, `scene.raycast`...):
- * running them from the palette shows nothing, because the palette discards the result.
- */
-const QUERY_NAME =
-  /^(get|list|status|version|capabilities|validate|sources|query|visible_objects|timeline|check|check_overlaps|raycast|screenshot|detect_minecraft|evaluate)(_|$)|^export_/;
-const isQuery = (id: string) => QUERY_NAME.test(id.slice(id.lastIndexOf('.') + 1));
-
+/** The bindables that fit the document and mode: actions, the other commands and the own commands. */
 export function buildEntries(): Entry[] {
   const edit = inEditMode();
-  const format = activeFormat();
-  const fromActions = actions
+  const broken = getT().shortcuts.brokenShort;
+  return bindables()
     .filter((a) => !a.hidden && isAvailable(a))
     .map((a): Entry => ({
       id: a.id,
-      title: a.title,
+      title: a.broken ? `${a.title} (${broken})` : a.title,
       group: a.group,
       shortcut: comboLabel(a, edit),
-      haystack: `${a.title} ${a.group}`.toLowerCase(),
-      run: a.run,
+      haystack: `${a.title} ${a.kind === 'action' ? a.group : a.command}`.toLowerCase(),
+      run: () => a.run(),
     }));
-  // Registry commands that need no parameters and are not already offered as a UI action.
-  const covered = new Set(actions.map((a) => a.command).filter(Boolean));
-  const fromRegistry = commands
-    .filter((c) => !c.internal && !isQuery(c.id) && !covered.has(c.id) && commandAllowedIn(c.id, c.formats, format) && c.params.safeParse({}).success)
-    .map((c): Entry => {
-      const title = commandTitle(c);
-      return {
-        id: c.id,
-        title,
-        group: getT().groups.command,
-        haystack: `${title} ${c.id}`.toLowerCase(),
-        run: async () => {
-          await execute(c.id);
-          notifyInfo(getT().palette.executed, commandTitle(c));
-        },
-      };
-    });
-  return [...fromActions, ...fromRegistry].map(withConfirmation);
-}
-
-/** Commands that wipe user settings must not run straight from the palette: they ask first. */
-function withConfirmation(entry: Entry): Entry {
-  if (entry.id !== 'preferences.reset') return entry;
-  const run = entry.run;
-  return {
-    ...entry,
-    run() {
-      const t = getT().paletteConfirm;
-      requestConfirm({ title: t.resetPreferencesTitle, text: t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
-    },
-  };
 }
 
 const confirmButtonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
