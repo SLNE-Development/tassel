@@ -170,7 +170,7 @@ describe('swapped from / to (#43)', () => {
 
   it('is given up when both corners are set anew', async () => {
     const { t, cuboid, exported, id } = await open(element({ from: [10, 0, 0], to: [2, 4, 4] }));
-    for (const params of [{ from: [1, 0, 0] }, { to: [9, 4, 4] }, { origin: [4, 4, 4] }, { rotation: [0, 45, 0] }]) {
+    for (const params of [{ from: [1, 0, 0] }, { to: [9, 4, 4] }, { origin: [4, 4, 4] }, { rotation: [0, 45, 0] }, { from: [3, 1, 0], to: [11, 5, 4], origin: [6, 5, 4] }]) {
       await t.run('cuboid.update', { ids: [id], ...params });
       expect(cuboid().swapped).toEqual([true, false, false]);
     }
@@ -181,6 +181,9 @@ describe('swapped from / to (#43)', () => {
     expect(exported()).toEqual([[0, 0, 0], [8, 4, 4]]);
     await t.run('history.undo');
     expect(cuboid().swapped).toEqual([true, false, false]);
+    // The same box again, without its pivot: still two new corners.
+    await t.run('cuboid.update', { ids: [id], from: [3, 1, 0], to: [11, 5, 4] });
+    expect(exported()).toEqual([[3, 1, 0], [11, 5, 4]]);
   });
 
   it('survives saving and reopening the document', async () => {

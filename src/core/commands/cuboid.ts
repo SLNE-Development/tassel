@@ -82,6 +82,9 @@ function placed(obj: CuboidObject, from: Readonly<Vec3>, to: Readonly<Vec3>, ori
   };
 }
 
+/** Equal up to the rounding of model coordinates. */
+const near = (a: Readonly<Vec3>, b: Readonly<Vec3>) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+
 /** Model-space bounds of elements (unrotated boxes). */
 function boundsOf(elements: readonly CuboidObject[]): { min: Vec3; max: Vec3; center: Vec3 } {
   const min: Vec3 = [Infinity, Infinity, Infinity];
@@ -184,7 +187,7 @@ export const cuboidCommands = [
   defineCommand({
     id: 'cuboid.update',
     title: 'Element ändern',
-    description: `Change properties of cuboid elements. ${MC_HINT} from / to set the box (model space); giving both also drops "swapped" (see cuboid_list), so the element is no longer exported inside out. origin moves only the pivot (the box stays where it is); rotation is Euler XYZ in degrees (26.3+: any angle on all three axes). inflate grows the box by that many px on every side (written into from/to on export). lightEmission 0-15; shadeDirectionOverride shades every face as if it faced that direction (null = off). locked elements refuse geometry changes. export: false leaves the element out of the exported model. color: marker colour 0-7. Changing the box does not touch the UVs; call cuboid_uv with op "auto" for that.`,
+    description: `Change properties of cuboid elements. ${MC_HINT} from / to set the box (model space); giving both also drops "swapped" (see cuboid_list), so the element is no longer exported inside out, unless origin is given too and only moves along with the box. origin moves only the pivot (the box stays where it is); rotation is Euler XYZ in degrees (26.3+: any angle on all three axes). inflate grows the box by that many px on every side (written into from/to on export). lightEmission 0-15; shadeDirectionOverride shades every face as if it faced that direction (null = off). locked elements refuse geometry changes. export: false leaves the element out of the exported model. color: marker colour 0-7. Changing the box does not touch the UVs; call cuboid_uv with op "auto" for that.`,
     params: z.object({
       ids: idsParam,
       from: pxVec3.optional(),
@@ -212,8 +215,11 @@ export const cuboidCommands = [
           const { ids: _i, from: _f, to: _t, origin: _o, rotation: _r, ...flags } = p;
           const set = Object.fromEntries(Object.entries(flags).filter(([, v]) => v !== undefined));
           // Two new corners describe the box anew; which of the file's corners were swapped no longer applies.
+          // Moving the box together with its pivot is no new box.
           const { swapped, ...cuboid } = next.cuboid;
-          return { ...next, cuboid: { ...cuboid, ...(swapped && !(p.from && p.to) ? { swapped } : {}), ...set } };
+          const moved = p.origin && near(cuboid.from, obj.cuboid.from) && near(cuboid.to, obj.cuboid.to);
+          const keep = swapped && (!p.from || !p.to || moved);
+          return { ...next, cuboid: { ...cuboid, ...(keep ? { swapped } : {}), ...set } };
         }),
       );
     },
