@@ -868,6 +868,45 @@ describe('scene.apply_transform on instance sets', () => {
     });
   }
 
+  /** The evaluated mesh of the set at every visible instance, in world space. */
+  function worldGeometry(id: string): number[] {
+    const set = obj(id);
+    const p = evaluateObject(state(), id).mesh.positions;
+    const s = transformMatrix(set.transform);
+    return set.instances!.items.filter((item) => item.visible !== false).flatMap((item) => {
+      const m = transformMatrix(item);
+      const out: number[] = [];
+      for (let i = 0; i < p.length; i += 3) out.push(...applyMat(s, ...applyMat(m, p[i], p[i + 1], p[i + 2])));
+      return out;
+    });
+  }
+
+  const arrays = [
+    { name: 'a local array', offsetSpace: 'local', scale: [2, 2, 2], rotation: [0, 90, 0] },
+    { name: 'a world array', offsetSpace: 'world', scale: [2, 2, 2], rotation: [0, 90, 0] },
+    { name: 'a world array and a non-uniform set scale', offsetSpace: 'world', scale: [2, 3, 0.5], rotation: [0, 0, 0] },
+  ];
+
+  it.each(arrays)('keeps the world geometry of a set with $name', async ({ offsetSpace, scale, rotation }) => {
+    const { id } = await instanceSet([{ position: [1, 0, 0] }, { position: [0, 1, 3], scale: [1, 2, 1] }, { position: [4, 0, 0], visible: false }]);
+    await run('modifier.add', { objectId: id, type: 'array', count: 2, offset: [1, 3, 0], offsetSpace });
+    await place(id, { position: [1, 2, 3], rotation, scale });
+    const before = worldGeometry(id);
+    await run('scene.apply_transform', { ids: [id], position: true });
+    expectClose(worldGeometry(id), before);
+  });
+
+  it.each([{}, { position: true, rotation: false, scale: false }])('rejects a set with a boolean modifier (%o)', async (parts) => {
+    const { id } = await instanceSet([{ position: [1, 0, 0] }]);
+    const cutter = await add('cube', { position: [1.5, 0.5, 0] });
+    const modifier = (await run('modifier.add', { objectId: id, type: 'boolean', targetId: cutter })).id;
+    await place(id, { position: [1, 0, 0], scale: [2, 2, 2] });
+    await rejects(id, /"Baum.*boolean modifier/, parts);
+    await expect(run('scene.apply_transform', { ids: [id], ...parts })).rejects.not.toThrow(/modifier\.apply/);
+    await run('modifier.remove', { objectId: id, modifierId: modifier });
+    await run('scene.apply_transform', { ids: [id], ...parts });
+  });
+
   it('bakes into the instances, keeping every instance where it was and the asset mesh untouched', async () => {
     const { id, asset } = await instanceSet();
     await place(id, { position: [1, 2, 3], rotation: [0, 90, 0], scale: [2, 2, 2] });
@@ -906,10 +945,10 @@ describe('scene.apply_transform on instance sets', () => {
   });
 
   /** apply_transform fails with `message` and changes nothing, also not the other object of the call. */
-  async function rejects(id: string, message: RegExp) {
-    const cube = await add('cube', { scale: [2, 2, 2] });
+  async function rejects(id: string, message: RegExp, params: object = {}) {
+    const cube = await add('cube', { position: [0, 1, 0], scale: [2, 2, 2] });
     const before = state();
-    await expect(run('scene.apply_transform', { ids: [cube, id] })).rejects.toThrow(message);
+    await expect(run('scene.apply_transform', { ids: [cube, id], ...params })).rejects.toThrow(message);
     expect(state()).toBe(before);
   }
 
@@ -946,11 +985,15 @@ describe('scene.apply_transform on instance sets', () => {
     await rejects(id, /mirror/);
   });
 
-  it('flattens the instances of a set with scale 0 like the set did', async () => {
-    const { id } = await instanceSet([{ position: [1, 1, 1] }, { position: [2, 0, 0], scale: [0, 0, 0], rotation: [0, 45, 0] }]);
+  it('rejects an instance with a scale of 0', async () => {
+    const { id } = await instanceSet([{ position: [1, 1, 1] }, { position: [2, 0, 0], scale: [1, 0, 1] }]);
+    await place(id, { scale: [2, 2, 2] });
+    await rejects(id, /"Baum.*scale of 0/);
+  });
+
+  it('rejects a set with a scale of 0', async () => {
+    const { id } = await instanceSet();
     await place(id, { scale: [1, 0, 1] });
-    const before = worldMatrices(id);
-    await run('scene.apply_transform', { ids: [id] });
-    expectClose(worldMatrices(id), before);
+    await rejects(id, /"Baum.*scale of 0/);
   });
 });

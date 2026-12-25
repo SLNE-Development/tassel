@@ -98,30 +98,14 @@ const column = (m: Mat3, j: number): Vec3 => [m[j], m[3 + j], m[6 + j]];
  */
 function rotationAndScale(basis: Mat3, factors: Vec3): { rotation: Vec3; scale: Vec3 } | null {
   const scale = factors.map((s, j) => s * Math.hypot(...column(basis, j))) as Vec3;
-  // Gram-Schmidt, the columns that matter most first; the third axis completes a right-handed rotation.
-  const order = [0, 1, 2].sort((a, b) => Math.abs(scale[b]) - Math.abs(scale[a]));
-  const axes: Vec3[] = [];
-  for (const j of order.slice(0, 2)) {
-    // A collapsed column has no direction: take any axis that is not along the previous one.
-    for (const candidate of [column(basis, j), [1, 0, 0], [0, 1, 0]]) {
-      const v = [...candidate] as Vec3;
-      for (const k of order) {
-        const u = axes[k];
-        if (!u) continue;
-        const dot = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-        for (let i = 0; i < 3; i++) v[i] -= dot * u[i];
-      }
-      const length = Math.hypot(...v);
-      if (length < 1e-9) continue;
-      axes[j] = [v[0] / length, v[1] / length, v[2] / length];
-      break;
-    }
-  }
-  const third = order[2];
-  const a = axes[(third + 1) % 3];
-  const b = axes[(third + 2) % 3];
-  axes[third] = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const rotation = matrixEuler([0, 1, 2].flatMap((i) => [axes[0][i], axes[1][i], axes[2][i]]));
+  // Gram-Schmidt on the first two columns; the third axis completes a right-handed rotation.
+  const unit = (v: Vec3) => v.map((c) => c / Math.hypot(...v)) as Vec3;
+  const x = unit(column(basis, 0));
+  const second = column(basis, 1);
+  const dot = second[0] * x[0] + second[1] * x[1] + second[2] * x[2];
+  const y = unit([second[0] - dot * x[0], second[1] - dot * x[1], second[2] - dot * x[2]]);
+  const z: Vec3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  const rotation = matrixEuler([0, 1, 2].flatMap((i) => [x[i], y[i], z[i]]));
   // Recompose: what rotation and scale cannot express (shear) shows up here.
   const r = eulerMatrix(rotation);
   const tolerance = 1e-5 * Math.max(...scale.map(Math.abs)) + 1e-9;
@@ -147,6 +131,11 @@ function uniformRotation(linear: Mat3): { rotation: Mat3; factor: number } | nul
 function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
   const set = obj.instances!;
   const fail = (reason: string) => new Error(`Cannot apply the transform of the instance set "${obj.name}": ${reason}`);
+  // The cutter of a boolean sits relative to the set's transform, so baking would change the shape of every instance.
+  if (obj.modifiers.some((x) => x.type === 'boolean')) {
+    throw fail('it has a boolean modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)');
+  }
+  if ([obj.transform, ...set.items].some((t) => t.scale.includes(0))) throw fail('the set or one of its instances has a scale of 0');
   // Instances are drawn with one instanced mesh, which cannot turn the faces of single mirrored instances around.
   if (determinant(m) < 0) throw fail('its scale is mirroring and instances cannot be mirrored; keep the scale (scale: false)');
   const linear: Mat3 = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
@@ -305,9 +294,10 @@ export const sceneOpsCommands = [
       'The mesh vertices are moved accordingly (world-space positions stay identical; faces are re-wound if a negative scale is baked, so normals keep pointing outwards). ' +
       'Typical use: after a non-uniform scale, so that mesh edits, bevel widths and array offsets are in real meters again. ' +
       'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first), for a placed asset (its mesh belongs to the asset: asset.unlink first) and if a part that is kept has a scale of 0. ' +
-      'On an instance set the transform is baked into the instances (their position / rotation / scale and their keys) instead of the mesh, which belongs to the asset. It fails if an instance cannot express the result: a shear (non-uniform scale with rotated instances), a mirroring (negative) scale, rotation / scale keys unless what is applied is a rotation and a uniform scale, or two rotation keys 180° apart whose way round would change (add a key between them). ' +
+      'On an instance set the transform is baked into the instances (their position / rotation / scale and their keys) instead of the mesh, which belongs to the asset. It fails if an instance cannot express the result: a shear (non-uniform scale with rotated instances), a mirroring (negative) scale, rotation / scale keys unless what is applied is a rotation and a uniform scale, or two rotation keys 180° apart whose way round would change (add a key between them). It also fails for a set with a boolean modifier, and if the set or an instance has a scale of 0. ' +
       'Modifiers stay on the object unchanged; they work in LOCAL space, so a local array offset, an array pivot / per-copy rotation or a mirror plane now means something different (e.g. after baking scale 2 a local array offset of 1 is 1 m in the world instead of 2 m) - adjust them, or apply the modifiers first. ' +
       'Exception: an array offset with offsetSpace "world" is in world meters and stays exactly right, since the object does not move in the world. ' +
+      'None of this affects instance sets: their modifiers work on the mesh of each instance, which is not baked, so local offsets keep their meaning. ' +
       'Returns the objects with their new transform, and the (unchanged) world bounds. One undo step.',
     params: z.object({
       ids: idsParam('Default: the current selection.'),
@@ -336,7 +326,8 @@ export const sceneOpsCommands = [
         if (!m) throw new Error(`Object "${obj.name}" has a scale of 0 on an axis, which cannot be kept while other parts are applied; apply the scale too`);
         if (obj.instances) {
           // The mesh belongs to the asset: the instances take over what the set's transform loses.
-          changed.push({ ...obj, transform: kept, instances: bakeIntoInstances(obj, m) });
+          // World-space array offsets move with the set's transform (their local form is what the instances show).
+          changed.push({ ...withTransform(obj, kept), instances: bakeIntoInstances(obj, m) });
           continue;
         }
         assertOwnMesh(state, obj);
