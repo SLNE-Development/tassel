@@ -22,7 +22,7 @@ import { CAMERA_ROW, keyInterpolation, selectedKey, setKeyInterpolation, useTime
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
 const LABEL_WIDTH = 132;
-/** Rows in view before the list scrolls. */
+/** Rows drawn before the list is measured. */
 const VISIBLE_ROWS = 4;
 
 const iconButton = (active = false) =>
@@ -79,7 +79,8 @@ function Readout() {
     setFrame(value);
   };
   return (
-    <div className="flex items-center gap-2">
+    // Scrubbing a number must not drag the panel.
+    <div data-no-dock-drag className="flex items-center gap-2">
       <div className="w-[6.25rem]">
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
@@ -95,7 +96,7 @@ function RangeFields() {
   const animation = useApp((s) => selectDocState(s).animation);
   const set = (params: { fps?: number; frameCount?: number }) => void execute('anim.set_range', params).catch(notifyError);
   return (
-    <div className="flex items-center gap-1.5">
+    <div data-no-dock-drag className="flex items-center gap-1.5">
       <div className="w-[4.75rem]">
         <ScrubField wide label={t.fps} ariaLabel={t.fps} color="var(--dim)" value={animation?.fps ?? DEFAULT_FPS} step={0.1} min={1} max={MAX_FPS} onCommit={(fps) => set({ fps })} />
       </div>
@@ -162,7 +163,7 @@ function Header() {
       <Divider />
       <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text />
       <ActionButton id="timeline.camera_view" label={t.cameraView} icon={Video} active={cameraView} />
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
         <RangeFields />
         <Divider />
         <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={toolsOpen} />
@@ -341,7 +342,8 @@ function Tracks() {
   const visible = rows.slice(firstRow, firstRow + Math.ceil((size.height || VISIBLE_ROWS * ROW_HEIGHT) / ROW_HEIGHT) + 1);
 
   return (
-    <div className="relative flex min-h-0 flex-col">
+    // Keeps the ruler and two rows; in a lower place the panel scrolls.
+    <div className="relative flex flex-1 flex-col" style={{ minHeight: RULER_HEIGHT + 2 * ROW_HEIGHT }}>
       <div className="flex shrink-0 border-b border-line" style={{ height: RULER_HEIGHT }}>
         <div className="flex shrink-0 items-center justify-end pr-1" style={{ width: LABEL_WIDTH }}>
           {zoom && (
@@ -365,7 +367,7 @@ function Tracks() {
           onDoubleClick={() => setZoom(null)}
         />
       </div>
-      <div ref={scroller} className="relative overflow-x-hidden overflow-y-auto" style={{ height: VISIBLE_ROWS * ROW_HEIGHT }} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+      <div ref={scroller} className="relative min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
         <div className="relative" style={{ height: Math.max(rows.length * ROW_HEIGHT, size.height) }}>
           <canvas
             ref={canvas}
@@ -431,13 +433,11 @@ function Tracks() {
   );
 }
 
-/** The timeline: a dock under the viewport, toggled from the view menu. */
-export function TimelineDock() {
-  const open = usePlayback((s) => s.timelineOpen);
+/** The timeline panel: docked under the views by default. */
+export function TimelinePanel() {
   const t = useT().timeline;
-  if (!open) return null;
   return (
-    <section aria-label={t.title} className="@container flex shrink-0 flex-col border-t border-line-strong bg-panel">
+    <section aria-label={t.title} className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
       <Header />
       <Tracks />
     </section>

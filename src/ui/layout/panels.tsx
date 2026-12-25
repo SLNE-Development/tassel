@@ -1,5 +1,5 @@
 import { isMinecraftFormat } from '../../core/formats';
-import { FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
+import { Clapperboard, FolderTree, History, Images, ListTree, Paintbrush, SlidersHorizontal, View, Grid3x3 } from 'lucide-react';
 import { Activity } from 'lucide-react';
 import { ActivityPanel } from '../activity/ActivityPanel';
 import { setActivityPanelOpen, useActivityUi } from '../activity/activityUi';
@@ -14,14 +14,18 @@ import { PixelPanel } from '../pixel/PixelPanel';
 import { ProjectsPanel } from '../projects/ProjectsPanel';
 import { setPanelOpen as setProjectsPanelOpen, useProjects } from '../projects/projectsStore';
 import { Properties } from '../Properties';
+import { setTimelineOpen, usePlayback } from '../../app/playback';
+import { TimelinePanel } from '../timeline/Timeline';
+import { TIMELINE_PANEL } from './migrate';
 import { registerPanel, type PanelContext } from './registry';
 import { registerAnimToolsPanel } from '../animation/registerAnimTools';
 import { registerScenePanels } from '../scene/register';
 
 // The built-in dockable panels and their default places. This reproduces the fixed layout the editor
 // had before panels could be docked: Projects and the Texture library as columns on the left (both
-// closed until opened), the Outliner over the Properties on the right, and in the Properties' place
-// whatever the workspace and format edit instead (paint layers, pixel art, display transforms).
+// closed until opened), the Outliner over the Properties on the right, in the Properties' place
+// whatever the workspace and format edit instead (paint layers, pixel art, display transforms), and
+// the timeline under the views.
 
 const minecraft = (c: PanelContext) => isMinecraftFormat(c.format);
 
@@ -116,6 +120,24 @@ export function registerBuiltInPanels(): void {
       isOpen: () => useActivityUi.getState().panelOpen,
       setOpen: setActivityPanelOpen,
       subscribe: (listener) => useActivityUi.subscribe((s, p) => s.panelOpen !== p.panelOpen && listener()),
+    },
+  });
+  registerPanel({
+    id: TIMELINE_PANEL,
+    title: (t) => t.timeline.title,
+    icon: Clapperboard,
+    component: TimelinePanel,
+    side: 'bottom',
+    column: 'bottom',
+    group: TIMELINE_PANEL,
+    order: 15,
+    shortcutAction: 'timeline.toggle',
+    // Keyframe animation exists in free documents only.
+    when: (c) => c.format === 'free',
+    binding: {
+      isOpen: () => usePlayback.getState().timelineOpen,
+      setOpen: setTimelineOpen,
+      subscribe: (listener) => usePlayback.subscribe((s, p) => s.timelineOpen !== p.timelineOpen && listener()),
     },
   });
   registerAnimToolsPanel();

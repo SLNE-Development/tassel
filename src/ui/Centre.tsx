@@ -5,6 +5,7 @@ import { useT } from '../i18n';
 import { Viewport } from '../viewport/Viewport';
 import { shortcutLabel } from './actions';
 import { useDocFormat } from './format';
+import { DockBottom } from './layout/Dock';
 import { LastOpPanel } from './LastOpPanel';
 import { ModeSwitch } from './ModeSwitch';
 import { PaintHint, PaintOptions } from './paint/PaintOptions';
@@ -12,7 +13,7 @@ import { PixelEditor } from './pixel/PixelEditor';
 import { PixelOptions } from './pixel/PixelOptions';
 import { PreviewOptions } from './preview/PreviewOptions';
 import { DisplayViewport } from './display/DisplayViewport';
-import { CameraViewBadge, TimelineDock } from './timeline/Timeline';
+import { CameraViewBadge } from './timeline/Timeline';
 import { SplitDivider } from './uv/SplitDivider';
 import { RendererSwitch } from './studio/RendererSwitch';
 import { CuboidUvEditor } from './uv/CuboidUvEditor';
@@ -60,7 +61,7 @@ export function Centre() {
   const uv = workspace === 'uv' || pixelPaint;
   return (
     <main data-dock-centre className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-ink">
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div data-dock-views className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       {uv && (
         <div className="absolute inset-y-0 left-0" style={{ width: `${split * 100}%` }}>
           {pixelPaint ? <PixelEditor /> : minecraft ? <CuboidUvEditor /> : <UvEditor />}
@@ -95,8 +96,8 @@ export function Centre() {
       {uv && <SplitDivider />}
       <UvOverlays />
       </div>
-      {/* The timeline docks under the views and takes its height from them. */}
-      {!minecraft && <TimelineDock />}
+      {/* The bottom zone takes its height from the views. */}
+      <DockBottom />
     </main>
   );
 }

@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
-import { ChevronsDownUp, ChevronsUpDown, PanelLeft, PanelRight, X } from 'lucide-react';
-import { useLayoutEffect, useMemo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { ChevronsDownUp, ChevronsUpDown, PanelBottom, PanelLeft, PanelRight, X } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
@@ -9,13 +9,13 @@ import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
 import { dropAt, type ColumnBox, type DockGeometry, type Drop, type GroupBox } from './dropZones';
 import { PanelErrorBoundary } from '../ErrorFallbacks';
-import { closePanel, movePanel, openPanel, setCollapsed, freezeForResize, setColumnWidth, updateLayout, useLayout } from './layoutStore';
+import { closePanel, movePanel, openPanel, setCollapsed, freezeForResize, setBottomHeight, setColumnWidth, updateLayout, useLayout } from './layoutStore';
 import * as model from './model';
-import type { DockColumn, DockGroup, Side } from './model';
+import type { ColumnSide, DockColumn, DockGroup } from './model';
 import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './registry';
 
-// The two sidebars: their columns, the groups stacked in them, the tabs of a group, the dividers that
-// resize them, and dragging panels by their header to dock them elsewhere.
+// The two sidebars and the zone under the centre: their columns and groups, the tabs of a group, the
+// dividers that resize them, and dragging panels by their header to dock them elsewhere.
 
 const { MIN_CENTRE_WIDTH } = model;
 /** Pointer travel (screen px) before pressing a header becomes a drag. */
@@ -70,16 +70,19 @@ function measure(): DockGeometry {
   }));
   const columns: ColumnBox[] = [...document.querySelectorAll<HTMLElement>('[data-dock-column]')].map((el) => ({
     id: el.dataset.dockColumn!,
-    side: el.dataset.dockSide as Side,
+    side: el.dataset.dockSide as ColumnSide,
     index: Number(el.dataset.dockIndex),
     rect: box(el),
   }));
-  const centre = centreElement();
+  const views = document.querySelector('[data-dock-views]');
+  const bottom = document.querySelector('[data-dock-bottom]');
   return {
     groups,
     columns,
-    centre: centre ? box(centre) : { left: 0, top: 0, width: 0, height: 0 },
+    centre: views ? box(views) : { left: 0, top: 0, width: 0, height: 0 },
     columnCount: { left: layout.left.length, right: layout.right.length },
+    bottom: bottom ? box(bottom) : undefined,
+    bottomCount: layout.bottom.groups.length,
   };
 }
 
@@ -163,7 +166,7 @@ export function DockOverlay() {
 
 // ---- panel menu ----------------------------------------------------------------------------------
 
-/** The context menu of a panel header or tab: collapse, move to the other sidebar, close. */
+/** The context menu of a panel header or tab: collapse, move to a sidebar or to the bottom, close. */
 export function DockMenu() {
   const menu = useDockUi((s) => s.menu);
   const layout = useLayout((s) => s.layout);
@@ -195,6 +198,7 @@ export function DockMenu() {
                 )}
                 {item('left', PanelLeft, t.layout.moveLeft, () => movePanel(menu.panelId, { kind: 'column', side: 'left', index: layout.left.length }), at.side === 'left' && at.column.groups.length === 1 && at.group.panels.length === 1)}
                 {item('right', PanelRight, t.layout.moveRight, () => movePanel(menu.panelId, { kind: 'column', side: 'right', index: 0 }), at.side === 'right' && at.column.groups.length === 1 && at.group.panels.length === 1)}
+                {item('bottom', PanelBottom, t.layout.moveBottom, () => movePanel(menu.panelId, toBottomEnd(layout)), model.isNoopMove(layout, menu.panelId, toBottomEnd(layout)))}
                 <Menu.Separator className="mx-1 my-1 h-px bg-line-strong" />
                 {item('close', X, t.layout.closePanel, () => closePanel(menu.panelId))}
               </>
@@ -206,6 +210,8 @@ export function DockMenu() {
   );
 }
 
+const toBottomEnd = (layout: model.DockLayout) => ({ kind: 'bottom', index: layout.bottom.groups.length }) as const;
+
 const openMenu = (event: ReactMouseEvent, panelId: string, groupId: string) => {
   event.preventDefault();
   event.stopPropagation();
@@ -213,6 +219,30 @@ const openMenu = (event: ReactMouseEvent, panelId: string, groupId: string) => {
 };
 
 // ---- dividers ------------------------------------------------------------------------------------
+
+/**
+ * Follows a divider drag, with its cursor on the whole window, until the pointer is let go or the divider
+ * itself goes away (its panels closed, hidden or moved meanwhile).
+ */
+function useDividerDrag() {
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  return (handle: HTMLElement, cursor: 'dock-resizing-x' | 'dock-resizing-y', move: (e: PointerEvent) => void) => {
+    stop.current?.();
+    const end = () => {
+      stop.current = null;
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      document.documentElement.classList.remove(cursor);
+    };
+    stop.current = end;
+    document.documentElement.classList.add(cursor);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  };
+}
 
 function separatorKeys(event: KeyboardEvent, decrease: string, increase: string): number {
   const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
@@ -233,10 +263,11 @@ function ColumnHandle({
   width: number;
   /** The widths on screen of all columns. */
   shownWidths: ReadonlyMap<string, number>;
-  side: Side;
+  side: ColumnSide;
   defs: readonly PanelDef[];
 }) {
   const t = useT();
+  const drag = useDividerDrag();
   const sign = side === 'left' ? 1 : -1;
   // Dragging starts from the width on screen (which may be narrower than the stored one) and stores the result.
   /** The widest the column can get without squeezing the centre below its minimum (never less than it is now: narrowing always works). */
@@ -247,9 +278,12 @@ function ColumnHandle({
   // While the columns are fitted, the others keep larger stored widths than they show; resizing one would
   // re-spread that overflow and undo part of the change. So an actual resize first stores what is on screen
   // for the narrowed columns (see `freezeForResize`); a plain click stores nothing.
-  const resize = (width: number, limit = maxWidth()) => {
+  const resize = (width: number) => {
+    const limit = maxWidth();
+    const value = model.resizeRequest(Math.min(limit, width), column.width, limit);
+    if (value === column.width) return;
     freezeForResize(shownWidths, column.id);
-    setColumnWidth(column.id, Math.min(limit, width));
+    setColumnWidth(column.id, value);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -261,22 +295,20 @@ function ColumnHandle({
     const startWidth = shownWidth;
     const limit = maxWidth();
     const zoom = zoomOf(handle.parentElement!);
-    document.documentElement.classList.add('dock-resizing-x');
-    // The first real move starts the resize; a click without movement leaves the layout alone.
+    const stored = column.width;
+    // The first move that stores something starts the resize; a click, or a pull past the limit, leaves the layout alone.
+    let frozen = false;
     const gesture = model.createResizeGesture(startX, startWidth, sign, zoom, limit, {
-      onFirstMove: () => freezeForResize(shownWidths, column.id),
-      onWidth: (width) => setColumnWidth(column.id, width),
+      onFirstMove: () => {},
+      onWidth: (width) => {
+        const value = model.resizeRequest(width, stored, limit);
+        if (!frozen && value === stored) return;
+        if (!frozen) freezeForResize(shownWidths, column.id);
+        frozen = true;
+        setColumnWidth(column.id, value);
+      },
     });
-    const move = (e: PointerEvent) => gesture(e.clientX);
-    const end = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      document.documentElement.classList.remove('dock-resizing-x');
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    drag(handle, 'dock-resizing-x', (e) => gesture(e.clientX));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Arrow keys move the divider in their direction, whichever side the column is on.
@@ -308,41 +340,36 @@ function ColumnHandle({
   );
 }
 
-/** The border between two groups of a column; drags the height between them. */
-function GroupDivider({ column, above, below, defs }: { column: DockColumn; above: DockGroup; below: DockGroup; defs: readonly PanelDef[] }) {
+/** The border between two groups of a column (drags their heights) or of the bottom zone (their widths). */
+function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn, 'id'>; above: DockGroup; below: DockGroup; defs: readonly PanelDef[] }) {
   const t = useT();
-  const fixed = above.collapsed || below.collapsed;
-  const heights = (handle: HTMLElement) => {
-    const first = handle.previousElementSibling as HTMLElement;
-    const second = handle.nextElementSibling as HTMLElement;
-    return { first: first.offsetHeight, total: first.offsetHeight + second.offsetHeight };
+  const drag = useDividerDrag();
+  const across = column.id === model.BOTTOM_ID;
+  // Side by side, a collapsed group keeps its width.
+  const fixed = !across && (above.collapsed || below.collapsed);
+  const sizes = (handle: HTMLElement) => {
+    const size = (el: Element | null) => (across ? (el as HTMLElement).offsetWidth : (el as HTMLElement).offsetHeight);
+    const first = size(handle.previousElementSibling);
+    return { first, total: first + size(handle.nextElementSibling) };
   };
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || fixed) return;
     event.preventDefault();
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
-    const startY = event.clientY;
-    const start = heights(handle);
+    const position = (e: { clientX: number; clientY: number }) => (across ? e.clientX : e.clientY);
+    const from = position(event);
+    const start = sizes(handle);
     const zoom = zoomOf(handle.parentElement!);
-    document.documentElement.classList.add('dock-resizing-y');
-    const move = (e: PointerEvent) =>
-      updateLayout((l) => model.resizeGroupPair(l, above.id, below.id, start.first + (e.clientY - startY) / zoom, start.total));
-    const end = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', end);
-      handle.removeEventListener('pointercancel', end);
-      document.documentElement.classList.remove('dock-resizing-y');
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    drag(handle, across ? 'dock-resizing-x' : 'dock-resizing-y', (e) =>
+      updateLayout((l) => model.resizeGroupPair(l, above.id, below.id, start.first + (position(e) - from) / zoom, start.total)),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (fixed) return;
-    const step = separatorKeys(event, 'ArrowUp', 'ArrowDown');
+    const step = across ? separatorKeys(event, 'ArrowLeft', 'ArrowRight') : separatorKeys(event, 'ArrowUp', 'ArrowDown');
     if (step) {
-      const { first, total } = heights(event.currentTarget);
+      const { first, total } = sizes(event.currentTarget);
       updateLayout((l) => model.resizeGroupPair(l, above.id, below.id, first + step, total));
     } else if (event.key === 'Enter') updateLayout((l) => model.resetGroupWeights(l, column.id, defs));
     else return;
@@ -351,18 +378,24 @@ function GroupDivider({ column, above, below, defs }: { column: DockColumn; abov
   return (
     <div
       role="separator"
-      aria-orientation="horizontal"
-      aria-label={t.layout.resizeGroups}
+      aria-orientation={across ? 'vertical' : 'horizontal'}
+      aria-label={across ? t.layout.resizeWidths : t.layout.resizeGroups}
       tabIndex={fixed ? -1 : 0}
       title={fixed ? undefined : t.layout.resizeHint}
-      className={`group relative z-20 h-px shrink-0 bg-line outline-none ${fixed ? '' : 'cursor-row-resize'}`}
+      className={`group relative z-20 shrink-0 bg-line outline-none ${across ? 'w-px' : 'h-px'} ${fixed ? '' : across ? 'cursor-col-resize' : 'cursor-row-resize'}`}
       onPointerDown={onPointerDown}
       onDoubleClick={() => !fixed && updateLayout((l) => model.resetGroupWeights(l, column.id, defs))}
       onKeyDown={onKeyDown}
     >
       {/* A wider hit area than the visible line. */}
-      <div className="absolute inset-x-0 -top-1 h-2 touch-none" />
-      <div className="absolute inset-x-0 top-0 h-px group-hover:h-0.5 group-hover:bg-accent group-focus-visible:h-0.5 group-focus-visible:bg-accent group-active:h-0.5 group-active:bg-accent" />
+      <div className={`absolute touch-none ${across ? 'inset-y-0 -left-1 w-2' : 'inset-x-0 -top-1 h-2'}`} />
+      <div
+        className={`absolute top-0 left-0 group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent ${
+          across
+            ? 'bottom-0 w-px group-hover:w-0.5 group-focus-visible:w-0.5 group-active:w-0.5'
+            : 'right-0 h-px group-hover:h-0.5 group-focus-visible:h-0.5 group-active:h-0.5'
+        }`}
+      />
     </div>
   );
 }
@@ -423,22 +456,29 @@ function TabStrip({ group, panels, active }: { group: DockGroup; panels: readonl
   );
 }
 
-function GroupView({ group, column, visible, scale }: { group: DockGroup; column: DockColumn; visible: readonly PanelDef[]; scale: number }) {
+/** A panel's content. Memoised: the dock re-renders on every size step, the panels only for their own state. */
+const PanelContent = memo(function PanelContent({ component: Component }: { component: ComponentType }) {
+  return <Component />;
+});
+
+function GroupView({ group, column, visible, scale }: { group: DockGroup; column: Pick<DockColumn, 'id'>; visible: readonly PanelDef[]; scale: number }) {
   const t = useT();
   const active = visible.find((p) => p.id === group.active) ?? visible[0];
-  const Component = active.component;
   const title = active.title(t);
+  const bottom = column.id === model.BOTTOM_ID;
   return (
     <div
       data-dock-group={group.id}
       data-dock-column-id={column.id}
-      className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${group.collapsed ? 'dock-collapsed' : ''}`}
-      style={{ flex: group.collapsed ? '0 0 auto' : `${group.weight * scale} 1 0px` }}
+      className={`flex min-h-0 flex-col overflow-hidden ${bottom ? 'min-w-40' : 'min-w-0'} ${group.collapsed ? 'dock-collapsed' : ''}`}
+      // Side by side at the bottom, a collapsed group keeps its share of the width.
+      style={{ flex: group.collapsed && !bottom ? '0 0 auto' : `${group.weight * scale} 1 0px` }}
     >
       {visible.length > 1 && <TabStrip group={group} panels={visible} active={active.id} />}
       <div
         data-dock-panel={active.id}
-        className="dock-panel flex min-h-0 min-w-0 flex-1 flex-col"
+        // At the bottom a panel made for a tall column scrolls as a whole rather than lose its lower parts.
+        className={`dock-panel flex min-h-0 min-w-0 flex-1 flex-col ${bottom ? 'overflow-auto' : ''}`}
         onPointerDown={(e) => {
           const handle = headerAt(e.target, e.currentTarget);
           if (handle) pressPanel(e, active.id, title, handle);
@@ -447,7 +487,7 @@ function GroupView({ group, column, visible, scale }: { group: DockGroup; column
         onContextMenu={(e) => headerAt(e.target, e.currentTarget, true) && openMenu(e, active.id, group.id)}
       >
         <PanelErrorBoundary key={active.id} title={title} onClose={() => closePanel(active.id)}>
-          <Component />
+          <PanelContent component={active.component} />
         </PanelErrorBoundary>
       </div>
     </div>
@@ -457,15 +497,14 @@ function GroupView({ group, column, visible, scale }: { group: DockGroup; column
 // ---- sidebars ------------------------------------------------------------------------------------
 
 /** The columns of one side that have something to show now, with their visible groups. */
+const shownGroups = (groups: readonly DockGroup[], byId: ReadonlyMap<string, PanelDef>, context: PanelContext) =>
+  groups
+    .map((group) => ({ group, visible: group.panels.map((id) => byId.get(id)).filter((d): d is PanelDef => isShown(d, context)) }))
+    .filter((g) => g.visible.length > 0);
+
 function shownColumns(columns: readonly DockColumn[], byId: ReadonlyMap<string, PanelDef>, context: PanelContext) {
   return columns
-    .map((column, index) => ({
-      column,
-      index,
-      groups: column.groups
-        .map((group) => ({ group, visible: group.panels.map((id) => byId.get(id)).filter((d): d is PanelDef => isShown(d, context)) }))
-        .filter((g) => g.visible.length > 0),
-    }))
+    .map((column, index) => ({ column, index, groups: shownGroups(column.groups, byId, context) }))
     .filter((c) => c.groups.length > 0);
 }
 
@@ -490,7 +529,7 @@ function useDisplayWidths(): ReadonlyMap<string, number> {
 }
 
 /** One sidebar: its columns, left to right, with what they show in the current workspace and format. */
-export function DockSide({ side }: { side: Side }) {
+export function DockSide({ side }: { side: ColumnSide }) {
   const columns = useLayout((s) => s.layout[side]);
   const defs = usePanelRegistry((s) => s.panels);
   const context = usePanelContext();
@@ -532,7 +571,7 @@ function GroupSlot({
   previous,
   defs,
 }: {
-  column: DockColumn;
+  column: Pick<DockColumn, 'id'>;
   group: DockGroup;
   visible: readonly PanelDef[];
   scale: number;
@@ -547,6 +586,114 @@ function GroupSlot({
   );
 }
 
+// ---- bottom zone ---------------------------------------------------------------------------------
+
+/** The CSS twin of `model.shownBottomHeight`, against the height of the centre. */
+const BOTTOM_MAX_HEIGHT = `max(0px, min(${model.MAX_BOTTOM_SHARE * 100}%, calc(100% - ${model.MIN_VIEWS_HEIGHT}px)))`;
+
+/** The top edge of the bottom zone: drags its height. */
+function BottomHandle({ height }: { height: number }) {
+  const t = useT();
+  const drag = useDividerDrag();
+  const ref = useRef<HTMLDivElement>(null);
+  /** The height on screen (which may be less than stored) and the most the centre has room for now. */
+  const measure = (handle: HTMLElement) => {
+    const zone = handle.parentElement!;
+    const shown = zone.offsetHeight;
+    return { zone, shown, limit: Math.max(shown, model.shownBottomHeight(model.MAX_BOTTOM_HEIGHT, zone.parentElement!.offsetHeight)) };
+  };
+  // What assistive technology hears: the height on screen and how far it can go in this window.
+  const [range, setRange] = useState({ shown: height, limit: model.MAX_BOTTOM_HEIGHT });
+  useLayoutEffect(() => {
+    const zone = ref.current?.parentElement;
+    if (!zone?.parentElement) return;
+    const update = () => {
+      const { shown, limit } = measure(ref.current!);
+      if (Number.isFinite(shown) && Number.isFinite(limit)) setRange((r) => (r.shown === shown && r.limit === limit ? r : { shown, limit }));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(zone);
+    observer.observe(zone.parentElement);
+    return () => observer.disconnect();
+  }, [height]);
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const { zone, shown, limit } = measure(handle);
+    // Upwards makes it taller; a click without movement stores nothing.
+    const gesture = model.createResizeGesture(event.clientY, shown, -1, zoomOf(zone), limit, {
+      onFirstMove: () => {},
+      onWidth: (wanted) => setBottomHeight(model.resizeRequest(wanted, height, limit)),
+    });
+    drag(handle, 'dock-resizing-y', (e) => gesture(e.clientY));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const { shown, limit } = measure(event.currentTarget);
+    const resize = (wanted: number) => setBottomHeight(model.resizeRequest(Math.min(limit, wanted), height, limit));
+    const step = separatorKeys(event, 'ArrowDown', 'ArrowUp');
+    if (step) resize(shown + step);
+    else if (event.key === 'Home') resize(model.MIN_BOTTOM_HEIGHT);
+    else if (event.key === 'End') resize(limit);
+    else if (event.key === 'Enter') setBottomHeight(model.DEFAULT_BOTTOM_HEIGHT);
+    else return;
+    event.preventDefault();
+  };
+  return (
+    <div
+      ref={ref}
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label={t.layout.resizeBottom}
+      aria-valuenow={range.shown}
+      aria-valuemin={Math.min(model.MIN_BOTTOM_HEIGHT, range.shown)}
+      aria-valuemax={range.limit}
+      tabIndex={0}
+      title={t.layout.resizeHint}
+      className="group absolute inset-x-0 -top-1 z-30 flex h-2 cursor-row-resize touch-none flex-col justify-center outline-none"
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => setBottomHeight(model.DEFAULT_BOTTOM_HEIGHT)}
+      onKeyDown={onKeyDown}
+    >
+      <div className="h-0 w-full group-hover:h-0.5 group-hover:bg-accent group-focus-visible:h-0.5 group-focus-visible:bg-accent group-active:h-0.5 group-active:bg-accent" />
+    </div>
+  );
+}
+
+/** The zone under the centre: groups side by side. Gone while none of its panels has something to show. */
+export function DockBottom() {
+  const bottom = useLayout((s) => s.layout.bottom);
+  const defs = usePanelRegistry((s) => s.panels);
+  const context = usePanelContext();
+  const t = useT();
+  const byId = useMemo(() => new Map(defs.map((d) => [d.id, d])), [defs]);
+  const groups = shownGroups(bottom.groups, byId, context);
+  if (groups.length === 0) return null;
+  // With only headers left there is no height to keep or to drag.
+  const collapsed = groups.every((g) => g.group.collapsed);
+  const scale = model.weightScale(groups.map((g) => ({ ...g.group, collapsed: false })));
+  const column = { id: model.BOTTOM_ID };
+  return (
+    <div
+      data-dock-bottom
+      role="region"
+      aria-label={t.layout.bottomArea}
+      className="relative flex shrink-0 flex-col border-t border-line-strong bg-panel"
+      style={collapsed ? undefined : { height: bottom.height, maxHeight: BOTTOM_MAX_HEIGHT }}
+    >
+      {!collapsed && <BottomHandle height={bottom.height} />}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
+        {groups.map(({ group, visible }, i) => (
+          <GroupSlot key={group.id} column={column} group={group} visible={visible} scale={scale} previous={i > 0 ? groups[i - 1].group : null} defs={defs} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Measures the shell the sidebars live in, so they can be shown narrower than their stored width when it is
  * too small (see `useDisplayWidths`). The shell's own width does not depend on the columns, so the
@@ -555,7 +702,7 @@ function GroupSlot({
 export function DockFit() {
   // Layout effect: the first paint already uses the fitted widths.
   useLayoutEffect(() => {
-    const shell = centreElement()?.parentElement;
+    const shell = document.querySelector<HTMLElement>('[data-dock-shell]');
     if (!shell) return;
     const update = () => useShellWidth.setState({ width: shell.offsetWidth });
     update();
