@@ -66,6 +66,7 @@ export const en: Dictionary = {
     nothingClosed: 'No closed tab to reopen',
     copied: (n) => (n === 1 ? '1 object copied' : `${num(n)} objects copied`),
     clipboardEmpty: 'Nothing to paste - copy objects with Ctrl+C first',
+    pasteNotes: (n) => (n === 1 ? 'Pasted with 1 note' : `Pasted with ${num(n)} notes`),
     reopenClosed: 'Reopen closed tab',
     nextTab: 'Next tab',
     previousTab: 'Previous tab',
