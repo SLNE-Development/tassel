@@ -6,7 +6,7 @@ import { useState, type ReactNode } from 'react';
 import { getAppearance } from '../app/preferences';
 import { services, useApp } from '../app/store';
 import { densities, densityLimits, densityValues, type DensityValues } from '../core/appearance';
-import { defaultPreferences, keptOnReset, toolRailPositions, type Preferences as PreferenceValues } from '../core/preferences';
+import { defaultPreferences, keptOnReset, timelineRowModes, toolRailPositions, type Preferences as PreferenceValues } from '../core/preferences';
 import { builtInThemeIds, builtInThemes, CUSTOM_PREFIX, inkOn, isBuiltInThemeId, type Theme } from '../core/themes';
 import { useT } from '../i18n';
 import { dispatch } from './actions';
@@ -403,6 +403,14 @@ function PreferencesBody() {
           </Row>
           <Row label={w.shell.statusBar}>
             <Switch checked={preferences.statusBar} label={w.shell.statusBar} onChange={(statusBar) => set({ statusBar })} />
+          </Row>
+          <Row label={w.timelineRows.preference}>
+            <Segmented
+              label={w.timelineRows.preference}
+              value={preferences.timelineRows}
+              options={timelineRowModes.map((value) => ({ value, title: w.timelineRows[value] }))}
+              onChange={(timelineRows) => set({ timelineRows })}
+            />
           </Row>
           <Row label={w.shell.colouredAxes}>
             <Switch checked={preferences.colouredAxes} label={w.shell.colouredAxes} onChange={(colouredAxes) => set({ colouredAxes })} />

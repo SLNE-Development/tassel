@@ -261,7 +261,7 @@ function PresetMenu({ slot }: { slot: DisplaySlot }) {
   const apply = (preset: DisplayPreset, only?: DisplaySlot[]) => void dispatch('display.apply_preset', { preset: preset.id, ...(only ? { slots: only } : {}) });
   return (
     <Menu.Root>
-      <Menu.Trigger className={`${smallButton} flex-1`}>
+      <Menu.Trigger className={`${smallButton} w-full whitespace-nowrap`}>
         <Sparkles size={13} strokeWidth={1.75} />
         {t.applyPreset}
       </Menu.Trigger>
@@ -406,21 +406,24 @@ export function DisplayPanel() {
                 key={s}
                 role="radio"
                 aria-checked={active}
-                className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-left ${text} ${
+                // The names ("Dritte Person rechts") wrap to two lines instead of being cut off.
+                title={t.slots[s]}
+                className={`flex min-h-7 min-w-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-left leading-tight ${text} ${
                   active ? 'bg-raised text-text shadow-[0_0_0_1px_var(--line-strong)]' : 'text-dim hover:bg-raised/60 hover:text-text'
                 }`}
                 onClick={() => setView({ slot: s })}
               >
                 <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${own ? 'bg-accent' : 'bg-line-strong'}`} />
-                <span className="truncate">{t.slots[s]}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{t.slots[s]}</span>
               </button>
             );
           })}
         </div>
         <p className={`mt-2 ${text} text-faint`}>{t.source[source]}</p>
-        <div className="mt-2 flex gap-1">
+        {/* One button per line: neither name wraps in the default column. */}
+        <div className="mt-2 flex flex-col gap-1">
           <PresetMenu slot={slot} />
-          <button className={smallButton} onClick={() => useDisplayUi.setState({ presetDialog: true })}>
+          <button className={`${smallButton} w-full whitespace-nowrap`} onClick={() => useDisplayUi.setState({ presetDialog: true })}>
             <Save size={13} strokeWidth={1.75} />
             {t.newPreset}
           </button>

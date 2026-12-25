@@ -47,7 +47,7 @@ export const studioRenderCommands = [
     id: 'view.set_renderer',
     title: 'Renderer der Ansicht wechseln',
     description:
-      'Switch what the viewport draws with: "viewport" = the fast editor look (studio light, grid, the chosen shading), "studio" = the studio renderer with the studio settings of the visible document (render_set_studio), exactly as render_image with quality "studio" draws it (WYSIWYG preview; materials are always shown). A setting of the app, not of a document; the path tracer has its own window (render_image). Returns { renderer }.',
+      'Switch what the viewport draws with: "viewport" = the fast editor look (studio light, grid, the chosen shading), "studio" = the studio renderer with the studio settings of the visible document (render_set_studio), exactly as render_image with quality "studio" draws it (WYSIWYG preview; materials are always shown). A setting of the app, not of a document, remembered per work area that shows the scene (modeling, animation, render; see app_set_workspace); the path tracer has its own window (render_image). Returns { renderer }.',
     params: z.object({ renderer: z.enum(viewportRenderers) }),
     run(ctx, p) {
       if ((ctx.get().renderer ?? 'viewport') !== p.renderer) ctx.set((app) => ({ ...app, renderer: p.renderer }));

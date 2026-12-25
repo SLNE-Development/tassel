@@ -1,6 +1,7 @@
 import { InheritedView } from './inheritedView';
 import {
   Box3,
+  Color,
   DoubleSide,
   Line2NodeMaterial,
   LineBasicMaterial,
@@ -29,6 +30,7 @@ import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
+import { showsScene } from '../core/workspace';
 import type { Preferences } from '../core/preferences';
 import type {
   AppState,
@@ -97,6 +99,11 @@ const CLICK_TOLERANCE_PX = 4;
 const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
+
+/** How much the accent glows on the clay of [not selected, selected, active] objects (dark themes). */
+const GLOW = [0, 0.06, 0.1];
+/** How far the clay is mixed towards the accent for [not selected, selected, active] objects (light themes). */
+const LIGHT_SELECTION_MIX = [0, 0.35, 0.55];
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
@@ -244,7 +251,7 @@ export class ViewportEngine {
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       });
-    this.clay = [0, 0.06, 0.1].map(clay);
+    this.clay = GLOW.map(clay);
     this.clayDim = clay(0);
     this.outlineMaterials = [0, 1].map(() => {
       const material = new Line2NodeMaterial({ linewidth: 2, worldUnits: false });
@@ -516,12 +523,12 @@ export class ViewportEngine {
   /** Whether the viewport draws the visible document with the studio renderer (view.set_renderer). */
   private studioOnScreen(): boolean {
     const app = useApp.getState();
-    return app.renderer === 'studio' && app.workspace === 'modeling' && !isMinecraft(selectDocState(app));
+    return app.renderer === 'studio' && showsScene(app.workspace) && !isMinecraft(selectDocState(app));
   }
 
   /** The look the visible document is synced in: the studio always shows the materials. */
   private screenLook(app: AppState): AppState {
-    return app.renderer === 'studio' && app.workspace === 'modeling' && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
+    return app.renderer === 'studio' && showsScene(app.workspace) && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
   }
 
   /** Draws the visible document with the studio renderer, then the gizmo on top; refines a still view over a few frames. */
@@ -629,10 +636,16 @@ export class ViewportEngine {
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
     this.preview.setPalette(palette);
-    for (const material of this.clay) {
+    // Selected and active objects: on a dark theme the accent glows on the clay; a glow barely shows on the bright clay
+    // of a light theme, so there the clay itself is mixed towards the accent, and the outline is a little thicker.
+    const light = appearance.base === 'light';
+    this.clay.forEach((material, i) => {
       material.color.set(palette.clay);
+      if (light && i > 0) material.color.lerp(new Color(accent), LIGHT_SELECTION_MIX[i]);
       material.emissive.set(accent);
-    }
+      material.emissiveIntensity = light ? 0 : GLOW[i];
+    });
+    for (const material of this.outlineMaterials) material.linewidth = light ? 3 : 2;
     this.clayDim.color.set(palette.clayDim);
     this.wireDim.color.set(palette.wireDim);
     [palette.wire, accent, accentActive].forEach((color, i) => this.wireMaterials[i].color.set(color));

@@ -349,6 +349,8 @@ export const de = {
     uv: 'UV',
     paint: 'Malen',
     display: 'Display',
+    animation: 'Animation',
+    render: 'Rendern',
   },
 
   views: {
@@ -449,6 +451,7 @@ export const de = {
     addObject: 'Objekt hinzufügen',
     shading: 'Darstellung',
     meshTools: 'Netzwerkzeuge',
+    keyframes: 'Keyframes',
   },
 
   viewport: {

@@ -36,15 +36,36 @@ describe('isKeyShown', () => {
 });
 
 describe('the remembered key marker (#228)', () => {
-  it('is forgotten when another object is selected, so Delete keyframe acts on the shown key', async () => {
+  it('is kept in the rows of all animated objects while its row is shown, and forgotten when the row goes', async () => {
+    const a = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id as string;
+    await run('anim.set_pose', { frame: 10, items: [{ id: a }] });
+    const b = (await run('scene.add_primitive', { type: 'cube', name: 'B' })).id as string;
+    // B is selected, A has keys: both have a row.
+    useTimeline.setState({ selectedKey: pickKey(a, 10) });
+    expect(selectedKey()?.row).toBe(a);
+    // Unrelated changes (the length of the animation, a preference) keep it.
+    await run('anim.set_range', { frameCount: 200 });
+    await run('preferences.set', { showGrid: false });
+    expect(b).not.toBe(a);
+    expect(useTimeline.getState().selectedKey).not.toBeNull();
+    expect(selectedKey()?.row).toBe(a);
+    await run('anim.delete_key', { ids: [a], frame: 10 });
+    expect(selectedKey()).toBeNull();
+    expect(useTimeline.getState().selectedKey).toBeNull();
+  });
+
+  it.each(['selection', 'all'] as const)('is forgotten when another object is selected (rows: %s), so Delete keyframe acts on the shown key', async (rows) => {
+    await run('preferences.set', { timelineRows: rows });
     const a = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id as string;
     for (const frame of [10, 40]) await run('anim.set_pose', { frame, items: [{ id: a }] });
     const b = (await run('scene.add_primitive', { type: 'cube', name: 'B' })).id as string;
     await run('anim.set_pose', { frame: 40, items: [{ id: b }] });
 
     // The user clicked A's key on frame 10 while A was shown, then selected B.
+    await run('scene.select', { ids: [a] });
     useTimeline.setState({ selectedKey: pickKey(a, 10) });
-    useApp.setState((s) => ({ docs: { ...s.docs, [s.activeDocId]: { ...s.docs[s.activeDocId], state: { ...s.docs[s.activeDocId].state, selection: [b] } } } }));
+    expect(selectedKey()?.row).toBe(a);
+    await run('scene.select', { ids: [b] });
     expect(selectedKey()).toBeNull();
 
     setFrame(40);
