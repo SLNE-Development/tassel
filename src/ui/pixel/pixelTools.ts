@@ -91,7 +91,7 @@ class PixelToolController {
   }
 
   down(p: PixelPointer): void {
-    if (!pixelSession.texture || pixelSession.busy) return;
+    if (!pixelSession.texture || pixelSession.busy || !pixelSession.onTarget) return;
     const ui = usePixel.getState();
     const at = pixelOf(p);
     if (ui.tool === 'picker' || (p.alt && ui.tool !== 'select' && ui.tool !== 'move')) {

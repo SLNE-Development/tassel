@@ -77,6 +77,8 @@ export const clearUnusedSpace = () => onTexture((texture) => execute('paint.clea
 
 /** Makes the selected pixels transparent (nothing selected: the whole layer, as the command does). */
 export function clearSelectedPixels(): Promise<void> {
+  // While another texture or layer is still loading, the one shown is not the one meant.
+  if (!pixelSession.onTarget) return Promise.resolve();
   return runPixel(() => pixelSession.commit('paint.clear', { selection: selectionParam() }));
 }
 
