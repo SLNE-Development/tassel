@@ -3,7 +3,7 @@ import { execute, selectDocState, useApp } from '../../app/store';
 import type { PixelOp } from '../../core/pixelOps';
 import type { Texture } from '../../core/types';
 import { imaging } from '../../imaging';
-import { compositeLayers, type LayerPixels } from '../../imaging/pixels';
+import { compositeLayers, type LayerPixels, type Rect } from '../../imaging/pixels';
 import { applyPixelOp } from '../../imaging/pixelArt';
 import { notifyError } from '../toast';
 import { currentPixelTexture, pixelLayer, usePixel } from './pixelStore';
@@ -32,14 +32,28 @@ interface Pending {
   done: boolean;
 }
 
-/** The layer with `op` applied; an op that cannot be applied is reported and left out. */
-function applied(pixels: Uint8ClampedArray, width: number, height: number, op: PixelOp): Uint8ClampedArray {
+/** The layer with `op` applied and where that changed it; an op that cannot be applied is reported and left out. */
+function applied(pixels: Uint8ClampedArray, width: number, height: number, op: PixelOp): { pixels: Uint8ClampedArray; changed: Rect | null } {
   try {
-    return applyPixelOp(pixels, width, height, op).pixels;
+    return applyPixelOp(pixels, width, height, op);
   } catch (error) {
     notifyError(error);
-    return pixels;
+    return { pixels, changed: null };
   }
+}
+
+/** The smallest rectangle around both. */
+function union(a: Rect | null, b: Rect | null): Rect | null {
+  if (!a || !b) return a ?? b;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+}
+
+/** Runs before the next displayed frame (without a display: soon). */
+function nextFrame(run: () => void): void {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else setTimeout(run, 16);
 }
 
 /**
@@ -48,17 +62,25 @@ function applied(pixels: Uint8ClampedArray, width: number, height: number, op: P
  * commands run, so the committed texture looks exactly like its preview). Changes go through commands.
  *
  * Shown is: the loaded layer, the commits under way on top of it, and on top of those the preview. So the next
- * stroke can start before the last one is in the document.
+ * stroke can start before the last one is in the document. The preview is computed at most once per displayed
+ * frame, or when the pixels are read before that, and composited only where it changed.
  */
 class PixelSession {
   /** The texture shown, or null while there is none. */
   texture: Texture | null = null;
-  /** The composite: RGBA, not premultiplied, row 0 = top. Never write to it. */
-  pixels: Uint8ClampedArray | null = null;
+  private composite: Uint8ClampedArray<ArrayBuffer> | null = null;
   width = 0;
   height = 0;
   /** Increments with every change of `pixels` (buffer or contents). */
   version = 0;
+  /** True when the composite has to be made anew, not only where the preview was and is. */
+  private outdated = true;
+  /** Where the composite holds more than the loaded pixels and the pending commits. */
+  private drawn: Rect | null = null;
+  /** The preview changed and is not composited yet; `unannounced`: listeners were not told either. */
+  private dirty = false;
+  private unannounced = false;
+  private scheduled = false;
   private loaded: Loaded | null = null;
   /** The load under way; its result counts only while it is still this one. `holds`: the commits it contains. */
   private loading: { docId: string; texture: Texture; layerId: string | null; holds: Set<Pending> } | null = null;
@@ -88,8 +110,14 @@ class PixelSession {
     return () => this.reloadListeners.delete(listener);
   }
 
-  private changed(): void {
-    this.version++;
+  /** The composite: RGBA, not premultiplied, row 0 = top. Never write to it; it is updated in place. */
+  get pixels(): Uint8ClampedArray | null {
+    if (this.dirty) this.draw();
+    return this.composite;
+  }
+
+  private announce(): void {
+    this.unannounced = false;
     for (const listener of this.listeners) listener();
   }
 
@@ -98,7 +126,7 @@ class PixelSession {
     const loaded = this.loaded;
     if (!loaded) return null;
     const { width, height } = loaded.texture;
-    return (this.base ??= this.pending.reduce((pixels, { op }) => (op ? applied(pixels, width, height, op) : pixels), loaded.stack[loaded.index].pixels));
+    return (this.base ??= this.pending.reduce((pixels, { op }) => (op ? applied(pixels, width, height, op).pixels : pixels), loaded.stack[loaded.index].pixels));
   }
 
   /** Resolves once layerPixels holds what every pending commit does, the ones without an op too. */
@@ -148,7 +176,10 @@ class PixelSession {
         this.texture = null;
         this.loaded = null;
         this.preview = null;
-        this.changed();
+        this.composite = null;
+        this.dirty = false;
+        this.version++;
+        this.announce();
       }
       return;
     }
@@ -163,6 +194,7 @@ class PixelSession {
       if (holds.size) {
         this.pending = [];
         this.base = null;
+        this.outdated = true;
         this.render();
       }
       return;
@@ -185,6 +217,7 @@ class PixelSession {
         if (!same) this.preview = null;
         this.loaded = { ...loaded, docId: request.docId };
         this.base = null;
+        this.outdated = true;
         this.texture = texture;
         this.width = texture.width;
         this.height = texture.height;
@@ -223,27 +256,49 @@ class PixelSession {
     return [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
   }
 
-  /** Shows what `op` would do on top of the pending commits (null: without a preview). */
+  /** Shows what `op` would do on top of the pending commits (null: without a preview, at once). */
   show(op: PixelOp | null): void {
     if (!this.loaded) return;
     this.preview = op;
-    this.render();
+    if (!op) return this.render();
+    this.dirty = this.unannounced = true;
+    if (this.scheduled) return;
+    this.scheduled = true;
+    nextFrame(() => {
+      this.scheduled = false;
+      if (!this.unannounced) return;
+      if (this.dirty) this.draw();
+      this.announce();
+    });
   }
 
   /** Forgets the preview without drawing: its owner commits it right after. */
   release(): void {
     this.preview = null;
+    this.dirty = this.unannounced = false;
   }
 
-  private render(): void {
+  /** Composites what is to be shown, without telling anyone. */
+  private draw(): void {
+    this.dirty = false;
     const loaded = this.loaded;
     if (!loaded) return;
     const { width, height } = loaded.texture;
-    let edited = this.layerPixels!;
-    if (this.preview) edited = applied(edited, width, height, this.preview);
-    const stack = loaded.stack.map((entry, i) => (i === loaded.index ? { ...entry, pixels: edited } : entry));
-    this.pixels = compositeLayers(width, height, stack);
-    this.changed();
+    const base = this.layerPixels!;
+    const edit = this.preview ? applied(base, width, height, this.preview) : { pixels: base, changed: null };
+    const stack = loaded.stack.map((entry, i) => (i === loaded.index ? { ...entry, pixels: edit.pixels } : entry));
+    // The previous preview's area has to be restored too.
+    const area = union(this.drawn, edit.changed);
+    if (this.outdated || !this.composite) this.composite = compositeLayers(width, height, stack);
+    else if (area) compositeLayers(width, height, stack, this.composite, area);
+    this.outdated = false;
+    this.drawn = edit.changed;
+    this.version++;
+  }
+
+  private render(): void {
+    this.draw();
+    this.announce();
   }
 
   /**
@@ -255,9 +310,13 @@ class PixelSession {
     const loaded = this.loaded;
     if (!loaded) return;
     const entry: Pending = { op, done: false };
-    const base = this.base;
+    const base = this.layerPixels!;
     this.pending.push(entry);
-    if (op) this.base = base && applied(base, loaded.texture.width, loaded.texture.height, op);
+    if (op) {
+      const edit = applied(base, loaded.texture.width, loaded.texture.height, op);
+      this.base = edit.pixels;
+      this.drawn = union(this.drawn, edit.changed);
+    }
     this.committing++;
     this.render();
     let failed = false;
@@ -268,6 +327,7 @@ class PixelSession {
       failed = true;
       this.pending = this.pending.filter((p) => p !== entry);
       this.base = null;
+      this.outdated = true;
       notifyError(error);
     } finally {
       this.committing--;

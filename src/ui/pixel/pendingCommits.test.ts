@@ -164,6 +164,28 @@ describe('painting while earlier strokes are still being committed', () => {
     await vi.waitFor(() => expect(usePixel.getState().selection?.mask.reduce((n, v) => n + v, 0)).toBe(128));
   });
 
+  it('keeps a stroke made while the document with the earlier ones is loading', async () => {
+    const decode = imaging.pixels.bind(imaging);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held = 0;
+    vi.spyOn(imaging, 'pixels').mockImplementation((texture) => (++held, gate.then(() => decode(texture))));
+    click(0, 1);
+    await vi.waitFor(() => expect(held).toBeGreaterThan(0));
+    // The first stroke is in the document and its load held back: the second one is not part of that load.
+    const edit = imaging.pixelEdit.bind(imaging);
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => (finish = resolve));
+    vi.spyOn(imaging, 'pixelEdit').mockImplementation((...args) => wait.then(() => edit(...args)));
+    click(1, 1);
+    release();
+    await vi.waitFor(() => expect(pixelSession.texture).toBe(state().textures[id]));
+    expect([shownRed(0), shownRed(1)]).toEqual([true, true]);
+    finish();
+    await settled();
+    expect(await row(2)).toEqual([true, true]);
+  });
+
   it('takes no new stroke while an adjustment is previewed', () => {
     pixelSession.show({ op: 'adjust', adjust: { type: 'invert' } });
     pixelTools.down(at(1, 1));

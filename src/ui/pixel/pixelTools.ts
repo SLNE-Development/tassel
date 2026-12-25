@@ -60,11 +60,15 @@ export function toolOptions(tool: PixelTool): { lockAlpha: boolean; eraseMode: b
   };
 }
 
+/** Masks are replaced, never changed, so their shape is made once: a preview asks for it with every position. */
+const maskShapes = new WeakMap<Uint8Array, SelectionShape | null>();
+
 /** The selection as the commands take it (undefined: nothing selected = everywhere). */
 export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.getState(), texture: Pick<Texture, 'id' | 'width' | 'height'> | null | undefined = pixelSession.texture): SelectionShape[] | undefined {
   const sel = ui.selection;
   if (!sel || !texture || sel.textureId !== texture.id || sel.width !== texture.width || sel.height !== texture.height) return undefined;
-  const shape = maskToShape(sel.mask, sel.width, sel.height);
+  let shape = maskShapes.get(sel.mask);
+  if (shape === undefined) maskShapes.set(sel.mask, (shape = maskToShape(sel.mask, sel.width, sel.height)));
   return shape ? [shape] : undefined;
 }
 
