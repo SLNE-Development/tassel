@@ -146,6 +146,15 @@ describe('paste keeps everything an object has', () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it('keeps the own asset where two definitions have the same content', async () => {
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id;
+    await run('asset.define', { name: 'First', fromIds: [cube] });
+    const second = await run('asset.define', { name: 'Second', fromIds: [cube] });
+    const placed = (await run('asset.place', { asset: second.id })).id;
+    const result = await run('scene.paste_from', { fromDocumentId: doc().id, ids: [placed] });
+    expect(copyOf(result.objects, 0).asset!.id).toBe(second.id);
+  });
+
   it('warns about a boolean target that stays behind', async () => {
     const city = await buildCity();
     await run('document.new', {});

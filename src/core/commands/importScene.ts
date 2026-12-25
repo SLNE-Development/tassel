@@ -229,6 +229,9 @@ function findSameAsset(state: DocState, asset: AssetDef, records: ReturnType<typ
       return a && b ? sameMaterial(a, b, textures) : a === b;
     }) &&
     sameMesh(other.mesh, asset.mesh);
+  // Within one document (or a copy of it) the asset itself, even if another one looks the same.
+  const itself = own(state.assets ?? {}, asset.id);
+  if (itself && sameContent(itself)) return { asset: itself, differs: false };
   const existing = Object.values(state.assets ?? {});
   const linked = asset.path === null ? undefined : existing.find((a) => a.path === asset.path);
   if (linked) return { asset: linked, differs: !sameContent(linked) };
