@@ -12,6 +12,7 @@ import {
   animationChannels,
   animationSummary,
   cameraAt,
+  clampFrameRange,
   holdsBefore,
   countKeys,
   defaultAnimation,
@@ -319,6 +320,7 @@ export const animCommands = [
       'Use it to delay a motion, to make room in the middle of an animation (fromFrame = where the gap starts) or to close a gap (negative delta). ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` shifts the camera keys (alone, or together with the given objects); `all: true` shifts every object track and the camera. With none of these: the selected objects. ' +
       'Nothing is changed and the command fails if a key would land before frame 0, beyond frame 1000000, or - with a negative delta - on or before an earlier key of the same channel that stays where it is (keys never overtake each other). ' +
+      'The record of which frames were animated and the camera shot list move along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
       'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.',
     params: z.object({
       ids: idsParam,
@@ -353,7 +355,7 @@ export const animCommands = [
       for (const id of wanted) {
         const track = own(animation.tracks, id);
         if (!track) continue;
-        const draft: TrackDraft = {};
+        const draft: TrackDraft = { ...track };
         const before = moved;
         for (const channel of animationChannels) {
           const keys = track[channel];
@@ -368,7 +370,9 @@ export const animCommands = [
       const cameraShifted = camera !== animation.camera;
       let next: Animation = shiftWrites({ ...withTracks(animation, entries), camera }, (w) => (w.id === '' ? cameraShifted : shifted.has(w.id)), p.fromFrame, p.delta);
       if (cameraShifted && next.shots) {
-        next = { ...next, shots: next.shots.map((s) => (s.from >= p.fromFrame ? { ...s, from: s.from + p.delta, to: s.to + p.delta } : s)) };
+        const shots = next.shots.flatMap((s) => (s.from >= p.fromFrame ? (clampFrameRange({ ...s, from: s.from + p.delta, to: s.to + p.delta }, 1) ?? []) : [s]));
+        const { shots: _, ...rest } = next;
+        next = shots.length > 0 ? { ...rest, shots } : rest;
       }
       commit(ctx, next);
       const lastKeyFrame = animationSummary(docState(ctx))!.lastKeyFrame!;

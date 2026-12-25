@@ -61,7 +61,7 @@ function invariantErrors(s: DocState): string[] {
   };
   for (const [id, t] of Object.entries(animation.tracks)) {
     if (!Object.hasOwn(s.objects, id)) errors.push(`track for missing object ${id}`);
-    const channels = Object.entries(t);
+    const channels = Object.entries(t).filter(([channel]) => channel !== 'holdBefore');
     if (channels.length === 0) errors.push(`empty track ${id}`);
     for (const [channel, keys] of channels) check(keys, `${id}.${channel}`);
   }
@@ -415,6 +415,82 @@ describe('anim.shift_keys', () => {
     // One colliding object stops the whole command.
     await run('anim.set_key', { ids: [b], frame: 9, position: [9, 0, 0] });
     await expectError('anim.shift_keys', { ids: [a, b], fromFrame: 10, delta: -5 }, /collide/);
+  });
+
+  /** The animation as it comes back from a saved file. */
+  const reopened = (): Animation => parseProject(serializeProject(doc())).state.animation!;
+  const ranges = (list: readonly { from: number; to: number }[] | undefined) => list?.map((r) => [r.from, r.to]);
+
+  it('keeps the write log within the frame range, so that the file opens again', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 4, translate: [1, 0, 0] });
+    await run('anim.add_motion', { ids: [a], fromFrame: 20, toFrame: 30, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await run('anim.delete_key', { ids: [a], frame: 4 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -12 });
+    // The first motion now lies before frame 0 as a whole, the second starts at 8.
+    expect(ranges(reopened().writes)).toEqual([[8, 18]]);
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -8 });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -10 });
+    expect(ranges(reopened().writes)).toEqual([[0, 0]]);
+  });
+
+  it('cuts a write off at frame 0 and at the last possible frame', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 24, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -12 });
+    expect(ranges(reopened().writes)).toEqual([[0, 12]]);
+    await run('anim.set_key', { ids: [a], frame: 0, position: [0, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 12 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: 999_995 });
+    expect(ranges(reopened().writes)).toEqual([[999_995, 1_000_000]]);
+  });
+
+  it('drops a write whose end moves before its start, and the log with its last entry', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 8, toFrame: 12, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 8 });
+    await expectUndoable('anim.shift_keys', { ids: [a], fromFrame: 10, delta: -10 });
+    expect(anim()).not.toHaveProperty('writes');
+    expect(reopened()).not.toHaveProperty('writes');
+  });
+
+  it('keeps shots within the frame range, so that the file opens again', async () => {
+    const view = { position: [0, 1, 5], target: [0, 0, 0] };
+    await run('camera.shots_set', {
+      shots: [
+        { name: 'A', fromFrame: 0, toFrame: 24, ...view },
+        { name: 'B', fromFrame: 24, toFrame: 48, ...view },
+      ],
+    });
+    await run('anim.delete_camera_key', { frame: 0 });
+    await expectUndoable('anim.shift_keys', { camera: true, delta: -24 });
+    expect(ranges(reopened().shots)).toEqual([[0, 24]]);
+    expect(ranges(reopened().writes)).toEqual([[0, 23]]);
+    await expectUndoable('anim.shift_keys', { camera: true, delta: 999_990 });
+    expect(ranges(reopened().shots)).toEqual([[999_990, 1_000_000]]);
+  });
+
+  it('keeps no shot list when no shot is left', async () => {
+    await run('camera.shots_set', { shots: [{ name: 'A', fromFrame: 0, toFrame: 24, position: [0, 1, 5], target: [0, 0, 0] }] });
+    await run('anim.delete_camera_key', { frame: 0 });
+    await run('anim.set_camera_key', { frame: 30, position: [0, 0, 5], target: [0, 0, 0] });
+    await expectUndoable('anim.shift_keys', { camera: true, delta: -30 });
+    expect(anim()).not.toHaveProperty('shots');
+    expect(anim()).not.toHaveProperty('writes');
+    expect(reopened().camera).toHaveLength(1);
+  });
+
+  it('keeps holdBefore', async () => {
+    const a = await cube();
+    await run('anim.set_key', { ids: [a], frame: 20, visible: false });
+    await run('anim.set_hold_before', { ids: [a], channels: ['visible'], holdBefore: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: 10 });
+    expect(track(a).holdBefore).toEqual({ visible: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
   });
 });
 
