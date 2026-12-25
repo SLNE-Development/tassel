@@ -2203,7 +2203,7 @@ export const en: Dictionary = {
     delete: 'Delete',
     unlink: 'Unlink',
     reloaded: (n) => (n === 1 ? 'Asset reloaded' : `${num(n)} assets reloaded`),
-    linkRefused: (path) => `Tessel does not open "${path}" on its own, because it is on a network location. To relink it, choose the file again with "Asset from File…", or copy it to a local drive. The link stays in the document.`,
+    linkRefused: (path, more) => `Tessel does not open "${path}"${more > 0 ? ` and ${num(more)} more linked ${more === 1 ? 'file' : 'files'}` : ''} on its own, because of the network location. To relink, choose the file again with "Asset from File…" at that network location (not through a mapped drive letter). The link stays in the document.`,
     asset: 'Asset',
     pickAsset: 'Choose an asset',
     overrides: 'Material per part',

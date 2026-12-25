@@ -26,12 +26,12 @@ beforeAll(async () => {
   (await import('./assets')).startAssetWatch();
 }, 60_000);
 
-/** Gives the active document an asset linked to `path`. */
-function linkAsset(): void {
+/** Gives the active document assets linked to these paths. */
+function linkAssets(links: Record<string, string>): void {
   store.useApp.setState((app) => {
     const doc = app.docs[app.activeDocId];
-    const asset = { id: 'a', name: 'chair', path, tags: [] };
-    return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, assets: { a: asset } } } } } as never;
+    const assets = Object.fromEntries(Object.entries(links).map(([id, path]) => [id, { id, name: id, path, tags: [] }]));
+    return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, assets } } } } as never;
   });
 }
 
@@ -43,16 +43,18 @@ async function poll(): Promise<void> {
 }
 
 describe('refused linked assets', () => {
-  it('are reported once per document and path, and stay linked', async () => {
-    linkAsset();
+  it('are reported in one message per document, and stay linked', async () => {
+    linkAssets({ a: path, a2: String.raw`\\other\share\table.tessel` });
     await poll();
     await poll();
     expect(toast.notifyError).toHaveBeenCalledTimes(1);
     const message = String(toast.notifyError.mock.calls[0][0]);
     const { getT } = await import('../i18n');
-    expect(message).toBe(getT().prefabs.linkRefused(path));
+    expect(message).toBe(getT().prefabs.linkRefused(path, 1));
     const { en } = await import('../i18n/en');
-    for (const part of [path, 'choose the file again', 'local drive']) expect(en.prefabs.linkRefused(path)).toContain(part);
+    for (const part of [path, '1 more', 'choose the file again']) expect(en.prefabs.linkRefused(path, 1)).toContain(part);
+    expect(en.prefabs.linkRefused(path, 0)).not.toContain('more');
+    expect(en.prefabs.linkRefused(path, 1)).not.toContain('local drive');
     expect(link()).toBe(path);
     // Asked about once only.
     expect(backend.calls.filter((c) => c === 'refused_paths')).toHaveLength(1);
@@ -72,11 +74,7 @@ describe('a missing linked asset', () => {
     toast.notifyError.mockClear();
     backend.times = [];
     backend.refused = false;
-    store.useApp.setState((app) => {
-      const doc = app.docs[app.activeDocId];
-      const assets = { b: { id: 'b', name: 'gone', path: '/gone.tessel', tags: [] } };
-      return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, assets } } } } as never;
-    });
+    linkAssets({ b: '/gone.tessel' });
     backend.calls.length = 0;
     await poll();
     await poll();

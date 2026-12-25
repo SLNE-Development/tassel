@@ -40,7 +40,11 @@ impl Shares {
   /// Remembers the share of a path the user chose; anything but a network share is ignored.
   pub fn record(&mut self, path: &Path) {
     let Some(path) = path.to_str() else { return };
-    // Windows may hand out a network file in its verbatim form, which only counts here.
+    // Windows may hand out a network file in its verbatim form, which only counts here. There `/` is not a
+    // separator but part of a name, so such a path is none of ours.
+    if path.starts_with(r"\\?\") && path.contains('/') {
+      return;
+    }
     let plain = path.strip_prefix(r"\\?\UNC\").map(|rest| format!(r"\\{rest}"));
     self.0.extend(share_of(plain.as_deref().unwrap_or(path)));
   }
@@ -56,7 +60,7 @@ impl Shares {
       return Ok(());
     }
     Err(format!(
-      "\"{path}\" is a network or device path. Tessel does not open such paths when they come from a file. To relink it, choose the file again in a file dialog, or copy it to a local drive."
+      "\"{path}\" is a network or device path. Tessel opens such a path from a file only after you have chosen a file from the same network share in a file dialog in this session; to relink it, choose that file again."
     ))
   }
 }
@@ -175,6 +179,13 @@ mod tests {
     }
   }
 
+  #[test]
+  fn a_verbatim_choice_counts_with_backslashes_only() {
+    for path in [r"\\?\UNC\nas/models\a", r"\\?\UNC\nas\models/a", r"\\?\UNC\nas\x/..\models\a"] {
+      assert!(chosen_from(&[path]).0.is_empty(), "{path}");
+    }
+  }
+
   /// Many spellings of server, share, prefix and rest: nothing but the chosen share gets through.
   #[test]
   fn no_spelling_reaches_another_share() {
@@ -249,7 +260,7 @@ mod tests {
     assert_eq!(shares.check(r"\\nas\models\chair.tessel"), Ok(()));
     assert_eq!(shares.check("/home/me/chair.tessel"), Ok(()));
     let message = shares.check(r"\\other\share\a.tessel").unwrap_err();
-    for part in [r"\\other\share\a.tessel", "network", "choose the file again", "local drive"] {
+    for part in [r"\\other\share\a.tessel", "network", "choose that file again"] {
       assert!(message.contains(part), "{part}: {message}");
     }
   }

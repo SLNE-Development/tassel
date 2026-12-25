@@ -32,8 +32,8 @@ function linkedAssets(app: AppState): Map<string, { docId: string; assetId: stri
  * grow, so a path that was not refused never is later. */
 const asked = new Set<string>();
 
-/** Says once per document and path why a linked asset on a network location does not reload: the backend leaves
- * such a path alone unless the user chose a file from its share in this session (src-tauri/src/shares.rs). */
+/** Says why linked assets on a network location do not reload, in one message per document for the links found
+ * together (on opening, all of them), each link only once: the backend leaves such a path alone unless the user chose a file from its share in this session (src-tauri/src/shares.rs). */
 async function reportRefused(paths: readonly string[], byPath: Map<string, { docId: string; assetId: string }[]>): Promise<void> {
   const unasked = paths.flatMap((path) => {
     const keys = byPath.get(path)!.map((use) => `${use.docId}\n${path}`).filter((key) => !asked.has(key));
@@ -41,12 +41,15 @@ async function reportRefused(paths: readonly string[], byPath: Map<string, { doc
   });
   if (unasked.length === 0) return;
   const refused = await invoke<boolean[]>('refused_paths', { paths: unasked.map((u) => u.path) });
+  const byDoc = new Map<string, string[]>();
   unasked.forEach(({ path, keys }, i) => {
-    for (const key of keys) {
-      asked.add(key);
-      if (refused[i]) notifyError(getT().prefabs.linkRefused(path));
+    for (const key of keys) asked.add(key);
+    if (!refused[i]) return;
+    for (const docId of new Set(byPath.get(path)!.map((use) => use.docId))) {
+      if (keys.has(`${docId}\n${path}`)) byDoc.set(docId, [...(byDoc.get(docId) ?? []), path]);
     }
   });
+  for (const [first, ...more] of byDoc.values()) notifyError(getT().prefabs.linkRefused(first, more.length));
 }
 
 /** Modification time per asset file the last time it was polled. */
