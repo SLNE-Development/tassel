@@ -43,7 +43,12 @@ const onlyWith =
 const docState = () => selectDocState(useApp.getState());
 
 export const guards: Readonly<Record<string, Guard>> = {
-  'document.close': (params) => requestCloseDoc(typeof params.id === 'string' ? params.id : useApp.getState().activeDocId),
+  'document.close': (params, run) => {
+    const app = useApp.getState();
+    const id = typeof params.id === 'string' ? params.id : app.activeDocId;
+    // For an id that is not open the command names what is wrong.
+    return Object.hasOwn(app.docs, id) ? requestCloseDoc(id) : run();
+  },
   'preferences.reset': (_params, run, ask) => {
     const t = getT().paletteConfirm;
     ask({ title: t.resetPreferencesTitle, text: t.resetPreferencesText, confirmLabel: t.resetPreferencesConfirm, run });
