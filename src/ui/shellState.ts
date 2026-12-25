@@ -3,9 +3,13 @@
 import { activeJobsOf, cancelJob } from '../app/jobs';
 import { execute, selectDocState, useApp } from '../app/store';
 import { withoutHistory } from '../core/historyMemory';
+import { peekFileTime, restoreFileTime, type Remembered } from '../bridge/fileTimes';
+import { findOpenDoc } from '../bridge/openFile';
 import { projectToScene } from '../core/commands/importScene';
 import { objectClipboard, setObjectClipboard } from '../core/objectClipboard';
 import { serializeProject } from '../core/project';
+import { withDoc } from '../core/state';
+import { sameFileContent } from '../core/savedState';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
 import { notifyInfo } from './toast';
@@ -13,6 +17,8 @@ import { notifyInfo } from './toast';
 /** Tabs that can be reopened, the most recently closed last. */
 const MAX_CLOSED = 10;
 const closed: Doc[] = [];
+/** What a closed tab knew about the time of its file (see bridge/fileTimes.ts), to give back when it is reopened. */
+const closedTimes = new WeakMap<Doc, Remembered>();
 
 let installed = false;
 
@@ -30,7 +36,10 @@ export function installShellWatch(): void {
       const doc = previous.docs[id];
       // An empty untitled tab is not worth reopening.
       if (doc.state.order.length > 0 || doc.filePath !== null) {
-        closed.push(withoutHistory(doc));
+        const kept = withoutHistory(doc);
+        closed.push(kept);
+        const time = peekFileTime(id);
+        if (time) closedTimes.set(kept, time);
         if (closed.length > MAX_CLOSED) closed.shift();
       }
       for (const job of activeJobsOf(id)) cancelJob(job.id, getT().activity.documentClosed(doc.name, job.done, job.total));
@@ -46,7 +55,17 @@ export function canReopenClosed(): boolean {
 export async function reopenClosed(): Promise<void> {
   const doc = closed.pop();
   if (!doc) return notifyInfo(getT().shell.nothingClosed);
-  await execute('document.load', { json: serializeProject(doc), name: doc.name, ...(doc.filePath ? { filePath: doc.filePath } : {}) });
+  // Its file was opened again in the meantime: that tab is the one to show, if it lacks nothing the closed one held.
+  const open = doc.filePath ? findOpenDoc(doc.filePath) : undefined;
+  if (open && (!doc.dirty || sameFileContent(doc.state, open.state))) return void (await execute('document.switch', { id: open.id }));
+  // Otherwise as a tab of its own that is not tied to the file, so that it cannot overwrite the open tab's file.
+  const path = doc.filePath && !open ? { filePath: doc.filePath } : {};
+  const opened = (await execute('document.load', { json: serializeProject(doc), name: doc.name, ...path })) as { id: string };
+  // The file is as the closed tab last knew it, not as it is now: no fresh time.
+  const time = closedTimes.get(doc);
+  if (time && !open) restoreFileTime(opened.id, time);
+  // Not tied to a file and the only copy of what the closed tab held: closing it later must ask.
+  if (open && doc.dirty) useApp.setState((app) => (app.docs[opened.id] ? withDoc(app, { ...app.docs[opened.id]!, dirty: true }) : app));
 }
 
 /** Ctrl+C: keeps the selected objects of the active document as they are now. */

@@ -1,9 +1,10 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { execute, useApp } from '../app/store';
 import { documentName, useT } from '../i18n';
 import { useJobs } from '../app/jobs';
 import { isFinished } from '../core/jobs';
+import { answerDiskChange, registerDiskDialog, usePendingDiskChange } from '../bridge/saveGuard';
 import { requestCloseDoc, saveActiveDoc } from './actions';
 import { dirtyDocNames, quitNow } from './closeGuard';
 import { DialogErrorBoundary } from './ErrorFallbacks';
@@ -13,6 +14,7 @@ import { useUi } from './uiStore';
 const buttonBase = 'h-8 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
 const quietButton = `${buttonBase} text-dim hover:bg-raised hover:text-text`;
 const dangerButton = `${buttonBase} text-danger ring-1 ring-danger/40 ring-inset hover:bg-danger/12`;
+const outlineButton = `${buttonBase} text-text ring-1 ring-line-strong ring-inset hover:bg-raised`;
 const primaryButton = `${buttonBase} bg-accent text-accent-ink hover:brightness-110`;
 
 function Confirm({
@@ -149,9 +151,39 @@ function LockedCloseDialog() {
   );
 }
 
+/** Saving a document whose file was changed by somebody else since it was opened or last saved: overwrite, save as, or cancel. */
+function ChangedOnDiskDialog() {
+  const t = useT();
+  const name = usePendingDiskChange((s) => s.name);
+  // Saving only asks while a dialog is there to ask (not in the crash screen).
+  useEffect(() => registerDiskDialog(), []);
+  return (
+    <Confirm
+      open={name !== null}
+      onClose={() => answerDiskChange('cancel')}
+      title={t.dialogs.changedOnDiskTitle}
+      actions={
+        <>
+          <button className={outlineButton} onClick={() => answerDiskChange('saveAs')}>
+            {t.dialogs.saveAsOther}
+          </button>
+          <button className={dangerButton} onClick={() => answerDiskChange('overwrite')}>
+            {t.dialogs.overwrite}
+          </button>
+        </>
+      }
+    >
+      {t.dialogs.changedOnDiskText(name ?? '')}
+    </Confirm>
+  );
+}
+
 export function Dialogs() {
   return (
     <>
+      <DialogErrorBoundary onDismiss={() => answerDiskChange('cancel')}>
+        <ChangedOnDiskDialog />
+      </DialogErrorBoundary>
       <DialogErrorBoundary onDismiss={() => useUi.setState({ lockedCloseId: null })}>
         <LockedCloseDialog />
       </DialogErrorBoundary>

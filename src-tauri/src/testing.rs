@@ -115,6 +115,8 @@ impl Mock {
       "document.mark_saved" => Ok(Value::Null),
       "projects.before_write" => Ok(Value::Null),
       "projects.files_replaced" => Ok(json!({ "detached": [] })),
+      "files.before_save" | "files.saved" => Ok(json!({})),
+      "files.open_project" => Ok(json!({ "id": "doc9", "name": params.get("name").cloned().unwrap_or(Value::Null) })),
       "document.load" => Ok(json!({ "id": "doc9", "name": params.get("name").cloned().unwrap_or(Value::Null) })),
       "document.import_java" => Ok(json!({ "id": "doc10", "name": params.get("name").cloned().unwrap_or(Value::Null), "warnings": [] })),
       "export.file" => Ok(match params.get("format").and_then(Value::as_str) {

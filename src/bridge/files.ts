@@ -7,6 +7,9 @@ import { importFormats, type ExportFormat, type ExportResult, type ImportFormat 
 import { documentName, getT } from '../i18n';
 import { assertNotRewriting } from '../ui/projects/projectsStore';
 import { suggestedFileName } from './fileNames';
+import { rememberDiskTime } from './fileTimes';
+import { openOrActivate } from './openFile';
+import { confirmSaveOver } from './saveGuard';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
 
@@ -31,13 +34,12 @@ function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
 }
 
-/** Shows an open dialog and loads the chosen .tessel project into a new tab. */
+/** Shows an open dialog and loads the chosen .tessel project into a new tab, or shows its tab if it is open already. */
 export async function openProject(): Promise<void> {
   requireDesktop();
   const path = await open({ multiple: false, directory: false, filters: [projectFilter()] });
   if (!path) return;
-  const json = await invoke<string>('read_text_file', { path });
-  await execute('document.load', { json, filePath: path, name: fileStem(path) });
+  await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });
 }
 
 /** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
@@ -47,7 +49,12 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
   // A path set over MCP may name another file (a model .json, a .gltf): never write over that with project text.
   const own = current.filePath && isProjectPath(current.filePath) ? current.filePath : null;
   let path = opts?.saveAs ? null : own;
-  if (!path) {
+  if (path) {
+    // The file of the document: changed on disk since it was read or written?
+    const choice = await confirmSaveOver(current.id, path);
+    if (choice === 'cancel') return false;
+    if (choice === 'saveAs') return saveProject({ saveAs: true });
+  } else {
     const chosen = await save({
       defaultPath: own ?? suggestedFileName(documentName(current), 'tessel'),
       filters: [projectFilter()],
@@ -60,6 +67,7 @@ export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean>
   const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string; revision: string };
   assertNotRewriting([path]);
   await invoke('write_text_file', { path, contents: doc.json });
+  await rememberDiskTime(doc.id, path);
   // With the revision, what changed while the file was written stays unsaved.
   await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision });
   return true;

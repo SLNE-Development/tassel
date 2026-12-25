@@ -79,6 +79,7 @@ pub fn tools() -> Vec<NativeTool> {
       name: "project_open",
       description: "Open a .tessel document of a project in a new editor tab (like file_open, but the path is relative \
         to the project and cannot leave it). Saving it later with file_save writes it back to the same place. \
+        A file that is open in a tab already is not loaded again: that tab is shown (activated: true). \
         Returns what file_open returns, plus project.",
       input_schema: only_project(json!({
         "path": { "type": "string", "description": "Path of the .tessel file, relative to the project (or absolute inside it)." },
@@ -95,6 +96,7 @@ pub fn tools() -> Vec<NativeTool> {
         plus project.",
       input_schema: only_project(json!({
         "path": { "type": "string", "description": "Path relative to the project, ending in .tessel, e.g. models/chair.tessel." },
+        "overwrite": { "type": "boolean", "description": "true: write even if the document's own file changed on disk since it was opened or last saved (refused otherwise, see file_save)." },
         "documentId": { "type": "string", "description": "Id of an open document (see document_list) instead of the active one." }
       })),
     },
@@ -187,7 +189,7 @@ pub fn check(tool: &str, args: &Value) -> Result<(), String> {
     "project_list" => (&[], &[]),
     "project_files" => (&["project", "dir", "recursive"], &["project"]),
     "project_open" => (&["project", "path", "activate"], &["project", "path"]),
-    "project_save" => (&["project", "path", "documentId"], &["project", "path"]),
+    "project_save" => (&["project", "path", "overwrite", "documentId"], &["project", "path"]),
     "git_branches" => (&["project", "fetch"], &["project"]),
     "git_pull" => (&["project", "continueWithUnsaved"], &["project"]),
     "git_switch_branch" => (&["project", "branch", "continueWithUnsaved"], &["project", "branch"]),
@@ -203,7 +205,7 @@ pub fn check(tool: &str, args: &Value) -> Result<(), String> {
       text(map, key, false)?;
     }
   }
-  for key in ["recursive", "activate", "fetch", "continueWithUnsaved"] {
+  for key in ["recursive", "activate", "fetch", "continueWithUnsaved", "overwrite"] {
     if allowed.contains(&key) {
       flag(map, key)?;
     }
@@ -369,8 +371,8 @@ mod tests {
 
     let opened = block_on(call_with(&ws, &mock, "project_open", json!({ "project": "Survival", "path": "models/chair.tessel" }))).unwrap();
     assert_eq!(opened["opened"], true);
-    let load = &mock.calls_of("document.load")[0];
-    assert!(load["filePath"].as_str().unwrap().ends_with("chair.tessel"));
+    let load = &mock.calls_of("files.open_project")[0];
+    assert!(load["path"].as_str().unwrap().ends_with("chair.tessel"));
 
     assert!(block_on(call_with(&ws, &mock, "git_status", json!({ "project": "Nope" }))).unwrap_err().contains("Survival"));
     let status = block_on(call_with(&ws, &mock, "git_status", json!({ "project": "Survival" }))).unwrap();
