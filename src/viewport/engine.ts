@@ -648,10 +648,10 @@ export class ViewportEngine {
 
     // Each document keeps its own camera.
     if (this.docId !== doc.id) {
-      if (this.docId) this.cameraByDoc.set(this.docId, this.getCamera());
+      if (this.docId) this.cameraByDoc.set(this.docId, this.screenCamera());
       for (const id of this.cameraByDoc.keys()) if (!app.docs[id]) this.cameraByDoc.delete(id);
       const pose = this.cameraByDoc.get(doc.id);
-      if (pose) this.setCamera(pose);
+      if (pose) this.poseScreenCamera(pose);
       this.docId = doc.id;
     }
 
@@ -1166,15 +1166,15 @@ export class ViewportEngine {
    * to date first, so that a tab switch that has not been drawn yet counts.
    */
   private inBackground(doc: ViewDocument | undefined): ViewDocument | null {
-    if (!doc) return null;
     this.syncIfNeeded();
+    if (!doc) return null;
     return doc.id === (this.docId ?? useApp.getState().activeDocId) ? null : doc;
   }
 
   /** Every document's camera, including the visible one's, to carry over to a rebuilt engine. */
   exportCameras(): Map<string, CameraPose> {
     const poses = new Map(this.cameraByDoc);
-    if (this.docId) poses.set(this.docId, this.getCamera());
+    if (this.docId) poses.set(this.docId, this.screenCamera());
     return poses;
   }
 
@@ -1187,12 +1187,16 @@ export class ViewportEngine {
 
   /** The camera the user gets when they switch to that document's tab. */
   private rememberedCamera(id: string): CameraPose {
-    return this.cameraByDoc.get(id) ?? this.getCamera();
+    return this.cameraByDoc.get(id) ?? this.screenCamera();
   }
 
   private getCamera(doc?: ViewDocument): CameraPose {
     const background = this.inBackground(doc);
     if (background) return this.rememberedCamera(background.id);
+    return this.screenCamera();
+  }
+
+  private screenCamera(): CameraPose {
     return { position: toVec3(this.camera.position), target: toVec3(this.orbit.target) };
   }
 
@@ -1207,6 +1211,10 @@ export class ViewportEngine {
       this.cameraByDoc.set(background.id, { position: apart ? position : [position[0], position[1], position[2] + 1], target });
       return;
     }
+    this.poseScreenCamera(pose);
+  }
+
+  private poseScreenCamera(pose: Partial<CameraPose>): void {
     if (pose.position) this.camera.position.set(...pose.position);
     if (pose.target) this.orbit.target.set(...pose.target);
     // Camera and target must not coincide.

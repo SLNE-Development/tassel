@@ -340,3 +340,16 @@ describe('disposal in the middle of a drag or stroke', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe('a rebuilt engine', () => {
+  it('knows the imported camera before it was ever drawn', async () => {
+    engine.service.setCamera({ position: [1, 2, 3], target: [0, 1, 0] });
+    const poses = engine.exportCameras();
+    engine.dispose();
+    // As the viewport does it: right after construction, before the renderer is ready.
+    engine = new ViewportEngine(document.createElement('div') as unknown as HTMLElement);
+    engine.importCameras(poses);
+
+    expect(engine.service.getCamera()).toEqual({ position: [1, 2, 3], target: [0, 1, 0] });
+  });
+});
