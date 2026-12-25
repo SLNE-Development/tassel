@@ -159,31 +159,43 @@ function withoutOverlaps(
   chart: readonly number[],
   adjacent: ReadonlyMap<number, number[]>,
 ): number[] {
+  // The search runs on the chart turned to its smallest bounding rectangle (the UVs stay as they are): a long
+  // surface that lies at an angle would otherwise sit in the few cells along the diagonal of its rectangle.
+  const points: number[] = [];
+  for (const f of chart) points.push(...uvs[f]);
+  const angle = bestRotation(points);
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+
   let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
   let triangleCount = 0;
   let [totalWidth, totalHeight] = [0, 0]; // of the bounding rectangles of the triangles
+  // Per face its turned triangles: [u0, v0, u1, v1, u2, v2, minU, maxU, minV, maxV, the latest lookup that compared it].
+  const faceTriangles = new Map<number, number[][]>();
   const corners: number[] = [];
   for (const f of chart) {
     const uv = uvs[f];
-    let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (let i = 0; i < uv.length; i += 2) {
-      left = Math.min(left, uv[i]);
-      right = Math.max(right, uv[i]);
-      bottom = Math.min(bottom, uv[i + 1]);
-      top = Math.max(top, uv[i + 1]);
-    }
-    triangleCount += uv.length / 2 - 2;
     corners.length = 0;
     triangulateFaceCorners(mesh, mesh.faces[f], corners);
+    const list: number[][] = [];
     for (let k = 0; k < corners.length; k += 3) {
-      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
-      totalWidth += Math.max(uv[a], uv[b], uv[c]) - Math.min(uv[a], uv[b], uv[c]);
-      totalHeight += Math.max(uv[a + 1], uv[b + 1], uv[c + 1]) - Math.min(uv[a + 1], uv[b + 1], uv[c + 1]);
+      const t: number[] = [];
+      for (let n = k; n < k + 3; n++) {
+        const [u, v] = [uv[corners[n] * 2], uv[corners[n] * 2 + 1]];
+        t.push(u * cos - v * sin, u * sin + v * cos);
+      }
+      const [left, right] = [Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4])];
+      const [bottom, top] = [Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5])];
+      t.push(left, right, bottom, top, 0);
+      list.push(t);
+      totalWidth += right - left;
+      totalHeight += top - bottom;
+      minU = Math.min(minU, left);
+      maxU = Math.max(maxU, right);
+      minV = Math.min(minV, bottom);
+      maxV = Math.max(maxV, top);
     }
-    minU = Math.min(minU, left);
-    maxU = Math.max(maxU, right);
-    minV = Math.min(minV, bottom);
-    maxV = Math.max(maxV, top);
+    triangleCount += list.length;
+    faceTriangles.set(f, list);
   }
   const extent = Math.max(maxU - minU, maxV - minV);
   if (!(extent > 0)) return [...chart]; // nothing has an area
@@ -213,17 +225,11 @@ function withoutOverlaps(
   free.delete(chart[0]);
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
-    const uv = uvs[f];
-    corners.length = 0;
-    triangulateFaceCorners(mesh, mesh.faces[f], corners);
     const triangles: { t: number[]; keys: number[] }[] = [];
-    for (let k = 0; k < corners.length; k += 3) {
-      const [a, b, c] = [corners[k] * 2, corners[k + 1] * 2, corners[k + 2] * 2];
-      const t = [uv[a], uv[a + 1], uv[b], uv[b + 1], uv[c], uv[c + 1]];
+    for (const t of faceTriangles.get(f)!) {
       // Triangles thinner than the tolerance cover nothing.
       const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
-      if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
-      t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0); // the 0: the latest lookup that compared this triangle
+      if (Math.abs(uvArea(t.slice(0, 6))) * 2 <= eps * longest) continue;
       triangles.push({ t, keys: grid.cells(t) });
     }
     if (triangles.some(covers)) continue;

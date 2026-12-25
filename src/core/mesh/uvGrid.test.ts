@@ -1,5 +1,32 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { PolyMesh } from '../types';
+import { unwrap } from './uv';
 import { triangleGrid } from './uvGrid';
+
+/** The work done in the grids made so far: cell entries filed and triangles found to compare with. */
+const work = vi.hoisted(() => ({ filed: 0, found: 0 }));
+
+// The real grid; wrapped so that the work an unwrap does in it can be counted.
+vi.mock('./uvGrid', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./uvGrid')>();
+  return {
+    triangleGrid: (...args: Parameters<typeof real.triangleGrid>) => {
+      const grid = real.triangleGrid(...args);
+      return {
+        ...grid,
+        at(key: number) {
+          const list = grid.at(key);
+          work.found += list?.length ?? 0;
+          return list;
+        },
+        add(t: number[], keys: readonly number[]) {
+          work.filed += keys.length;
+          grid.add(t, keys);
+        },
+      };
+    },
+  };
+});
 
 describe('triangleGrid', () => {
   /**
@@ -38,3 +65,30 @@ describe('triangleGrid', () => {
     expect(ribbon(8000)).toBeLessThan(ribbon(1000) * 8.8);
   });
 });
+
+describe('smart unwrap of a long surface at an angle', () => {
+  /** A flat road of `quads` unit squares that runs at `degrees` to the x axis. */
+  function road(quads: number, degrees: number): PolyMesh {
+    const [c, s] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+    const positions: number[] = [];
+    const faces: number[][] = [];
+    for (let i = 0; i <= quads; i++) {
+      positions.push(i * c, 0, -i * s, i * c - s, 0, -i * s - c);
+      if (i > 0) faces.push([2 * i - 2, 2 * i, 2 * i + 1, 2 * i - 1]);
+    }
+    return { positions, faces };
+  }
+
+  it.each([30, 45])('does about as much work at %i degrees as along an axis', (degrees) => {
+    const workAt = (angle: number) => {
+      Object.assign(work, { filed: 0, found: 0 });
+      expect(unwrap(road(2000, angle), { method: 'smart' }).charts).toBe(1);
+      return { ...work };
+    };
+    const straight = workAt(0);
+    const angled = workAt(degrees);
+    expect(angled.filed).toBeLessThan(straight.filed * 1.5);
+    expect(angled.found).toBeLessThan(straight.found * 1.5);
+  });
+});
+
