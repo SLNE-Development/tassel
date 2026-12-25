@@ -132,3 +132,19 @@ fn files_are_listed_written_renamed_and_read() {
   assert!(delete(root, "").is_err());
   assert!(delete(root, "../x.tessel").is_err());
 }
+
+#[test]
+fn a_new_file_never_replaces_an_existing_one() {
+  let dir = TempDir::new("projects-new-file");
+  let root = dir.0.as_path();
+  block_on(async {
+    write_new_bytes(root, "models/props/lamp.tessel", b"first").await.unwrap();
+    let error = write_new_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap_err();
+    assert!(error.starts_with(EXISTS_MARKER), "{error}");
+    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "first");
+    let other = write_new_bytes(root, "run.exe", b"").await.unwrap_err();
+    assert!(!other.starts_with(EXISTS_MARKER), "{other}");
+    write_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap();
+    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "second");
+  });
+}

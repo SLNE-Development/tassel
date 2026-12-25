@@ -92,6 +92,9 @@ export interface GitHubRepo {
   updatedAt: string | null;
 }
 
+/** Whether writing failed only because the file is already there (`EXISTS_MARKER` in projects.rs). */
+export const isFileExists = (error: unknown): boolean => String(error).startsWith('file-exists:');
+
 export const projectsApi = {
   list: () => invoke<ProjectInfo[]>('project_list'),
   add: (path: string, name?: string) => invoke<ProjectInfo>('project_add', { path, name }),
@@ -100,8 +103,8 @@ export const projectsApi = {
   listDir: (projectId: string, dir: string) => invoke<ProjectEntry[]>('project_list_dir', { projectId, dir }),
   readText: (projectId: string, path: string) => invoke<string>('project_read_text', { projectId, path }),
   readBinary: (projectId: string, path: string) => invoke<string>('project_read_binary', { projectId, path }),
-  /** Resolves to the absolute path written. */
-  writeText: (projectId: string, path: string, contents: string) => invoke<string>('project_write_text', { projectId, path, contents }),
+  /** Resolves to the absolute path written. With `overwrite: false` an existing file rejects (see `isFileExists`). */
+  writeText: (projectId: string, path: string, contents: string, overwrite?: boolean) => invoke<string>('project_write_text', { projectId, path, contents, overwrite }),
   writeBinary: (projectId: string, path: string, base64: string) => invoke<string>('project_write_binary', { projectId, path, base64 }),
   createDir: (projectId: string, path: string) => invoke<void>('project_create_dir', { projectId, path }),
   /** Resolves to the new relative path. */

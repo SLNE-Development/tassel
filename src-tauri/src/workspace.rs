@@ -228,11 +228,17 @@ pub async fn project_read_binary(ws: Ws<'_>, project_id: String, path: String) -
   Ok(files::encode_base64(&projects::read_bytes(&root, &relative).await?))
 }
 
-/// Writes a text file into a project; returns its absolute path.
+/// Writes a text file into a project; returns its absolute path. With `overwrite: false` an existing
+/// file is left alone and reported as an error (see `projects::write_new_bytes`).
 #[tauri::command]
-pub async fn project_write_text(ws: Ws<'_>, project_id: String, path: String, contents: String) -> Result<String, String> {
+pub async fn project_write_text(ws: Ws<'_>, project_id: String, path: String, contents: String, overwrite: Option<bool>) -> Result<String, String> {
   let (_, root, relative) = ws.relative(&project_id, &path)?;
-  Ok(projects::write_bytes(&root, &relative, contents.as_bytes()).await?.to_string_lossy().into_owned())
+  let written = if overwrite.unwrap_or(true) {
+    projects::write_bytes(&root, &relative, contents.as_bytes()).await?
+  } else {
+    projects::write_new_bytes(&root, &relative, contents.as_bytes()).await?
+  };
+  Ok(written.to_string_lossy().into_owned())
 }
 
 #[tauri::command]

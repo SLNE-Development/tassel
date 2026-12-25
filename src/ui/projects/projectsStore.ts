@@ -2,7 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { execute, selectActiveDoc, useApp } from '../../app/store';
-import { gitApi, githubApi, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
+import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type RepoStatus } from '../../bridge/projects';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, stemOf, withExtension } from './projectModel';
@@ -32,6 +32,8 @@ export interface ProjectsState {
   prompt: NamePrompt | null;
   /** Entry waiting for the "move to trash" confirmation. */
   trashPath: string | null;
+  /** A save into the project waiting for the confirmation to replace the file that is there. */
+  replace: { projectId: string; docId: string; path: string } | null;
 }
 
 const PANEL_KEY = 'tessel.projects.open';
@@ -69,6 +71,7 @@ export const useProjects = create<ProjectsState>(() => ({
   branchOpen: false,
   prompt: null,
   trashPath: null,
+  replace: null,
 }));
 
 const get = useProjects.getState;
@@ -330,15 +333,39 @@ export async function trashEntry(path: string): Promise<void> {
   }
 }
 
-/** Writes the active document as `dir/name.tessel` into the active project; it then belongs to that file. */
+/**
+ * Writes the active document as `dir/name.tessel` into the active project; it then belongs to that file.
+ * If another file is there already, nothing is written yet: `replace` asks the user first.
+ */
 export async function saveIntoProject(dir: string, name: string): Promise<boolean> {
   const project = requireProject();
   const path = joinPath(dir, withExtension(name.trim(), 'tessel'));
+  const current = selectActiveDoc(useApp.getState());
+  const ownFile = current.filePath !== null && relativeTo(project.path, current.filePath) === path;
+  return writeDocument(project, current.id, path, ownFile);
+}
+
+/** The user agreed to replace the file: writes the document they were asked about. */
+export async function confirmReplace(): Promise<void> {
+  const request = get().replace;
+  set({ replace: null });
+  const project = get().projects.find((p) => p.id === request?.projectId);
+  if (request && project) await writeDocument(project, request.docId, request.path, true);
+}
+
+async function writeDocument(project: ProjectInfo, docId: string, path: string, overwrite: boolean): Promise<boolean> {
   try {
-    const current = selectActiveDoc(useApp.getState());
-    const doc = (await execute('document.serialize', { id: current.id })) as { id: string; json: string };
-    const filePath = await projectsApi.writeText(project.id, path, doc.json);
+    const doc = (await execute('document.serialize', { id: docId })) as { id: string; json: string };
+    let filePath: string;
+    try {
+      filePath = await projectsApi.writeText(project.id, path, doc.json, overwrite);
+    } catch (error) {
+      if (!isFileExists(error)) throw error;
+      set({ replace: { projectId: project.id, docId, path } });
+      return false;
+    }
     await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path) });
+    const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
     set({ selected: path });
     await refreshTree();

@@ -5,6 +5,7 @@ import { createAppState } from '../../core/state';
 
 const ROOT = 'C:\\Teams\\survival';
 let files: Record<string, string>;
+let writeError: string | null;
 let calls: { command: string; args: Record<string, unknown> }[];
 
 const project = { id: 'p1', name: 'Survival', path: ROOT, remote: 'https://github.com/team/survival.git', exists: true, isRepo: true, branch: 'main' };
@@ -32,6 +33,9 @@ vi.mock('@tauri-apps/api/core', () => ({
       case 'project_read_text':
         return files[args.path as string];
       case 'project_write_text':
+        // Like the desktop side: without overwrite an existing file is refused, errors arrive as plain strings.
+        if (args.overwrite === false && (args.path as string) in files) throw `file-exists: "${args.path as string}" already exists`;
+        if (writeError) throw writeError;
         files[args.path as string] = args.contents as string;
         return `${ROOT}\\${(args.path as string).replace(/\//g, '\\')}`;
       case 'project_move': {
@@ -65,7 +69,8 @@ beforeEach(async () => {
   useApp.setState(createAppState(), true);
   files = { 'models/chair.tessel': '' };
   calls = [];
-  useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null });
+  writeError = null;
+  useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null });
   // A real document file, so that opening it works.
   files['models/chair.tessel'] = ((await execute('document.serialize', {})) as { json: string }).json;
   await store.loadProjects();
@@ -86,6 +91,35 @@ describe('projects panel', () => {
     expect(doc().name).toBe('Lamp');
     expect(doc().dirty).toBe(false);
     expect(useProjects.getState().expanded.has('models/props')).toBe(true);
+  });
+
+  it('asks before replacing an existing file and writes the document it asked about', async () => {
+    const before = files['models/chair.tessel'];
+    await execute('scene.add_primitive', { type: 'cube' });
+    const asked = doc().id;
+    expect(await store.saveIntoProject('models', 'chair')).toBe(false);
+    expect(files['models/chair.tessel']).toBe(before);
+    expect(useProjects.getState().replace).toMatchObject({ path: 'models/chair.tessel', docId: asked });
+
+    await execute('document.new', {});
+    await store.confirmReplace();
+    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+    expect(useApp.getState().docs[asked]).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
+    expect(useProjects.getState().replace).toBeNull();
+  });
+
+  it('saves over the file of the document itself without asking', async () => {
+    await store.openEntry('models/chair.tessel');
+    await execute('scene.add_primitive', { type: 'cube' });
+    expect(await store.saveIntoProject('models', 'chair')).toBe(true);
+    expect(useProjects.getState().replace).toBeNull();
+    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+  });
+
+  it('does not take other write errors for an existing file', async () => {
+    writeError = 'Could not write: access denied';
+    expect(await store.saveIntoProject('models', 'Lamp')).toBe(false);
+    expect(useProjects.getState().replace).toBeNull();
   });
 
   it('opens a document once and switches to it the second time', async () => {
