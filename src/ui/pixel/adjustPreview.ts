@@ -1,9 +1,10 @@
 import { useApp } from '../../app/store';
+import { frameCount } from '../../core/minecraft/paintRegions';
 import type { Adjustment, SelectionShape } from '../../core/pixelOps';
 import { runPixel } from './pixelActions';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, usePixel } from './pixelStore';
-import { selectionParam } from './pixelTools';
+import { adjustSelection, selectionParam } from './pixelTools';
 
 /** The image an adjustment is for. The size counts too: a selection only fits the size it was made on. */
 function wanted(): string {
@@ -11,12 +12,23 @@ function wanted(): string {
   return JSON.stringify([useApp.getState().activeDocId, texture?.id, pixelLayer(texture)?.id, texture?.width, texture?.height]);
 }
 
-/** The selection a dialog opened now works on (of the chosen texture, which may still be loading). */
-export const dialogSelection = (): SelectionShape[] | undefined => selectionParam(usePixel.getState(), currentPixelTexture());
+/** What a dialog opened now works on (of the chosen texture, which may still be loading). */
+export function dialogScope(): { selected: boolean; shapes: SelectionShape[] | undefined; widens: boolean } {
+  const texture = currentPixelTexture();
+  const selected = selectionParam(usePixel.getState(), texture) !== undefined;
+  return {
+    selected,
+    shapes: adjustSelection(usePixel.getState(), texture),
+    /** Whether "all frames" would add anything. */
+    widens: !selected && !!texture?.animation && frameCount(texture) > 1,
+  };
+}
 
 export interface AdjustPreview {
   /** Previews the adjustment with the values of the dialog. */
   show(adjust: Adjustment): void;
+  /** Changes what is worked on (undefined: everything) and previews again. */
+  limit(selection: SelectionShape[] | undefined): void;
   /** Commits what is previewed, once its pixels are loaded. */
   commit(): Promise<void>;
   /** Takes the preview away, unless it was committed. */
@@ -80,6 +92,11 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
       adjust = next;
       preview();
     },
+    limit(next) {
+      if (!open) return;
+      selection = next;
+      preview();
+    },
     async commit() {
       if (!open) return;
       if (!adjust || wanted() !== target) return end();
@@ -102,6 +119,6 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
 export function commitAdjust(adjust: Adjustment): Promise<void> {
   // While another texture or layer is still loading, the one shown is not the one meant.
   if (!pixelSession.onTarget) return Promise.resolve();
-  const selection = selectionParam();
+  const selection = adjustSelection(usePixel.getState(), pixelSession.texture);
   return runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection }, { op: 'adjust', adjust, selection }));
 }

@@ -5,12 +5,12 @@ import { ChevronDown, ImageIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { selectDocState, useApp } from '../../app/store';
-import type { Adjustment, SelectionShape } from '../../core/pixelOps';
+import type { Adjustment } from '../../core/pixelOps';
 import { curveLut } from '../../imaging/pixelArt';
 import { useT } from '../../i18n';
-import { Segmented } from '../controls';
+import { Segmented, Switch } from '../controls';
 import { itemClass, popupClass } from '../menu';
-import { commitAdjust, dialogSelection, openAdjustPreview, type AdjustPreview } from './adjustPreview';
+import { commitAdjust, dialogScope, openAdjustPreview, type AdjustPreview } from './adjustPreview';
 import { clearSelectedPixels, clearUnusedSpace, cropToSelection, transformTexture } from './pixelActions';
 import { usePixel, usePixelTexture } from './pixelStore';
 
@@ -82,18 +82,22 @@ function RangeRow({ label, value, min, max, step, onChange }: { label: string; v
  */
 function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjustment; children: ReactNode }) {
   const t = useT().pixel.panel;
-  // The selection when the dialog opened: what the preview and the command both work on.
-  const [selection] = useState<SelectionShape[] | undefined>(dialogSelection);
+  // The selection or frame when the dialog opened: what the preview and the command both work on.
+  const [scope] = useState(dialogScope);
+  const [allFrames, setAllFrames] = useState(false);
   const preview = useRef<AdjustPreview>(null);
   const [busy, setBusy] = useState(false);
 
   // `adjust` is a new object on every render; its content decides when the preview is made again.
   const content = JSON.stringify(adjust);
   useEffect(() => {
-    const opened = openAdjustPreview(selection, closeImageDialog);
+    const opened = openAdjustPreview(scope.shapes, closeImageDialog);
     preview.current = opened;
     return opened.close;
-  }, [selection]);
+  }, [scope]);
+  useEffect(() => {
+    preview.current?.limit(allFrames ? undefined : scope.shapes);
+  }, [scope, allFrames]);
   useEffect(() => {
     preview.current?.show(JSON.parse(content) as Adjustment);
   }, [content]);
@@ -105,8 +109,14 @@ function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjus
   };
   return (
     <Frame title={title} ok={!busy} onOk={() => void ok()} onCancel={closeImageDialog}>
-      {selection && <p className="text-[calc(12px*var(--font-scale))] text-faint">{t.onSelection}</p>}
+      {scope.selected && <p className="text-[calc(12px*var(--font-scale))] text-faint">{t.onSelection}</p>}
       {children}
+      {scope.widens && (
+        <div className="flex items-center justify-between gap-3 text-[calc(12.5px*var(--font-scale))] text-dim">
+          <span>{t.allFrames}</span>
+          <Switch checked={allFrames} label={t.allFrames} onChange={setAllFrames} />
+        </div>
+      )}
     </Frame>
   );
 }

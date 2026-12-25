@@ -72,6 +72,16 @@ export function selectionParam(ui: Pick<PixelUiState, 'selection'> = usePixel.ge
   return shape ? [shape] : undefined;
 }
 
+/**
+ * What an image adjustment works on: the selection, else the shown frame of an animated texture (undefined:
+ * everything).
+ */
+export function adjustSelection(ui: Pick<PixelUiState, 'selection'>, texture: Texture | null | undefined): SelectionShape[] | undefined {
+  const selection = selectionParam(ui, texture);
+  if (selection || !texture?.animation) return selection;
+  return [{ shape: 'rect', ...frameRect(texture)!, mode: 'replace' }];
+}
+
 /** The shown frame of an animated texture; undefined for a still one. */
 const shownWithin = (): PixelRect | undefined => (pixelSession.texture?.animation ? frameRect()! : undefined);
 
@@ -470,8 +480,7 @@ export function selectNone(): void {
 }
 
 /** The pixel rectangle of the shown frame of the texture (the whole texture when it is not animated). */
-export function frameRect(): PixelRect | null {
-  const texture = pixelSession.texture;
+export function frameRect(texture: Texture | null | undefined = pixelSession.texture): PixelRect | null {
   if (!texture) return null;
   const h = frameHeight(texture);
   return { x: 0, y: shownFrame(texture) * h, width: texture.width, height: h };
