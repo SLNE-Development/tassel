@@ -5,6 +5,7 @@ import { activeDoc, createAppState } from '../core/state';
 import type { DocState } from '../core/types';
 import { en } from '../i18n/en';
 import { de } from '../i18n/de';
+import { cancelKnife, startKnife } from '../ui/knifeTool';
 import { paintSession } from '../ui/paint/session';
 import { pixelTools } from '../ui/pixel/pixelTools';
 import { notifyError } from '../ui/toast';
@@ -193,6 +194,27 @@ describe('edit mode gizmo drag', () => {
     expect(state()).toBe(after);
     expect(toasts()).toHaveLength(1);
     expect(messages(message)).toContain(toasts()[0]);
+  });
+});
+
+describe('edit tools over a gizmo handle', () => {
+  it('ignore the gizmo axis that was left when the gizmo went off', async () => {
+    const element = () => ({ style: { setProperty() {} }, setAttribute() {}, append() {}, replaceChildren() {}, appendChild() {}, remove() {} });
+    (document as unknown as { createElementNS: () => unknown }).createElementNS = element;
+    await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    await run('mesh.select_all');
+    inside.syncIfNeeded();
+    // The mouse rests on a handle: the gizmo found its axis while it was still on.
+    inside.gizmo.axis = 'X';
+    expect(inside.tools.host.onGizmo()).toBe(true);
+
+    startKnife();
+
+    expect(inside.gizmo.enabled).toBe(false);
+    expect(inside.tools.host.onGizmo()).toBe(false);
+    cancelKnife();
+    expect(inside.gizmo.enabled).toBe(true);
   });
 });
 
