@@ -56,7 +56,12 @@ export function applyNativeJobEvent(event: NativeJobEvent): void {
   }
   if (!handle) return;
   handles.delete(jobId);
-  const patch = { done: event.done ?? 0, ...(event.errors && event.errors.length > 0 ? { errors: event.errors } : {}) };
+  // The batch result (labels, resumeFrom, ...) stays on the job however it ended.
+  const patch = {
+    done: event.done ?? 0,
+    ...(event.errors && event.errors.length > 0 ? { errors: event.errors } : {}),
+    ...(event.result !== undefined && event.result !== null ? { result: event.result } : {}),
+  };
   if (event.status === 'cancelled') handle.update({ ...patch, status: 'cancelled', error: text(event.error), endedAt: Date.now(), canCancel: false });
   else if (event.status === 'failed') handle.fail(text(event.error) ?? (event.errors?.length ? `${event.errors.length} command(s) failed` : 'failed'), patch);
   else handle.finish(event.result, patch);

@@ -57,4 +57,27 @@ describe('reference checks', () => {
     expect(check([{ command: 'scene.select', params: { ids: ['$house.id', 'reference'] } }])).toEqual([]);
     expect(check([{ command: 'scene.select', params: { ids: ['x'], documentId: 'other' } }]).every((p) => !p.certain)).toBe(true);
   });
+
+  it('does not flag selectors, instance ids, renamed names and placed assets (#127)', () => {
+    expect(check([{ command: 'scene.set_visible', params: { ids: ['@meta:kind=baum', '@asset:Tree*'], visible: false } }])).toEqual([]);
+    expect(check([{ command: 'instances.set', params: { set: 'Baum', ids: ['i1', 'i2'], visible: false } }])).toEqual([]);
+    expect(
+      check([
+        { command: 'scene.rename_object', params: { id: 'Baum', name: 'Eiche' } },
+        { command: 'scene.select', params: { ids: ['Eiche'] } },
+        { command: 'asset.place', params: { asset: 'Tanne', name: 'Tanne 1' } },
+        { command: 'scene.select', params: { ids: ['Tanne 1'] } },
+      ]),
+    ).toEqual([]);
+    const after = check([
+      { command: 'asset.place', params: { asset: 'Tanne' } },
+      { command: 'scene.select', params: { ids: ['Tanne.001'] } },
+    ]);
+    expect(after.every((p) => !p.certain)).toBe(true);
+    const defined = check([
+      { command: 'asset.define', params: { fromIds: ['Baum'], replace: true } },
+      { command: 'scene.select', params: { ids: ['Baum Instanz'] } },
+    ]);
+    expect(defined.every((p) => !p.certain)).toBe(true);
+  });
 });

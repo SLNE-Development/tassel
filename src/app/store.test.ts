@@ -270,6 +270,40 @@ describe('execute with documentId', () => {
     expect(docOf(visible).past).toHaveLength(3);
   });
 
+  it('drops a queued command whose signal was aborted, and lets a running one finish', async () => {
+    let release = () => {};
+    let started = () => {};
+    const baking = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    services.baker = {
+      bake: () =>
+        new Promise((resolve) => {
+          started();
+          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+        }),
+    };
+    try {
+      const { id } = await run('scene.add_primitive', { type: 'plane', name: 'Low' }, background);
+      await run('uv.unwrap', { objectId: id, method: 'planar' }, background);
+      const bake = run('bake.ao', { targetId: 'Low', size: 16 }, background);
+      await baking;
+      const timedOut = new AbortController();
+      const queued = execute('scene.add_primitive', { type: 'cube', name: 'Late' }, { documentId: background, signal: timedOut.signal });
+      const queuedHandled = expect(queued).rejects.toThrow(/withdrawn before it started/);
+      timedOut.abort();
+      release();
+      await bake;
+      await queuedHandled;
+      expect(docOf(background).state.order.map((o) => docOf(background).state.objects[o].name)).toEqual(['Low']);
+      // The queue goes on afterwards.
+      await run('scene.add_primitive', { type: 'cube', name: 'After' }, background);
+      expect(docOf(background).state.order).toHaveLength(2);
+    } finally {
+      services.baker = null;
+    }
+  });
+
   it('fails clearly when the document is closed while an asynchronous command runs', async () => {
     let release = () => {};
     let started = () => {};
