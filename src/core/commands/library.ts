@@ -90,14 +90,15 @@ function animationField(file: LibraryEntry['animation'], kept: Texture['animatio
 
 /**
  * Replaces a texture's image in a document's current state AND in its undo history wherever the
- * texture still had `oldData`, so undo does not bring back pixels the file no longer has. Not an undo
+ * texture was linked to `link` and still had `oldData`, so undo does not bring back pixels the file no
+ * longer has (states from before the link keep their own image). Not an undo
  * step of its own and does not make the document dirty. Paint layers only survive an unchanged image.
  */
-function replaceImage(app: AppState, docId: string, textureId: string, oldData: string, image: Image, fileAnimation: LibraryEntry['animation']): AppState {
+function replaceImage(app: AppState, docId: string, textureId: string, link: TextureLink, oldData: string, image: Image, fileAnimation: LibraryEntry['animation']): AppState {
   const doc = app.docs[docId];
   const swap = (state: DocState): DocState => {
     const texture = own(state.textures, textureId);
-    if (!texture || texture.data !== oldData) return state;
+    if (!texture || !sameLink(texture.link, link) || texture.data !== oldData) return state;
     const { layers, animation, ...rest } = texture;
     const next: Texture = { ...rest, ...image, ...(layers && image.data === oldData ? { layers } : {}), ...animationField(fileAnimation, animation, image) };
     return { ...state, textures: { ...state.textures, [textureId]: next } };
@@ -107,15 +108,20 @@ function replaceImage(app: AppState, docId: string, textureId: string, oldData: 
 
 /**
  * Gives a library file's new image to every open texture linked to it that still showed the old one
- * (`before`), so that saving such a texture later does not write the old image back.
+ * (`before`), so that saving such a texture later does not write the old image back. A texture that is
+ * linked like that only in the undo or redo history counts too: undo or redo can bring it back.
  */
 function updateLinkedCopies(ctx: CommandContext, link: TextureLink, before: string, image: Image, animation: LibraryEntry['animation'], writer?: { docId: string; textureId: string }): void {
   ctx.set((app) => {
     let next = app;
     for (const doc of Object.values(app.docs)) {
-      for (const t of Object.values(doc.state.textures)) {
-        if (sameLink(t.link, link) && t.data === before && !(doc.id === writer?.docId && t.id === writer.textureId)) next = replaceImage(next, doc.id, t.id, before, image, animation);
+      const ids = new Set<string>();
+      for (const state of [doc.state, ...doc.past, ...doc.future]) {
+        for (const t of Object.values(state.textures)) if (sameLink(t.link, link) && t.data === before) ids.add(t.id);
       }
+      // The writer's own history keeps the older pixels, so that undoing its painting and saving writes them.
+      if (doc.id === writer?.docId) ids.delete(writer.textureId);
+      for (const id of ids) next = replaceImage(next, doc.id, id, link, before, image, animation);
     }
     return next;
   });
@@ -169,7 +175,7 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
       if (decision === 'update' && file.readOnly && baselines.get(location) === undefined) decision = 'local';
       if (decision === 'update') {
         const image = { data: file.data, width: file.width, height: file.height };
-        ctx.set((app) => replaceImage(app, doc.id, texture.id, current.data, image, file.animation));
+        ctx.set((app) => replaceImage(app, doc.id, texture.id, texture.link!, current.data, image, file.animation));
         report.updated.push(item);
       } else if (decision === 'conflict') report.conflicts.push(item);
       else if (decision === 'local') report.unsaved.push(item);

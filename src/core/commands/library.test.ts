@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { defineCommand, runCommand, updateDocState } from './registry';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
 import { parseProject } from '../project';
@@ -372,6 +374,54 @@ describe('importing into the library', () => {
     expect(t.state().textures[id].data).toBe(ROCK_V2);
     expect((await t.run('library.save_textures', {})).written).toEqual([]);
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
+  });
+
+  it.each([
+    ['whose add was undone', ['history.undo'], 'history.redo'],
+    ['that was linked elsewhere since', ['texture.link'], 'history.undo'],
+  ])('also updates a linked texture %s, so that saving does not revert the file', async (_, before, after) => {
+    lib.put('surf_textures:block/other', PAINTED);
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    for (const command of before) await t.run(command, command === 'texture.link' ? { id, location: 'surf_textures:block/other' } : {});
+    await t.run('library.import', { name: 'rock', data: ROCK_V2, overwrite: true });
+    await t.run(after, {});
+    expect(t.state().textures[id]).toMatchObject({ link: { path: 'block/rock' }, data: ROCK_V2 });
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
+  });
+
+  it('leaves the states from before a texture was linked alone', async () => {
+    const t = await mcApp();
+    const id = await addPlain(t, 'fresh', PAINTED);
+    patchTexture(t, id, { layers });
+    await t.run('library.import', { name: 'fresh', data: PAINTED, link: id });
+    lib.put('surf_textures:block/fresh', ROCK_V2);
+    await t.run('library.refresh', {});
+    expect(t.state().textures[id].data).toBe(ROCK_V2);
+    await t.run('history.undo', {});
+    expect(t.state().textures[id].link).toBeUndefined();
+    expect(t.state().textures[id]).toMatchObject({ data: PAINTED, layers });
+  });
+
+  it('writes the older pixels again after undoing saved painting', async () => {
+    const t = await mcApp();
+    const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
+    const paint = defineCommand({
+      id: 'test.paint',
+      title: '',
+      description: '',
+      params: z.object({}),
+      run(ctx) {
+        updateDocState(ctx, (s) => ({ ...s, textures: { ...s.textures, [id]: { ...s.textures[id], data: PAINTED } } }));
+      },
+    });
+    await runCommand(paint, t.ctx, {});
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(PAINTED);
+    await t.run('history.undo', {});
+    await t.run('library.save_textures', {});
+    expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK);
   });
 
   it('changes no document without a link', async () => {
