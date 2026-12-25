@@ -97,7 +97,7 @@ function ThemePicker({ preferences }: { preferences: PreferenceValues }) {
                 <ThemeMiniature key={i} theme={theme} />
               ))}
             </span>
-            <span className="truncate px-1 py-1">{choice.title}</span>
+            <span className="px-1 py-1 leading-tight break-words">{choice.title}</span>
           </button>
         );
       })}

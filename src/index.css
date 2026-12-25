@@ -166,12 +166,13 @@
   --min-height-7: var(--row-h);
   --min-height-8: calc(var(--row-h) + 4px);
   --min-height-9: calc(var(--row-h) + 8px);
-  --radius-xs: calc(var(--corner) * 0.6);
-  --radius: calc(var(--corner) * 0.8);
-  --radius-sm: calc(var(--corner) * 0.8);
+  /* The proportions of Tailwind's own steps around md, so that a corner of 6 is exactly Tailwind's look. */
+  --radius-xs: calc(var(--corner) / 2);
+  --radius: calc(var(--corner) * 2 / 3);
+  --radius-sm: calc(var(--corner) * 2 / 3);
   --radius-md: var(--corner);
-  --radius-lg: calc(var(--corner) * 1.6);
-  --radius-xl: calc(var(--corner) * 2.4);
+  --radius-lg: calc(var(--corner) * 4 / 3);
+  --radius-xl: calc(var(--corner) * 2);
 }
 
 @layer base {
