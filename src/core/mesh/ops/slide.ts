@@ -109,8 +109,7 @@ export function slideEdges(mesh: PolyMesh, edges: readonly Edge[], factor: numbe
 
 /** Slides one vertex `factor` (0..1) of the way along its edge to the neighbour `toward`. */
 export function slideVertex(mesh: PolyMesh, vertex: number, toward: number, factor: number): SlideResult {
-  if (!(factor >= 0 && factor <= 1)) throw new Error('factor must be between 0 and 1 when sliding a vertex');
-  if (factor === 0) throw new Error('factor is 0: nothing would move');
+  if (!(factor > 0 && factor <= 1)) throw new Error('factor must be greater than 0 and at most 1 when sliding a vertex');
   const count = vertexCount(mesh);
   for (const v of [vertex, toward]) if (!(Number.isInteger(v) && v >= 0 && v < count)) throw new Error(`Vertex ${v} does not exist`);
   if (!edgeFaces(mesh).has(edgeKey(vertex, toward))) throw new Error(`Vertex ${toward} is not a neighbour of vertex ${vertex}: it has to share an edge with it`);

@@ -589,7 +589,7 @@ export const meshCommands = [
 
   defineCommand({
     id: 'mesh.connect',
-    title: 'Scheitelpunkte verbinden',
+    title: 'Eckpunkte verbinden',
     description:
       'Connect vertices with new edges that split the faces between them: each vertex is joined to the next one in order, like Blender\'s "connect vertex path" (J). ' +
       '`vertices` defaults to the selected vertices in selection order (mesh.select remembers it). Each consecutive pair has to lie on a common face ' +
@@ -640,7 +640,7 @@ export const meshCommands = [
 
   defineCommand({
     id: 'mesh.bridge',
-    title: 'Brücke',
+    title: 'Kantenschleifen überbrücken',
     description:
       'Connect two edge loops (or two open edge chains) with quads, e.g. to join two holes into a tunnel or close the gap between two rims. ' +
       'Select exactly two loops or chains with the same number of edges (in vertex mode: their vertices); the edges must be open (at most one face each) and may not share vertices. ' +

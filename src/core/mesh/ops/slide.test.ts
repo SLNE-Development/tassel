@@ -99,7 +99,8 @@ describe('slideVertex', () => {
   });
 
   it('refuses a negative factor, a vertex that is no neighbour and unknown vertices', () => {
-    expect(() => slideVertex(cube, 6, 7, -0.1)).toThrow(/between 0 and 1/);
+    expect(() => slideVertex(cube, 6, 7, -0.1)).toThrow(/greater than 0 and at most 1/);
+    expect(() => slideVertex(cube, 6, 7, 0)).toThrow(/greater than 0 and at most 1/);
     expect(() => slideVertex(cube, 6, 0, 0.5)).toThrow(/not a neighbour/);
     expect(() => slideVertex(cube, 6, 99, 0.5)).toThrow(/does not exist/);
   });

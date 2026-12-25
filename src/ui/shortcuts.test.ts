@@ -184,6 +184,30 @@ describe('frame selected in edit mode', () => {
   });
 });
 
+describe('the keys of dissolve, connect and rip', () => {
+  const keys: [Partial<KeyboardEvent>, string][] = [
+    [{ key: 'x', code: 'KeyX', ctrlKey: true }, 'mesh.dissolve'],
+    [{ key: 'j', code: 'KeyJ' }, 'mesh.connect'],
+    [{ key: 'v', code: 'KeyV' }, 'mesh.rip'],
+  ];
+
+  it('run them in edit mode and nothing of them in object mode', async () => {
+    const { execute } = await import('../app/store');
+    await execute('document.new', {});
+    await execute('scene.add_primitive', { type: 'cube' });
+    for (const [init] of keys) expect(['mesh.dissolve', 'mesh.connect', 'mesh.rip']).not.toContain(matchShortcut(key(init))?.id);
+    await execute('edit.enter');
+    for (const [init, id] of keys) expect(matchShortcut(key(init))?.id).toBe(id);
+    await execute('edit.exit');
+    for (const [init] of keys) expect(['mesh.dissolve', 'mesh.connect', 'mesh.rip']).not.toContain(matchShortcut(key(init))?.id);
+  });
+
+  it('are not offered in a Minecraft document', async () => {
+    const { actionAllowedIn, getAction } = await import('./actions');
+    for (const id of ['mesh.dissolve', 'mesh.connect', 'mesh.rip']) expect(actionAllowedIn(getAction(id), 'minecraft_java')).toBe(false);
+  });
+});
+
 describe('the label of Frame Selected', () => {
   it('names no key in edit mode that runs Fill there', async () => {
     const { comboLabel, getAction, formatCombo } = await import('./actions');
