@@ -246,9 +246,8 @@ pub fn image_info(b: &[u8]) -> Option<(&'static str, u32, u32)> {
 
 /// The webview may only touch the file types the editor works with, whatever path it is handed
 /// (a document's file path can be set through MCP).
-/// Text files the save dialogs write: projects, glTF, Minecraft models, texture `.mcmeta` files and colour palettes
-/// (`.gpl` GIMP, `.txt` Paint.NET, `.hex` hex list).
-pub const TEXT_EXPORT_EXTENSIONS: [&str; 7] = ["tessel", "gltf", "json", "mcmeta", "gpl", "txt", "hex"];
+/// Text files the save dialogs write: projects, glTF, Minecraft models and texture `.mcmeta` files.
+pub const TEXT_EXPORT_EXTENSIONS: [&str; 4] = ["tessel", "gltf", "json", "mcmeta"];
 
 fn require_extension(path: &str, allowed: &[&str]) -> Result<(), String> {
   if allowed.contains(&extension(path).as_str()) {
@@ -405,6 +404,16 @@ pub async fn write_text_file(path: String, contents: String) -> Result<(), Strin
   write_bytes(&path, contents.as_bytes()).await
 }
 
+/// Colour palettes: `.gpl` GIMP, `.txt` Paint.NET, `.hex` hex list. A list and a command of their own, so that
+/// saving a project (whose path MCP can set) can never overwrite a `.txt` file.
+const PALETTE_EXTENSIONS: [&str; 3] = ["gpl", "txt", "hex"];
+
+#[tauri::command]
+pub async fn write_palette_file(path: String, contents: String) -> Result<(), String> {
+  require_extension(&path, &PALETTE_EXTENSIONS)?;
+  write_bytes(&path, contents.as_bytes()).await
+}
+
 /// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable. The
 /// editor polls them to reload linked assets when their file changes.
 #[tauri::command]
@@ -493,12 +502,20 @@ mod tests {
     assert!(require_extension("C:\\a\\glb", &IMPORT_EXTENSIONS).is_err());
     assert!(require_extension("C:\\pack\\fire.png.mcmeta", &TEXT_EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\pack\\fire.png", &TEXT_EXPORT_EXTENSIONS).is_err());
-    for palette in ["C:\\a\\palette.gpl", "C:\\a\\palette.TXT", "/home/a/palette.hex"] {
-      assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_ok());
-    }
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\maps\\nrw.GeoJSON", &TEXT_READ_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
+  }
+
+  #[test]
+  fn palettes_have_extensions_of_their_own() {
+    for palette in ["C:\\a\\palette.gpl", "C:\\a\\palette.TXT", "/home/a/palette.hex"] {
+      assert!(require_extension(palette, &PALETTE_EXTENSIONS).is_ok());
+      assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_err());
+    }
+    for other in ["a.tessel", "a.json", "a.exe"] {
+      assert!(require_extension(other, &PALETTE_EXTENSIONS).is_err());
+    }
   }
 
   #[test]

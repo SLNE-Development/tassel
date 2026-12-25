@@ -176,7 +176,7 @@ export function savePalette(colors: readonly string[], format: PaletteFormat): P
     let path = await save({ defaultPath: fileName, filters: [{ name: getT().pixel.panel.paletteFormats[format], extensions: [extension] }] });
     if (!path) return;
     if (!path.toLowerCase().endsWith(`.${extension}`)) path += `.${extension}`;
-    await invoke('write_text_file', { path, contents: text });
+    await invoke('write_palette_file', { path, contents: text });
   });
 }
 

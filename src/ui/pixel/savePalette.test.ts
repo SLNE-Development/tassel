@@ -28,7 +28,7 @@ describe('saving a palette', () => {
     desktop.save.mockResolvedValue('C:/art/mine.gpl');
     await savePalette(colors, 'gpl');
     expect(desktop.save).toHaveBeenCalledWith({ defaultPath: 'palette.gpl', filters: [{ name: 'GIMP (.gpl)', extensions: ['gpl'] }] });
-    expect(written()).toEqual([['write_text_file', 'C:/art/mine.gpl']]);
+    expect(written()).toEqual([['write_palette_file', 'C:/art/mine.gpl']]);
     expect(desktop.invoke.mock.calls[0][1].contents).toContain('GIMP Palette');
   });
 
@@ -38,8 +38,8 @@ describe('saving a palette', () => {
     desktop.save.mockResolvedValue('C:/art/OTHER.TXT');
     await savePalette(colors, 'txt');
     expect(written()).toEqual([
-      ['write_text_file', 'C:/art/mine.hex'],
-      ['write_text_file', 'C:/art/OTHER.TXT'],
+      ['write_palette_file', 'C:/art/mine.hex'],
+      ['write_palette_file', 'C:/art/OTHER.TXT'],
     ]);
   });
 
