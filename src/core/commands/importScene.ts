@@ -14,7 +14,7 @@ import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
 import { decompose, multiply, placeObject, placementMatrix, type Mat, type Placement } from '../placement';
 import { globMatcher } from '../refs';
-import { newId, own, uniqueName } from '../state';
+import { nameAllocator, newId, own } from '../state';
 import { applyMat, eulerMatrix, matrixEuler, multiply3 } from '../transformMath';
 import { textureMimeTypes, textureSlots } from '../types';
 import { cuboidFaces } from '../types';
@@ -45,10 +45,18 @@ export function baseName(name: string): string {
 /**
  * Whether two textures are the same image: same type, same pixel size, the same encoded file (the base64
  * text is compared directly, so byte for byte) and the same paint layers (name, visibility, opacity,
- * blend mode and image of each; layer ids do not count). Names do not count either.
+ * blend mode and image of each; layer ids do not count), the same flipbook playback, the same library link
+ * and, where both have one, the same place in a resource pack (its variables do not count: copies get free
+ * ones). Names do not count either.
  */
 export function sameTexture(a: Omit<Texture, 'id' | 'name'>, b: Omit<Texture, 'id' | 'name'>): boolean {
   if (a.mimeType !== b.mimeType || a.width !== b.width || a.height !== b.height || a.data !== b.data) return false;
+  const x = a.animation;
+  const y = b.animation;
+  if (x?.frametime !== y?.frametime || x?.interpolate !== y?.interpolate) return false;
+  if (a.link?.namespace !== b.link?.namespace || a.link?.path !== b.link?.path) return false;
+  const place = (ref: JavaTextureRef) => JSON.stringify([ref.namespace, ref.folder, ref.extra ?? null]);
+  if (a.java && b.java && place(a.java) !== place(b.java)) return false;
   const la = a.layers ?? [];
   const lb = b.layers ?? [];
   if ((a.layers === undefined) !== (b.layers === undefined) || la.length !== lb.length) return false;
@@ -91,66 +99,118 @@ function freeVariables(java: JavaTextureRef = { namespace: 'minecraft', folder: 
   return { ...java, key, ...(java.aliases ? { aliases: java.aliases.map(free) } : {}) };
 }
 
+/** The id of the asset that brought a material or texture (`<assetId>~<id>`), or undefined. */
+function ownerOf(id: string): string | undefined {
+  const end = id.indexOf(ASSET_ID_SEPARATOR);
+  return end < 0 ? undefined : id.slice(0, end);
+}
+
+/** Which assets the materials and textures of a scene belong to, and what becomes of those assets. */
+interface Owners {
+  /** The asset of the scene that owns this source id, if any. */
+  source(key: string | undefined): string | undefined;
+  /** Asset id in the scene -> in the document. */
+  target: ReadonlyMap<string, string>;
+  /** Ids (in the document) of the assets that are added. */
+  added: ReadonlySet<string>;
+}
+
 /**
  * Adds textures and materials to copies of the document's records. With `reuse`, a texture that the
  * document already has (`sameTexture`) and a material that it already has (`sameMaterial`; for a
  * `nameOnly` material the name alone decides) are not added: the existing one is used. Only what was in
  * the document before counts, so two equal materials of one file stay two.
+ *
+ * What an asset owns (`<assetId>~<id>`) is rewritten or removed when that asset is reloaded, so nothing else
+ * may start to depend on it: it is only reused for what that same asset owns in the scene (or if it is the
+ * very same entry, within one document). What an added asset owns is always added as its own entry.
  */
 function addAssets(
   state: DocState,
-  scene: Pick<ImportedScene, 'textures' | 'materials'>,
+  scene: Pick<ImportedScene, 'textures' | 'materials' | 'materialKeys' | 'textureKeys'>,
   fallbackName: string,
   reuse: boolean,
   warnings: string[],
-  /** `skip`: not added (their id is null). `id`: the id a newly added one gets instead of a random one. */
-  options: { skip?: { materials: ReadonlySet<number>; textures: ReadonlySet<number> }; materialId?: (index: number) => string | undefined; textureId?: (index: number) => string | undefined } = {},
+  options: { skip?: { materials: ReadonlySet<number>; textures: ReadonlySet<number> }; owners?: Owners } = {},
 ) {
+  const { owners, skip } = options;
   const existingTextures = Object.values(state.textures);
   const textures: Record<string, Texture> = { ...state.textures };
-  const textureNames = existingTextures.map((t) => t.name);
+  const textureName = nameAllocator(existingTextures.map((t) => t.name));
   const reusedIds = new Set<string>();
   // Minecraft documents: an added texture gets variables nothing in the document uses, so that no face changes.
   const variables = state.java ? usedVariables(state) : null;
+
+  /** `<added asset>~<rest>` if the source id belongs to an asset that is added, else undefined. */
+  const ownId = (key: string | undefined) => {
+    const owner = owners?.source(key);
+    const target = owner === undefined ? undefined : owners!.target.get(owner);
+    return target !== undefined && owners!.added.has(target) ? `${target}${key!.slice(owner!.length)}` : undefined;
+  };
+  /** Whether an entry of the document may stand for the source entry `key`. */
+  const mayStandFor = (id: string, key: string | undefined) => {
+    const owner = ownerOf(id);
+    if (owner === undefined || id === key) return true;
+    const source = owners?.source(key);
+    return source !== undefined && owners!.target.get(source) === owner;
+  };
+
   // Textures: the same rules as texture.add; one that breaks them is left out.
-  const textureIds = scene.textures.map((texture, index) => {
-    if (options.skip?.textures.has(index)) return null;
+  const valid = scene.textures.map((texture, index) => {
+    if (skip?.textures.has(index)) return false;
     const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
+    const data = textureDataProblem(texture.mimeType, texture.data);
     const problem = !textureMimeTypes.includes(texture.mimeType)
       ? 'unsupported image type'
       : !validSize(texture.width) || !validSize(texture.height)
         ? `size must be 1..${MAX_TEXTURE_SIZE} pixels`
-        : textureDataProblem(texture.mimeType, texture.data) === 'tooLarge'
+        : data === 'tooLarge'
           ? `larger than ${MAX_TEXTURE_BASE64 / (1024 * 1024)} MB of base64`
-          : textureDataProblem(texture.mimeType, texture.data)
+          : data
             ? 'not a valid image file'
             : null;
-    if (problem) {
-      warnings.push(`Skipped the texture "${texture.name}": ${problem}`);
-      return null;
-    }
-    const known = reuse ? existingTextures.find((t) => sameTexture(t, texture)) : undefined;
-    if (known) {
-      reusedIds.add(known.id);
-      return known.id;
-    }
-    const added: Texture = { ...texture, id: options.textureId?.(index) ?? newId(), name: uniqueName(textureNames, texture.name || fallbackName) };
-    textureNames.push(added.name);
-    textures[added.id] = variables ? { ...added, java: freeVariables(added.java, variables) } : added;
-    return added.id;
+    if (problem) warnings.push(`Skipped the texture "${texture.name}": ${problem}`);
+    return !problem;
   });
+  const add = (index: number, id: string) => {
+    const texture = scene.textures[index];
+    const added: Texture = { ...texture, id, name: textureName(texture.name || fallbackName) };
+    textures[id] = variables ? { ...added, java: freeVariables(added.java, variables) } : added;
+    return id;
+  };
+  // A source texture may become two: the own one of an added asset, and one for everything else.
+  const owned = new Map<number, string>();
+  const plain = new Map<number, string>();
+  const plainTexture = (index: number) => {
+    let id = plain.get(index);
+    if (id !== undefined) return id;
+    const key = scene.textureKeys?.[index];
+    const known = reuse ? existingTextures.filter((t) => mayStandFor(t.id, key) && sameTexture(t, scene.textures[index])) : [];
+    const same = known.find((t) => t.id === key) ?? known[0];
+    if (same) reusedIds.add((id = same.id));
+    else id = add(index, newId());
+    plain.set(index, id);
+    return id;
+  };
+  const textureFor = (index: number, material: string | undefined) => {
+    const id = material === undefined ? undefined : ownId(scene.textureKeys?.[index]);
+    if (id === undefined) return plainTexture(index);
+    if (!owned.has(index)) owned.set(index, add(index, id));
+    return id;
+  };
 
   const existingMaterials = Object.values(state.materials);
   const materials: Record<string, Material> = { ...state.materials };
-  const materialNames = existingMaterials.map((m) => m.name);
+  const materialName = nameAllocator(existingMaterials.map((m) => m.name));
+  // To compare materials before it is decided which textures they get.
+  const compared: Record<string, Texture> = { ...state.textures };
+  scene.textures.forEach((t, i) => (compared[`scene:${i}`] = { ...t, id: `scene:${i}` }));
   const materialIds = scene.materials.map((source, position) => {
-    if (options.skip?.materials.has(position)) return null;
-    const maps: Partial<Record<TextureSlot, string>> = {};
-    for (const slot of textureSlots) {
+    if (skip?.materials.has(position)) return null;
+    const slots = textureSlots.flatMap((slot) => {
       const index = source.maps[slot];
-      const textureId = index === undefined ? null : textureIds[index];
-      if (textureId) maps[slot] = textureId;
-    }
+      return index !== undefined && valid[index] ? [[slot, index] as const] : [];
+    });
     const name = source.name || fallbackName;
     const material: Material = {
       id: newId(),
@@ -161,26 +221,40 @@ function addAssets(
       emissive: fieldOr(materialFields.emissive, source.emissive, '#000000'),
       emissiveStrength: fieldOr(materialFields.emissiveStrength, source.emissiveStrength, 1),
       normalScale: fieldOr(materialFields.normalScale, source.normalScale, 1),
-      maps,
+      maps: Object.fromEntries(slots.map(([slot, index]) => [slot, `scene:${index}`])),
     };
-    if (reuse) {
-      const candidates = existingMaterials.filter((m) => (source.nameOnly ? baseName(m.name) === baseName(name) : sameMaterial(m, material, textures)));
-      const known = candidates.find((m) => m.name === name) ?? candidates[0];
+    const key = scene.materialKeys?.[position];
+    const id = ownId(key);
+    if (reuse && id === undefined) {
+      // One that uses another asset's texture would change with that asset just the same.
+      const candidates = existingMaterials.filter(
+        (m) =>
+          mayStandFor(m.id, key) &&
+          slots.every(([slot, index]) => m.maps[slot] === undefined || mayStandFor(m.maps[slot], scene.textureKeys?.[index])) &&
+          (source.nameOnly ? baseName(m.name) === baseName(name) : sameMaterial(m, material, compared)),
+      );
+      const known = candidates.find((m) => m.id === key) ?? candidates.find((m) => m.name === name) ?? candidates[0];
       if (known) {
         reusedIds.add(known.id);
         return known.id;
       }
     }
-    const added: Material = { ...material, id: options.materialId?.(position) ?? material.id, name: uniqueName(materialNames, name) };
-    materialNames.push(added.name);
+    const added: Material = {
+      ...material,
+      id: id ?? material.id,
+      name: materialName(name),
+      maps: Object.fromEntries(slots.map(([slot, index]) => [slot, textureFor(index, id)])),
+    };
     materials[added.id] = added;
     return added.id;
   });
+  // Everything the scene holds comes along, used by a material or not.
+  const textureIds = scene.textures.map((_, index) => (!valid[index] ? null : (plain.get(index) ?? owned.get(index) ?? textureFor(index, ownId(scene.textureKeys?.[index])))));
 
   const brief = (ids: readonly (string | null)[], record: Readonly<Record<string, { id: string; name: string }>>): Brief[] =>
     [...new Set(ids.filter((id) => id !== null))].map((id) => ({ id, name: record[id].name, reused: reusedIds.has(id) }));
   const briefMaterials = brief(materialIds, materials);
-  const briefTextures = brief(textureIds, textures);
+  const briefTextures = brief([...textureIds, ...owned.values()], textures);
   return {
     textures,
     materials,
@@ -213,8 +287,8 @@ function sceneAssetRecords(scene: ImportedScene) {
 }
 
 /**
- * The asset of the document that stands for `asset` of the scene: the one of the same file, or one with the same
- * content (geometry, parts and their materials). `differs`: same file, but not the same content.
+ * The asset of the document that stands for `asset` of the scene: the one of the same file, or (for an asset
+ * without a file) one with the same content (geometry, parts and their materials). `differs`: same file, but not the same content.
  */
 function findSameAsset(state: DocState, asset: AssetDef, records: ReturnType<typeof sceneAssetRecords>): { asset: AssetDef; differs: boolean } | null {
   const textures = { ...state.textures, ...records.textures };
@@ -229,11 +303,13 @@ function findSameAsset(state: DocState, asset: AssetDef, records: ReturnType<typ
       return a && b ? sameMaterial(a, b, textures) : a === b;
     }) &&
     sameMesh(other.mesh, asset.mesh);
+  // An asset linked to a file is only ever that file's: merged into any other, the link would be lost.
+  const fits = (other: AssetDef) => asset.path === null || other.path === asset.path;
   // Within one document (or a copy of it) the asset itself, even if another one looks the same.
   const itself = own(state.assets ?? {}, asset.id);
-  if (itself && sameContent(itself)) return { asset: itself, differs: false };
-  const existing = Object.values(state.assets ?? {});
-  const linked = asset.path === null ? undefined : existing.find((a) => a.path === asset.path);
+  if (itself && fits(itself) && sameContent(itself)) return { asset: itself, differs: false };
+  const existing = Object.values(state.assets ?? {}).filter(fits);
+  const linked = asset.path === null ? undefined : existing[0];
   if (linked) return { asset: linked, differs: !sameContent(linked) };
   const equal = existing.find(sameContent);
   return equal ? { asset: equal, differs: false } : null;
@@ -314,11 +390,14 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     }
   }
   // Materials and textures an asset file brought are named `<assetId>~<id>`; reloading relies on that.
-  const ownedBy = (key: string | undefined) => (scene.assets ?? []).find((a) => key?.startsWith(`${a.id}${ASSET_ID_SEPARATOR}`))?.id;
-  const ownedId = (key: string | undefined) => {
-    const owner = ownedBy(key);
-    const id = owner === undefined || reusedAssets.has(owner) ? undefined : assetIds.get(owner);
-    return id === undefined ? undefined : `${id}${key!.slice(owner!.length)}`;
+  const sourceAssets = new Set((scene.assets ?? []).map((a) => a.id));
+  const owners = {
+    source: (key: string | undefined) => {
+      const owner = key === undefined ? undefined : ownerOf(key);
+      return owner !== undefined && sourceAssets.has(owner) ? owner : undefined;
+    },
+    target: assetIds,
+    added: new Set(newAssets.map((a) => assetIds.get(a.id)!)),
   };
   // Those of a reused asset only come along if something else uses them.
   const needed = new Set<string | null | undefined>();
@@ -329,30 +408,25 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   for (const asset of newAssets) for (const part of asset.parts) needed.add(part.materialId);
   const skip = { materials: new Set<number>(), textures: new Set<number>() };
   scene.materialKeys?.forEach((key, i) => {
-    const owner = ownedBy(key);
+    const owner = owners.source(key);
     if (owner !== undefined && reusedAssets.has(owner) && !needed.has(key)) skip.materials.add(i);
   });
   const usedTextures = new Set(scene.materials.flatMap((m, i) => (skip.materials.has(i) ? [] : Object.values(m.maps))));
   scene.textureKeys?.forEach((key, i) => {
-    const owner = ownedBy(key);
+    const owner = owners.source(key);
     if (owner !== undefined && reusedAssets.has(owner) && !usedTextures.has(i)) skip.textures.add(i);
   });
-  const assets = addAssets(state, scene, fallbackName, reuse, warnings, {
-    skip,
-    materialId: (i) => ownedId(scene.materialKeys?.[i]),
-    textureId: (i) => ownedId(scene.textureKeys?.[i]),
-  });
+  const assets = addAssets(state, scene, fallbackName, reuse, warnings, { skip, owners });
   const materialOfKey = new Map<string, string>();
   scene.materialKeys?.forEach((key, i) => assets.materialIds[i] && materialOfKey.set(key, assets.materialIds[i]));
   const textureOfKey = new Map<string, string>();
   scene.textureKeys?.forEach((key, i) => assets.textureIds[i] && textureOfKey.set(key, assets.textureIds[i]));
 
   const definitions: Record<string, AssetDef> = { ...state.assets };
-  const assetNames = Object.values(definitions).map((a) => a.name);
+  const assetName = nameAllocator(Object.values(definitions).map((a) => a.name));
   for (const asset of newAssets) {
     const id = assetIds.get(asset.id)!;
-    const name = uniqueName(assetNames, asset.name);
-    assetNames.push(name);
+    const name = assetName(asset.name);
     definitions[id] = { ...asset, id, name, parts: asset.parts.map((p) => ({ ...p, materialId: p.materialId === null ? null : (materialOfKey.get(p.materialId) ?? null) })) };
   }
 
@@ -363,11 +437,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   }
   const placement = placementMatrix(options);
   const groups: Record<string, Group> = { ...state.groups };
-  const groupNames = Object.values(state.groups).map((g) => g.name);
+  const groupName = nameAllocator(Object.values(state.groups).map((g) => g.name));
   const newGroups: Group[] = [];
   const addGroup = (name: string, parent: string | null, pivot?: Vec3) => {
-    const group: Group = { id: newId(), name: uniqueName(groupNames, name), parentId: parent, ...(pivot ? { pivot } : {}) };
-    groupNames.push(group.name);
+    const group: Group = { id: newId(), name: groupName(name), parentId: parent, ...(pivot ? { pivot } : {}) };
     groups[group.id] = group;
     newGroups.push(group);
     return group.id;
@@ -392,13 +465,12 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const report = { merged: false, last: -1 };
 
   const objects: Record<string, SceneObject> = { ...state.objects };
-  const objectNames = state.order.map((id) => state.objects[id].name);
+  const objectName = nameAllocator(state.order.map((id) => state.objects[id].name));
   const idOfKey = new Map<string, string>();
   let cuboidsFlattened = 0;
   let meshesInMinecraft = 0;
   const newObjects: SceneObject[] = sources.map((source) => {
-    const name = uniqueName(objectNames, source.name || fallbackName);
-    objectNames.push(name);
+    const name = objectName(source.name || fallbackName);
     const definition = source.asset ? own(definitions, assetIds.get(source.asset.id) ?? '') : undefined;
     const cuboid = minecraft ? source.cuboid : undefined;
     if (source.cuboid && !minecraft) cuboidsFlattened++;

@@ -8,7 +8,7 @@ import { objectWorldBounds } from '../bounds';
 import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
-import { newId, uniqueName } from '../state';
+import { nameAllocator, newId, uniqueName } from '../state';
 import type { DocState, SceneObject } from '../types';
 import { defineCommand, docState, updateDocState, vec3, type CommandContext } from './registry';
 import { boundsResult, objectResults } from './results';
@@ -250,22 +250,24 @@ export const sceneCommands = [
     params: z.object({ ids: idsParam, offset: vec3.default([0, 0, 0]).describe('Translation applied to the copies') }),
     run(ctx, p) {
       const state = docState(ctx);
-      const taken = names(state);
+      const nextName = nameAllocator(names(state));
       // Each entry is resolved on its own: an object that is given twice is copied twice, as it always was.
       const sources = p.ids ? p.ids.flatMap((ref) => resolveObjectIds(state, [ref])) : targetIds(state, undefined);
       if (sources.length === 0) throw new Error('No objects given and nothing is selected');
       // The n-th copy of an object goes with the n-th copy of its boolean target (the first, if there are fewer).
       const copiesOf = new Map<string, string[]>();
+      const nthOf: number[] = [];
       const ids = sources.map((id) => {
         const copy = newId();
-        copiesOf.set(id, [...(copiesOf.get(id) ?? []), copy]);
+        const list = copiesOf.get(id);
+        if (list) nthOf.push(list.push(copy) - 1);
+        else nthOf.push((copiesOf.set(id, [copy]), 0));
         return copy;
       });
       const copies = sources.map((id, i): SceneObject => {
         const src = state.objects[id];
-        const nth = copiesOf.get(id)!.indexOf(ids[i]);
-        const name = uniqueName(taken, src.name);
-        taken.push(name);
+        const nth = nthOf[i];
+        const name = nextName(src.name);
         const [x, y, z] = src.transform.position;
         return {
           ...src,

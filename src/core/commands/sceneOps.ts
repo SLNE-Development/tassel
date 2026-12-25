@@ -18,7 +18,7 @@ import { raycast } from '../raycast';
 import { copyModifiers } from '../modifiers/copy';
 import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
-import { newId, own, uniqueName } from '../state';
+import { nameAllocator, newId, own, uniqueName } from '../state';
 import { applyMat, determinant, eulerMatrix, matrixEuler, multiply3, rotateAbout, roundVec3, scaleAbout, type Mat3 } from '../transformMath';
 import { booleanOperations, type DocState, type InstanceSet, type Modifier, type ObjectTrack, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -411,12 +411,11 @@ export const sceneOpsCommands = [
           ),
         };
       }
-      const taken = objectNames(state);
+      const nextName = nameAllocator(objectNames(state));
       const copyOf = new Map(ids.map((id) => [id, newId()]));
       const copies = ids.map((id): SceneObject => {
         const src = state.objects[id];
-        const name = uniqueName(taken, src.name);
-        taken.push(name);
+        const name = nextName(src.name);
         const mirrored = mirrorObject(src, axis, p.pivot);
         return {
           ...src,
