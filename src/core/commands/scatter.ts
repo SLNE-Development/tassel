@@ -158,6 +158,7 @@ export const areaCommands = [
       '`scale` [min, max] random uniform scale, `randomRotation` random turn about Y (true) or not. ' +
       '`exclude`: polygons and words: "water", "roads", "buildings", "bridges", "terrain" or any other meta.kind tag (for objects with that tag in meta.kind, the faces of their meshes seen from above are excluded), area kinds or names (e.g. "sport"), "@meta:..." selectors, group ids/names or object names. `excludeMargin` keeps that distance from them. ' +
       'Heights: instances stand on the objects in `ground` (default: every object tagged meta.kind "terrain"), else at y = 0. ' +
+      'The rays that find the ground see full faces, cut-out areas of a material included. ' +
       'Deterministic: the same `seed` gives the same result. dryRun: true returns the points only (preview) and changes nothing. ' +
       'Returns { sets: [{ id, name, asset, count }], count, area (m²), excluded (what each exclude entry matched), warnings? }. One set per asset, in one group (`name`) when there are several. One undo step.',
     params: z.object({
