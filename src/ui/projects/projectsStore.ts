@@ -583,15 +583,19 @@ async function followFiles(project: ProjectInfo, before: Map<string, string | nu
 
 // ---- GitHub --------------------------------------------------------------------------------------
 
+/** Numbers the account loads: the panel and the dialog may start one while another is running. */
+let accountLoad = 0;
+
 export async function loadAccount(): Promise<GitHubAccount | null> {
   if (!isTauri()) return null;
+  const mine = ++accountLoad;
   set({ accountError: null });
   try {
     const account = await githubApi.account();
-    set({ account });
+    if (mine === accountLoad) set({ account, accountError: null });
     return account;
   } catch (error) {
-    set({ accountError: String(error) });
+    if (mine === accountLoad) set({ account: null, accountError: String(error) });
     return null;
   }
 }
