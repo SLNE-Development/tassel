@@ -732,7 +732,8 @@ export interface ExportService {
    * without extension, used where a format refers to its side files (OBJ: .mtl and image names).
    * If `state` is a copy with its assets resolved (`flattenAssets`), `source` is the document itself and
    * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one, and the animation of that one
-   * (unless `animations` is false; default true). Hidden objects that a key shows are written too.
+   * (unless `animations` is false; default true). Hidden objects that a key shows are written too: for that the exporter
+   * resolves `source` again, so `state` must be exactly `flattenAssets(source)` (or `source` itself) whenever `source` is given.
    */
   export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean }): Promise<ExportResult>;
 }

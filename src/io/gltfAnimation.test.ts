@@ -10,7 +10,7 @@ import { runCommand, type CommandContext } from '../core/commands/registry';
 import { activeDoc, createAppState } from '../core/state';
 import type { Animation, AppState, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
 import { fromBase64 } from './bytes';
-import { MAX_SAMPLED_VALUES } from './gltfAnimation';
+import { MAX_SAMPLED_VALUES, animationNotWritten } from './gltfAnimation';
 import { createExporter, createImporter } from './index';
 import { transformMatrix } from './scene';
 
@@ -115,7 +115,7 @@ function compare(file: Played, frames: readonly number[], skip: readonly string[
     for (const id of flat.order) byName.set(flat.objects[id].name, flat.objects[id]);
     file.json.nodes.forEach((node: any, index: number) => {
       if (node.mesh === undefined && !node.extras?.tessel?.empty) return;
-      const obj = byName.get(documentName(node)) ?? (node.extras?.tessel?.kind === 'mesh' ? undefined : undefined);
+      const obj = byName.get(documentName(node));
       if (!obj) return;
       const matrix = file.node(index).matrixWorld;
       const what = `${obj.name} at frame ${frame}`;
@@ -590,6 +590,51 @@ describe('the length of the animation', () => {
   });
 });
 
+describe('edges', () => {
+  it('writes a hidden object that a held value shows before its first key, which comes after the end', async () => {
+    const a = await cube('A', t([1, 0, 0]));
+    await run('scene.set_visible', { ids: [a], visible: false });
+    animate({ [a]: { visible: [key(50, true, 'step')], holdBefore: { visible: true } } });
+    compare(await load(), whole(40));
+  });
+
+  it('plays at fractional frame rates', async () => {
+    const a = await cube('A');
+    animate({ [a]: { position: [key(0, [0, 0, 0], 'smooth'), key(20, [3, 0, 0])], rotation: [key(0, [0, 0, 0], 'smooth'), key(30, [0, 100, 0])], visible: [key(10, false, 'step'), key(15, true, 'step')] } }, 40, 29.97);
+    compare(await load(), whole(40));
+  });
+
+  it('writes only what is selected, a hidden object that a key shows included', async () => {
+    const [a, b, c] = [await cube('A'), await cube('B', t([2, 0, 0])), await cube('C', t([4, 0, 0]))];
+    await run('scene.set_visible', { ids: [b], visible: false });
+    animate({ [a]: { position: [key(0, [0, 0, 0]), key(10, [0, 2, 0])] }, [b]: { visible: [key(10, true, 'step')] }, [c]: { position: [key(0, [4, 0, 0]), key(10, [4, 2, 0])] } });
+    await run('scene.select', { ids: [b] });
+    const file = await load({ selectionOnly: true });
+    expect(file.json.nodes.map(documentName)).toEqual(['B']);
+    compare(file, whole(40), ['A', 'C']);
+    await run('scene.select', { ids: [a, b] });
+    expect((await load({ selectionOnly: true })).json.nodes.map(documentName).sort()).toEqual(['A', 'B']);
+  });
+
+  it('samples one smooth rotation among many static objects without evaluating the whole document per frame', async () => {
+    const first = await cube('O0');
+    patchState((s) => {
+      const objects: Record<string, SceneObject> = { ...s.objects };
+      const order = [...s.order];
+      for (let i = 1; i < 1500; i++) {
+        objects[`x${i}`] = { ...s.objects[first], id: `x${i}`, name: `O${i}`, transform: t([i, 0, 0]) };
+        order.push(`x${i}`);
+      }
+      return { ...s, objects, order };
+    });
+    animate({ [first]: { rotation: [key(0, [0, 0, 0], 'smooth'), key(20000, [0, 90, 0])] } }, 20000);
+    const started = performance.now();
+    const file = await load();
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(file.json.animations[0].channels).toHaveLength(1);
+  });
+});
+
 describe('warnings and formats', () => {
   it('reports what a glTF file cannot hold', async () => {
     const a = await cube('A');
@@ -606,6 +651,8 @@ describe('warnings and formats', () => {
       const result = await run('export.file', { format });
       expect(result.warnings, format).toEqual([expect.stringContaining(`${format.toUpperCase()} files cannot hold an animation`)]);
     }
+    // USDZ needs a browser to be written; the warning does not.
+    expect(animationNotWritten(state(), 'usdz')).toContain('USDZ files cannot hold an animation');
     expect((await run('export.file', { format: 'glb' })).warnings).toBeUndefined();
     await run('anim.clear', { all: true });
     expect((await run('export.file', { format: 'obj' })).warnings).toBeUndefined();

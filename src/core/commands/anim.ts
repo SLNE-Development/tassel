@@ -100,7 +100,7 @@ export function rangeWarning(animation: Animation, lastFrame: number): { warning
   if (lastFrame < animation.frameCount) return {};
   return {
     warnings: [
-      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export only uses it as the value at the end of the animation (a key on frame ${animation.frameCount} closes a loop; later ones are cut). Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
+      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export uses it only for the value at frame ${animation.frameCount}, the end of the animation (a key ON that frame closes a loop; keys after it only shape that value and are cut). Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
     ],
   };
 }

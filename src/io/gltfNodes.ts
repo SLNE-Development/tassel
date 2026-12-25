@@ -260,7 +260,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   const hiddenAs = (id: string, transform: Transform, note?: TesselNode): [Transform, TesselNode | undefined] =>
     options.hidden?.has(id) ? [{ ...transform, scale: [0, 0, 0] }, { ...note, showScale: transform.scale }] : [transform, note];
   // Parents may come later in the outliner than their children.
-  const place =(id: string): Transform | null => {
+  const place = (id: string): Transform | null => {
     if (!hierarchy.has(id)) return null;
     const known = frames.get(id);
     if (known) return known;

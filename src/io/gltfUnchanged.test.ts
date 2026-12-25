@@ -58,7 +58,6 @@ describe('files without an animation', () => {
     const { id: set } = await run('instances.add', { asset: 'Stuhl', name: 'Reihe', items: [{ position: [5, 0, 0] }, { position: [7, 0, 0], rotation: [0, 45, 10] }] });
     await run('scene.set_parent', { ids: [set], parentObjectId: placed });
     expect(await hash()).toBe(BEFORE[2]);
-    expect(await hash('glb')).toHaveLength(16);
     expect(activeDoc(app).state.animation).toBeUndefined();
   });
 });

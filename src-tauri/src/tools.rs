@@ -134,8 +134,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         keyframe animation of the document as one glTF animation (position, rotation, scale and visibility of \
         objects, its duration is frameCount / fps); animations false writes the static pose only. Missing parent \
         folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
-        selectionOnly } and, if something could not be written (camera keys, animation of single instances, any \
-        animation in .obj, .stl, .ply or .usdz), warnings (a list of sentences); files lists the absolute path of \
+        selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
+        visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
+        .ply or .usdz), warnings (a list of sentences); files lists the absolute path of \
         every file written (the main file first). This does not save the project - use file_save for that.",
       input_schema: json!({
         "type": "object",

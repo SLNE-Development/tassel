@@ -18,12 +18,12 @@
 //
 // Times are frame / fps. glTF has no duration, loaders take the time of the last key: keys after `frameCount` are cut,
 // every channel ends with a key at `frameCount` that holds the value there (a key the user puts there closes a loop).
-import { animatedState, evaluateTrack, holdsBefore } from '../core/animation';
+import { evaluateTrack, holdsBefore, worldTransformAt } from '../core/animation';
 import { shownLaterIds } from '../core/animationShown';
 import { combine } from '../core/assets/model';
 import { ancestorsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, localTransform, parentOf } from '../core/hierarchy';
 import { own } from '../core/state';
-import type { DocState, ExportFormat, InstanceItem, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
+import type { Animation, DocState, ExportFormat, InstanceItem, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
 import type { NodeOptions, NodePlan, TesselNode } from './gltfNodes';
 
 type Json = Record<string, unknown>;
@@ -63,14 +63,12 @@ function hasPieces(source: DocState, obj: SceneObject): boolean {
 /**
  * Which objects need nodes of their own, which need their scale apart from their hierarchy node (anything that has
  * something below it and a scale that is not uniform at some frame, or that is hidden at some frame), and which are
- * hidden in the document but written because a key shows them. Null for a document without animation.
+ * hidden in the document but written because a key shows them. For ONE `animation` (a clip); the results of several are merged by the caller.
  */
-export function planMotion(source: DocState, ids?: readonly string[]): Motion | null {
-  const animation = source.animation;
-  if (!animation) return null;
+export function planMotion(source: DocState, animation: Animation, ids?: readonly string[]): Motion {
   const { tracks, frameCount } = animation;
   const only = ids ? new Set(ids) : null;
-  const shown = new Set(shownLaterIds(source, ids));
+  const shown = new Set(shownLaterIds(source, ids, animation));
   const warnings: string[] = [];
   if (animation.camera.length > 0) warnings.push(`The ${animation.camera.length} camera key(s) are not exported: glTF has no animation of the editor camera.`);
 
@@ -118,10 +116,10 @@ export function planMotion(source: DocState, ids?: readonly string[]): Motion | 
     for (const key of keys) if (key.frame <= frameCount) frames.add(key.frame);
   }
   if (watched.length > 0) {
+    const base: DocState = { ...source, animation };
     for (const frame of [...frames].sort((a, b) => a - b)) {
-      const at = animatedState(source, frame);
       for (const id of watched) {
-        const t = at.objects[id].transform;
+        const t = worldTransformAt(base, id, frame);
         if (!split.has(id) && (hasZeroScale(t) || !isUniformScale(t.scale))) split.add(id);
       }
     }
@@ -258,9 +256,7 @@ interface Job {
  * Writes the animation of the document as a glTF animation for the nodes of `plan`: null if nothing in it moves. `add`
  * puts accessor data into the binary buffer. Things that cannot be written are added to `warnings`.
  */
-export function writeAnimation(source: DocState, plan: NodePlan, add: AccessorSink, warnings: string[], name = 'Animation'): Json | null {
-  const animation = source.animation;
-  if (!animation) return null;
+export function writeAnimation(source: DocState, animation: Animation, plan: NodePlan, add: AccessorSink, warnings: string[], name = 'Animation'): Json | null {
   const { tracks, frameCount: end, fps } = animation;
   const written: Written[] = [];
   const jobs: Job[] = [];
@@ -469,43 +465,37 @@ export function writeAnimation(source: DocState, plan: NodePlan, add: AccessorSi
     );
   }
 
-  const world = (at: DocState, id: string) => at.objects[id].transform;
-  const frameOf = (at: DocState, id: string): Transform => (plan.objects.get(id)?.split ? { ...world(at, id), scale: UNIT } : world(at, id));
-  function sample(j: Job, at: DocState): Sample {
-    const obj = at.objects[j.id];
+  // Only what a job depends on is evaluated at a frame: its object and the ones above it, not the whole document.
+  const base: DocState = { ...source, animation };
+  const worldAt = (id: string, frame: number) => worldTransformAt(base, id, frame);
+  const frameOf = (id: string, frame: number): Transform => (plan.objects.get(id)?.split ? { ...worldAt(id, frame), scale: UNIT } : worldAt(id, frame));
+  function sample(j: Job, frame: number): Sample {
+    const obj = source.objects[j.id];
+    const track = own(tracks, j.id);
     let t: Transform;
-    if (j.kind === 'inner') t = { position: [0, 0, 0], rotation: [0, 0, 0], scale: obj.transform.scale };
-    else if (j.kind === 'piece') t = localTransform(frameOf(at, j.id), j.item ? combine(obj.transform, j.item) : obj.transform);
+    if (j.kind === 'inner') t = { position: [0, 0, 0], rotation: [0, 0, 0], scale: worldAt(j.id, frame).scale };
+    else if (j.kind === 'piece') t = localTransform(frameOf(j.id, frame), j.item ? combine(worldAt(j.id, frame), j.item) : worldAt(j.id, frame));
     else {
       const parent = parentOf(source, j.id);
-      t = parent ? localTransform(frameOf(at, parent.id), frameOf(at, j.id)) : frameOf(at, j.id);
+      t = parent ? localTransform(frameOf(parent.id, frame), frameOf(j.id, frame)) : frameOf(j.id, frame);
     }
-    return { position: t.position, rotation: quatOf(t.rotation), scale: j.vis && !obj.visible ? [0, 0, 0] : t.scale };
-  }
-  function sweep(todo: Map<number, Job[]>) {
-    for (const frame of [...todo.keys()].sort((a, b) => a - b)) {
-      const at = animatedState(source, frame);
-      for (const j of todo.get(frame)!) j.samples.set(frame, sample(j, at));
-    }
+    const visible = j.vis && track ? evaluateTrack(track, obj.transform, obj.visible, frame).visible : obj.visible;
+    return { position: t.position, rotation: quatOf(t.rotation), scale: j.vis && !visible ? [0, 0, 0] : t.scale };
   }
   const sorted = (j: Job) => [...j.samples.keys()].sort((a, b) => a - b);
-  let todo = new Map<number, Job[]>();
-  for (const j of live) for (const frame of j.frames) todo.set(frame, [...(todo.get(frame) ?? []), j]);
-  for (let round = 0; todo.size > 0 && round < 4; round++) {
-    sweep(todo);
+  for (const j of live) {
+    for (const frame of j.frames) j.samples.set(frame, sample(j, frame));
     // Rotations about 180 degrees apart from one sample to the next: sampled again in between.
-    todo = new Map();
-    for (const j of live) {
-      if (!j.wants.rotation) continue;
+    for (let round = 0; j.wants.rotation && round < 4; round++) {
       const frames = sorted(j);
       const quats = frames.map((f) => [...j.samples.get(f)!.rotation] as Quat);
       sameSide(quats);
+      const middles: number[] = [];
       for (let i = 0; i + 1 < frames.length; i++) {
-        if (Math.abs(dot4(quats[i], quats[i + 1])) < OPPOSITE && frames[i + 1] - frames[i] > 0.02) {
-          const middle = (frames[i] + frames[i + 1]) / 2;
-          todo.set(middle, [...(todo.get(middle) ?? []), j]);
-        }
+        if (Math.abs(dot4(quats[i], quats[i + 1])) < OPPOSITE && frames[i + 1] - frames[i] > 0.02) middles.push((frames[i] + frames[i + 1]) / 2);
       }
+      if (middles.length === 0) break;
+      for (const frame of middles) j.samples.set(frame, sample(j, frame));
     }
   }
 

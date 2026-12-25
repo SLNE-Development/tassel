@@ -1,6 +1,6 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
-import type { DocState, Material, Texture } from '../core/types';
+import type { Animation, DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
 import { planMotion, writeAnimation } from './gltfAnimation';
 import { SCENE_NAME, planNodes, type NodeOptions, type NodePlan } from './gltfNodes';
@@ -78,7 +78,7 @@ class Buffer {
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
  */
-async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; warnings: string[] }) {
+async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; animations: readonly Animation[]; warnings: string[] }) {
   const buffer = new Buffer();
   const meshes: Json[] = [];
   const materials: Json[] = [];
@@ -213,7 +213,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   // --- Nodes: groups, objects and their parents (gltfNodes.ts) -----------------------------------
   for (const { node, parts, name } of plan.meshes) node.mesh = await addMesh(parts, name);
   // The animation of the document (gltfAnimation.ts), after the nodes it moves.
-  const animation = animate ? writeAnimation(animate.source, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), animate.warnings) : null;
+  const animations = (animate?.animations ?? []).flatMap((animation) => writeAnimation(animate!.source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), animate!.warnings) ?? []);
 
   const json: Json = {
     asset: { version: '2.0', generator: 'Tessel', ...(plan.hierarchy ? { extras: { tessel: { hierarchy: true } } } : {}) },
@@ -227,7 +227,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   };
   // Only empties: glTF does not allow empty lists.
   for (const key of ['meshes', 'materials', 'accessors', 'bufferViews']) if ((json[key] as Json[]).length === 0) delete json[key];
-  if (animation) json.animations = [animation];
+  if (animations.length > 0) json.animations = animations;
   if (textures.length > 0) {
     json.textures = textures;
     json.images = images;
@@ -281,11 +281,14 @@ export interface GltfOptions extends NodeOptions {
 /** The nodes of a file, and what its animation needs, which also decides which objects get a node of their own. */
 function planned(state: DocState, items: readonly ExportItem[], options: GltfOptions) {
   const source = options.source ?? state;
-  const motion = options.animations === false ? null : planMotion(source, options.ids);
+  // One plan per animation, merged: the nodes have to suit all of them.
+  const animations = options.animations === false || !source.animation ? [] : [source.animation];
+  const motions = animations.map((animation) => planMotion(source, animation, options.ids));
   const warnings = options.warnings ?? [];
-  warnings.push(...(motion?.warnings ?? []));
-  const nodeOptions = motion ? { ...options, own: new Set([...(options.own ?? []), ...motion.nodes.own]), split: new Set([...(options.split ?? []), ...motion.nodes.split]), hidden: motion.nodes.hidden } : options;
-  return { plan: planNodes(source, state, items, nodeOptions), animate: motion ? { source, warnings } : undefined };
+  for (const motion of motions) warnings.push(...motion.warnings);
+  const union = (first: ReadonlySet<string> | undefined, more: readonly ReadonlySet<string>[]) => new Set([...(first ?? []), ...more.flatMap((set) => [...set])]);
+  const nodeOptions = motions.length > 0 ? { ...options, own: union(options.own, motions.map((m) => m.nodes.own)), split: union(options.split, motions.map((m) => m.nodes.split)), hidden: union(undefined, motions.map((m) => m.nodes.hidden)) } : options;
+  return { plan: planNodes(source, state, items, nodeOptions), animate: motions.length > 0 ? { source, animations, warnings } : undefined };
 }
 
 /** GLB: one self-contained binary file, images stored as they are. */

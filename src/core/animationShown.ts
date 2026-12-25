@@ -1,19 +1,23 @@
 // Objects that are hidden in the document and that a visibility key shows later. DOM-free.
+import { holdsBefore, visibleAt } from './animation';
 import { own } from './state';
-import type { DocState } from './types';
+import type { Animation, DocState } from './types';
 
 /**
- * Ids (in outliner order, limited to `ids` if given) of the objects whose static flag says hidden but that a
- * visibility key shows at some frame of the animation (0 .. frameCount, the end of the animation included).
- * Exports that write the animation have to include them, although `visible` is false.
+ * Ids (in outliner order, limited to `ids` if given) of the objects whose static flag says hidden but that the
+ * animation shows at some frame 0 .. frameCount (the end included). Exports that write the animation have to include
+ * them, although `visible` is false. A value that holds before the first key counts, also if that key lies after the end.
  */
-export function shownLaterIds(state: Pick<DocState, 'objects' | 'order' | 'animation'>, ids?: readonly string[]): string[] {
-  const animation = state.animation;
+export function shownLaterIds(state: Pick<DocState, 'objects' | 'order' | 'animation'>, ids?: readonly string[], animation: Animation | undefined = state.animation): string[] {
   if (!animation) return [];
   const only = ids ? new Set(ids) : null;
   return state.order.filter((id) => {
     const obj = state.objects[id];
-    if (!obj || obj.visible || (only && !only.has(id))) return false;
-    return own(animation.tracks, id)?.visible?.some((key) => key.value && key.frame <= animation.frameCount) ?? false;
+    const track = own(animation.tracks, id);
+    const keys = track?.visible;
+    if (!obj || obj.visible || (only && !only.has(id)) || !keys || keys.length === 0) return false;
+    // The value is that of the last key at or before a frame: it only changes at keys, so frame 0 and the key frames tell.
+    const hold = holdsBefore(track, 'visible');
+    return [0, ...keys.map((key) => key.frame)].some((frame) => frame <= animation.frameCount && visibleAt(keys, frame, hold, false));
   });
 }
