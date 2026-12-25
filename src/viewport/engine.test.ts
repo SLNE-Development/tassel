@@ -54,7 +54,9 @@ vi.mock('three/webgpu', async (importOriginal) => {
     readonly backend = { isWebGPUBackend: true };
     readonly reversedDepthBuffer = true;
     readonly render = vi.fn();
-    onDeviceLost: (info: { message: string }) => void = vi.fn();
+    /** three's own handler, which the engine must keep calling. */
+    readonly threeHandler = vi.fn();
+    onDeviceLost: (info: { message: string }) => void = this.threeHandler;
     private pixelRatio = 1;
     init = () => Promise.resolve();
     setPixelRatio(ratio: number) {
@@ -351,5 +353,35 @@ describe('a rebuilt engine', () => {
     engine.importCameras(poses);
 
     expect(engine.service.getCamera()).toEqual({ position: [1, 2, 3], target: [0, 1, 0] });
+  });
+});
+
+describe('a lost graphics device', () => {
+  const lose = () => inside.renderer.onDeviceLost({ message: 'GPU reset' });
+
+  it('reaches three\'s own handler and makes the engine unavailable', async () => {
+    const unavailable = vi.fn();
+    engine.dispose();
+    engine = new ViewportEngine(document.createElement('div') as unknown as HTMLElement, unavailable);
+    inside = engine;
+    await inside.ready;
+    lose();
+
+    expect(inside.renderer.threeHandler).toHaveBeenCalledWith({ message: 'GPU reset' });
+    expect(unavailable).toHaveBeenCalledWith(expect.objectContaining({ reason: 'lost', detail: 'GPU reset' }));
+    await expect(engine.service.screenshot({ width: 64, height: 64, view: 'current', fit: false })).rejects.toThrow('The graphics device was lost (GPU reset).');
+  });
+
+  it('is only passed to three after dispose', async () => {
+    const unavailable = vi.fn();
+    engine.dispose();
+    engine = new ViewportEngine(document.createElement('div') as unknown as HTMLElement, unavailable);
+    inside = engine;
+    await inside.ready;
+    engine.dispose();
+    lose();
+
+    expect(inside.renderer.threeHandler).toHaveBeenCalledTimes(1);
+    expect(unavailable).not.toHaveBeenCalled();
   });
 });

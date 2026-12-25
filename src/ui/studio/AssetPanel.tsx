@@ -8,6 +8,16 @@ import { notifySuccess } from '../toast';
 import { ColorRow, FieldRow, smallButton } from './fields';
 import { run } from './studioUi';
 
+/** A moved parameter slider. The value is read now: React may run the updater after currentTarget is cleared. */
+export function sliderMoved(
+  event: { currentTarget: { value: string } | null },
+  key: string,
+  setValues: (update: (values: Record<string, number | string>) => Record<string, number | string>) => void,
+): void {
+  const next = Number(event.currentTarget!.value);
+  setValues((values) => ({ ...values, [key]: next }));
+}
+
 export function AssetPanel() {
   const tt = useT();
   const t = tt.studio.asset;
@@ -51,11 +61,7 @@ export function AssetPanel() {
                   max={param.max}
                   step={param.step}
                   value={v}
-                  onChange={(e) => {
-                    // Read before the updater: React may run it after currentTarget is cleared.
-                    const next = Number(e.currentTarget.value);
-                    setValues((s) => ({ ...s, [param.key]: next }));
-                  }}
+                  onChange={(e) => sliderMoved(e, param.key, setValues)}
                 />
                 <span className="tnum w-10 shrink-0 text-right text-[calc(11.5px*var(--font-scale))] text-dim">{Number.isInteger(v) ? v : v.toFixed(2)}</span>
               </div>
