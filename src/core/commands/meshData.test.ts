@@ -141,6 +141,9 @@ const rows: Row[] = [
   { command: 'mesh.delete', carries: true, apply: edit('face', [4], 'mesh.delete'), seams: 2, sharp: 2, linear: true },
   { command: 'mesh.dissolve', carries: true, apply: edit('edge', [[6, 7]], 'mesh.dissolve'), seams: 0, sharp: 1 },
   { command: 'mesh.dissolve', carries: true, note: 'without cleanup', apply: edit('edge', [[6, 7]], 'mesh.dissolve', { cleanup: false }), seams: 1, sharp: 2 },
+  // The loose face keeps its marked edges, and so does the face it came loose from.
+  { command: 'mesh.rip', carries: true, apply: edit('face', [4], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
+  { command: 'mesh.rip', carries: true, note: 'a vertex', apply: edit('vertex', [6], 'mesh.rip'), seams: 4, sharp: 2, linear: true },
   { command: 'mesh.transform', carries: true, sameCorners: true, apply: edit('face', [4], 'mesh.transform', { translate: [0, 1, 0] }), seams: 2, sharp: 2 },
   { command: 'mesh.flip_normals', carries: true, apply: edit('face', [4], 'mesh.flip_normals'), seams: 2, sharp: 2, linear: true },
   {

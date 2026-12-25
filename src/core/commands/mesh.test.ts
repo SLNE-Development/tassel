@@ -170,7 +170,7 @@ describe('everything else requires edit mode', () => {
         'mesh.select_less', 'mesh.select_loop', 'mesh.select_ring', 'mesh.select_by', 'mesh.get_elements',
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
-        'mesh.dissolve',
+        'mesh.dissolve', 'mesh.rip',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -180,7 +180,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
@@ -738,6 +738,50 @@ describe('mesh.transform with objectId and vertices', () => {
     expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
     expect(app.activeDocId).toBe(second);
     expect(mesh()).toBe(untouched);
+  });
+});
+
+describe('mesh.rip', () => {
+  it('vertex mode: every face at the vertex gets its own copy, selected afterwards', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [6] });
+    const before = mesh();
+    const result = await run('mesh.rip');
+    expect(result).toMatchObject({ vertices: 10, faces: 6, selected: 2, elementMode: 'vertex' });
+    expect(edit().vertices).toEqual([8, 9]);
+    expect(positionsOf([6, 8, 9])).toEqual([before.positions.slice(18, 21), before.positions.slice(18, 21), before.positions.slice(18, 21)]);
+    expect(result.selectionBounds.min).toEqual(result.selectionBounds.max);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().vertices).toEqual([6]);
+  });
+
+  it('edge mode tears along the selected edges and selects the edges at the copies', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7], [3, 7]] });
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 9, elementMode: 'edge', selected: 2 });
+    expect(edit().edges).toEqual([[6, 8], [3, 8]]);
+  });
+
+  it('face mode lets the selected faces come loose', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [4] });
+    const before = mesh();
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 12, faces: 6, elementMode: 'face', selected: 1 });
+    expect(edit().faces).toEqual([4]);
+    expect(mesh().faces[4].every((v) => v >= 8)).toBe(true);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+  });
+
+  it('fails when nothing separates and changes nothing', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = app;
+    await expect(run('mesh.rip')).rejects.toThrow('Nothing to rip');
+    await run('mesh.select_none');
+    await expect(run('mesh.rip')).rejects.toThrow('at least one selected edge');
+    expect(mesh()).toBe(before.docs[before.activeDocId].state.objects[cube].mesh);
   });
 });
 

@@ -9,11 +9,13 @@ import { fillFace } from '../mesh/ops/fill';
 import { flipFaces } from '../mesh/ops/flip';
 import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
+import { ripEdges } from '../mesh/ops/rip';
 import { subdivideFaces } from '../mesh/ops/subdivide';
 import { transformVertices } from '../mesh/ops/transform';
 import { carried, type MeshOpResult } from '../mesh/ops/types';
 import type { MeshSources } from '../mesh/attributes';
-import { meshStats } from '../mesh/polymesh';
+import { edges as meshEdges, meshStats } from '../mesh/polymesh';
+import { edgeFaces, makeEdge } from '../mesh/topology';
 import {
   checkElements,
   combineSelection,
@@ -578,6 +580,43 @@ export const meshCommands = [
             ? dissolveEdges(mesh, selected as Edge[], p)
             : dissolveFaces(mesh, selected as number[]);
       return { ...applyOp(ctx, result), skipped: result.skipped };
+    },
+  }),
+
+  defineCommand({
+    id: 'mesh.rip',
+    title: 'Aufreißen',
+    description:
+      'Tear the mesh open at the selection so that the faces on the two sides no longer share vertices. ' +
+      'Vertex mode: every face at a selected vertex gets its own copy of it ("rip apart"). ' +
+      'Edge mode: the mesh opens along the selected edges. ' +
+      'Face mode: the selected faces come loose from the rest along the outline of the selection. ' +
+      'The wedge with the lowest face index keeps the original vertices (in face mode the lowest unselected face), the others get copies at the same place. ' +
+      'An inner vertex at the end of a cut chain stays shared (a slit); a vertex on the outline of the mesh with one cut edge splits. ' +
+      'Fails with "nothing to rip" if the faces stay joined (e.g. one inner edge). Positions do not change: move one side afterwards with mesh.transform. ' +
+      `${afterwards} the copies (vertex mode), the edges that use them (edge mode) or the loose faces (face mode). ${keepsUvs}`,
+    params: z.object({}),
+    run(ctx) {
+      const { edit, mesh } = requireEdit(docState(ctx));
+      if (edit.elementMode === 'vertex') {
+        const set = new Set(selectedVertices(mesh, edit));
+        if (set.size === 0) throw new Error('mesh.rip needs at least one selected vertex');
+        return applyOp(ctx, ripEdges(mesh, meshEdges(mesh).filter(([a, b]) => set.has(a) || set.has(b))));
+      }
+      if (edit.elementMode === 'edge') {
+        if (edit.edges.length === 0) throw new Error('mesh.rip needs at least one selected edge');
+        return applyOp(ctx, ripEdges(mesh, edit.edges));
+      }
+      const faces = requireFaces(mesh, edit, 'mesh.rip');
+      const region = new Set(faces);
+      // The outline of the region: edges between a selected and an unselected face.
+      const outline = [...edgeFaces(mesh)]
+        .filter(([, list]) => list.length === 2 && list.filter((f) => region.has(f)).length === 1)
+        .map(([key]) => {
+          const [a, b] = key.split(':').map(Number);
+          return makeEdge(a, b);
+        });
+      return applyOp(ctx, ripEdges(mesh, outline, faces));
     },
   }),
 
