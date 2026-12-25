@@ -552,17 +552,24 @@ export const meshCommands = [
       'Applied in the order scale, rotate, translate. `translate` is an offset in meters, `rotate` Euler XYZ angles in degrees, `scale` a factor per axis. ' +
       'Rotation and scaling happen about `pivot`, which defaults to the centre of the bounding box of the selected vertices ' +
       '(so scale [0.5,0.5,0.5] shrinks a face in place, scale [1,0,1] flattens the selection in Y). ' +
-      'The topology, the selection and the UVs do not change. Returns the mesh statistics and `selectionBounds` { min, max }: the bounding box of the selection after the move, in the LOCAL space of the object.',
+      'The topology, the selection and the UVs do not change. Returns the mesh statistics and `selectionBounds` { min, max }: the bounding box of the selection after the move, in the LOCAL space of the object. ' +
+      'With `vertices` those vertices move instead of the selection (which stays as it is); with `objectId` the command fails unless that object is the one in edit mode.',
     params: z.object({
       translate: vec3.optional(),
       rotate: vec3.optional().describe('Euler XYZ in degrees'),
       scale: vec3.optional(),
-      pivot: vec3.optional().describe('Local-space centre for rotate and scale. Defaults to the centre of the selection.'),
+      pivot: vec3.optional().describe('Local-space centre for rotate and scale. Defaults to the centre of the moved vertices.'),
+      objectId: z.string().optional().describe('The object the caller means to change (id or name). It must be the one in edit mode.'),
+      vertices: z.array(index).optional().describe('Indices of the vertices to move. Default: the vertices of the selection.'),
     }),
     run(ctx, p) {
-      const { edit, mesh } = requireEdit(docState(ctx));
+      const state = docState(ctx);
+      const { edit, mesh } = requireEdit(state);
+      if (p.objectId !== undefined && resolveObjectId(state, p.objectId) !== edit.objectId) {
+        throw new Error(`mesh.transform: "${p.objectId}" is not the object in edit mode ("${state.objects[edit.objectId].name}")`);
+      }
       if (!p.translate && !p.rotate && !p.scale) throw new Error('Give at least one of translate, rotate or scale');
-      const vertices = selectedVertices(mesh, edit);
+      const vertices = p.vertices ?? selectedVertices(mesh, edit);
       if (vertices.length === 0) throw new Error('mesh.transform: nothing is selected');
       return applyOp(ctx, transformVertices(mesh, vertices, p), true);
     },

@@ -1,0 +1,70 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setFrame } from '../../app/playback';
+import { execute, selectDocState, useApp } from '../../app/store';
+import { DEFAULT_FPS } from '../../core/animation';
+import { createAppState } from '../../core/state';
+
+// The UI modules read `window` while loading; tests run in node.
+vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
+
+const { CAMERA_ROW, deleteKey, fps, isKeyShown, pickKey, selectedKey, useTimeline } = await import('./timelineActions');
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const run = (id: string, params?: unknown): Promise<any> => execute(id, params);
+const doc = () => selectDocState(useApp.getState());
+
+beforeEach(() => {
+  useApp.setState(createAppState(), true);
+  useTimeline.setState({ selectedKey: null });
+});
+
+describe('frames per second of a document without animation (#90)', () => {
+  it('falls back to the default frame rate', () => {
+    expect(doc().animation).toBeUndefined();
+    expect(fps()).toBe(DEFAULT_FPS);
+  });
+});
+
+describe('isKeyShown', () => {
+  it('needs the same document and a listed row', () => {
+    expect(isKeyShown({ doc: 'a', row: 'x', frame: 1 }, 'a', ['x'])).toBe(true);
+    expect(isKeyShown({ doc: 'a', row: 'x', frame: 1 }, 'a', ['y'])).toBe(false);
+    expect(isKeyShown({ doc: 'a', row: 'x', frame: 1 }, 'b', ['x'])).toBe(false);
+    expect(isKeyShown({ doc: 'a', row: CAMERA_ROW, frame: 1 }, 'a', [])).toBe(true);
+    expect(isKeyShown({ doc: 'a', row: CAMERA_ROW, frame: 1 }, 'b', [])).toBe(false);
+  });
+});
+
+describe('the remembered key marker (#228)', () => {
+  it('is forgotten when another object is selected, so Delete keyframe acts on the shown key', async () => {
+    const a = (await run('scene.add_primitive', { type: 'cube', name: 'A' })).id as string;
+    for (const frame of [10, 40]) await run('anim.set_pose', { frame, items: [{ id: a }] });
+    const b = (await run('scene.add_primitive', { type: 'cube', name: 'B' })).id as string;
+    await run('anim.set_pose', { frame: 40, items: [{ id: b }] });
+
+    // The user clicked A's key on frame 10 while A was shown, then selected B.
+    useTimeline.setState({ selectedKey: pickKey(a, 10) });
+    useApp.setState((s) => ({ docs: { ...s.docs, [s.activeDocId]: { ...s.docs[s.activeDocId], state: { ...s.docs[s.activeDocId].state, selection: [b] } } } }));
+    expect(selectedKey()).toBeNull();
+
+    setFrame(40);
+    await deleteKey();
+    const tracks = doc().animation!.tracks;
+    expect(tracks[a]?.position?.map((k) => k.frame)).toEqual([10, 40]);
+    expect(tracks[b]?.position ?? []).toHaveLength(0);
+  });
+
+  it('does not match the camera key of another document', async () => {
+    await run('anim.set_camera_key', { frame: 0, position: [0, 0, 5], target: [0, 0, 0], fov: 50 });
+    const first = useApp.getState().activeDocId;
+    useTimeline.setState({ selectedKey: pickKey(CAMERA_ROW, 0) });
+    expect(selectedKey()?.doc).toBe(first);
+
+    const second = (await run('document.new', { name: 'Second' })).id as string;
+    await run('anim.set_camera_key', { frame: 0, position: [0, 0, 5], target: [0, 0, 0], fov: 50 });
+    expect(useApp.getState().activeDocId).toBe(second);
+    expect(selectedKey()).toBeNull();
+    await deleteKey();
+    expect(doc().animation!.camera).toHaveLength(1);
+  });
+});
