@@ -7,6 +7,12 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    # src/render needs WebGLPathTracer, which three-gpu-pathtracer 0.0.29 removed (see issue 333).
+    ignore:
+      - dependency-name: three-gpu-pathtracer
+        versions: [">=0.0.29"]
+      - dependency-name: three-mesh-bvh
+        versions: [">=0.10.0"]
 
   - package-ecosystem: cargo
     directory: /src-tauri
