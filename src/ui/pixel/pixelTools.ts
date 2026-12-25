@@ -5,6 +5,7 @@ import { frameHeight } from '../../core/minecraft/paintRegions';
 import type { PixelOp, PixelPaint, PixelRect, Px, SelectionShape, SelectMode } from '../../core/pixelOps';
 import type { CuboidFaceName, Texture } from '../../core/types';
 import { maskToShape, rgbToHex, selectionMask } from '../../imaging/pixelArt';
+import { wrapStroke } from './editorMath';
 import { pixelSession } from './pixelSession';
 import { shownFrame, usePixel, type PixelSelection, type PixelTool, type PixelUiState } from './pixelStore';
 
@@ -21,6 +22,8 @@ export interface PixelPointer {
   readonly shift: boolean;
   readonly ctrl: boolean;
   readonly alt: boolean;
+  /** The 2D editor's tiled view: a stroke's positions go on beyond the edges of the tile it began in. */
+  readonly tiled?: boolean;
   /** The 3D view: the element face under the pointer. */
   readonly face?: { readonly elementId: string; readonly face: CuboidFaceName };
 }
@@ -36,7 +39,7 @@ interface Target {
 }
 
 type Drag = { readonly on: Target } & (
-  | { kind: 'stroke'; tool: 'brush' | 'eraser' | 'copy'; points: Px[]; breaks: number[]; face: string | null; offset?: Px }
+  | { kind: 'stroke'; tool: 'brush' | 'eraser' | 'copy'; points: Px[]; breaks: number[]; face: string | null; offset?: Px; tile?: PixelRect }
   | { kind: 'span'; tool: 'shape' | 'gradient'; from: Px; to: Px; shift: boolean }
   | { kind: 'select'; from: Px; to: Px; points: Px[]; mode: SelectMode; base: PixelSelection | null }
   | { kind: 'move'; from: Px; dx: number; dy: number; copy: boolean; selection: SelectionShape[] }
@@ -120,6 +123,12 @@ class PixelToolController {
     return { docId: useApp.getState().activeDocId, textureId: pixelSession.texture!.id, layerId: pixelSession.layerId, frame: this.frame(), within: shownWithin() };
   }
 
+  /** What a stroke of the tiled view wraps into: the frame it began in. */
+  private tile(p: PixelPointer, on: Target): PixelRect | undefined {
+    if (!p.tiled) return undefined;
+    return { x: 0, y: on.within?.y ?? 0, width: pixelSession.width, height: on.within?.height ?? pixelSession.height };
+  }
+
   /** False once the drag's image is not the one chosen and loaded any more. A repainted texture still is. */
   private stillOn(on: Target): boolean {
     // The document counts too: texture ids repeat across documents (a project opened twice).
@@ -156,8 +165,10 @@ class PixelToolController {
     switch (ui.tool) {
       case 'brush':
       case 'eraser': {
-        const points: Px[] = p.shift && last && sameImage ? [last.at, at] : [at];
-        this.drag = { on, kind: 'stroke', tool: ui.tool, points, breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null };
+        const line = p.shift && last && sameImage;
+        const points: Px[] = line ? [last.at, at] : [at];
+        // A Shift+click line stays inside the texture: it is drawn between two of its pixels.
+        this.drag = { on, kind: 'stroke', tool: ui.tool, points, breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, tile: line ? undefined : this.tile(p, on) };
         break;
       }
       case 'copy': {
@@ -168,7 +179,7 @@ class PixelToolController {
         const source = ui.copySource;
         if (!source) return;
         const offset: Px | undefined = ui.copyMode === 'copy' ? [source.at[0] - at[0], source.at[1] - at[1]] : undefined;
-        this.drag = { on, kind: 'stroke', tool: 'copy', points: [at], breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, offset };
+        this.drag = { on, kind: 'stroke', tool: 'copy', points: [at], breaks: [], face: p.face ? `${p.face.elementId}/${p.face.face}` : null, offset, tile: this.tile(p, on) };
         break;
       }
       case 'fill':
@@ -247,7 +258,10 @@ class PixelToolController {
       pixelSession.show(null);
       return;
     }
-    if (drag.kind === 'stroke') this.lastPoint = { at: drag.points[drag.points.length - 1], on: drag.on };
+    if (drag.kind === 'stroke') {
+      const points = commit.params.points as Px[];
+      this.lastPoint = { at: points[points.length - 1], on: drag.on };
+    }
     if (drag.kind === 'move' && ui.selection) this.shiftSelection(drag.dx, drag.dy, drag.on.within);
     void pixelSession.commit(commit.id, commit.params);
   }
@@ -267,7 +281,9 @@ class PixelToolController {
     const common = { ...(selection ? { selection } : {}) };
     switch (drag.kind) {
       case 'stroke': {
-        const lines = { points: drag.points, ...(drag.breaks.length ? { breaks: drag.breaks } : {}), size: ui.size, shape: ui.shape };
+        const perfect = drag.tool !== 'copy' && ui.pixelPerfect;
+        const path = drag.tile ? wrapStroke(drag.points, drag.breaks, drag.tile, perfect && ui.size === 1) : drag;
+        const lines = { points: path.points, ...(path.breaks.length ? { breaks: path.breaks } : {}), size: ui.size, shape: ui.shape };
         if (drag.tool === 'copy') {
           const source = ui.copySource!;
           return {
@@ -278,7 +294,7 @@ class PixelToolController {
         const mirror = mirrorParam(ui);
         return {
           id: 'paint.pixel_stroke',
-          params: { ...lines, pixelPerfect: ui.pixelPerfect, ...paintOf(ui, drag.tool === 'eraser' || ui.eraseMode), ...(mirror ? { mirror, frame } : {}), ...common },
+          params: { ...lines, pixelPerfect: perfect && !drag.tile, ...paintOf(ui, drag.tool === 'eraser' || ui.eraseMode), ...(mirror ? { mirror, frame } : {}), ...common },
         };
       }
       case 'span': {
