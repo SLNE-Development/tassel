@@ -183,3 +183,22 @@ describe('vanilla textures', () => {
     vi.doUnmock('../mcassets');
   });
 });
+
+describe('outdated textures', () => {
+  it('remembers marks per document and texture until cleared, and tells of new ones only', async () => {
+    const { textureLibrary, onOutdatedMark, onLibraryChange } = await load();
+    const marks: string[] = [];
+    let changes = 0;
+    onOutdatedMark((documentId, textureId, data) => marks.push(`${documentId}/${textureId}/${data}`));
+    onLibraryChange(() => changes++);
+    textureLibrary.markOutdated('d', 't', 'old');
+    textureLibrary.markOutdated('d', 't', 'old');
+    textureLibrary.markOutdated('d', 't', 'older');
+    expect(marks).toEqual(['d/t/old', 'd/t/older']);
+    expect(textureLibrary.isMarkedOutdated('d', 't', 'old')).toBe(true);
+    expect(textureLibrary.isMarkedOutdated('other', 't', 'old')).toBe(false);
+    textureLibrary.clearOutdated('d', 't');
+    expect(textureLibrary.isMarkedOutdated('d', 't', 'older')).toBe(false);
+    expect(changes).toBe(3);
+  });
+});

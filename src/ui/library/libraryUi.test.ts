@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, services, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
+import type { LibraryEntry } from '../../core/textureLibrary';
 import type { Services } from '../../core/types';
 import { createImagingService } from '../../imaging/service';
-import { addLibraryTexture, importIntoLibrary } from './libraryUi';
+import { addLibraryTexture, importIntoLibrary, linkStatus, takeLibraryVersion } from './libraryUi';
 
 const project = vi.hoisted(() => ({ id: 'first' }));
 vi.mock('../../texlib', () => ({ libraryProject: () => Promise.resolve({ id: project.id }) }));
@@ -58,5 +59,32 @@ describe('library actions', () => {
     }));
     expect(await importIntoLibrary(files, 'minecraft', 'block')).toBe(2);
     expect(written).toEqual([undefined, 'project:first']);
+  });
+});
+
+describe('outdated textures', () => {
+  const link = { namespace: 'minecraft', path: 'block/a' };
+  const texture = { id: 't', data: 'old', link };
+  const marked = { baseline: () => 'new', isMarkedOutdated: (documentId: string) => documentId === 'd' };
+  const entry = { readOnly: false } as LibraryEntry;
+
+  it('shows as outdated in the document the image was kept in', () => {
+    expect(linkStatus(marked, 'd', texture, entry, true)).toBe('outdated');
+    expect(linkStatus(marked, 'other', texture, entry, true)).toBe('linked');
+    expect(linkStatus({ ...marked, baseline: () => 'old' }, 'd', texture, entry, true)).toBe('linked');
+    expect(linkStatus(marked, 'd', texture, null, true)).toBe('missing');
+  });
+
+  it('takes the library version in that document, even from another tab', async () => {
+    useApp.setState(createAppState(), true);
+    services.imaging = createImagingService();
+    const old = await services.imaging.blank(16, 16, '#000000');
+    const data = await services.imaging.blank(16, 16, '#ffffff');
+    services.textureLibrary = { read: async () => ({ entry: { animation: null }, data }) } as unknown as Services['textureLibrary'];
+    const { id } = (await execute('texture.add', { name: 'a', mimeType: 'image/png', data: old, width: 16, height: 16 })) as { id: string };
+    const first = useApp.getState().activeDocId;
+    await execute('document.new', {});
+    await takeLibraryVersion(first, { id, link });
+    expect(useApp.getState().docs[first].state.textures[id]).toMatchObject({ data, link });
   });
 });

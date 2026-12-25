@@ -115,6 +115,11 @@ let queued: Promise<SourceScan[]> | null = null;
 let vanillaCache: { key: string; entries: LibraryEntry[] } | null = null;
 const baselines = new Map<string, string>();
 const listeners = new Set<() => void>();
+/** Images marked as outdated, per document and texture. */
+const outdated = new Map<string, Set<string>>();
+const outdatedKey = (documentId: string, textureId: string) => `${documentId}\n${textureId}`;
+type OutdatedListener = (documentId: string, textureId: string, data: string) => void;
+const outdatedListeners = new Set<OutdatedListener>();
 
 function changed(): void {
   for (const listener of listeners) listener();
@@ -124,6 +129,12 @@ function changed(): void {
 export function onLibraryChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Calls `listener` for every image newly marked as outdated. */
+export function onOutdatedMark(listener: OutdatedListener): () => void {
+  outdatedListeners.add(listener);
+  return () => outdatedListeners.delete(listener);
 }
 
 /** The scans as last loaded (sources with their entries and problems), for the panel. */
@@ -428,6 +439,23 @@ export const textureLibrary: TextureLibraryService = {
 
   baseline(location) {
     return baselines.get(location);
+  },
+
+  markOutdated(documentId, textureId, data) {
+    const key = outdatedKey(documentId, textureId);
+    const marked = outdated.get(key) ?? new Set<string>();
+    if (marked.has(data)) return;
+    outdated.set(key, marked.add(data));
+    for (const listener of outdatedListeners) listener(documentId, textureId, data);
+    changed();
+  },
+
+  isMarkedOutdated(documentId, textureId, data) {
+    return outdated.get(outdatedKey(documentId, textureId))?.has(data) ?? false;
+  },
+
+  clearOutdated(documentId, textureId) {
+    if (outdated.delete(outdatedKey(documentId, textureId))) changed();
   },
 };
 

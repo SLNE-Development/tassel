@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { BookImage, Link2, LocateFixed, Save, TriangleAlert, Unlink } from 'lucide-react';
+import { BookImage, Download, Link2, LocateFixed, Save, TriangleAlert, Unlink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { execute } from '../../app/store';
 import { mcmetaText } from '../../core/commands/pixelPaint';
@@ -8,7 +8,7 @@ import type { Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { Tip } from '../Tip';
 import { notifyError, notifySuccess } from '../toast';
-import { droppedTexture, isTextureDrag, startRelink, useLinkStatus } from './libraryUi';
+import { droppedTexture, isTextureDrag, startRelink, takeLibraryVersion, useLinkStatus } from './libraryUi';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -28,11 +28,12 @@ export function LinkBadge({ texture }: { texture: Texture }) {
   const t = useT().library;
   const { status } = useLinkStatus(texture);
   if (status === 'embedded') return null;
-  const missing = status === 'missing';
-  const label = missing ? t.missing(linkLocation(texture.link!)) : t.linkedTo(linkLocation(texture.link!));
+  const warn = status === 'missing' || status === 'outdated';
+  const location = linkLocation(texture.link!);
+  const label = status === 'missing' ? t.missing(location) : status === 'outdated' ? t.outdated(location) : t.linkedTo(location);
   return (
-    <span title={label} aria-label={label} className={`absolute right-0 bottom-0 rounded-tl-[4px] bg-panel/90 p-px ${missing ? 'text-danger' : 'text-accent'}`}>
-      {missing ? <TriangleAlert size={10} strokeWidth={2.25} /> : <Link2 size={10} strokeWidth={2.25} />}
+    <span title={label} aria-label={label} className={`absolute right-0 bottom-0 rounded-tl-[4px] bg-panel/90 p-px ${warn ? 'text-danger' : 'text-accent'}`}>
+      {warn ? <TriangleAlert size={10} strokeWidth={2.25} /> : <Link2 size={10} strokeWidth={2.25} />}
     </span>
   );
 }
@@ -52,7 +53,7 @@ export function addToLibraryParams(texture: Texture) {
  */
 export function TextureLinkBar({ texture }: { texture: Texture }) {
   const t = useT().library;
-  const { status, entry } = useLinkStatus(texture);
+  const { status, entry, documentId } = useLinkStatus(texture);
   if (!isTauri()) return null;
   const location = texture.link ? linkLocation(texture.link) : null;
   const unlink = () => execute('texture.unlink', { id: texture.id });
@@ -65,13 +66,13 @@ export function TextureLinkBar({ texture }: { texture: Texture }) {
     const result = (await execute('library.import', addToLibraryParams(texture))) as { entry: { location: string } };
     notifySuccess(t.addedToLibrary, result.entry.location);
   };
-  const tone = status === 'missing' ? 'text-danger' : status === 'embedded' ? 'text-faint' : 'text-accent';
-  const label =
-    status === 'missing' ? t.missingShort : status === 'embedded' ? t.embedded : status === 'vanilla' ? t.vanillaLinked : t.linked;
+  const warn = status === 'missing' || status === 'outdated';
+  const tone = warn ? 'text-danger' : status === 'embedded' ? 'text-faint' : 'text-accent';
+  const label = { embedded: t.embedded, linked: t.linked, outdated: t.outdatedShort, missing: t.missingShort, vanilla: t.vanillaLinked }[status];
   return (
     <div className="flex min-w-0 items-center gap-1 text-[calc(11.5px*var(--font-scale))]">
-      <span className={`flex shrink-0 items-center gap-1 ${tone}`}>
-        {status === 'missing' ? <TriangleAlert size={12} strokeWidth={2} /> : status === 'embedded' ? <BookImage size={12} strokeWidth={1.75} /> : <Link2 size={12} strokeWidth={2} />}
+      <span className={`flex shrink-0 items-center gap-1 ${tone}`} title={status === 'outdated' ? t.outdated(location!) : undefined}>
+        {warn ? <TriangleAlert size={12} strokeWidth={2} /> : status === 'embedded' ? <BookImage size={12} strokeWidth={1.75} /> : <Link2 size={12} strokeWidth={2} />}
         {label}
       </span>
       <span className="min-w-0 flex-1 truncate font-mono text-faint" title={entry ? `${location}\n${entry.file}` : (location ?? '')}>
@@ -84,9 +85,10 @@ export function TextureLinkBar({ texture }: { texture: Texture }) {
           <Action label={t.addToLibrary} icon={<Save size={13} />} onClick={addToLibrary} />
         </>
       )}
-      {(status === 'linked' || status === 'vanilla') && (
+      {status === 'outdated' && <Action label={t.takeLibraryVersion} icon={<Download size={13} />} onClick={() => takeLibraryVersion(documentId, texture)} />}
+      {(status === 'linked' || status === 'outdated' || status === 'vanilla') && (
         <>
-          {status === 'linked' && <Action label={t.saveToLibrary} icon={<Save size={13} />} onClick={save} />}
+          {status !== 'vanilla' && <Action label={t.saveToLibrary} icon={<Save size={13} />} onClick={save} />}
           <Action label={t.relink} icon={<LocateFixed size={13} />} onClick={() => startRelink(texture)} />
         </>
       )}

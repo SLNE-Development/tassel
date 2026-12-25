@@ -1,10 +1,10 @@
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
 import type { SyncReport } from '../core/commands/library';
-import { linkLocation } from '../core/textureLibrary';
+import { isOutdated, linkLocation } from '../core/textureLibrary';
 import type { AppState } from '../core/types';
 import { getT } from '../i18n';
 import { notifyError, notifyInfo } from '../ui/toast';
-import { resolveCached, statFiles } from './service';
+import { onOutdatedMark, resolveCached, statFiles } from './service';
 
 // Keeps linked textures in step with their files: a document that opens is synced right away, the
 // window getting focus rescans, and while it is focused the linked files are polled for changes.
@@ -69,8 +69,36 @@ async function poll(): Promise<void> {
   if (changed.length > 0) await sync({ locations: changed });
 }
 
+/**
+ * Turns marks of outdated textures into one `notify` per batch, for every path that leaves one behind
+ * (refresh, import over a file, saving another document). It waits for the running command first: an
+ * import that links marks the texture and then gives it the new image.
+ */
+export function outdatedNotifier(notify: (locations: string[]) => void): (documentId: string, textureId: string, data: string) => void {
+  let marks: { documentId: string; textureId: string; data: string }[] = [];
+  const flush = () => {
+    const locations = new Set<string>();
+    for (const { documentId, textureId, data } of marks) {
+      const texture = useApp.getState().docs[documentId]?.state.textures[textureId];
+      if (texture?.link && texture.data === data && isOutdated(services.textureLibrary!, documentId, texture)) locations.add(linkLocation(texture.link));
+    }
+    marks = [];
+    if (locations.size > 0) notify([...locations]);
+  };
+  return (documentId, textureId, data) => {
+    // A read-only command queued behind the running one; asked for after it was queued, hence the microtask.
+    if (marks.push({ documentId, textureId, data }) === 1) queueMicrotask(() => void execute('document.list').then(flush).catch(notifyError));
+  };
+}
+
 /** Starts watching (desktop app only; call once). */
 export function startLibraryWatch(): void {
+  onOutdatedMark(
+    outdatedNotifier((locations) => {
+      const t = getT().library;
+      notifyInfo(t.outdatedTitle, t.outdatedKept(locations.join(', ')));
+    }),
+  );
   const synced = new Set<string>();
   const syncNewDocs = (app: AppState) => {
     const fresh = Object.values(app.docs).filter((doc) => !synced.has(doc.id));

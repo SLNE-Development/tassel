@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const files = vi.hoisted(() => new Map<string, string>());
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => false,
+  invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+    switch (cmd) {
+      case 'project_list':
+        return [{ id: 'p', name: 'P', path: 'C:/p', exists: true, remote: null, isRepo: false, branch: null }];
+      case 'texlib_folders':
+        return [];
+      case 'texlib_scan':
+        return { assets: 'assets', textures: [...files.keys()].map((file) => ({ file, namespace: 'ns', path: file.slice('assets/ns/textures/'.length, -4), size: 1, modified: 1, width: 16, height: 16 })), truncated: false };
+      case 'texlib_read':
+        return files.get(String(args.file));
+      case 'texlib_write':
+        files.set(String(args.file), String(args.base64));
+        return 2;
+      case 'project_read_text':
+        throw new Error('not found');
+      default:
+        throw new Error(`unexpected ${cmd}`);
+    }
+  },
+}));
+
+/** A PNG header of 16x16; `tag` makes images differ. */
+function png(tag: number): string {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(bytes.buffer).setUint32(16, 16);
+  new DataView(bytes.buffer).setUint32(20, 16);
+  bytes[29] = tag;
+  return Buffer.from(bytes).toString('base64');
+}
+const ROCK = png(1);
+const ROCK_V2 = png(2);
+const FILE = 'assets/ns/textures/block/rock.png';
+const layers = [{ id: 'a', name: 'Paint', visible: true, opacity: 1, blend: 'normal' as const, data: ROCK }];
+
+beforeEach(() => {
+  vi.resetModules();
+  files.clear();
+  files.set(FILE, ROCK);
+});
+
+/** A document with a layered linked texture, and the notifier listening. */
+async function load() {
+  const { useProjects } = await import('../ui/projects/projectsStore');
+  useProjects.setState({ projects: [{ id: 'p', name: 'P', path: 'C:/p', exists: true, remote: null, isRepo: false, branch: null }], activeId: 'p' });
+  const { execute, services, useApp } = await import('../app/store');
+  const { textureLibrary, onOutdatedMark } = await import('./service');
+  const { outdatedNotifier } = await import('./watch');
+  services.textureLibrary = textureLibrary;
+  const notify = vi.fn();
+  onOutdatedMark(outdatedNotifier(notify));
+  await execute('document.new', { format: 'minecraft_java' });
+  const { id } = (await execute('texture.add_from_library', { location: 'ns:block/rock' })) as { id: string };
+  const docId = useApp.getState().activeDocId;
+  const patch = () =>
+    useApp.setState((app) => {
+      const doc = app.docs[docId];
+      return { docs: { ...app.docs, [docId]: { ...doc, state: { ...doc.state, textures: { ...doc.state.textures, [id]: { ...doc.state.textures[id], layers } } } } } };
+    });
+  patch();
+  /** Behind everything queued, the notifier's check included. */
+  const settled = async () => {
+    await new Promise((done) => setTimeout(done));
+    await execute('document.list');
+  };
+  return { execute, notify, settled, id, docId, useApp, textureLibrary };
+}
+
+describe('telling about kept textures', () => {
+  it('tells once, not again on a later refresh', async () => {
+    const { execute, notify, settled, textureLibrary } = await load();
+    files.set(FILE, ROCK_V2);
+    await execute('library.refresh', {});
+    await settled();
+    await execute('library.refresh', {});
+    await settled();
+    expect(notify.mock.calls).toEqual([[['ns:block/rock']]]);
+    expect(textureLibrary.baseline('ns:block/rock')).toBe(ROCK_V2);
+  });
+
+  it('says nothing when the same command gives the texture the new image', async () => {
+    const { execute, notify, settled, id, docId, useApp } = await load();
+    await execute('library.import', { name: 'rock', namespace: 'ns', folder: 'block', data: ROCK_V2, overwrite: true, link: id });
+    await settled();
+    expect(useApp.getState().docs[docId].state.textures[id].data).toBe(ROCK_V2);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('tells after an import over the file from anywhere else', async () => {
+    const { execute, notify, settled } = await load();
+    await execute('library.import', { name: 'rock', namespace: 'ns', folder: 'block', data: ROCK_V2, overwrite: true });
+    await settled();
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+});
