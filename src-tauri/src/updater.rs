@@ -7,8 +7,10 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -23,6 +25,11 @@ use crate::bridge::MAIN_WINDOW;
 const REPOSITORY: &str = "slne-development/tassel";
 const STABLE_ENDPOINT: &str = "https://github.com/slne-development/tassel/releases/latest/download/latest.json";
 const PROGRESS_EVENT: &str = "update://progress";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest pause between two pieces of an answer.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a question to GitHub may take as a whole (not for downloads).
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// After this many starts of a freshly installed version without the editor reporting that it is ready,
 /// going back to the previous version is offered.
 const FAILED_STARTS: u32 = 2;
@@ -118,7 +125,56 @@ fn save_installer(parent: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, St
 
 /// A GET request that fails on an error status, so that an error page is never taken for the answer.
 async fn get(url: &str) -> Result<reqwest::Response, String> {
-  client()?.get(url).send().await.and_then(reqwest::Response::error_for_status).map_err(|e| format!("Could not load from GitHub: {e}"))
+  send(client()?.get(url)).await
+}
+
+/// `get` for a question to the API, which as a whole may not take long.
+async fn ask(url: &str) -> Result<reqwest::Response, String> {
+  send(client()?.get(url).timeout(CHECK_TIMEOUT)).await
+}
+
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+  request.send().await.and_then(reqwest::Response::error_for_status).map_err(|e| format!("Could not load from GitHub: {e}"))
+}
+
+/// Records `health` for the installation that `install` starts; if that fails, the record of before is put
+/// back, so that a pending offer to go back survives.
+fn recording(path: Option<&Path>, health: &Health, install: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+  let before = path.and_then(|path| std::fs::read(path).ok());
+  if let Some(path) = path {
+    write_health(path, health);
+  }
+  let result = install();
+  if result.is_err()
+    && let Some(path) = path
+  {
+    let _ = match before {
+      Some(before) => std::fs::write(path, before),
+      None => std::fs::remove_file(path),
+    };
+  }
+  result
+}
+
+/// Gives up on a server that cannot be reached or stops sending. No total limit: a large download may
+/// take as long as it keeps coming.
+fn limited(builder: reqwest::ClientBuilder, read: Duration) -> reqwest::ClientBuilder {
+  builder.connect_timeout(CONNECT_TIMEOUT).read_timeout(read)
+}
+
+impl UpdaterState {
+  /// Starts a check; only the newest one may store what it finds.
+  fn begin_check(&self) -> u64 {
+    self.checks.fetch_add(1, Ordering::SeqCst) + 1
+  }
+
+  fn keep_found(&self, check: u64, found: Option<Update>) {
+    let mut update = self.update.lock().unwrap();
+    if self.checks.load(Ordering::SeqCst) == check {
+      *update = found;
+      *self.bytes.lock().unwrap() = None;
+    }
+  }
 }
 
 #[derive(Default)]
@@ -126,6 +182,8 @@ pub struct UpdaterState {
   update: Mutex<Option<Update>>,
   bytes: Mutex<Option<Vec<u8>>>,
   rollback: Mutex<Option<PreparedRollback>>,
+  /// The number of the newest check.
+  checks: AtomicU64,
 }
 
 /// The checked installer of the previous version, kept in memory until it is started.
@@ -187,7 +245,7 @@ pub fn record_start(app: &AppHandle) {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-  reqwest::Client::builder()
+  limited(reqwest::Client::builder(), READ_TIMEOUT)
     .user_agent("Tessel-Updater")
     .build()
     .map_err(|e| format!("Could not set up the download: {e}"))
@@ -196,7 +254,7 @@ fn client() -> Result<reqwest::Client, String> {
 /// latest.json of the newest release including pre-releases (the beta channel).
 async fn beta_endpoint() -> Result<String, String> {
   let url = format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=20");
-  let releases: Value = get(&url)
+  let releases: Value = ask(&url)
     .await?
     .json()
     .await
@@ -214,6 +272,7 @@ async fn beta_endpoint() -> Result<String, String> {
 
 #[tauri::command]
 pub async fn update_check(app: AppHandle, state: State<'_, UpdaterState>, channel: Option<String>) -> Result<Value, String> {
+  let check = state.begin_check();
   let endpoint = match channel.as_deref() {
     Some("beta") => beta_endpoint().await?,
     _ => STABLE_ENDPOINT.to_string(),
@@ -223,6 +282,9 @@ pub async fn update_check(app: AppHandle, state: State<'_, UpdaterState>, channe
     .updater_builder()
     .endpoints(vec![url])
     .map_err(|e| format!("Bad update address: {e}"))?
+    // The total limit holds for the check only; the plugin gives the download none. The others hold for both.
+    .timeout(CHECK_TIMEOUT)
+    .configure_client(|builder| limited(builder, READ_TIMEOUT))
     .build()
     .map_err(|e| format!("The updater is not available: {e}"))?;
   let found = updater.check().await.map_err(|e| format!("Could not check for updates: {e}"))?;
@@ -234,8 +296,7 @@ pub async fn update_check(app: AppHandle, state: State<'_, UpdaterState>, channe
     }),
     None => json!({ "current": current, "available": null }),
   };
-  *state.update.lock().unwrap() = found;
-  *state.bytes.lock().unwrap() = None;
+  state.keep_found(check, found);
   Ok(answer)
 }
 
@@ -269,14 +330,12 @@ pub async fn update_download(app: AppHandle, state: State<'_, UpdaterState>) -> 
 pub fn update_install(app: AppHandle, state: State<'_, UpdaterState>) -> Result<(), String> {
   let update = state.update.lock().unwrap().clone().ok_or("There is no update to install")?;
   let bytes = state.bytes.lock().unwrap().take().ok_or("The update has not been downloaded yet")?;
-  if let Some(path) = health_path(&app) {
-    let health = Health { from: Some(app.package_info().version.to_string()), to: Some(update.version.clone()), starts: 0 };
-    write_health(&path, &health);
-  }
-  if let Err(e) = update.install(&bytes) {
+  let health = Health { from: Some(app.package_info().version.to_string()), to: Some(update.version.clone()), starts: 0 };
+  let installed = recording(health_path(&app).as_deref(), &health, || update.install(&bytes).map_err(|e| format!("The update could not be installed: {e}")));
+  if let Err(e) = installed {
     // Kept, so that installing can be tried again without downloading.
     *state.bytes.lock().unwrap() = Some(bytes);
-    return Err(format!("The update could not be installed: {e}"));
+    return Err(e);
   }
   app.restart();
 }
@@ -314,7 +373,7 @@ pub async fn update_rollback_prepare(app: AppHandle, state: State<'_, UpdaterSta
   }
   let public_key = updater_public_key(&app.config().plugins.0)?;
   let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/v{version}");
-  let release: Value = get(&url).await?.json().await.map_err(|e| format!("GitHub sent an unexpected answer: {e}"))?;
+  let release: Value = ask(&url).await?.json().await.map_err(|e| format!("GitHub sent an unexpected answer: {e}"))?;
   let (name, url, signature_url) = installer_assets(&release, &version)?;
   let failed = |e: reqwest::Error| format!("The download failed: {e}");
   let signature = get(&signature_url).await?.text().await.map_err(failed)?;
@@ -381,6 +440,40 @@ fn opens_in_editor(path: &str) -> bool {
   [".tessel", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// `path` without `.` and `..`, resolved by name only (no canonicalize, which gives \\?\ paths on Windows), so
+/// that one file has one path however it was written.
+fn normalized(path: &Path) -> PathBuf {
+  let mut out = PathBuf::new();
+  for part in path.components() {
+    match part {
+      Component::CurDir => {}
+      Component::ParentDir => match out.components().next_back() {
+        Some(Component::Normal(_)) => {
+          out.pop();
+        }
+        // There is nothing above the root.
+        Some(Component::RootDir) => {}
+        _ => out.push(part),
+      },
+      _ => out.push(part),
+    }
+  }
+  out
+}
+
+/// The full path of a file argument of a process that was started in `cwd`. None for a drive-relative one
+/// (`D:x.tessel`) on another drive than `cwd`: the folder it means is not known here.
+fn argument_path(arg: &Path, cwd: &Path) -> Option<PathBuf> {
+  let mut parts = arg.components();
+  if let Some(Component::Prefix(drive)) = parts.next()
+    && !arg.has_root()
+  {
+    let same = matches!(cwd.components().next(), Some(Component::Prefix(here)) if here.as_os_str().eq_ignore_ascii_case(drive.as_os_str()));
+    return same.then(|| normalized(&cwd.join(parts.as_path())));
+  }
+  Some(normalized(&cwd.join(arg)))
+}
+
 /// Paths among the arguments that look like files the editor opens. Relative ones are taken from `cwd`, the
 /// folder of the process that was started with them.
 pub fn file_arguments(args: &[String], cwd: &Path) -> Vec<String> {
@@ -388,13 +481,8 @@ pub fn file_arguments(args: &[String], cwd: &Path) -> Vec<String> {
     .iter()
     .skip(1)
     .filter(|arg| !arg.starts_with('-') && opens_in_editor(arg))
-    .map(|arg| {
-      if Path::new(arg).is_absolute() {
-        return arg.clone();
-      }
-      // `components` drops the `./` in the middle; no canonicalize, which gives \\?\ paths on Windows.
-      cwd.join(arg).components().collect::<PathBuf>().to_string_lossy().into_owned()
-    })
+    .filter_map(|arg| argument_path(Path::new(arg), cwd))
+    .map(|path| path.to_string_lossy().into_owned())
     .collect()
 }
 
@@ -522,6 +610,69 @@ mod tests {
     assert!(save_installer(&parent, "missing/setup.exe", b"three").is_err());
     assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 2);
     std::fs::remove_dir_all(&parent).unwrap();
+  }
+
+  #[test]
+  fn keeps_the_record_of_before_when_installing_fails() {
+    let dir = std::env::temp_dir().join(format!("tessel-record-test-{}", std::process::id()));
+    let path = dir.join("update-state.json");
+    let new = Health { from: Some("0.3.0".into()), to: Some("0.4.0".into()), starts: 0 };
+    let fail = || Err("no".to_string());
+    assert!(recording(Some(&path), &new, fail).is_err());
+    assert!(!path.exists());
+    let pending = Health { from: Some("0.2.1".into()), to: Some("0.3.0".into()), starts: 3 };
+    write_health(&path, &pending);
+    assert!(recording(Some(&path), &new, fail).is_err());
+    assert_eq!(read_health(&path), pending);
+    // The installer finds the new record already there.
+    assert_eq!(recording(Some(&path), &new, || Ok(assert_eq!(read_health(&path), new))), Ok(()));
+    assert_eq!(read_health(&path), new);
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn ignores_the_answer_of_a_check_that_was_overtaken() {
+    let state = UpdaterState::default();
+    let old = state.begin_check();
+    let new = state.begin_check();
+    *state.bytes.lock().unwrap() = Some(vec![1]);
+    state.keep_found(old, None);
+    assert!(state.bytes.lock().unwrap().is_some());
+    state.keep_found(new, None);
+    assert!(state.bytes.lock().unwrap().is_none());
+  }
+
+  #[test]
+  fn gives_up_on_a_server_that_stops_answering() {
+    // Accepts the connection and never says anything.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    let client = limited(reqwest::Client::builder().no_proxy(), Duration::from_millis(200)).build().unwrap();
+    // The outer limit only ends the test if the client never does.
+    let started = std::time::Instant::now();
+    let request = tauri::async_runtime::block_on(async { client.get(url).timeout(Duration::from_secs(5)).send().await });
+    let error = request.unwrap_err();
+    assert!(error.is_timeout());
+    assert!(started.elapsed() < Duration::from_secs(1));
+  }
+
+  #[test]
+  fn resolves_dots_in_paths_by_name() {
+    let base = std::env::temp_dir().join("work");
+    let cwd = base.join("a");
+    let args = ["tessel", "../x.tessel", "./b/../y.tessel"].map(String::from);
+    let expected = vec![base.join("x.tessel").to_string_lossy().into_owned(), cwd.join("y.tessel").to_string_lossy().into_owned()];
+    assert_eq!(file_arguments(&args, &cwd), expected);
+    let absolute = ["tessel".to_string(), cwd.join("..").join("x.tessel").to_string_lossy().into_owned()];
+    assert_eq!(file_arguments(&absolute, &cwd), expected[..1]);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn resolves_drive_relative_arguments_only_on_the_drive_of_the_start() {
+    let args = ["tessel", "c:chair.tessel", "D:lamp.tessel", "\\root.tessel"].map(String::from);
+    assert_eq!(file_arguments(&args, Path::new("C:\\work")), ["C:\\work\\chair.tessel", "C:\\root.tessel"]);
+    assert_eq!(file_arguments(&args[..3], Path::new("")), Vec::<String>::new());
   }
 
   #[test]
