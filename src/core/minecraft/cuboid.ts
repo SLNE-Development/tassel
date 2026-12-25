@@ -1,9 +1,9 @@
 // Cuboid elements (see `Cuboid` in types.ts): their derived polygon mesh and pure editing helpers.
 import { isMinecraft } from '../formats';
 import { cuboidFaces } from '../types';
-import type { Cuboid, CuboidFace, CuboidFaceName, DocState, PolyMesh, SceneObject, Vec3 } from '../types';
+import type { Cuboid, CuboidFace, CuboidFaceName, DocState, JavaModelSettings, PolyMesh, SceneObject, Texture, Vec3 } from '../types';
 import { PX, addVec, tidy, worldToModel } from './space';
-import { followVariable } from './textures';
+import { followVariable, textureNames, variableTexture } from './textures';
 
 export const DEFAULT_UV_SIZE: readonly [number, number] = [16, 16];
 
@@ -19,12 +19,12 @@ export function blankFace(uv: Uv = [0, 0, 16, 16], texture: string | null = null
 }
 
 /**
- * The face with another texture. `variable` only means something while there is none, so it is dropped unless
- * it comes along (copying a face).
+ * The face with another texture. The variable it referred to belongs to the old one, so it is dropped unless it
+ * comes along (copying a face).
  */
 export function withFaceTexture(face: CuboidFace, texture: string | null, variable?: string): CuboidFace {
   const { variable: _old, ...rest } = face;
-  return { ...rest, texture, ...(texture === null && variable !== undefined ? { variable } : {}) };
+  return { ...rest, texture, ...(variable !== undefined ? { variable } : {}) };
 }
 
 /** Width and height in px of a face of a box of the given size (as its texture sees it). */
@@ -189,34 +189,103 @@ export function syncCuboidObject(obj: SceneObject, size: readonly [number, numbe
 }
 
 /**
- * Keeps every cuboid element's mesh derived from its cuboid (and its scale at 1) after a change from
- * `before` to `after`. Only objects that changed are looked at, unless the UV size changed.
+ * Keeps every cuboid element's mesh derived from its cuboid (and its scale at 1), and every texture variable
+ * with one owner and the faces that use it on its texture, after a change from `before` to `after`. Only objects
+ * that changed are looked at, unless the UV size, the textures or their variables changed.
  */
 export function syncCuboids(before: DocState, after: DocState): DocState {
   const texturesChanged = before.textures !== after.textures;
-  if (before.objects === after.objects && before.java?.textureSize === after.java?.textureSize && !texturesChanged) return after;
+  if (before.objects === after.objects && before.java === after.java && !texturesChanged) return after;
   const size = uvSize(after);
-  const textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after.textures) : after.textures;
-  const all = before.java?.textureSize !== after.java?.textureSize || texturesChanged;
+  let textures = texturesChanged && isMinecraft(after) ? withJavaRefs(after.textures, after.java?.textureRefs) : after.textures;
+  let java = after.java;
+  if (java && (texturesChanged || java !== before.java)) ({ textures, java } = withUniqueVariables(before, textures, java));
+  const variablesChanged = texturesChanged || before.java?.particle !== java?.particle || before.java?.textureRefs !== java?.textureRefs;
+  const all = variablesChanged || before.java?.textureSize !== java?.textureSize;
+  const names = textureNames(textures, java?.particle);
   let objects: Record<string, SceneObject> | null = null;
   for (const [id, obj] of Object.entries(after.objects)) {
     if (!obj.cuboid || (!all && Object.hasOwn(before.objects, id) && before.objects[id] === obj)) continue;
     // A removed texture leaves the faces that showed it without one.
-    const known = texturesChanged ? withKnownFaceTextures(obj, after.textures) : obj;
-    const synced = syncCuboidObject(bindFaceVariables(known, textures, after.java?.textureRefs), size);
+    const known = texturesChanged ? withKnownFaceTextures(withSharedNames(obj, before.textures, textures, java?.textureRefs), after.textures) : obj;
+    const bound = bindFaceVariables(known, textures, names, java?.textureRefs, variablesChanged ? before.textures : undefined);
+    const synced = syncCuboidObject(bound, size);
     if (synced !== obj) (objects ??= { ...after.objects })[id] = synced;
   }
-  const java = after.java && after.java.particle !== null && !Object.hasOwn(after.textures, after.java.particle) ? { ...after.java, particle: null } : after.java;
   return objects || java !== after.java || textures !== after.textures
     ? { ...after, ...(objects ? { objects } : {}), ...(java ? { java } : {}), textures }
     : after;
 }
 
+/**
+ * Faces about to lose a texture that had several names (aliases or references to it) name its own variable like
+ * the others, so that removing it treats every name the same.
+ */
+function withSharedNames(obj: SceneObject, before: DocState['textures'], textures: DocState['textures'], refs: Readonly<Record<string, string>> = {}): SceneObject {
+  const cuboid = obj.cuboid!;
+  let faces: Record<CuboidFaceName, CuboidFace> | null = null;
+  for (const f of cuboidFaces) {
+    const { texture: id, variable } = cuboid.faces[f];
+    if (variable !== undefined || id === null || Object.hasOwn(textures, id)) continue;
+    const java = before[id]?.java;
+    if (!java || !(java.aliases?.length || Object.keys(refs).some((name) => followVariable(refs, `#${name}`) === `#${java.key}`))) continue;
+    (faces ??= { ...cuboid.faces })[f] = withFaceTexture(cuboid.faces[f], id, java.key);
+  }
+  return faces ? { ...obj, cuboid: { ...cuboid, faces } } : obj;
+}
+
+/**
+ * Textures and settings in which every variable has one meaning: a texture's variable wins over another's alias
+ * and over a reference, the particle follows its reference until it is set to another texture, and only the
+ * particle texture keeps "particle" as its variable.
+ */
+function withUniqueVariables(before: DocState, textures: DocState['textures'], java: JavaModelSettings) {
+  let particle = java.particle !== null && !Object.hasOwn(textures, java.particle) ? null : java.particle;
+  const refs = { ...java.textureRefs };
+  let refsChanged = false;
+  const dropRef = (name: string) => {
+    delete refs[name];
+    refsChanged = true;
+  };
+  if (Object.hasOwn(refs, 'particle')) {
+    if (before.java && before.java.particle !== java.particle) dropRef('particle');
+    else particle = variableTexture(textureNames(textures), refs, 'particle') ?? particle;
+  }
+
+  let next: Record<string, Texture> | null = null;
+  const taken = new Set(Object.values(textures).flatMap((t) => (t.java ? [t.java.key] : [])));
+  for (const texture of Object.values(textures)) {
+    if (!texture.java) continue;
+    let { key } = texture.java;
+    const aliases = (texture.java.aliases ?? []).filter((alias) => alias !== 'particle' && !taken.has(alias));
+    for (const alias of aliases) taken.add(alias);
+    if (key === 'particle' && texture.id !== particle) {
+      key = aliases.shift() ?? freeName('particle_texture', taken);
+      taken.add(key);
+    }
+    if (key === texture.java.key && aliases.length === (texture.java.aliases?.length ?? 0)) continue;
+    const { aliases: _old, ...ref } = texture.java;
+    (next ??= { ...textures })[texture.id] = { ...texture, java: { ...ref, key, ...(aliases.length > 0 ? { aliases } : {}) } };
+  }
+  for (const name of Object.keys(refs)) if (name !== 'particle' && taken.has(name)) dropRef(name);
+
+  if (particle === java.particle && !refsChanged) return { textures: next ?? textures, java };
+  const { textureRefs: _refs, ...rest } = java;
+  return { textures: next ?? textures, java: { ...rest, particle, ...(Object.keys(refs).length > 0 ? { textureRefs: refs } : {}) } };
+}
+
+/** `name`, or `name_2`, `name_3`, ... if it is taken. */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name;
+  for (let i = 2; taken.has(free); i++) free = `${name}_${i}`;
+  return free;
+}
+
 /** Gives every texture of a Minecraft document a resource location: minecraft:block/<name>, variable "0", "1", ... */
-export function withJavaRefs(textures: DocState['textures']): DocState['textures'] {
+export function withJavaRefs(textures: DocState['textures'], refs: Readonly<Record<string, string>> = {}): DocState['textures'] {
   const missing = Object.values(textures).filter((t) => !t.java);
   if (missing.length === 0) return textures;
-  const taken = new Set(Object.values(textures).flatMap((t) => (t.java ? [t.java.key] : [])));
+  const taken = new Set([...textureNames(textures).keys(), ...Object.keys(refs)]);
   const next = { ...textures };
   let n = 0;
   for (const texture of missing) {
@@ -234,24 +303,38 @@ export function withKnownFaceTextures(obj: SceneObject, textures: Readonly<Recor
   const stale = cuboidFaces.filter((f) => cuboid.faces[f].texture !== null && !Object.hasOwn(textures, cuboid.faces[f].texture!));
   if (stale.length === 0) return obj;
   const faces = { ...cuboid.faces };
-  for (const f of stale) faces[f] = withFaceTexture(faces[f], null);
+  for (const f of stale) faces[f] = withFaceTexture(faces[f], null, faces[f].variable);
   return { ...obj, cuboid: { ...cuboid, faces } };
 }
 
 /**
- * A face that names a variable which a texture of the document now has (directly or through `refs`) shows that
- * texture, as the game would with the exported file.
+ * Keeps faces on the texture of the variable they use, as the game would with the exported file. A face without a
+ * `variable` uses its texture's own, which is looked up in `before` in case another texture has taken it over.
  */
-function bindFaceVariables(obj: SceneObject, textures: DocState['textures'], refs: Readonly<Record<string, string>> = {}): SceneObject {
+function bindFaceVariables(
+  obj: SceneObject,
+  textures: DocState['textures'],
+  names: ReadonlyMap<string, string>,
+  refs: Readonly<Record<string, string>> = {},
+  before?: DocState['textures'],
+): SceneObject {
   const cuboid = obj.cuboid;
-  if (!cuboid || !cuboidFaces.some((f) => cuboid.faces[f].variable !== undefined)) return obj;
-  const byKey = new Map(Object.values(textures).flatMap((t) => (t.java ? [[t.java.key, t.id] as const] : [])));
+  if (!cuboid) return obj;
   let faces: Record<CuboidFaceName, CuboidFace> | null = null;
   for (const f of cuboidFaces) {
-    const variable = cuboid.faces[f].variable;
-    if (variable === undefined) continue;
-    const id = byKey.get(variable) ?? byKey.get(followVariable(refs, `#${variable}`).replace(/^#/, ''));
-    if (id !== undefined) (faces ??= { ...cuboid.faces })[f] = withFaceTexture(cuboid.faces[f], id);
+    const face = cuboid.faces[f];
+    let next: CuboidFace | null = null;
+    if (face.variable !== undefined) {
+      const id = variableTexture(names, refs, face.variable);
+      if (id !== undefined) next = id === face.texture ? null : withFaceTexture(face, id, face.variable);
+      // The texture no longer has this name.
+      else if (face.texture !== null) next = withFaceTexture(face, face.texture);
+    } else if (before && face.texture !== null) {
+      const was = before[face.texture]?.java?.key;
+      const id = was === undefined ? undefined : names.get(was);
+      if (id !== undefined && id !== face.texture) next = withFaceTexture(face, id, textures[id].java!.key === was ? undefined : was);
+    }
+    if (next) (faces ??= { ...cuboid.faces })[f] = next;
   }
   return faces ? { ...obj, cuboid: { ...cuboid, faces } } : obj;
 }

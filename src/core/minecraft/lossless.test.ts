@@ -163,8 +163,8 @@ describe('chained texture aliases (#41)', () => {
       { b: '#c', particle: '#a', c: 'block/stone', a: '#b' },
     ]) {
       const out = roundtrip({ textures, elements: [faces('a', 'b', 'c')] });
-      expect(faceRefs(out)).toEqual(['#c', '#c', '#c']);
-      expect(out.textures).toEqual({ c: 'block/stone', ...('particle' in textures ? { particle: 'block/stone' } : {}) });
+      expect(faceRefs(out)).toEqual(['#a', '#b', '#c']);
+      expect(out.textures).toEqual(textures);
     }
   });
 
@@ -206,8 +206,8 @@ describe('textures written as objects (#156)', () => {
   });
 
   it('accepts objects that refer to another variable', () => {
-    // Without extra fields of its own an alias is resolved like a string one.
-    expect(roundtrip({ textures: { a: { sprite: '#b' }, b: glass }, elements: [faces] }).textures).toEqual({ b: glass });
+    // Without extra fields of its own a reference is written back like a string one.
+    expect(roundtrip({ textures: { a: { sprite: '#b' }, b: glass }, elements: [faces] }).textures).toEqual({ a: '#b', b: glass });
     // With extra fields it becomes a texture of its own, so they are not lost.
     const out = roundtrip({ textures: { a: { sprite: '#b', force_translucent: true }, b: 'block/glass' }, elements: [faces] });
     expect(out.textures).toEqual({ a: glass, b: 'block/glass' });
@@ -326,7 +326,8 @@ describe('undefined texture variables of templates (#155)', () => {
     const texture = await addTexture(t, 'planks');
     await t.run('minecraft.set_texture', { texture, key: 'up' });
     expect(face('up').texture).toBe(texture);
-    expect(Object.hasOwn(face('up'), 'variable')).toBe(false);
+    // Still named, so that removing the texture gives the variable back.
+    expect(face('up').variable).toBe('up');
     expect(face('down').variable).toBe('down');
     expect(exported()).toEqual(all);
     const again = importJavaModel(exportJavaModel(t.state())).state;
@@ -346,8 +347,9 @@ describe('undefined texture variables of templates (#155)', () => {
     const { inherited } = await resolveParentChain('block/block', source);
     const merged = mergeInherited({ ...state, java: { ...state.java!, inherited: inherited! } }).state;
     const face = Object.values(merged.objects)[0].cuboid!.faces.up;
-    expect(merged.textures[face.texture!].java!.key).toBe('up');
-    expect(Object.hasOwn(face, 'variable')).toBe(false);
+    expect(merged.textures[face.texture!].java!.key).toBe('all');
+    expect(face.variable).toBe('up');
+    expect(merged.java!.textureRefs).toEqual({ up: '#all' });
     expect(Object.values(merged.objects)[0].cuboid!.faces.down.variable).toBe('down');
   });
 

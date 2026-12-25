@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { autoUv, createCuboid, cuboidSize, faceDimensions, modelBox, uvSize, withFaceTexture } from '../minecraft/cuboid';
 import { direction, pxVec3, uvRect, uvRotation } from '../minecraft/schema';
+import { textureNames, variableTexture } from '../minecraft/textures';
 import { MODEL_ORIGIN_PX, addVec, modelToWorld, subVec, tidy, worldToModel } from '../minecraft/space';
 import { apply, eulerMatrix, mapDirection, mapFaces, matrixEuler, mirrorMatrix, multiply, quarterTurn, transpose, type Mat3 } from '../minecraft/transforms';
 import { REFS_HINT, resolveGroupId, resolveObjectIds } from '../refs';
@@ -24,7 +25,8 @@ export function elementInfo(obj: CuboidObject) {
 /** The texture for an id or exact name. */
 export function resolveTextureId(state: DocState, ref: string): string {
   if (own(state.textures, ref)) return ref;
-  const byName = Object.values(state.textures).filter((t) => t.name === ref || t.java?.key === ref);
+  const variable = variableTexture(textureNames(state.textures, state.java?.particle), state.java?.textureRefs ?? {}, ref);
+  const byName = Object.values(state.textures).filter((t) => t.name === ref || t.id === variable);
   if (byName.length === 1) return byName[0].id;
   if (byName.length > 1) throw new Error(`Texture name "${ref}" is ambiguous; use its id`);
   throw new Error(`Texture "${ref}" does not exist (see texture_list)`);
@@ -433,7 +435,7 @@ export const cuboidCommands = [
         for (const name of cuboidFaces) {
           const face = obj.cuboid.faces[name];
           // A variable the model leaves to its child models is not blank.
-          if (!face.enabled || face.variable !== undefined) continue;
+          if (!face.enabled || (face.texture === null && face.variable !== undefined)) continue;
           const [x1, y1, x2, y2] = face.uv;
           const texture: Texture | undefined = face.texture === null ? undefined : own(state.textures, face.texture);
           if (!texture || x1 === x2 || y1 === y2) set.add(name);

@@ -199,7 +199,7 @@ function addLinkedTexture(state: DocState, link: TextureLink, image: { data: str
   };
   let textures: DocState['textures'] = { ...state.textures, [id]: texture };
   if (minecraft) {
-    textures = withJavaRefs(textures);
+    textures = withJavaRefs(textures, state.java?.textureRefs);
     textures = { ...textures, [id]: relinkedFields(textures[id], link) };
   }
   return { state: { ...state, textures }, id };

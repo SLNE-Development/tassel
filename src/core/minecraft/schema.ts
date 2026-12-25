@@ -68,6 +68,7 @@ export const javaTextureRefSchema = z.object({
   namespace: z.string().default('minecraft'),
   folder: z.string().default('block'),
   key: z.string().min(1),
+  aliases: z.array(z.string().min(1)).optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 });
 

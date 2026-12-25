@@ -1,4 +1,5 @@
-// Texture variables of a Minecraft Java model, as the importer and the parent chain read them.
+// Texture variables of a Minecraft Java model, as the importer, the parent chain and the document know them.
+import type { Texture } from '../types';
 
 /** Follows `#var` references; returns the final value, or the last `#var` if the chain leads nowhere. */
 export function followVariable(textures: Readonly<Record<string, string>>, value: string): string {
@@ -11,6 +12,24 @@ export function followVariable(textures: Readonly<Record<string, string>>, value
     current = textures[name];
   }
   return current;
+}
+
+/**
+ * Texture id by every name it has: its variable, its aliases, and "particle" for the particle texture. Variables
+ * win over aliases.
+ */
+export function textureNames(textures: Readonly<Record<string, Texture>>, particle: string | null = null): Map<string, string> {
+  const out = new Map<string, string>();
+  const all = Object.values(textures);
+  for (const t of all) if (t.java) out.set(t.java.key, t.id);
+  for (const t of all) for (const alias of t.java?.aliases ?? []) if (!out.has(alias)) out.set(alias, t.id);
+  if (particle !== null && Object.hasOwn(textures, particle) && !out.has('particle')) out.set('particle', particle);
+  return out;
+}
+
+/** The texture a variable shows, by name or through the references ("#var") of `refs`. */
+export function variableTexture(names: ReadonlyMap<string, string>, refs: Readonly<Record<string, string>>, variable: string): string | undefined {
+  return names.get(variable) ?? names.get(followVariable(refs, `#${variable}`).replace(/^#/, ''));
 }
 
 export interface TextureEntry {

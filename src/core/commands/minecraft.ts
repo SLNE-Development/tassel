@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { looksLikeItemDefinition } from '../minecraft/items/codec';
 import { importItemDefinition } from './item';
 import { textureLink } from '../textureLibrary';
+import { withFaceTexture } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { openJavaModelWithParents, parentModes } from '../minecraft/openModel';
 import { inheritedSummary } from '../minecraft/parents';
@@ -12,7 +13,7 @@ import { validateJavaModel } from '../minecraft/validate';
 import { capabilities, isJavaVersion, javaVersions } from '../minecraft/versions';
 import { resolveGroupId } from '../refs';
 import { addDoc, createDoc, own, uniqueName } from '../state';
-import { guiLights } from '../types';
+import { cuboidFaces, guiLights } from '../types';
 import type { DocState, JavaModelSettings } from '../types';
 import { resolveTextureId } from './cuboid';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -94,7 +95,7 @@ export const minecraftCommands = [
     id: 'minecraft.set_texture',
     title: 'Texturpfad setzen',
     description:
-      'Set where a texture of a Minecraft Java model lives: namespace (e.g. "minecraft" or your mod id), folder (e.g. "block" or "item/tools"; "" = directly under textures/), key (the texture variable faces refer to as "#key"; unique in the model) and name (the file name without .png). The model refers to it as "namespace:folder/name" (namespace left out for minecraft). Returns the texture with its location.',
+      'Set where a texture of a Minecraft Java model lives: namespace (e.g. "minecraft" or your mod id), folder (e.g. "block" or "item/tools"; "" = directly under textures/), key (the texture variable faces refer to as "#key"; unique in the model; "aliases" are its other variables, which move with it; address the texture by one of them to rename that one. To give one variable another texture, set it as the key of that texture: only the faces using it follow) and name (the file name without .png). The model refers to it as "namespace:folder/name" (namespace left out for minecraft). Returns the texture with its location.',
     params: z.object({
       texture: z.string().describe('Texture id, name or variable.'),
       namespace: z.string().min(1).optional(),
@@ -106,22 +107,47 @@ export const minecraftCommands = [
       const state = docState(ctx);
       const id = resolveTextureId(state, p.texture);
       const texture = state.textures[id];
-      if (p.key !== undefined && p.key !== texture.java?.key && Object.values(state.textures).some((t) => t.java?.key === p.key)) {
-        throw new Error(`The texture variable "${p.key}" is already used by another texture`);
-      }
+      // Addressed by an alias, `key` renames that variable; otherwise the texture's own.
+      const alias = p.key !== undefined && texture.java?.aliases?.includes(p.texture) ? p.texture : undefined;
+      const oldKey = texture.java?.key;
+      const renamed = alias ?? oldKey;
+      // A variable can be taken from a texture that keeps another one.
+      const owner = p.key !== undefined && p.key !== oldKey ? Object.values(state.textures).find((t) => t.java?.key === p.key) : undefined;
+      if (owner && !owner.java!.aliases?.length) throw new Error(`The texture variable "${p.key}" is already used by another texture`);
       if (p.key === 'particle' || p.key === 'missing') throw new Error(`"${p.key}" cannot be used as a texture variable`);
       const java = {
         ...texture.java,
         namespace: p.namespace ?? texture.java?.namespace ?? 'minecraft',
         folder: (p.folder ?? texture.java?.folder ?? 'block').replace(/^\/+|\/+$/g, ''),
-        key: p.key ?? texture.java?.key ?? '0',
+        key: (alias ? oldKey : p.key) ?? oldKey ?? '0',
+        ...(alias ? { aliases: texture.java!.aliases!.map((a) => (a === alias ? p.key! : a)) } : {}),
       };
       updateDocState(ctx, (s) => {
         const next = { ...s.textures[id], java, ...(p.name ? { name: p.name } : {}) };
         // A linked texture follows its new location (the library may not have a file there yet: it then shows as missing).
         const moved = next.link && (p.namespace !== undefined || p.folder !== undefined || p.name !== undefined);
         const link = moved ? textureLink({ java: next.java, name: next.name }) : null;
-        return { ...s, textures: { ...s.textures, [id]: link ? { ...next, link } : next } };
+        const textures = { ...s.textures, [id]: link ? { ...next, link } : next };
+        if (owner) {
+          const [key, ...aliases] = owner.java!.aliases!;
+          textures[owner.id] = { ...owner, java: { ...owner.java!, key, aliases } };
+        }
+        if (p.key === undefined || !renamed || p.key === renamed) return { ...s, textures };
+        for (const other of Object.values(textures)) {
+          if (other.id !== id && other.java?.aliases?.includes(p.key)) textures[other.id] = { ...other, java: { ...other.java, aliases: other.java.aliases.filter((a) => a !== p.key) } };
+        }
+        // References to a renamed variable follow it, and so do the faces that name it.
+        const refs = s.java?.textureRefs;
+        const textureRefs = refs && Object.fromEntries(Object.entries(refs).map(([name, value]) => [name, value === `#${renamed}` ? `#${p.key}` : value]));
+        const objects = { ...s.objects };
+        for (const obj of Object.values(s.objects)) {
+          const named = cuboidFaces.filter((f) => obj.cuboid?.faces[f].variable === renamed && obj.cuboid.faces[f].texture === id);
+          if (named.length === 0) continue;
+          const faces = { ...obj.cuboid!.faces };
+          for (const f of named) faces[f] = withFaceTexture(faces[f], id, p.key === java.key ? undefined : p.key);
+          objects[obj.id] = { ...obj, cuboid: { ...obj.cuboid!, faces } };
+        }
+        return { ...s, objects, textures, ...(textureRefs ? { java: { ...s.java!, textureRefs } } : {}) };
       });
       const updated = docState(ctx).textures[id];
       return { id, name: updated.name, ...updated.java, location: textureLocation(updated), linked: !!updated.link };
