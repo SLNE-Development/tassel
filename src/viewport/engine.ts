@@ -192,6 +192,8 @@ export class ViewportEngine {
   /** Rectangle of a box selection in progress. */
   private readonly boxElement = document.createElement('div');
   private readonly tools: EditTools;
+  /** Whether the knife / slide tools leave the gizmo switched on (it goes off after a running drag). */
+  private gizmoWanted = true;
 
   private initialised = false;
   private disposed = false;
@@ -301,6 +303,17 @@ export class ViewportEngine {
       raycaster: this.raycaster,
       onGizmo: () => this.gizmo.object !== undefined && this.gizmo.axis !== null,
       gizmoEnabled: (on) => {
+        // A drag that is running ends first (disabling the controls under it would leave the camera controls off).
+        this.gizmoWanted = on;
+        if (!on && this.gizmo.dragging) {
+          const apply = (event: { value: unknown }) => {
+            if (event.value) return;
+            this.gizmo.removeEventListener('dragging-changed', apply);
+            this.gizmo.enabled = this.gizmoWanted;
+          };
+          this.gizmo.addEventListener('dragging-changed', apply);
+          return;
+        }
         this.gizmo.enabled = on;
       },
       sync: () => this.syncIfNeeded(),

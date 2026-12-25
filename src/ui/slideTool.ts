@@ -149,6 +149,8 @@ interface Session {
   failed: boolean;
   /** Confirm or cancel is under way: further mouse movement changes nothing. */
   closing: boolean;
+  /** The last attempt to plan the rails failed (and was reported). */
+  planFailed: boolean;
   /** The document state the slide expects while it has not changed anything (anything else touching it ends the tool). */
   base: DocState;
 }
@@ -187,6 +189,7 @@ export function startSlide(): void {
     loop: null,
     failed: false,
     closing: false,
+    planFailed: false,
     base: state,
   };
   useUi.setState({ slide: { docId: app.activeDocId, factor: 0 } });
@@ -230,8 +233,12 @@ export function slideMove(x: number, y: number): void {
     const first = !s.origin;
     try {
       s.plan = planSlide(s.mesh, s.selection, host.project, [x, y]);
+      s.planFailed = false;
     } catch (error) {
-      return notifyError(error);
+      // Every later movement tries again; the reason is only said once.
+      if (!s.planFailed) notifyError(error);
+      s.planFailed = true;
+      return;
     }
     if (first) {
       s.origin = [x, y];

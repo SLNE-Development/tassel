@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, selectDocState, useApp } from '../app/store';
 import { createAppState } from '../core/state';
 import { getT } from '../i18n';
 import type { PolyMesh, Vec3 } from '../core/types';
 import { useLastOp } from './live';
-import { cancelSlide, confirmSlide, planSlide, setSlideHost, slideActive, slideMove, solveSlide, startSlide, type SlideHost, type SlidePlan, type Vec2 } from './slideTool';
+import { cancelSlide, confirmSlide, planSlide, setSlideHost, slideActive, slideMove, slideReplan, solveSlide, startSlide, type SlideHost, type SlidePlan, type Vec2 } from './slideTool';
 import { useUi } from './uiStore';
 
 const state = () => selectDocState(useApp.getState());
@@ -13,7 +13,9 @@ const mesh = (): PolyMesh => state().objects[state().edit!.objectId].mesh;
 /** Looking along z: the screen is x to the right and y up, 50 pixels per unit, the origin in the middle of 400 x 400. */
 const project = (p: Vec3): Vec2 => [200 + p[0] * 50, 200 - p[1] * 50];
 let cursor: Vec2 | null = [200, 200];
-const host: SlideHost = { project, cursor: () => cursor, size: () => [400, 400] };
+/** What the screen shows now; a test swaps it for an orbited view. */
+let projector: (p: Vec3) => Vec2 | null = project;
+const host: SlideHost = { project: (p) => projector(p), cursor: () => cursor, size: () => [400, 400] };
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-4;
 const vertexAt = (m: PolyMesh, x: number, y: number, z: number): number =>
@@ -25,6 +27,7 @@ beforeEach(async () => {
   useUi.setState({ knife: null, slide: null });
   useLastOp.setState({ op: null });
   cursor = [200, 200];
+  projector = project;
   setSlideHost(host);
   await execute('scene.add_primitive', { type: 'cube' });
   await execute('edit.enter');
@@ -240,6 +243,35 @@ describe('slide tool', () => {
     expect(await movedAlong(1)).toBeGreaterThan(0);
     expect(await movedAlong(-1)).toBeGreaterThan(0);
     expect(mesh().positions).toEqual(before);
+  });
+
+  it('plans the rails again after an orbit and goes on from the factor on screen', async () => {
+    await selectLoop();
+    startSlide();
+    slideMove(200, 200);
+    slideMove(200, 225);
+    // The camera turns: the rails now run along x and are twice as long on the screen.
+    projector = (p) => [200 + p[1] * 100, 200 + p[0] * 100];
+    slideReplan();
+    // The mouse is where it was: no jump.
+    slideMove(200, 225);
+    await confirmSlide();
+    expect(Math.abs(useLastOp.getState().op!.params.factor as number)).toBeCloseTo(0.5, 1);
+  });
+
+  it('reports a rail that cannot be planned once, not at every movement', async () => {
+    await selectLoop();
+    cursor = null;
+    startSlide();
+    projector = () => null;
+    const { toastManager } = await import('./toast');
+    const added = vi.spyOn(toastManager, 'add');
+    slideMove(200, 200);
+    slideMove(201, 200);
+    slideMove(202, 200);
+    expect(added).toHaveBeenCalledTimes(1);
+    added.mockRestore();
+    await cancelSlide();
   });
 
   it('does not start on a selection it cannot slide', async () => {
