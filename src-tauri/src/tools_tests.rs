@@ -405,11 +405,15 @@ fn file_open_and_export_leave_factory_sidecars_alone() {
     assert!(mock.calls().is_empty());
   }
 
-  // Exporting over a model leaves its sidecar as it is.
-  let mock = Mock::new();
+  // Exporting over a model writes the model only; a sidecar in the editor's answer is ignored.
+  dir.file("crusher.json", "{}");
+  let mock = Mock::with(|command, _| {
+    (command == "export.file").then(|| Ok(json!({ "format": "json", "text": "{\"elements\":[]}", "sidecar": { "text": "{\"schema_version\":2}" } })))
+  });
   let output = call(&mock, "file_export", json!({ "path": model }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(output.value["files"], json!([model]));
+  assert_eq!(std::fs::read_to_string(&model).unwrap(), r#"{"elements":[]}"#);
   assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), r#"{"schema_version":1}"#);
 
   // A sidecar name is no export target.
