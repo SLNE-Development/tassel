@@ -36,6 +36,16 @@ describe('element shade (#153)', () => {
   });
 });
 
+describe('editing a texture written as an object (#156)', () => {
+  it('keeps its other fields when the location or variable changes', async () => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: JSON.stringify({ textures: { a: { sprite: 'block/glass', force_translucent: true } } }) });
+    await t.run('minecraft.set_texture', { texture: 'a', folder: 'item', key: 'all' });
+    const out = JSON.parse(exportJavaModel(t.state())) as Json;
+    expect(out.textures).toEqual({ all: { sprite: 'item/glass', force_translucent: true } });
+  });
+});
+
 describe('left-hand display at its defaults (#42)', () => {
   const right = { rotation: [0, 90, 0] };
 

@@ -111,6 +111,7 @@ export const minecraftCommands = [
       }
       if (p.key === 'particle' || p.key === 'missing') throw new Error(`"${p.key}" cannot be used as a texture variable`);
       const java = {
+        ...texture.java,
         namespace: p.namespace ?? texture.java?.namespace ?? 'minecraft',
         folder: (p.folder ?? texture.java?.folder ?? 'block').replace(/^\/+|\/+$/g, ''),
         key: p.key ?? texture.java?.key ?? '0',
