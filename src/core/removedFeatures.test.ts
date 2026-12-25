@@ -62,7 +62,7 @@ describe('a free document with a camera shot list', () => {
   ];
   const shot = (name: string, from: number, to: number) => ({ name, from, to, position: [0, 1, 5], target: [0, 0, 0], fov: 40, move: 'static', ease: 'smooth' });
   const withShots = (shots: unknown) => file('free', { animation: { version: 2, fps: 24, frameCount: 48, tracks: {}, camera, shots } });
-  const dropped = (count: string) => `The camera shot list (${count}) was dropped: Tessel no longer supports shot lists. The camera keyframes made from it are kept.`;
+  const dropped = (count: string) => `The camera shot list (${count}) was dropped: Tessel no longer supports shot lists.`;
   const three = withShots([shot('a', 0, 12), shot('b', 12, 24), shot('c', 24, 48)]);
   const cube = () => file('free', { objects: [{ id: 'a', name: 'A', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] } }], animation: { camera, shots: [shot('a', 0, 24)] } });
 

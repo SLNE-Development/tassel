@@ -944,6 +944,8 @@ export const de = {
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
+    droppedTitle: 'Inhalte der Datei nicht übernommen',
+    droppedHint: 'Das Dokument enthielt Inhalte, die Tessel nicht mehr unterstützt. Beim Speichern werden sie endgültig aus der Datei entfernt.',
   },
 
   toasts: {

@@ -911,6 +911,8 @@ export const en: Dictionary = {
     imported: 'Imported',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
+    droppedTitle: 'Content dropped from the file',
+    droppedHint: 'The document contained content that Tessel no longer supports. Saving removes it from the file for good.',
   },
 
   toasts: {

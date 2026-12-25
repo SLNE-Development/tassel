@@ -25,7 +25,7 @@ export function removedDataWarnings(raw: unknown): string[] {
   const warnings: string[] = [];
   const shots = (raw as { animation?: { shots?: unknown } | null } | null)?.animation?.shots;
   if (Array.isArray(shots) && shots.length > 0) {
-    warnings.push(`The camera shot list (${shots.length === 1 ? '1 shot' : `${shots.length} shots`}) was dropped: Tessel no longer supports shot lists. The camera keyframes made from it are kept.`);
+    warnings.push(`The camera shot list (${shots.length === 1 ? '1 shot' : `${shots.length} shots`}) was dropped: Tessel no longer supports shot lists.`);
   }
   return warnings;
 }
