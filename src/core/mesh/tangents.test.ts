@@ -197,6 +197,27 @@ describe('one tangent per polygon corner', () => {
   });
 });
 
+describe('a polygon whose first fan triangle has no area', () => {
+  // A pentagon with a vertex in the middle of an edge: the fan (0 1 2) is a line, and polygon corner 0 is in every fan triangle.
+  const xy = [[0, 0], [1, 0], [2, 0], [2, 1], [0, 1]];
+  const tangents = (uvOf: (x: number, y: number) => number[]) => {
+    const mesh: PolyMesh = { positions: xy.flatMap(([x, y]) => [x, y, 0]), faces: [[0, 1, 2, 3, 4]], uvs: [xy.flatMap(([x, y]) => uvOf(x, y))] };
+    return triangulate(mesh, false, { tangents: true }).tangents!;
+  };
+
+  it('rotated UVs (u along +y): the valid triangles keep the tangent the port gives them', () => {
+    const t = tangents((x, y) => [0.1 + y * 0.4, 0.9 - x * 0.4]);
+    // Soup corners 3..8 are the two valid triangles; T = +y at all of them.
+    for (let c = 3; c < 9; c++) expect(t[c * 4 + 1], `corner ${c}`).toBeCloseTo(1, 3);
+  });
+
+  it('mirrored UVs: one sign on every corner of the valid triangles', () => {
+    const t = tangents((x, y) => [0.9 - x * 0.4, 0.1 + y * 0.4]);
+    for (let c = 3; c < 9; c++) expect(t[c * 4 + 3], `corner ${c}`).toBe(-1);
+    for (let c = 3; c < 9; c++) expect(t[c * 4], `corner ${c}`).toBeCloseTo(-1, 3);
+  });
+});
+
 describe('triangulate with and without tangents', () => {
   const withUvs = createPrimitive('cube');
   const unwrapped: PolyMesh = { ...withUvs, uvs: withUvs.faces.map((f) => f.flatMap((_, i) => [i === 1 || i === 2 ? 1 : 0, i >= 2 ? 1 : 0])) };

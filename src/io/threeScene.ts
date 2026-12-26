@@ -171,7 +171,7 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
     };
 
     // One geometry per mesh and shading, so two objects sharing a mesh but not the angle do not share normals.
-    // `tangents` (see `geometryKey` in threeScene): the key of an item that has a normal map, with `:t`, and `:m` for a mirrored one.
+    // `tangents` (see `tangentGeometryKey`): the key of an item that has a normal map, with `:t`, and `:m` for a mirrored one.
     const geometries = new Map<string, Map<PolyMesh, BufferGeometry>>();
     const geometryOf = (item: ExportItem): BufferGeometry => {
       const key = tangentGeometryKey(state, item, options);
