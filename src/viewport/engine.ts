@@ -216,6 +216,8 @@ export class ViewportEngine {
   private readonly groupPivot = new Object3D();
   /** The objects the group pivot was placed for: what a group drag moves, whatever the selection is by the time of the press. */
   private groupPivotIds: readonly string[] = [];
+  /** The armature and bone the bone pivot was placed for at the last sync. */
+  private bonePivotFor: { armatureId: string; boneId: string } | null = null;
   /** Painting on the active object in the paint workspace; it handles the left mouse button there. */
   private readonly paintView: PaintView;
   private readonly pixelPaintView: PixelPaintView;
@@ -823,6 +825,7 @@ export class ViewportEngine {
     const m = poseMatrices(armature).subarray(index * MAT, index * MAT + MAT);
     new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1).decompose(this.bonePivot.position, this.bonePivot.quaternion, this.bonePivot.scale);
     if (this.bonePivot.parent !== entry.group) entry.group.add(this.bonePivot);
+    this.bonePivotFor = { armatureId: entry.obj.id, boneId };
     return true;
   }
 
@@ -1220,10 +1223,13 @@ export class ViewportEngine {
     stopBlendPreview();
     const state = this.docState();
     if (this.gizmo.object === this.bonePivot) {
+      // The pivot sits at the bone it was placed for at the last sync, not necessarily the store's active bone.
+      const placed = this.bonePivotFor;
       const rig = state?.rig;
-      const armature = rig ? this.entries.get(rig.objectId)?.obj.armature : undefined;
-      if (!rig || !armature || rig.activeBone === null) return;
-      this.drag = { kind: 'bone', docId: this.docId, armatureId: rig.objectId, boneId: rig.activeBone, rigMode: rig.mode, gizmo: this.gizmo.mode, shown: armature, latest: null };
+      const armature = placed ? this.entries.get(placed.armatureId)?.obj.armature : undefined;
+      const current = placed ? state?.objects[placed.armatureId]?.armature : undefined;
+      if (!placed || !rig || !armature || !current?.bones.some((b) => b.id === placed.boneId)) return;
+      this.drag = { kind: 'bone', docId: this.docId, armatureId: placed.armatureId, boneId: placed.boneId, rigMode: rig.mode, gizmo: this.gizmo.mode, shown: armature, latest: null };
       return;
     }
     if (this.gizmo.object === this.pivot) {
