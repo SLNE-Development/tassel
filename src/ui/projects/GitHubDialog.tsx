@@ -1,6 +1,7 @@
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Copy, FolderOpen, LoaderCircle, Lock, LogOut, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { getLocal, setLocal } from '../../app/localSettings';
 import { githubApi, type DeviceCode, type GitHubRepo } from '../../bridge/projects';
 import { useT } from '../../i18n';
 import { Segmented, Switch } from '../controls';
@@ -10,23 +11,9 @@ import { folderForRepo } from './projectModel';
 import { signInFlow } from './signInFlow';
 import { adoptProject, loadAccount, logout, useProjects } from './projectsStore';
 
-const PARENT_KEY = 'tessel.projects.cloneFolder';
-
-function rememberedParent(): string {
-  try {
-    return globalThis.localStorage?.getItem(PARENT_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function rememberParent(path: string): void {
-  try {
-    globalThis.localStorage?.setItem(PARENT_KEY, path);
-  } catch {
-    // Only a convenience.
-  }
-}
+// The folder is a setting (settings window, Files), `tessel.projects.cloneFolder`.
+const rememberedParent = (): string => getLocal().cloneFolder;
+const rememberParent = (path: string): void => setLocal({ cloneFolder: path });
 
 /** The folder that clones go into, with a button to choose another. */
 function ParentFolder({ value, onChange }: { value: string; onChange(path: string): void }) {

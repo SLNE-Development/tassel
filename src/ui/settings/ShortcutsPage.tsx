@@ -1,17 +1,17 @@
-import { Dialog } from '@base-ui/react/dialog';
 import { Check, CopyPlus, Plus, RotateCcw, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useT } from '../i18n';
-import { formatCombo } from './actions';
-import { requestConfirm } from './confirmPending';
-import { comboFromEvent, effectiveKeys, resetKeymap, setActionKeys, setPreset, useKeymap } from './keymap';
-import { bindables } from './shortcuts/bindables';
-import { clashesOf } from './shortcuts/conflicts';
-import { openForm } from './shortcuts/dialogs';
-import { confirmOwnCommand, removeOwnCommand, useOwnCommands } from './shortcuts/ownCommands';
-import { presetIds, type PresetId } from './shortcuts/presets';
-import { comboOfTrigger, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from './shortcuts/triggers';
-import { useUi } from './uiStore';
+import { useT } from '../../i18n';
+import { formatCombo } from '../actions';
+import { comboFromEvent, effectiveKeys, setActionKeys, setPreset, useKeymap } from '../keymap';
+import { bindables } from '../shortcuts/bindables';
+import { clashesOf } from '../shortcuts/conflicts';
+import { openForm } from '../shortcuts/dialogs';
+import { confirmOwnCommand, removeOwnCommand, useOwnCommands } from '../shortcuts/ownCommands';
+import { presetIds, type PresetId } from '../shortcuts/presets';
+import { comboOfTrigger, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from '../shortcuts/triggers';
+import { useUi } from '../uiStore';
+import { Confirm } from './Confirm';
+import { clearShortcutOverrides } from './reset';
 
 const chip = 'tnum inline-flex h-5.5 items-center gap-1 rounded border border-line-strong bg-raised px-1.5 text-[calc(11.5px*var(--font-scale))] text-text';
 const smallButton = 'flex size-6 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text';
@@ -50,6 +50,7 @@ function ActionRow({
   const t = dictionary.keymap;
   const s = dictionary.shortcuts;
   const [refused, setRefused] = useState<string | null>(null);
+  const [enabling, setEnabling] = useState(false);
   const setRecording = useCallback((on: boolean) => onRecording(id, on), [onRecording, id]);
 
   useEffect(() => {
@@ -141,14 +142,7 @@ function ActionRow({
             aria-label={s.enable}
             title={s.enable}
             className={smallButton}
-            onClick={() =>
-              requestConfirm({
-                title: s.enableTitle(title),
-                text: s.enableText(own.command, JSON.stringify(own.params)),
-                confirmLabel: s.enable,
-                run: () => confirmOwnCommand(id),
-              })
-            }
+            onClick={() => setEnabling(true)}
           >
             <Check size={13} />
           </button>
@@ -159,7 +153,7 @@ function ActionRow({
             title={s.make}
             className={smallButton}
             onClick={() => {
-              useUi.setState({ keymapOpen: false });
+              useUi.setState({ preferencesOpen: false });
               openForm({ commandId, fromKeymap: true });
             }}
           >
@@ -182,11 +176,17 @@ function ActionRow({
           <RotateCcw size={12} />
         </button>
       </span>
+      {own?.disabled && (
+        <Confirm open={enabling} title={s.enableTitle(title)} confirmLabel={s.enable} onClose={() => setEnabling(false)} onConfirm={() => confirmOwnCommand(id)}>
+          {s.enableText(own.command, JSON.stringify(own.params))}
+        </Confirm>
+      )}
     </li>
   );
 }
 
-function KeymapBody() {
+/** The keyboard shortcut overview: every action with its shortcuts, searchable and changeable (? / F1). Fills the height of the page. */
+export function ShortcutsPage() {
   const t = useT();
   const overrides = useKeymap((s) => s.overrides);
   const preset = useKeymap((s) => s.preset);
@@ -228,7 +228,6 @@ function KeymapBody() {
       <div className="flex h-10 shrink-0 items-center gap-2.5 border-b border-line px-4">
         <Search size={14} className="shrink-0 text-faint" />
         <input
-          autoFocus
           value={query}
           placeholder={t.keymap.search}
           aria-label={t.keymap.search}
@@ -261,12 +260,12 @@ function KeymapBody() {
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2.5 text-[calc(12px*var(--font-scale))] text-faint">
         <button
-          disabled={Object.keys(overrides).length === 0}
+          disabled={!Object.keys(overrides).some((id) => !id.startsWith('own:'))}
           className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] whitespace-nowrap text-dim hover:bg-raised hover:text-text disabled:text-faint/60 disabled:hover:bg-transparent"
-          onClick={resetKeymap}
+          onClick={clearShortcutOverrides}
         >
           <RotateCcw size={14} strokeWidth={1.75} />
-          {t.keymap.resetAll}
+          {t.settings.resetShortcuts}
         </button>
         <label className="flex shrink-0 items-center gap-1.5">
           {t.shortcuts.preset}
@@ -284,24 +283,3 @@ function KeymapBody() {
   );
 }
 
-/** The keyboard shortcut overview: every action with its shortcuts, searchable and changeable (? / F1, Preferences). */
-export function KeymapDialog() {
-  const t = useT();
-  const open = useUi((s) => s.keymapOpen);
-  return (
-    <Dialog.Root open={open} onOpenChange={(keymapOpen) => useUi.setState({ keymapOpen })}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
-        <Dialog.Popup className="anim-pop fixed inset-0 z-50 m-auto flex h-[min(44rem,calc(100%-2rem))] w-[min(40rem,calc(100%-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-pop outline-none">
-          <header className="flex shrink-0 items-center border-b border-line py-2.5 pr-2.5 pl-5">
-            <Dialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.keymap.title}</Dialog.Title>
-            <Dialog.Close aria-label={t.common.close} className="ml-auto flex size-7 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text">
-              <X size={15} strokeWidth={1.75} />
-            </Dialog.Close>
-          </header>
-          <KeymapBody />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}

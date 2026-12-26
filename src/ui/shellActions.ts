@@ -13,7 +13,7 @@ import { filteredObjects } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
 import { copySelection, cycleTab, gotoTab, pasteClipboard, reopenClosed } from './shellState';
 import { notifyInfo, notifySuccess } from './toast';
-import { useUi } from './uiStore';
+import { openSettings, useUi } from './uiStore';
 
 type Text = (t: Dictionary) => string;
 type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: keyof Dictionary['groups'] }) => Action;
@@ -66,7 +66,7 @@ export const shellActions = (action: Define): Action[] => [
   action({ id: 'edit.rename', when: 'object', title: (t) => t.shell.rename, group: 'edit', keys: ['F2'], run: renameActive }),
   action({ id: 'render.repeat', title: (t) => t.shell.repeatRender, group: 'file', keys: ['Ctrl+Shift+R'], inInputs: true, run: repeatLastRender }),
   action({ id: 'activity.toggle', title: (t) => t.activity.toggle, group: 'view', keys: ['Ctrl+J'], inInputs: true, run: toggleActivityPanel }),
-  action({ id: 'shortcuts.open', title: (t) => t.keymap.title, group: 'view', keys: ['?', 'F1'], run: () => useUi.setState({ keymapOpen: true }) }),
+  action({ id: 'shortcuts.open', title: (t) => t.keymap.title, group: 'view', keys: ['?', 'F1'], run: () => openSettings('shortcuts') }),
   action({ id: 'app.check_updates', title: (t) => t.updates.checkMenu, group: 'file', command: 'app.version', run: checkUpdatesNow }),
   action({ id: 'app.about', title: (t) => t.updates.about, group: 'file', run: about }),
 ];

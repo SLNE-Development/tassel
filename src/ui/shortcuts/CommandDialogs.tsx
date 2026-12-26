@@ -6,7 +6,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { commandsById } from '../../core/commands';
 import { commandTitle, useT } from '../../i18n';
 import { notifyError, notifyInfo } from '../toast';
-import { useUi } from '../uiStore';
+import { openSettings } from '../uiStore';
 import { useCommandDialogs, type FormRequest } from './dialogs';
 import { runGuarded } from './guards';
 import { addOwnCommand } from './ownCommands';
@@ -144,7 +144,7 @@ function FormDialog({ request }: { request: FormRequest }) {
 
   const close = () => {
     useCommandDialogs.setState({ form: null });
-    if (request.fromKeymap) useUi.setState({ keymapOpen: true });
+    if (request.fromKeymap) openSettings('shortcuts');
   };
 
   /** The parameters, or null after showing what is wrong. */

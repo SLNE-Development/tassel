@@ -29,7 +29,6 @@ export const workbenchEn: typeof workbenchDe = {
   motion: 'Animations',
   motions: { system: 'System', on: 'On', off: 'Off' },
   shell: {
-    layout: 'Window layout',
     toolRail: 'Tool rail',
     toolRailPositions: { left: 'Left', top: 'Top', right: 'Right' },
     toolLabels: 'Show tool names',

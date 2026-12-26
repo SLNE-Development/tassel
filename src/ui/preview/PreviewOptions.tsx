@@ -8,7 +8,7 @@ import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { popupClass } from '../menu';
 import { Tip } from '../Tip';
-import { useUi } from '../uiStore';
+import { openSettings } from '../uiStore';
 import { chooseSkin, setAngle, useMinecraftAssetsStatus } from './previewActions';
 
 const setPreview = (changes: object) => void dispatch('view.set_preview', changes);
@@ -40,7 +40,7 @@ function AssetsNote({ needed }: { needed: boolean }) {
       <TriangleAlert size={13} className="mt-0.5 shrink-0 text-faint" />
       <span className="min-w-0 flex-1">{message}</span>
       {status.state !== 'loading' && (
-        <button className="shrink-0 text-accent hover:underline" onClick={() => useUi.setState({ preferencesOpen: true })}>
+        <button className="shrink-0 text-accent hover:underline" onClick={() => openSettings('minecraft')}>
           {t.setUpAssets}
         </button>
       )}

@@ -12,7 +12,7 @@ import { DialogErrorBoundary } from './ErrorFallbacks';
 import { useUi } from './uiStore';
 import { NewDocDialog } from './minecraft/NewDocDialog';
 import { ModelImportDialogs } from './modelImport/ModelImportDialogs';
-import { Preferences } from './Preferences';
+import { SettingsWindow } from './settings/SettingsWindow';
 import { StatusBar } from './StatusBar';
 import { toastManager } from './toast';
 import { Toasts } from './Toasts';
@@ -24,7 +24,6 @@ import { GitHubDialog } from './projects/GitHubDialog';
 import { ProjectDialogs } from './projects/ProjectDialogs';
 import { DockFit, DockMenu, DockOverlay, DockSide } from './layout/Dock';
 import { LayoutsDialog } from './layout/LayoutMenu';
-import { KeymapDialog } from './KeymapDialog';
 import { UpdateDialog } from './UpdateDialog';
 import { AgentToolDialogs } from './agentTools/AgentToolDialogs';
 import { SceneDialogs } from './scene/SceneDialogs';
@@ -72,7 +71,7 @@ export function App() {
           <ModelImportDialogs />
         </DialogErrorBoundary>
         <DialogErrorBoundary onDismiss={() => useUi.setState({ preferencesOpen: false })}>
-          <Preferences />
+          <SettingsWindow />
         </DialogErrorBoundary>
         <DialogErrorBoundary>
           <BakeDialog />
@@ -89,8 +88,7 @@ export function App() {
         <DialogErrorBoundary>
           <LayoutsDialog />
         </DialogErrorBoundary>
-        <DialogErrorBoundary onDismiss={() => useUi.setState({ keymapOpen: false })}>
-          <KeymapDialog />
+        <DialogErrorBoundary>
           <CommandDialogs />
         </DialogErrorBoundary>
         <DialogErrorBoundary>
