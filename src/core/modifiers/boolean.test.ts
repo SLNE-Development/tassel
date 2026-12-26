@@ -66,6 +66,23 @@ describe('boolean with inside-out inputs', () => {
   });
 });
 
+describe('boolean with a mesh whose faces do not share vertices', () => {
+  /** The cube with every face on four corners of its own: open seams along every edge until welded. */
+  const split: PolyMesh = {
+    positions: cube.faces.flatMap((face) => face.flatMap((v) => cube.positions.slice(v * 3, v * 3 + 3))),
+    faces: cube.faces.map((face, f) => face.map((_, i) => f * 4 + i)),
+  };
+
+  it.each(['difference', 'union', 'intersect'] as const)('welds the seams of the mesh and of the target for %s', (operation) => {
+    const volumes = { difference: 4, union: 12, intersect: 4 } as const;
+    const state = scene(object('a', split, {}, cutting(operation)), object('b', split, { position: [1, 0, 0] }));
+    const result = evaluateObject(state, 'a');
+    expect(result.errors).toEqual({});
+    expect(volume(result.mesh)).toBeCloseTo(volumes[operation], 4);
+    expect(checkMesh(result.mesh)).toMatchObject({ closed: true });
+  });
+});
+
 describe('boolean with an instance set as target', () => {
   // A wall of 10 x 4 x 0.5 m and four 1 m cubes passing through it.
   const wall = createPrimitive('cube', { dimensions: [10, 4, 0.5] });
