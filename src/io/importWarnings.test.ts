@@ -22,6 +22,7 @@ const png = () => {
 const ops: ImageOps = {
   packMetallicRoughness: async () => ({ mimeType: 'image/png', data: png(), width: 1, height: 1 }),
   splitChannels: async (_image, channels) => channels.map(() => null),
+  alphaMap: async () => null,
 };
 const importer = createImporter(ops);
 
@@ -69,14 +70,13 @@ describe('glTF import warnings for ignored features', () => {
       'Skipped 1 camera(s): Shot',
       'Skipped 1 light(s): Sun',
       'Skipped the vertex colours of 1 mesh(es): Hull',
-      'Transparency cannot be imported, so 3 material(s) are opaque: Glass, Leaves, a_material2',
       'Ignored the texture offset, rotation and scale (KHR_texture_transform) of 1 material(s): a_material2',
     ]);
   });
 
   it('counts all affected items but lists only the first five', async () => {
-    const materials = Array.from({ length: 7 }, (_, i) => ({ name: `m${i}`, alphaMode: 'BLEND' }));
-    expect(await warningsOf({ materials })).toEqual(['Transparency cannot be imported, so 7 material(s) are opaque: m0, m1, m2, m3, m4']);
+    const materials = Array.from({ length: 7 }, (_, i) => ({ name: `m${i}`, normalTexture: { index: 0, extensions: { KHR_texture_transform: {} } } }));
+    expect(await warningsOf({ materials })).toEqual(['Ignored the texture offset, rotation and scale (KHR_texture_transform) of 7 material(s): m0, m1, m2, m3, m4']);
   });
 
   it("says nothing about Tessel's own exports", async () => {

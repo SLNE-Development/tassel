@@ -24,7 +24,7 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
+import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { trackRowHeight } from '../density';
 import { PAD, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
@@ -666,7 +666,7 @@ function Tracks() {
         useTimeline.setState({ selectedKey: pickKey(moved.row, moved.to, pressedIn) });
         setFrame(moved.to, pressedIn);
       })
-      .catch(notifyError);
+      .catch((error) => notifyError(failedKeyDrag(error, pressedIn, useApp.getState().docs, getT().viewportNotices.keyDragGone)));
   };
 
   const firstRow = Math.floor(scrollTop / rowHeight);
