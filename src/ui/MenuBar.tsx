@@ -119,6 +119,14 @@ function MeshItems() {
       <ActionItem id="mesh.delete" icon={meshToolIcons['mesh.delete']} />
       <MenuSeparator />
       <Menu.Group>
+        <MenuLabel>{t.menu.edges}</MenuLabel>
+        <ActionItem id="mesh.mark_seam" icon={meshToolIcons['mesh.mark_seam']} />
+        <ActionItem id="mesh.clear_seam" icon={meshToolIcons['mesh.clear_seam']} />
+        <ActionItem id="mesh.mark_sharp" icon={meshToolIcons['mesh.mark_sharp']} />
+        <ActionItem id="mesh.clear_sharp" icon={meshToolIcons['mesh.clear_sharp']} />
+      </Menu.Group>
+      <MenuSeparator />
+      <Menu.Group>
         <MenuLabel>{t.menu.select}</MenuLabel>
         <ActionItem id="mesh.select_all" title={t.menu.selectAll} />
         <ActionItem id="mesh.select_none" title={t.menu.selectNone} />
