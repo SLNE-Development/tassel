@@ -1,7 +1,7 @@
 // Waiting for the next key, mouse button or wheel step of the user, for recording a shortcut and for
 // searching by key. The listeners sit on the window in the capture phase so that no shortcut runs the key.
 import { useEffect, useRef } from 'react';
-import { comboFromEvent } from '../../keymap';
+import { comboFromEvent, holdComboFromEvent } from '../../keymap';
 import { comboOfTrigger, mouseTrigger, refusedTrigger, wheelTrigger, type Refusal, type TriggerEvent } from '../../shortcuts/triggers';
 
 export interface Capture {
@@ -46,27 +46,50 @@ export function swallowRelease(button: number): void {
  * While `active`, hands every pressed key, mouse button 4/5/middle and modified wheel step to `onCapture`
  * and Escape to `onCancel`. Without a modifier the wheel still scrolls the list.
  */
-export function useCapture(active: boolean, onCapture: (capture: Capture) => void, onCancel: () => void): void {
-  const handlers = useRef({ onCapture, onCancel });
-  handlers.current = { onCapture, onCancel };
+export function useCapture(active: boolean, onCapture: (capture: Capture) => void, onCancel: () => void, hold = false): void {
+  const handlers = useRef({ onCapture, onCancel, hold });
+  handlers.current = { onCapture, onCancel, hold };
   useEffect(() => (active ? attachCapture(handlers) : undefined), [active]);
 }
 
-/** Puts the capture listeners on the window; returns the function that takes them off. */
-export function attachCapture(handlers: { current: { onCapture(capture: Capture): void; onCancel(): void } }): () => void {
+/**
+ * Puts the capture listeners on the window; returns the function that takes them off. `hold`: the key is for a hold
+ * action, so a lone modifier ("Shift", "Ctrl") is a key like any other (it records nothing for the other actions).
+ */
+export function attachCapture(handlers: { current: { onCapture(capture: Capture): void; onCancel(): void; hold?: boolean } }): () => void {
+  let pendingModifier: string | null = null;
   const offer = (trigger: TriggerEvent) => {
     const combo = comboOfTrigger(trigger);
-    handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
+    // A mouse button or wheel step has no key up to end a hold with.
+    handlers.current.onCapture({ combo, refusal: handlers.current.hold ? 'hold' : refusedTrigger(combo) });
   };
   const onKey = (event: KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') return handlers.current.onCancel();
     if (isDeadKey(event.key)) return handlers.current.onCapture({ combo: '', refusal: null, ignored: true });
+    // A hold action may take a lone modifier: it is recorded when it goes up without another key having gone down
+    // (so Shift+Space, Alt+H and Ctrl+Shift can be recorded too).
+    const lone = handlers.current.hold ? holdComboFromEvent(event) : null;
+    if (lone && comboFromEvent(event) === null) {
+      pendingModifier = lone;
+      return;
+    }
+    pendingModifier = null;
     const combo = comboFromEvent(event);
     if (combo) handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
   };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (pendingModifier === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const combo = pendingModifier;
+    pendingModifier = null;
+    handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
+  };
   const onMouse = (event: MouseEvent) => {
+    // A modifier held with a mouse button is not a lone modifier any more.
+    pendingModifier = null;
     const trigger = mouseTrigger(event);
     if (!trigger) return;
     event.preventDefault();
@@ -76,6 +99,7 @@ export function attachCapture(handlers: { current: { onCapture(capture: Capture)
     offer(trigger);
   };
   const onWheel = (event: WheelEvent) => {
+    pendingModifier = null;
     const trigger = wheelTrigger(event);
     if (!trigger) return;
     const combo = comboOfTrigger(trigger);
@@ -86,10 +110,12 @@ export function attachCapture(handlers: { current: { onCapture(capture: Capture)
   };
   const wheel = { capture: true, passive: false } as const;
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('mousedown', onMouse, true);
   window.addEventListener('wheel', onWheel, wheel);
   return () => {
     window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keyup', onKeyUp, true);
     window.removeEventListener('mousedown', onMouse, true);
     window.removeEventListener('wheel', onWheel, wheel);
   };

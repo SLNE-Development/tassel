@@ -32,6 +32,7 @@ import { toggleLoop } from './clipActions';
 import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { trackRowHeight } from '../density';
+import { KEY_STEP, maxSpan, zoomWindow } from './zoomWindow';
 import { PAD, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
 const LABEL_WIDTH = 132;
@@ -594,7 +595,7 @@ function Tracks() {
       event.preventDefault();
       const s = scaleRef.current;
       const span = s.end - s.start;
-      const limit = Math.max(animationRange(useApp.getState().activeDocId).frameCount - 1, 1) * 1.5 + 10;
+      const limit = maxSpan(animationRange(useApp.getState().activeDocId).frameCount);
       if (event.shiftKey && !event.ctrlKey) {
         const shift = ((event.deltaY || event.deltaX) / 100) * span * 0.15;
         const start = Math.max(-span * 0.2, Math.min(s.start + shift, limit - span));
@@ -602,15 +603,28 @@ function Tracks() {
         return;
       }
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const at = xFrame(s, event.clientX - rect.left);
-      const next = Math.min(limit, Math.max(4, span * Math.exp(event.deltaY * 0.0015)));
-      const start = at - ((at - s.start) / span) * next;
-      setZoom({ start, end: start + next });
+      setZoom(zoomWindow(s, Math.exp(event.deltaY * 0.0015), xFrame(s, event.clientX - rect.left), limit));
     };
     const targets = [ruler.current, canvas.current].filter((e): e is HTMLCanvasElement => e !== null);
     for (const target of targets) target.addEventListener('wheel', onWheel, { passive: false });
     return () => targets.forEach((target) => target.removeEventListener('wheel', onWheel));
   }, []);
+
+  // The zoom actions of the keyboard: a step about the middle of what is shown, or the whole animation again.
+  const lastZoomRequest = useRef(useTimeline.getState().zoomRequest);
+  useEffect(
+    () =>
+      useTimeline.subscribe((state) => {
+        const request = state.zoomRequest;
+        if (request === lastZoomRequest.current) return;
+        lastZoomRequest.current = request;
+        if (request.kind === 'fit') return setZoom(null);
+        const s = scaleRef.current;
+        const limit = maxSpan(animationRange(useApp.getState().activeDocId).frameCount);
+        setZoom(zoomWindow(s, request.kind === 'in' ? 1 / KEY_STEP : KEY_STEP, (s.start + s.end) / 2, limit));
+      }),
+    [],
+  );
 
   const frameAt = (event: ReactPointerEvent<HTMLCanvasElement>) => Math.round(xFrame(scale, event.clientX - event.currentTarget.getBoundingClientRect().left));
 

@@ -12,6 +12,8 @@ import { useLiveEdit } from '../live';
 import { smallButton } from '../minecraft/fields';
 import { shownFrame, usePixel } from '../pixel/pixelStore';
 import { ScrubField } from '../ScrubField';
+import { HOLD_SNAP_FINE, HOLD_SNAP_FINER } from '../shortcuts/holdActions';
+import { isHeld } from '../shortcuts/holds';
 import { Tip } from '../Tip';
 import { boxToUv, dragUv, frameImage, snapStep, topEdge, uvToBox, type Box, type Handle, type UvRect } from './cuboidUv';
 
@@ -91,7 +93,7 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
-    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
+    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(isHeld(HOLD_SNAP_FINE), isHeld(HOLD_SNAP_FINER)), size);
     live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv });
   };
   const end = () => {

@@ -44,7 +44,8 @@ export function createWheelSteps(): (e: { deltaX: number; deltaY: number; deltaM
   };
 }
 
-export type Refusal = 'middle' | 'right' | 'wheel';
+/** `hold`: a hold action takes keys only; it needs a key up to end, which a mouse button or wheel step does not have. */
+export type Refusal = 'middle' | 'right' | 'wheel' | 'hold';
 
 /** The navigation mapping in effect (the preset or the own mapping of the preferences). */
 const currentMapping = (): NavMapping => mappingOf(useApp.getState().preferences);

@@ -11,6 +11,7 @@ import { saveImage } from '../../bridge/files';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { paletteExtension, serializePalette, type PaletteFormat } from './palette';
+import { pixelEditorControl, type PixelEditorControl } from './pixelEditorControl';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, pixelTools, setPixelSize, swapColors, usePixel, type PixelTool } from './pixelStore';
 import { selectAll, selectNone, toolSelection } from './pixelTools';
@@ -226,6 +227,19 @@ export function pixelActionDefs(): Action[] {
     // The key of a focused layer row: the row's own key handler asks the keymap for it (rowKeys.ts), so it is
     // rebindable; elsewhere nothing is offered, hence no global `run`.
     define({ formats: MINECRAFT_ONLY, available: () => false, hidden: true, id: 'pixel.layer_row_rename', title: (t) => t.paint.layerRowRenamePixel, keys: ['F2'], run: () => undefined }),
+    // Escape while a stroke is painted takes the stroke back. Not tied to a mode: the pointer decides when a stroke exists.
+    define({ formats: MINECRAFT_ONLY, id: 'pixel.cancel_stroke', title: (t) => t.shortcuts.keyActions.cancelStroke, keys: ['Escape'], escapeWithModifiers: true, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl()?.stroking(), run: () => pixelEditorControl()?.cancelStroke() }),
+    // The steps of the wheel zoom, for the keyboard. The wheel itself stays with the editor.
+    ...(
+      [
+        ['pixel.zoom_in', 'pixelZoomIn', ['+', 'NumpadAdd'], (c: PixelEditorControl) => c.zoomBy(1)],
+        ['pixel.zoom_out', 'pixelZoomOut', ['-', 'NumpadSubtract'], (c: PixelEditorControl) => c.zoomBy(-1)],
+        // Home: the keyboard counterpart of "fit". The timeline's Home is for free documents only, and the pixel context outranks the rest.
+        ['pixel.fit', 'pixelFit', ['Home'], (c: PixelEditorControl) => c.fit()],
+      ] as const
+    ).map(([id, text, keys, run]) =>
+      define({ formats: MINECRAFT_ONLY, id, title: (t) => t.shortcuts.keyActions[text], keys, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl(), run: () => { const c = pixelEditorControl(); if (c) run(c); } }),
+    ),
     define({ ...base, id: 'pixel.toggle_grid', title: (t) => t.pixel.panel.grid, run: () => usePixel.setState((s) => ({ grid: !s.grid })) }),
     define({ ...base, id: 'pixel.toggle_tiled', title: (t) => t.pixel.panel.tiled, run: () => usePixel.setState((s) => ({ tiled: !s.tiled })) }),
   ];
