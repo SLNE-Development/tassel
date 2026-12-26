@@ -1,6 +1,6 @@
 // World-space bounding boxes of objects (evaluated meshes, i.e. after modifiers). DOM-free.
 import { instanceSetBounds } from './instances/model';
-import { evaluateObject } from './modifiers/evaluate';
+import { posedMesh } from './rig/skinning';
 import { transformMatrix } from './modifiers/boolean';
 import { roundVec3 } from './transformMath';
 import type { DocState, PolyMesh, Transform, Vec3 } from './types';
@@ -40,7 +40,8 @@ export function objectWorldBounds(state: DocState, id: string): Bounds | null {
     return box ? { min: roundVec3(box.min), max: roundVec3(box.max) } : null;
   }
   const { transform } = state.objects[id];
-  const { mesh } = evaluateObject(state, id);
+  // The shape that is shown: bound meshes in their pose (core/rig/skinning.ts).
+  const mesh = posedMesh(state, id);
   const hit = cache.get(mesh);
   if (hit && hit.transform === transform) return hit.bounds;
   const bounds = meshWorldBounds(mesh, transform);

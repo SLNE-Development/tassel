@@ -40,6 +40,7 @@ fn place_model_checks_the_path_and_params_before_reading() {
     ("groupId", json!(""), "\"groupId\" must be a group id or name"),
     ("name", json!(5), "\"name\" must be a non-empty string"),
     ("reuseMaterials", json!("yes"), "\"reuseMaterials\" must be true or false"),
+    ("hierarchy", json!("bones"), "\"hierarchy\" must be \"auto\", \"objects\" or \"groups\""),
     ("documentId", json!(1), "\"documentId\" must be a non-empty string"),
     ("postion", json!([0, 0, 0]), "Unknown parameter \"postion\" for scene_place_model"),
   ] {
@@ -80,14 +81,15 @@ fn place_model_forwards_the_file_and_the_placement() {
   let mock = Mock::new();
   let args = json!({
     "path": model, "position": [1, 0.5, -2], "rotation": [0, 90, 0], "scale": [1, 2, 1], "groupId": "Furniture",
-    "name": " Chair 1 ", "reuseMaterials": false, "documentId": "doc2"
+    "name": " Chair 1 ", "reuseMaterials": false, "hierarchy": "objects", "documentId": "doc2"
   });
   assert!(!call(&mock, "scene_place_model", args).is_error);
   assert_eq!(
     params_of(&mock, "import.file"),
     json!({
       "format": "glb", "name": "Dining Chair.GLB", "base64": "AQID", "position": [1, 0.5, -2], "rotation": [0, 90, 0],
-      "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false, "documentId": "doc2"
+      "scale": [1, 2, 1], "groupId": "Furniture", "groupName": "Chair 1", "reuseMaterials": false,
+      "hierarchy": "objects", "documentId": "doc2"
     })
   );
 
@@ -211,7 +213,7 @@ fn file_save_reports_the_rename_and_the_object_count() {
 
   // What the editor says about the save reaches the caller.
   let library = json!({ "written": [], "failed": [], "skipped": [{ "textureId": "t1", "location": "a:block/b", "reason": "newer" }] });
-  let unsaved = json!([{ "textureId": "t1", "location": "a:block/b" }]);
+  let unsaved = json!([{ "textureId": "t1", "location": "a:block/b", "code": "differs" }]);
   let marked = json!({ "ok": true, "unsavedChanges": true, "unsavedTextures": unsaved, "library": library });
   let reported = Mock::with(move |command, _| (command == "document.mark_saved").then(|| Ok(marked.clone())));
   let output = call(&reported, "file_save", json!({ "path": same }));
@@ -224,6 +226,9 @@ fn file_save_reports_the_rename_and_the_object_count() {
   assert!(tool.description.contains("unsavedTextures"));
   assert!(tool.description.contains("Without unsavedTextures these were made while saving: save again."));
   assert!(tool.description.contains("saving again does not help"));
+  // Each entry has a code; for "sourceUnavailable" the fix is reconnecting the source, not library_save_texture.
+  assert!(tool.description.contains("[{ textureId, location, code }]"));
+  assert!(tool.description.contains("code \"sourceUnavailable\": reconnect the library source and save again"));
 
   // The document's own path must be a project file too: nothing is written over another one.
   let model = dir.path("block.json");
@@ -276,6 +281,41 @@ fn file_export_returns_absolute_paths() {
   assert!(run(json!({ "path": "chair.glb" })).contains("not an absolute path"));
   assert!(run(json!({ "path": dir.path("chair.fbx") })).contains("Cannot export to .fbx"));
   assert!(run(json!({ "path": glb, "selectionOnly": "yes" })).contains("\"selectionOnly\" must be true or false"));
+}
+
+#[test]
+fn file_export_forwards_animations_and_returns_warnings() {
+  let dir = TempDir::new("file-export-animations");
+  let mock = Mock::with(|command, _| {
+    (command == "export.file").then(|| Ok(json!({ "format": "glb", "base64": "AQIDBA==", "warnings": ["The camera key(s) are not exported"] })))
+  });
+  let glb = dir.path("door.glb");
+  let output = call(&mock, "file_export", json!({ "path": glb, "animations": false }));
+  assert!(!output.is_error, "{}", output.value);
+  assert_eq!(
+    params_of(&mock, "export.file"),
+    json!({ "format": "glb", "selectionOnly": false, "name": "door", "animations": false })
+  );
+  assert_eq!(output.value["warnings"], json!(["The camera key(s) are not exported"]));
+
+  let run = |args: Value| error_of(&call(&mock, "file_export", args));
+  assert!(run(json!({ "path": glb, "animations": "no" })).contains("\"animations\" must be true or false"));
+
+  // Clips are forwarded as given (trimmed); anything but a list of names is refused.
+  let clips_mock = Mock::new();
+  let clips = call(&clips_mock, "file_export", json!({ "path": glb, "clips": ["Walk", " Run "] }));
+  assert!(!clips.is_error, "{}", clips.value);
+  assert_eq!(
+    params_of(&clips_mock, "export.file"),
+    json!({ "format": "glb", "selectionOnly": false, "name": "door", "clips": ["Walk", "Run"] })
+  );
+  assert!(run(json!({ "path": glb, "clips": [] })).contains("\"clips\" must be a list of non-empty strings"));
+  assert!(run(json!({ "path": glb, "clips": "Walk" })).contains("\"clips\" must be a list of non-empty strings"));
+  assert!(run(json!({ "path": glb, "clips": ["Walk", ""] })).contains("\"clips\" must be a list of non-empty strings"));
+
+  // No warnings from the editor, none in the result.
+  let plain = call(&Mock::new(), "file_export", json!({ "path": dir.path("plain.glb") }));
+  assert!(plain.value.get("warnings").is_none(), "{}", plain.value);
 }
 
 #[test]
@@ -372,6 +412,19 @@ fn file_import_and_open_forward_the_document() {
   let output = call(&mock, "file_import", json!({ "path": image, "documentId": "doc2" }));
   assert_eq!(output.value["texture"]["id"], "t1");
   assert_eq!(params_of(&mock, "texture.add")["documentId"], "doc2");
+
+  // What the nodes of a glTF file become is passed on as given.
+  let nodes = dir.file("tank.glb", [9u8; 4]);
+  for hierarchy in ["auto", "objects", "groups"] {
+    let mock = Mock::new();
+    assert!(!call(&mock, "file_import", json!({ "path": nodes, "hierarchy": hierarchy })).is_error);
+    assert_eq!(
+      params_of(&mock, "import.file"),
+      json!({ "format": "glb", "name": "tank.glb", "base64": "CQkJCQ==", "hierarchy": hierarchy })
+    );
+  }
+  let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
+  assert!(message.contains("\"hierarchy\" must be"), "{message}");
 
   let message = error_of(&call(&mock, "file_import", json!({ "path": dir.path("a.tessel") })));
   assert!(message.contains("file_open") && message.contains("scene_place_model"), "{message}");

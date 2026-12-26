@@ -1,3 +1,4 @@
+import { parseBoneRow } from './boneRows';
 import { xFrame, type Scale } from './tracksCanvas';
 
 /** Pixels the pointer must travel before a pressed key marker starts to move (as in the number fields). */
@@ -49,6 +50,7 @@ export function failedKeyDrag(error: unknown, documentId: string, docs: Readonly
  * one that is active at release, so the move cannot land in another document after a tab switch.
  */
 export function moveKeyCall(moved: KeyMove, cameraRow: string): { params: Record<string, unknown>; options: { documentId: string } } {
-  const target = moved.row === cameraRow ? { camera: true } : { ids: [moved.row] };
+  const bone = parseBoneRow(moved.row);
+  const target = moved.row === cameraRow ? { camera: true } : bone ? { armatureId: bone.armatureId, bones: [bone.boneId] } : { ids: [moved.row] };
   return { params: { ...target, frame: moved.from, toFrame: moved.to }, options: { documentId: moved.documentId } };
 }

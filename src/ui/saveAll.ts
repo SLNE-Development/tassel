@@ -1,5 +1,6 @@
 import { execute, useApp } from '../app/store';
 import { documentName } from '../i18n';
+import type { SkipCode } from '../core/textureLibrary';
 import type { en } from '../i18n/en';
 import { saveActiveDoc } from './actions';
 import { describeError } from './ErrorBoundary';
@@ -20,7 +21,7 @@ export type SaveAllResult =
       /** Linked textures whose library file could not be written (their documents count as saved all the same). */
       textures: string[];
       /** Documents that stay unsaved because painting of a linked texture was skipped (also listed in `unsaved`); saving again does not help. Only present if there are any. */
-      keptUnsaved?: { name: string; textures: string[] }[];
+      keptUnsaved?: { name: string; textures: { name: string; code: SkipCode }[] }[];
       copies?: string[];
     };
 
@@ -47,7 +48,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   const failed = new Map<string, { name: string; message: string }>();
   const notWritten = new Map<string, string[]>();
   /** Linked textures whose skipped painting keeps a document unsaved, by document id. */
-  const kept = new Map<string, { name: string; textures: string[] }>();
+  const kept = new Map<string, { name: string; textures: { name: string; code: SkipCode }[] }>();
   /** By document id (names may repeat): "name (file name)" of each copy a changed file was saved as. */
   const copies = new Map<string, string>();
   let cancelled = false;
@@ -69,7 +70,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
             false,
             (textures) => notWritten.set(id, textures),
             (path) => copies.set(id, `${name} (${path.split(/[\\/]/).pop() ?? path})`),
-            (textures) => kept.set(id, { name, textures: textures.map((texture) => texture.name) }),
+            (textures) => kept.set(id, { name, textures: textures.map(({ name, code }) => ({ name, code })) }),
           ));
         }
       } catch (error) {

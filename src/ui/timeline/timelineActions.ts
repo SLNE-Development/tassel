@@ -11,6 +11,8 @@ import { notifyInfo } from '../toast';
 import { presetNames } from '../../core/animPresets';
 import { ANIM_TOOLS_PANEL, applyPresetTo, visibilityFromHere } from '../animation/animToolsUi';
 import { togglePanel } from '../layout/layoutStore';
+import { deleteBoneKeys, keyBones } from '../rig/rigCommands';
+import { boneTrackOf, parseBoneRow, shownBoneRows } from './boneRows';
 
 /** Row id of the camera in the timeline; every other row is an object id. */
 export const CAMERA_ROW = '\u0000camera';
@@ -31,9 +33,9 @@ const playhead = () => frameOf(useApp.getState().activeDocId);
 /** The key marker at `row` / `frame` of the active document, as the timeline stores it. */
 export const pickKey = (row: string, frame: number, doc: string = useApp.getState().activeDocId): PickedKey => ({ doc, row, frame });
 
-/** A picked key only counts in the document it was picked in, and while its row is listed (the camera or a selected object). */
-export function isKeyShown(key: PickedKey, activeDocId: string, selection: readonly string[]): boolean {
-  return key.doc === activeDocId && (key.row === CAMERA_ROW || selection.includes(key.row));
+/** A picked key only counts in the document it was picked in, and while its row is listed (the camera, a selected object or a selected bone: `bones` are the bone rows). */
+export function isKeyShown(key: PickedKey, activeDocId: string, selection: readonly string[], bones: readonly string[] = []): boolean {
+  return key.doc === activeDocId && (key.row === CAMERA_ROW || selection.includes(key.row) || bones.includes(key.row));
 }
 
 // Forget the picked key as soon as another document or another selection is shown.
@@ -46,18 +48,20 @@ useApp.subscribe((s, prev) => {
 export function selectedKey(state: DocState = docState()): PickedKey | null {
   const key = useTimeline.getState().selectedKey;
   if (!key) return null;
-  if (!isKeyShown(key, useApp.getState().activeDocId, state.selection)) return null;
+  if (!isKeyShown(key, useApp.getState().activeDocId, state.selection, shownBoneRows(state))) return null;
   const animation = state.animation;
   if (!animation) return null;
-  const lists = key.row === CAMERA_ROW ? [animation.camera] : trackChannels(own(animation.tracks, key.row));
+  const lists = key.row === CAMERA_ROW ? [animation.camera] : parseBoneRow(key.row) ? trackChannels(boneTrackOf(state, key.row)) : trackChannels(own(animation.tracks, key.row));
   return lists.some((keys) => hasKeyAt(keys, key.frame)) ? key : null;
 }
 
 /** K: keys position, rotation and scale of the selected objects at the playhead, as they are displayed there. */
 export function setKey(): unknown {
   const state = docState();
+  // Pose mode keys the selected bones.
+  if (state.rig?.mode === 'pose') return keyBones();
   if (state.selection.length === 0) return notifyInfo(getT().timeline.nothingToKey, getT().timeline.nothingToKeyHint);
-  if (state.edit) return notifyInfo(getT().timeline.editMode);
+  if (state.edit || state.rig) return notifyInfo(getT().timeline.editMode);
   return execute('anim.set_pose', { frame: playhead(), items: state.selection.map((id) => ({ id })) });
 }
 
@@ -67,8 +71,11 @@ export function deleteKey(): unknown {
   const picked = selectedKey(state);
   if (picked) {
     useTimeline.setState({ selectedKey: null });
+    const bone = parseBoneRow(picked.row);
+    if (bone) return execute('anim.delete_key', { armatureId: bone.armatureId, bones: [bone.boneId], frame: picked.frame });
     return picked.row === CAMERA_ROW ? execute('anim.delete_camera_key', { frame: picked.frame }) : execute('anim.delete_key', { ids: [picked.row], frame: picked.frame });
   }
+  if (state.rig?.mode === 'pose') return deleteBoneKeys();
   const frame = playhead();
   const tracks = state.animation?.tracks ?? {};
   const ids = state.selection.filter((id) => trackChannels(own(tracks, id)).some((keys) => hasKeyAt(keys, frame)));
@@ -101,7 +108,7 @@ export function keyInterpolation(state: DocState, key: { row: string; frame: num
     const i = lowerBound(animation.camera, key.frame);
     return animation.camera[i]?.frame === key.frame ? animation.camera[i].interpolation : null;
   }
-  const track = own(animation.tracks, key.row);
+  const track = parseBoneRow(key.row) ? boneTrackOf(state, key.row) : own(animation.tracks, key.row);
   for (const channel of transformChannels) {
     const keys = track?.[channel];
     if (!keys) continue;
@@ -121,7 +128,8 @@ export function setKeyInterpolation(interpolation: KeyInterpolation): unknown {
     const found = animation.camera[lowerBound(animation.camera, key.frame)];
     return execute('anim.set_camera_key', { frame: key.frame, position: found.position, target: found.target, fov: found.fov, interpolation });
   }
-  const track = own(animation.tracks, key.row);
+  const bone = parseBoneRow(key.row);
+  const track = bone ? boneTrackOf(state, key.row) : own(animation.tracks, key.row);
   const values: Record<string, unknown> = {};
   for (const channel of transformChannels) {
     const keys = track?.[channel];
@@ -129,7 +137,10 @@ export function setKeyInterpolation(interpolation: KeyInterpolation): unknown {
     if (found?.frame === key.frame) values[channel] = found.value;
   }
   if (Object.keys(values).length === 0) return;
-  return execute('anim.set_key', { ids: [key.row], frame: key.frame, ...values, interpolation });
+  // A bone's keys are offsets from its rest pose, in its own frame.
+  if (bone) return execute('anim.set_key', { armatureId: bone.armatureId, bones: [bone.boneId], frame: key.frame, ...values, interpolation });
+  // The values are those of the keys, which are in the space of the object's parent.
+  return execute('anim.set_key', { ids: [key.row], frame: key.frame, ...values, interpolation, space: 'local' });
 }
 
 /** Jumps to the nearest key of the selection or the camera before / after the playhead. */

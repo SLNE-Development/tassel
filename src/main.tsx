@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createAutoWeightsService } from './app/autoWeights';
 import { initPreferences } from './app/preferences';
 import { installCommandJobs } from './app/commandJobs';
 import { jobService } from './app/jobs';
@@ -54,6 +55,7 @@ initMinecraftAssets();
 installTextureLibrary(services);
 if (services.textureLibrary) startLibraryWatch();
 services.jobs = jobService;
+services.autoWeights = createAutoWeightsService();
 services.updater = updateService;
 installCommandJobs();
 installShellWatch();
