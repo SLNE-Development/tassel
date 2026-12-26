@@ -2041,6 +2041,8 @@ export const commandTitles: Record<string, string> = {
   'skin.get_weights': 'Get Weights',
   'skin.set_weights': 'Set Weights',
   'skin.normalize': 'Normalize Weights',
+  'skin.auto_weights': 'Automatic Weights',
+  'skin.apply_auto_weights': 'Apply Automatic Weights',
   'material.replace': 'Replace Material',
   'app.validate_commands': 'Validate Commands',
 
