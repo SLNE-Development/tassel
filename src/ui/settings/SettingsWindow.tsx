@@ -244,13 +244,13 @@ export function SettingsBody() {
                 <button
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[calc(13px*var(--font-scale))] ${
+                  className={`flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-[calc(13px*var(--font-scale))] ${
                     active ? 'bg-selection font-semibold text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
                   }`}
                   onClick={() => select(id)}
                 >
                   <Icon size={15} strokeWidth={1.75} className="shrink-0" />
-                  <span className="min-w-0 truncate">{s.categories[id]}</span>
+                  <span className="min-w-0 leading-tight wrap-anywhere">{s.categories[id]}</span>
                 </button>
               </li>
             );

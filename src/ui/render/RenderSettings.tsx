@@ -28,7 +28,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="border-b border-line px-4 pt-3 pb-3.5 last:border-b-0">
       <h3 className="mb-2 text-[calc(12px*var(--font-scale))] font-semibold text-text">{title}</h3>
-      <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">{children}</div>
+      <div className="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">{children}</div>
     </section>
   );
 }
@@ -36,7 +36,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <span className={`${labelClass} truncate`}>{label}</span>
+      {/* A label longer than its column ("Frame everything") takes a second line. */}
+      <span className={`${labelClass} min-w-0 leading-tight wrap-anywhere`}>{label}</span>
       <div className="flex min-h-7 min-w-0 items-center justify-end gap-1.5">{children}</div>
     </>
   );
@@ -179,14 +180,14 @@ export function RenderSettingsForm({ settings }: { settings: RenderSettings }) {
           <Num label={t.width} value={output.width} step={4} min={16} max={4096} integer onCommit={(width) => set({ output: { width } })} />
           <Num label={t.height} value={output.height} step={4} min={16} max={4096} integer onCommit={(height) => set({ output: { height } })} />
         </Row>
-        <div className="col-span-2 mt-0.5 grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-x-3">
+        <div className="col-span-2 mt-0.5 grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2">
           <span className={labelClass}>{t.samples}</span>
           <Segmented label={t.samples} value={output.samples} options={sampleCounts.map((value) => ({ value, title: String(value) }))} onChange={(samples) => set({ output: { samples } })} />
         </div>
         <Row label={t.maxSeconds}>
           <Num label={t.maxSeconds} unit={t.seconds} value={output.maxSeconds} step={1} min={1} max={600} integer onCommit={(maxSeconds) => set({ output: { maxSeconds } })} />
         </Row>
-        <div className="col-span-2 grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-x-3">
+        <div className="col-span-2 grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2">
           <span className={labelClass}>{t.toneMapping}</span>
           <Segmented
             label={t.toneMapping}
@@ -201,7 +202,7 @@ export function RenderSettingsForm({ settings }: { settings: RenderSettings }) {
         <div className="col-span-2">
           <UnitSlider label={t.denoise} value={output.denoise} onScrub={(denoise) => scrub({ output: { denoise } })} onScrubEnd={live.end} />
         </div>
-        <div className="col-span-2 grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-x-3">
+        <div className="col-span-2 grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2">
           <span className={labelClass}>{t.format}</span>
           <Segmented
             label={t.format}

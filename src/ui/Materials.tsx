@@ -31,7 +31,7 @@ function Swatch({ color }: { color: string }) {
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
       {children}
     </div>
@@ -240,7 +240,7 @@ function SlotRow({ material, slot }: { material: Material; slot: TextureSlot }) 
   return (
     <li
       aria-label={title}
-      className={`flex h-9 items-center gap-0.5 rounded-md ${dropping ? 'bg-raised ring-1 ring-accent ring-inset' : ''}`}
+      className={`flex min-h-9 items-center gap-0.5 rounded-md py-0.5 ${dropping ? 'bg-raised ring-1 ring-accent ring-inset' : ''}`}
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
@@ -368,15 +368,19 @@ function Transparency({ material, live }: { material: Material; live: ReturnType
   const scrub = (change: Record<string, unknown>) => live.scrub('material.update', { id: material.id, ...change });
   return (
     <>
-      <Row title={t.transparency}>
-        <PickMenu
-          label={t.transparency}
-          value={mode}
-          options={alphaModes.map((value) => ({ value, title: t.alphaModes[value] }))}
-          placeholder={t.alphaModes.opaque}
-          onChange={(alphaMode) => alphaMode !== mode && update({ alphaMode })}
-        />
-      </Row>
+      {/* The mode's name ("Durchscheinend") is long: where label and menu do not share a line, the menu takes the next one. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="w-[calc(4.5rem*var(--font-scale))] shrink-0 truncate text-[calc(12px*var(--font-scale))] text-dim">{t.transparency}</span>
+        <div className="min-w-[min(100%,calc(9.5rem*var(--font-scale)))] flex-1">
+          <PickMenu
+            label={t.transparency}
+            value={mode}
+            options={alphaModes.map((value) => ({ value, title: t.alphaModes[value] }))}
+            placeholder={t.alphaModes.opaque}
+            onChange={(alphaMode) => alphaMode !== mode && update({ alphaMode })}
+          />
+        </div>
+      </div>
       {mode !== 'opaque' && <UnitSlider label={t.opacity} value={opacity} onScrub={(value) => scrub({ opacity: value })} onScrubEnd={live.end} />}
       {mode === 'mask' && <UnitSlider label={t.alphaCutoff} value={cutoff} onScrub={(alphaCutoff) => scrub({ alphaCutoff })} onScrubEnd={live.end} />}
       <div className="flex items-center justify-between gap-2">

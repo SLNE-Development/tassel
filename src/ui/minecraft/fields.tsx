@@ -87,8 +87,9 @@ export function TextField({
 /** A labelled row of a form: label on the left, control on the right. */
 export function FieldRow({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
-      <span className="truncate text-[calc(12px*var(--font-scale))] text-dim" title={title}>
+    <div className="grid grid-cols-[calc(6.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
+      {/* A long label wraps to a second line instead of being cut off. */}
+      <span className="min-w-0 text-[calc(12px*var(--font-scale))] leading-tight wrap-anywhere text-dim" title={title}>
         {title}
       </span>
       <div className="min-w-0">{children}</div>

@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Check, FolderOpen, Pipette, RotateCcw } from 'lucide-react';
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 import { setLocal, useLocal, type LocalSettings } from '../../app/localSettings';
 import { getAppearance } from '../../app/preferences';
 import { services, useApp } from '../../app/store';
@@ -18,6 +18,7 @@ import { Tip } from '../Tip';
 import { changedSetting, resetSettings } from './reset';
 import { valueOf, type Control, type SettingDef, type Values } from './registry';
 import { PreferenceSlider } from './Slider';
+import { segmentedWidth } from './rowWidth';
 
 /** Both stores, as the registry reads them. */
 export function useValues(): Values {
@@ -277,6 +278,15 @@ export function ResetButton({ label, onClick }: { label: string; onClick(): void
   );
 }
 
+/** The room a choice of names wants (names whole, at the text size, with the reset button); when the label's line has less, the control takes the next line. */
+function controlRoom(control: Exclude<Control, { type: 'page' }>, t: ReturnType<typeof useT>): CSSProperties | undefined {
+  // The names scale with the text; the reset button beside them (2.25rem with its gap) does not.
+  const room = (rem: number) => ({ minWidth: `min(100%, max(15rem, calc(${rem}rem * var(--font-scale) + 2.25rem)))` });
+  if (control.type === 'navigation') return room(segmentedWidth(Object.values(t.settings.navigation.presets)));
+  if (control.type !== 'segmented' || !control.wrap) return undefined;
+  return room(segmentedWidth(control.options.map((option) => option.title(t))) + (control.readout ? 3.5 : 0));
+}
+
 /** A label with its hint, and below or beside it the control; a reset button shows while the value differs from the default. */
 export function SettingRow({ def, values }: { def: SettingDef; values: Values }) {
   const t = useT();
@@ -297,7 +307,7 @@ export function SettingRow({ def, values }: { def: SettingDef; values: Values })
           </div>
         )}
       </div>
-      <div className="flex min-h-7 min-w-[min(100%,15rem)] flex-1 items-center gap-2">
+      <div className="flex min-h-7 min-w-[min(100%,15rem)] flex-1 items-center gap-2" style={controlRoom(def.control, t)}>
         <SettingControl def={def} control={def.control} value={valueOf(def, values)} label={label} />
         <span className="flex size-7 shrink-0 items-center justify-center">
           {changed && !def.noReset && <ResetButton label={t.settings.resetOne(label)} onClick={() => void resetSettings([def])} />}
