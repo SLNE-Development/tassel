@@ -26,9 +26,13 @@ function settingsResult(state: DocState) {
   const java = requireJava(state);
   const particle = java.particle !== null ? own(state.textures, java.particle) : undefined;
   // The parent snapshot carries images; only its summary is reported.
-  const { inherited: _inherited, ...rest } = java;
+  const { inherited: _inherited, extra, ...rest } = java;
+  // texture_size and ambientocclusion in `extra` only mark defaults the file wrote explicitly (the exporter
+  // needs them); the current values are textureSize and ambientOcclusion.
+  const { texture_size: _size, ambientocclusion: _ao, ...unknownKeys } = extra ?? {};
   return {
     ...rest,
+    ...(Object.keys(unknownKeys).length > 0 ? { extra: unknownKeys } : {}),
     inherited: inheritedSummary(state),
     particle: particle ? { id: particle.id, name: particle.name, location: textureLocation(particle) } : null,
     versions: javaVersions.map((v) => v.id),
