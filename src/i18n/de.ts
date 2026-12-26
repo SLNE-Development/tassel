@@ -569,6 +569,8 @@ export const de = {
     smooth: 'Glätten',
     autoSmooth: 'Automatisch glätten',
     autoSmoothAngle: 'Winkel',
+    autoSmoothAngleLabel: 'Winkel für automatisches Glätten',
+    shadingFromAsset: 'Das Asset bestimmt die Schattierung. Öffne das Asset, um sie zu ändern.',
     weightedNormals: 'Gewichtete Normalen',
   },
 

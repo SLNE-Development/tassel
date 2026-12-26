@@ -193,6 +193,24 @@ describe('assets', () => {
     expect(t.state().objects[instance].asset).toBeUndefined();
   });
 
+  it('are refused by scene.set_smooth on a placed asset and on an instance set, and allowed once it is unlinked', async () => {
+    const { t, a, b } = await twoCylinders({ autoSmooth: 30 });
+    const asset = (await t.run('asset.define', { fromIds: [a, b], name: 'Zwei', replace: true })).id as string;
+    const instance = t.state().activeId!;
+    const before = t.state();
+    await expect(t.run('scene.set_smooth', { ids: [instance], autoSmooth: 60 })).rejects.toThrow(/places the asset "Zwei".*asset\.open.*asset\.unlink/);
+    await expect(t.run('scene.set_smooth', { ids: [instance], smooth: false })).rejects.toThrow(/asset\.open/);
+    expect(t.state()).toBe(before);
+    const set = (await t.run('instances.add', { asset, name: 'Wald', items: [{ position: [5, 0, 0] }] })).id as string;
+    await expect(t.run('scene.set_smooth', { ids: [set], weightedNormals: true })).rejects.toThrow(/asset\.open/);
+    // The default target is the selection: one placed asset in it refuses the whole call.
+    await t.run('scene.select', { ids: [set] });
+    await expect(t.run('scene.set_smooth', { smooth: true })).rejects.toThrow(/Wald/);
+    await t.run('asset.unlink', { ids: [instance] });
+    await t.run('scene.set_smooth', { ids: [instance], autoSmooth: 60 });
+    expect(t.state().objects[instance].autoSmooth).toBe(60);
+  });
+
   it('leave them out when the sources disagree', async () => {
     const { t, a, b } = await twoCylinders({ autoSmooth: 60 });
     const asset = (await t.run('asset.define', { fromIds: [a, b], name: 'Zwei' })).id as string;

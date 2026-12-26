@@ -180,6 +180,8 @@ export function ShadingControls({ id }: { id: string }) {
   const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
   const autoSmooth = useApp((s) => selectDocState(s).objects[id]?.autoSmooth);
   const weighted = useApp((s) => selectDocState(s).objects[id]?.weightedNormals ?? false);
+  // A placed asset takes its shading from the asset (and scene.set_smooth refuses it): show it, but do not offer to edit it.
+  const placed = useApp((s) => selectDocState(s).objects[id]?.asset !== undefined);
   const live = useLiveEdit();
   const t = useT();
   const set = (params: { smooth?: boolean; autoSmooth?: number | null; weightedNormals?: boolean }) => ({ ids: [id], ...params });
@@ -188,8 +190,9 @@ export function ShadingControls({ id }: { id: string }) {
     <div className="mt-2.5 flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <span className={label}>{t.properties.smooth}</span>
-        <Switch label={t.properties.smooth} checked={smooth} onChange={(next) => void dispatch('scene.set_smooth', set({ smooth: next }))} />
+        <Switch label={t.properties.smooth} checked={smooth} disabled={placed} onChange={(next) => void dispatch('scene.set_smooth', set({ smooth: next }))} />
       </div>
+      {placed && <p className="text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.properties.shadingFromAsset}</p>}
       {smooth && (
         <>
           <div className="flex items-center justify-between">
@@ -197,6 +200,7 @@ export function ShadingControls({ id }: { id: string }) {
             <Switch
               label={t.properties.autoSmooth}
               checked={autoSmooth !== undefined}
+              disabled={placed}
               onChange={(next) => void dispatch('scene.set_smooth', set({ autoSmooth: next ? DEFAULT_AUTO_SMOOTH : null }))}
             />
           </div>
@@ -204,8 +208,10 @@ export function ShadingControls({ id }: { id: string }) {
             <ScrubField
               wide
               integer
-              label={t.properties.autoSmoothAngle}
-              ariaLabel={t.properties.autoSmoothAngle}
+              // The unit stands in the label, as the header of the Rotation row shows it.
+              label={`${t.properties.autoSmoothAngle} °`}
+              ariaLabel={t.properties.autoSmoothAngleLabel}
+              disabled={placed}
               color="var(--dim)"
               value={autoSmooth}
               step={1}
@@ -218,7 +224,7 @@ export function ShadingControls({ id }: { id: string }) {
           )}
           <div className="flex items-center justify-between">
             <span className={label}>{t.properties.weightedNormals}</span>
-            <Switch label={t.properties.weightedNormals} checked={weighted} onChange={(next) => void dispatch('scene.set_smooth', set({ weightedNormals: next }))} />
+            <Switch label={t.properties.weightedNormals} checked={weighted} disabled={placed} onChange={(next) => void dispatch('scene.set_smooth', set({ weightedNormals: next }))} />
           </div>
         </>
       )}

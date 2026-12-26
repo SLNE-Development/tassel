@@ -44,6 +44,14 @@ function targetIds(state: DocState, ids: string[] | undefined): readonly string[
   return list;
 }
 
+/** Throws for an object that places an asset: its shading is the asset's, to be changed there (asset.open). */
+function assertOwnShading(state: DocState, obj: SceneObject): void {
+  if (!obj.asset) return;
+  const asset = JSON.stringify(state.assets?.[obj.asset.id]?.name ?? obj.asset.id);
+  const unlink = obj.instances ? '' : ', or make the object independent first (asset.unlink)';
+  throw new Error(`"${obj.name}" places the asset ${asset}, which decides its shading: open the asset to change it (asset.open)${unlink}`);
+}
+
 function names(state: DocState): string[] {
   return Object.values(state.objects).map((o) => o.name);
 }
@@ -397,7 +405,7 @@ export const sceneCommands = [
     id: 'scene.set_smooth',
     title: 'Glatt schattieren',
     description:
-      'Switch objects (default: the selection) between smooth shading (averaged vertex normals) and flat shading, and set how smooth normals are averaged: autoSmooth (degrees, 0-180) keeps faces that meet at a sharper angle apart, as do edges marked with mesh.mark_sharp; null removes the angle. weightedNormals weights each face by area times corner angle instead of area only, which keeps large flat faces flat next to bevels. Both only act while smooth is on. Give at least one of smooth, autoSmooth, weightedNormals. Only the shading changes, not the geometry.',
+      'Switch objects (default: the selection) between smooth shading (averaged vertex normals) and flat shading, and set how smooth normals are averaged: autoSmooth (degrees, 0-180) keeps faces that meet at a sharper angle apart, as do edges marked with mesh.mark_sharp; null removes the angle. weightedNormals weights each face by area times corner angle instead of area only, which keeps large flat faces flat next to bevels. Both only act while smooth is on. Give at least one of smooth, autoSmooth, weightedNormals. Only the shading changes, not the geometry. Objects that place an asset (and instance sets) are refused: the asset decides their shading, so open it (asset.open) or make the object independent (asset.unlink).',
     params: z.object({
       ids: idsParam,
       smooth: z.boolean().optional().describe('Smooth (true) or flat (false) shading.'),
@@ -408,7 +416,10 @@ export const sceneCommands = [
       if (p.smooth === undefined && p.autoSmooth === undefined && p.weightedNormals === undefined) {
         throw new Error('Give at least one of smooth, autoSmooth and weightedNormals');
       }
-      const ids = targetIds(docState(ctx), p.ids);
+      const state = docState(ctx);
+      const ids = targetIds(state, p.ids);
+      for (const id of ids) assertOwnShading(state, state.objects[id]);
+      // A placed asset takes its shading from the asset (syncInstance overwrites it), so a change here would be lost.
       updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
         for (const id of ids) {

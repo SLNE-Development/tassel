@@ -375,10 +375,22 @@ describe('weighted normals', () => {
   });
 
   it('counts a reflex corner as more than a half turn', () => {
-    // Corner 2 of the L is the reflex one at (1, 1): 270 degrees.
-    const l: PolyMesh = { positions: [0, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 1, 2, 0, 0, 2, 0], faces: [[0, 1, 2, 3, 4, 5]] };
-    const flat = triangulate(l, { smooth: true, autoSmooth: 180, weightedNormals: true });
-    for (let c = 0; c < flat.normals.length; c += 3) expect([...flat.normals.slice(c, c + 3)]).toEqual([0, 0, 1]);
+    // Vertex 3 of the L is the reflex one at (1, 1, 0): 270 degrees. A triangle hangs off the L's edge 2-3, in the
+    // plane y = 1, and shares that vertex, so the group's normal depends on how much the L counts there.
+    const l: PolyMesh = {
+      positions: [0, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 1, 2, 0, 0, 2, 0, 1.5, 1, 1],
+      faces: [
+        [0, 1, 2, 3, 4, 5],
+        [3, 2, 6],
+      ],
+    };
+    const { normals, corner } = cornerNormals(l, { smooth: true, autoSmooth: 180, weightedNormals: true });
+    // The L has area 3, so its raw normal is (0, 0, 6); the triangle's is (0, -1, 0), with a corner of acos(0.5 / |(0.5, 0, 1)|) at vertex 3.
+    const triangleCorner = Math.acos(0.5 / Math.hypot(0.5, 1));
+    const sum = [0, -triangleCorner, 6 * 1.5 * Math.PI];
+    const length = Math.hypot(...sum);
+    const g = corner[3] * 3;
+    for (let a = 0; a < 3; a++) expect(normals[g + a]).toBeCloseTo(sum[a] / length, 10);
   });
 
   it('keeps a large flat face flatter next to small faces than area alone', () => {

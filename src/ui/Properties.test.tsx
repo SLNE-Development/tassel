@@ -97,6 +97,63 @@ describe('shading controls', () => {
     expect(object(id).autoSmooth).toBe(30);
   });
 
+  /** Types text into the angle field and leaves it. */
+  async function typeAngle(container: unknown, text: string) {
+    const input = elements(container, 'input')[0];
+    await act(async () => fire(input, 'onChange', { currentTarget: { value: text } }));
+    await act(async () => fire(input, 'onBlur'));
+    await settle();
+  }
+
+  it.each([
+    ['a fraction is rounded', '45.6', 46],
+    ['a decimal comma is read', '12,4', 12],
+    ['a negative value stops at 0', '-5', 0],
+    ['an empty field changes nothing', '', 30],
+    ['text changes nothing', 'abc', 30],
+  ])('angle field: %s', async (_name, text, expected) => {
+    const { id, container } = await mount();
+    await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 30 });
+    await settle();
+    await typeAngle(container, text);
+    expect(object(id).autoSmooth).toBe(expected);
+  });
+
+  it('shows an angle of 0 as a switched-on field with 0 in it', async () => {
+    const { id, container, byLabel } = await mount();
+    await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 0 });
+    await settle();
+    expect(byLabel('Auto Smooth')!.getAttribute('aria-checked')).toBe('true');
+    expect(elements(container, 'input')[0].getAttribute('value') ?? (elements(container, 'input')[0] as unknown as { value: string }).value).toBe('0');
+    expect(elements(container, 'input')[0].getAttribute('aria-label')).toBe('Auto Smooth angle');
+  });
+
+  it('only shows the shading of a placed asset: every control is disabled, with a hint, and nothing is dispatched', async () => {
+    const { id } = await mount();
+    await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 30, weightedNormals: true });
+    await run('asset.define', { fromIds: [id], name: 'Rohr', replace: true });
+    await settle();
+    const placed = app().docs[app().activeDocId].state.activeId!;
+    expect(object(placed).asset).toBeDefined();
+    const shown = dom.container();
+    const view = createRoot(shown as unknown as Element);
+    await act(async () => view.render(<ShadingControls id={placed} />));
+    const disabled = (node: TestElement) => (node as unknown as Record<string, Record<string, unknown>>)[Object.keys(node).find((k) => k.startsWith('__reactProps$'))!].disabled;
+    const switches = elements(shown, 'button').filter((b) => b.getAttribute('role') === 'switch');
+    expect(switches.map((s) => s.getAttribute('aria-label'))).toEqual(['Shade Smooth', 'Auto Smooth', 'Weighted Normals']);
+    for (const s of switches) expect(disabled(s)).toBe(true);
+    expect(disabled(elements(shown, 'input')[0])).toBe(true);
+    expect(shown.textContent).toContain('The asset decides the shading');
+  });
+
+  it('shows no asset hint and enabled controls on an ordinary object', async () => {
+    const { id, container, byLabel } = await mount();
+    await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 30 });
+    await settle();
+    expect(container.textContent).not.toContain('The asset decides');
+    expect(byLabel('Auto Smooth')!.getAttribute('disabled')).toBeNull();
+  });
+
   it('keeps the angle within 0 and 180', async () => {
     const { id, container } = await mount();
     await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 30 });
@@ -112,7 +169,7 @@ describe('shading controls', () => {
     const { id, container } = await mount();
     await run('scene.set_smooth', { ids: [id], smooth: true, autoSmooth: 30 });
     await settle();
-    const label = () => elements(container, 'span').find((s) => s.textContent === 'Angle')!;
+    const label = () => elements(container, 'span').find((s) => s.textContent === 'Angle °')!;
     await act(async () => fire(label(), 'onPointerDown', { button: 0, clientX: 0, pointerId: 1, currentTarget: { setPointerCapture: () => {} } }));
     for (const x of [5, 10, 20, 35]) {
       await act(async () => fire(label(), 'onPointerMove', { clientX: x }));
