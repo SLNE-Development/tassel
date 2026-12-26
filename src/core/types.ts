@@ -1101,6 +1101,8 @@ export interface Services {
   autoWeights?: AutoWeightsService | null;
   /** Big conformal unwraps as a background job (src/app/uvUnwrap.ts; a stand-in in tests). */
   uvUnwrap?: UvUnwrapService | null;
+  /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */
+  synchronousJobs?: boolean;
 }
 
 /** Runs conformal unwraps in the background. */

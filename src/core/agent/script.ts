@@ -172,7 +172,7 @@ export function createScriptSession(base: CommandContext, docId: string, lookup:
   // The unscoped context, for what a command's rollback needs to see (which tab is visible): it is the script's too.
   const real = base.root ?? base;
   // A script sees the result of every step and may be rolled back: a big unwrap runs on the calling thread, not as a job.
-  const synchronous = <T extends CommandContext['services']>(services: T): T => ({ ...services, uvUnwrap: null });
+  const synchronous = <T extends CommandContext['services']>(services: T): T => ({ ...services, uvUnwrap: null, synchronousJobs: true });
   const ctx: CommandContext = {
     services: synchronous(bound.services),
     root: {
