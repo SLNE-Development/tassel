@@ -119,6 +119,7 @@ async function applyUnwrap(id: string): Promise<string> {
       positions: mesh.positions,
       faces: mesh.faces,
       seams: mesh.seams,
+      uvs: mesh.uvs,
       selection: null,
       plan: { faces, parts: [], cutEdges: 0, notes: [] },
       margin: 0.02,

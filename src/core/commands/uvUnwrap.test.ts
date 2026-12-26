@@ -6,8 +6,8 @@ import { getT } from '../../i18n';
 import { lscmWork } from '../mesh/lscm';
 import { clearLscmCache } from '../mesh/lscmCache';
 import { computeUnwrap, LSCM_SYNC_LIMIT, peekUnwrap, stashUnwrap, UNWRAP_CANCELLED } from '../mesh/lscmJob';
-import { unwrap } from '../mesh/uv';
-import { activeDoc, createAppState } from '../state';
+import { isLscmKept, unwrap } from '../mesh/uv';
+import { activeDoc, createAppState, withDoc } from '../state';
 import type { AppState, DocState, PolyMesh } from '../types';
 import { commandsById } from './index';
 import { runCommand, type CommandContext } from './registry';
@@ -16,6 +16,8 @@ let app: AppState;
 /** Makes the job's computation wait until `release()` (to look at a job that is still running); null = run straight away. */
 let gate: { promise: Promise<void>; release(): void } | null = null;
 let failWith: string | null = null;
+/** Makes the putting in of the result wait; null = straight away. */
+let applyGate: { promise: Promise<void>; release(): void } | null = null;
 /** What the stand-in reports before it computes. */
 let reports: number[] = [];
 
@@ -42,7 +44,10 @@ const ctx: CommandContext = {
           },
         });
       },
-      apply: (jobId) => run('uv.apply_unwrap', { jobId }),
+      apply: async (jobId) => {
+        await applyGate?.promise;
+        return run('uv.apply_unwrap', { jobId });
+      },
     }),
   },
 };
@@ -66,9 +71,16 @@ function closedGate() {
   return gate;
 }
 
+function closedGate2() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
 beforeEach(() => {
   app = createAppState();
   gate = null;
+  applyGate = null;
   failWith = null;
   reports = [];
   useJobs.setState({ jobs: [] });
@@ -272,12 +284,71 @@ describe('uv.apply_unwrap refuses a mesh that changed meanwhile', () => {
     refused(job, /the object is gone/);
   });
 
-  it('UVs set meanwhile on faces that are unwrapped are simply replaced (UVs are no part of what must stay)', async () => {
-    const { id, job } = await interrupted(async (id) => {
+  it('UVs set meanwhile (a newer unwrap of the user) win over the job', async () => {
+    let planar: PolyMesh['uvs'];
+    const { id, job, stepsBefore } = await interrupted(async (id) => {
       await run('uv.unwrap', { objectId: id, method: 'planar' });
+      planar = meshOf(id).uvs;
     });
-    expect(job.result).toMatchObject({ applied: true });
-    expect(meshOf(id).uvs).toHaveLength(meshOf(id).faces.length);
+    refused(job, /the UVs were changed while it was unwrapped/);
+    expect(meshOf(id).uvs).toBe(planar);
+    expect(steps()).toBe(stepsBefore);
+  });
+
+  it('the object now places an asset', async () => {
+    const { id, job } = await interrupted((id) => {
+      const doc = activeDoc(app);
+      const object = doc.state.objects[id];
+      app = withDoc(app, { ...doc, state: { ...doc.state, objects: { ...doc.state.objects, [id]: { ...object, asset: { id: 'a1' } as never } } } });
+    });
+    refused(job, /places an asset/);
+    expect(meshOf(id).uvs).toBeUndefined();
+  });
+
+  it('the document was closed meanwhile: the job fails and nothing is left waiting', async () => {
+    const id = await addGrid(BIG);
+    const gated = closedGate();
+    const { jobId } = await run('uv.unwrap', { objectId: id, method: 'lscm' });
+    await run('document.close', { id: activeDoc(app).id });
+    gated.release();
+    const job = await finished(jobId);
+    expect(job.status).toBe('failed');
+    expect(peekUnwrap(jobId)).toBeUndefined();
+  });
+
+  it('two jobs on the same object: the first one is applied, the second refuses (its UVs would overwrite a newer result)', async () => {
+    const id = await addGrid(BIG);
+    const before = steps();
+    const gated = closedGate();
+    const first = await run('uv.unwrap', { objectId: id, method: 'lscm' });
+    const second = await run('uv.unwrap', { objectId: id, method: 'lscm', margin: 0.05 });
+    expect(second.jobId).not.toBe(first.jobId);
+    gated.release();
+    const [a, b] = [await finished(first.jobId), await finished(second.jobId)];
+    expect(a.result).toMatchObject({ applied: true });
+    refused(b, /the UVs were changed/);
+    expect(steps()).toBe(before + 1);
+  });
+
+  it('job.cancel while the result is being put in reports that it cannot cancel, and the job completes', async () => {
+    const id = await addGrid(BIG);
+    const applying = (applyGate = closedGate2());
+    const { jobId } = await run('uv.unwrap', { objectId: id, method: 'lscm' });
+    for (let i = 0; i < 4000 && getJob(jobId)?.canCancel !== false; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    expect(getJob(jobId)).toMatchObject({ status: 'running', canCancel: false });
+    await expect(run('job.cancel', { jobId })).rejects.toThrow(/cannot be cancelled/);
+    applying.release();
+    expect((await finished(jobId)).status).toBe('done');
+    expect(meshOf(id).uvs).toBeDefined();
+  });
+
+  it('closing a document lets go of the kept flattening', async () => {
+    const id = await addGrid(20);
+    await run('uv.unwrap', { objectId: id, method: 'lscm' });
+    const mesh = meshOf(id);
+    expect(isLscmKept(mesh)).toBe(true);
+    await run('document.close', { id: activeDoc(app).id });
+    expect(isLscmKept(mesh)).toBe(false);
   });
 
   it('refuses a job of another document and keeps it, and an unknown one', async () => {
@@ -290,6 +361,7 @@ describe('uv.apply_unwrap refuses a mesh that changed meanwhile', () => {
       positions: mesh.positions,
       faces: mesh.faces,
       seams: undefined,
+      uvs: undefined,
       selection: null,
       plan,
       margin: 0.02,

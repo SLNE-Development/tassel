@@ -54,6 +54,8 @@ export interface UnwrapRequest {
   readonly positions: PolyMesh['positions'];
   readonly faces: PolyMesh['faces'];
   readonly seams: PolyMesh['seams'];
+  /** The UVs it had: a newer unwrap (or any change of the UVs) meanwhile wins over this one. */
+  readonly uvs: PolyMesh['uvs'];
   /** The faces the command was limited to (null = all faces). */
   readonly selection: readonly number[] | null;
   readonly plan: LscmPlan;

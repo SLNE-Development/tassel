@@ -93,7 +93,7 @@ export const uvCommands = [
       'the gap really used, which is smaller than the requested one for many charts. ' +
       "'lscm' also returns `parts` (the number of parts = charts), `cutEdges`, `degenerate` (triangles without an area, left out), `flipped` (triangles that came out turned over) and `overlapping` (parts in which triangles cover each other; they are reported, not repaired: add a seam where the surface folds), and `notes` when there is something to say. " +
       `Big 'lscm' unwraps (more than ${LSCM_SYNC_LIMIT} triangles, in the editor app) run in the background as a job of the activity list: the call then returns { jobId, parts, triangles, message } at once instead of the result and changes nothing yet. ` +
-      'Poll job_status { jobId } (progress; when it is done, result holds charts, coverage, margin, parts, … as above), stop it with job_cancel { jobId }. When it finishes the UVs are put in as ONE undo step (uv.apply_unwrap); if the mesh or the selected faces were changed meanwhile they are not, and the result says so. ' +
+      'Poll job_status { jobId } (progress; when it is done, result holds charts, coverage, margin, parts, … as above), stop it with job_cancel { jobId }. When it finishes the UVs are put in as ONE undo step (uv.apply_unwrap); if the mesh, its UVs or the selected faces were changed meanwhile (also by another unwrap) they are not, and the result says so. A script or a batch transaction always gets the result in the call itself (never a job), so its later steps can use the UVs and a rollback takes them back. ' +
       'Closed parts and handles still fail the call at once, big or not. Unwrapping the same mesh and faces again with only another `margin` packs the kept flattening again without solving, in the call itself. ' +
       ownMesh,
     params: z.object({
@@ -119,6 +119,7 @@ export const uvCommands = [
             positions: object.mesh.positions,
             faces: object.mesh.faces,
             seams: object.mesh.seams,
+            uvs: object.mesh.uvs,
             selection: faces,
             plan,
             margin: p.margin,
@@ -143,7 +144,7 @@ export const uvCommands = [
     title: 'Abgewickelte UVs übernehmen',
     description:
       "Plumbing of uv.unwrap method 'lscm': puts the UVs a finished background unwrap computed into its object as one undo step. Called by the app when the job is done; not for direct use. " +
-      'Nothing is put in (and the result says why) if the object, its mesh, its seams or the selected faces were changed while it was computed. Returns { applied } and, when applied, what uv.unwrap returns.',
+      'Nothing is put in (and the result says why) if the object, its mesh, its seams, its UVs or the selected faces were changed while it was computed. Returns { applied } and, when applied, what uv.unwrap returns.',
     params: z.object({ jobId: z.string().min(1) }),
     internal: true,
     run(ctx, p) {
@@ -156,6 +157,7 @@ export const uvCommands = [
       const object = own(state.objects, request.objectId);
       if (!object) return refused('the object is gone');
       if (object.mesh.positions !== request.positions || object.mesh.faces !== request.faces || object.mesh.seams !== request.seams) return refused('the mesh was changed while it was unwrapped');
+      if (object.mesh.uvs !== request.uvs) return refused('the UVs were changed while it was unwrapped (a newer unwrap, say)');
       const selection = target(state, object.id).faces;
       if (!sameFaces(selection, request.selection)) return refused('the selected faces were changed while it was unwrapped');
       try {

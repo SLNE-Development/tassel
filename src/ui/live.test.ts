@@ -126,6 +126,46 @@ describe('an operation that starts a job (a big conformal unwrap)', () => {
     expect(doc().state.objects[id].mesh.uvs).toBeUndefined();
   });
 
+  function service(gate: Promise<void> = Promise.resolve()) {
+    services.jobs = jobService;
+    services.uvUnwrap = createUvUnwrapService({
+      startJob,
+      compute: async (input, onProgress) => {
+        await gate;
+        return computeUnwrap(input, { onProgress });
+      },
+      apply: (jobId, documentId) => execute('uv.apply_unwrap', { jobId }, { documentId }),
+    });
+  }
+
+  it('is offered when the undo history is full too (the newest undo entry is the run, however long the history is)', async () => {
+    service();
+    useApp.setState((s) => ({ preferences: { ...s.preferences, undoSteps: 10 } }));
+    const id = await bigGrid();
+    for (let i = 0; i < 12; i++) await execute('scene.set_transform', { items: [{ id, position: [i, 0, 0] }] });
+    expect(doc().past.length).toBe(10);
+    await runOp('uv.unwrap', { method: 'lscm', margin: 0.02 });
+    await waitFor(() => useLastOp.getState().op !== null);
+    expect(doc().past.length).toBe(10);
+    expect(doc().state.objects[id].mesh.uvs).toBeDefined();
+  });
+
+  it('waits for the job again when a tweak has to solve anew (nothing kept), instead of losing the UVs', async () => {
+    service();
+    const id = await bigGrid();
+    await runOp('uv.unwrap', { method: 'lscm', margin: 0.02 });
+    await waitFor(() => useLastOp.getState().op !== null);
+    clearLscmCache();
+    const jobs = useJobs.getState().jobs.length;
+    tweakOp({ method: 'lscm', margin: 0.08 });
+    await waitFor(() => useJobs.getState().jobs.length === jobs + 1);
+    // The panel is gone while the second job runs, and comes back with the new margin when its result is in.
+    await waitFor(() => doc().state.objects[id].mesh.uvs !== undefined && useLastOp.getState().op?.params.margin === 0.08);
+    expect(doc().past.length).toBe(1 + 1);
+    await execute('history.undo');
+    expect(doc().state.objects[id].mesh.uvs).toBeUndefined();
+  });
+
   it('is never offered when the job is cancelled, and not when something else was done meanwhile', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));

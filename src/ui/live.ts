@@ -52,8 +52,6 @@ export class LiveEdit {
   applied = false;
   /** The job the last run started (the command returned `{ jobId }`), or null. It has changed nothing yet. */
   jobId: string | null = null;
-  /** How many undo steps the document had when the last run was done. */
-  private pastAfterRun = 0;
   /** The document this edit works on. */
   private readonly docId: string;
   private state: DocState | null = null;
@@ -113,7 +111,6 @@ export class LiveEdit {
         this.params = params;
         const jobId = (result as { jobId?: unknown } | null | undefined)?.jobId;
         this.jobId = typeof jobId === 'string' ? jobId : null;
-        this.pastAfterRun = useApp.getState().docs[this.docId]?.past.length ?? 0;
       } finally {
         this.busy = false;
       }
@@ -126,7 +123,8 @@ export class LiveEdit {
    */
   adoptJobResult(): boolean {
     const doc = useApp.getState().docs[this.docId];
-    if (!doc || doc.past.length !== this.pastAfterRun + 1) return false;
+    // The state the run left is the newest undo entry (the history may be full, so its length says nothing).
+    if (!doc || this.state === null || doc.past[doc.past.length - 1] !== this.state || doc.state === this.state) return false;
     this.state = doc.state;
     this.applied = true;
     this.jobId = null;
@@ -300,7 +298,8 @@ async function offerAfterJob(edit: LiveEdit, commandId: string, title?: (t: Dict
 
 // The panel may only ever redo its own operation: drop it as soon as anything else changes the document.
 useApp.subscribe(() => {
-  if (lastEdit && !lastEdit.busy && !lastEdit.intact()) forget();
+  // (A run that started a job expects its result to change the document; whether that is the only change is checked when it is in.)
+  if (lastEdit && !lastEdit.busy && !lastEdit.jobId && !lastEdit.intact()) forget();
 });
 
 /** Runs an operation and offers its parameters in the "Letzte Aktion" panel. Rejects if it fails. */
@@ -336,6 +335,15 @@ export function tweakOp(params: Params): void {
   if (!edit || !op) return;
   useLastOp.setState({ op: { ...op, params } });
   void edit.apply(op.commandId, params, true).then(() => {
+    // The re-run had to start a job (nothing was kept to pack from): its own undone result is gone until the job is done, so the
+    // panel waits for it like runOp does.
+    if (lastEdit === edit && edit.jobId) {
+      lastEdit = null;
+      jobEdit = edit;
+      useLastOp.setState({ op: null });
+      void offerAfterJob(edit, op.commandId, op.title);
+      return;
+    }
     // A failed run leaves the previous one in place; show its values again.
     const current = useLastOp.getState().op;
     if (lastEdit === edit && current && current.params !== edit.params) useLastOp.setState({ op: { ...current, params: edit.params } });
