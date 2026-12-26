@@ -262,7 +262,7 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
         {boxField('w', 'W')}
         {boxField('h', 'H')}
       </div>
-      <div className="grid grid-cols-5 gap-1">
+      <div className="grid grid-cols-[repeat(5,minmax(0,1fr))] gap-1">
         {icon(Maximize2, t.uv.maximize, () => op('maximize'))}
         {icon(Wand2, t.uv.auto, () => op('auto'))}
         {icon(FlipHorizontal2, t.uv.mirrorX, () => op('mirror_x'))}

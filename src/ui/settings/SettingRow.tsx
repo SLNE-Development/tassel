@@ -280,9 +280,11 @@ export function ResetButton({ label, onClick }: { label: string; onClick(): void
 
 /** The room a choice of names wants (names whole, at the text size, with the reset button); when the label's line has less, the control takes the next line. */
 function controlRoom(control: Exclude<Control, { type: 'page' }>, t: ReturnType<typeof useT>): CSSProperties | undefined {
+  // The names scale with the text; the reset button beside them (2.25rem with its gap) does not.
+  const room = (rem: number) => ({ minWidth: `min(100%, max(15rem, calc(${rem}rem * var(--font-scale) + 2.25rem)))` });
+  if (control.type === 'navigation') return room(segmentedWidth(Object.values(t.settings.navigation.presets)));
   if (control.type !== 'segmented' || !control.wrap) return undefined;
-  const rem = segmentedWidth(control.options.map((option) => option.title(t))) + (control.readout ? 3.5 : 0) + 2.25;
-  return { minWidth: `min(100%, max(15rem, calc(${rem}rem * var(--font-scale))))` };
+  return room(segmentedWidth(control.options.map((option) => option.title(t))) + (control.readout ? 3.5 : 0));
 }
 
 /** A label with its hint, and below or beside it the control; a reset button shows while the value differs from the default. */

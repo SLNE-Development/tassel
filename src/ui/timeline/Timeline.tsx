@@ -800,8 +800,8 @@ function Tracks() {
 function RowsOption({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   return (
     <>
-      <span className="hidden @[22rem]:inline">{text}</span>
-      <Icon size={13} strokeWidth={1.75} aria-hidden className="mx-auto @[22rem]:hidden" />
+      <span className="hidden @[25rem]:inline">{text}</span>
+      <Icon size={13} strokeWidth={1.75} aria-hidden className="mx-auto @[25rem]:hidden" />
     </>
   );
 }
@@ -812,7 +812,7 @@ function RowsSwitch() {
   return (
     // Switching must not drag the panel.
     // In a narrow strip (the container is the tab strip, see Dock.tsx) the names are icons, so that nothing covers the tab title.
-    <div data-no-dock-drag className="w-14 @[22rem]:w-[calc(12.5rem*var(--font-scale))] max-w-[calc(100%-7rem)]" title={mode === 'all' ? t.allTip : t.selectionTip}>
+    <div data-no-dock-drag className="w-14 @[25rem]:w-[calc(12.5rem*var(--font-scale))]" title={mode === 'all' ? t.allTip : t.selectionTip}>
       <Segmented
         label={t.label}
         value={mode}
