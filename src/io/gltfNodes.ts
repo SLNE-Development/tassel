@@ -19,6 +19,7 @@ import { PropertyBinding } from 'three';
 import { hasZeroScale, inheritsScale, isUniformScale, localTransform, parentedIds, parentOf } from '../core/hierarchy';
 import { own } from '../core/state';
 import type { DocState, EmptyDisplay, SceneObject, Transform, Vec3 } from '../core/types';
+import { addRigNodes, type SkinNodes, type SkinOptions } from './gltfSkin';
 import { transformQuaternion, type ExportItem } from './scene';
 
 type Json = Record<string, unknown>;
@@ -37,6 +38,12 @@ export interface TesselNode {
   inheritScale?: false;
   /** Names of the group of a child and the groups around it, outermost first, if it is not the group of its parent; null = none. */
   group?: string[] | null;
+  /** The node of an armature object; its children are the bones (gltfSkin.ts). */
+  armature?: true;
+  /** A bone: its rest pose in armature space (exact, the inverse bind matrices only hold float32), length and flags. */
+  bone?: { position: Vec3; rotation: Vec3; length: number; connected?: true; deform?: false };
+  /** On the node of a skinned object that has children: the node (at the root of the scene) that has its mesh. */
+  skinMesh?: number;
 }
 
 // --- Names ---------------------------------------------------------------------------------------
@@ -110,6 +117,8 @@ export interface NodeOptions {
   split?: ReadonlySet<string>;
   /** Objects that are hidden in the document but written because an animation shows them: their mesh nodes get a scale of 0 (the real one goes to `extras.tessel.showScale`). */
   hidden?: ReadonlySet<string>;
+  /** Skinned objects and armatures (gltfSkin.ts `planSkins`). */
+  skins?: SkinOptions;
 }
 
 /** One node of the geometry of an object with several pieces (an asset with several parts, an instance set). */
@@ -134,8 +143,10 @@ export interface ObjectNode {
 export interface NodePlan {
   nodes: Json[];
   roots: number[];
-  /** The nodes that show a mesh. `node.mesh` is a placeholder until the mesh is written. */
-  meshes: { node: Json; parts: ExportItem[]; name: string }[];
+  /** The nodes that show a mesh. `node.mesh` is a placeholder until the mesh is written. `skin`: index into `skins` for a skinned mesh. */
+  meshes: { node: Json; parts: ExportItem[]; name: string; skin?: number }[];
+  /** One skin per armature that deforms an exported mesh. */
+  skins: SkinNodes[];
   /** By id in the original document. Assets and instance sets without a hierarchy node are missing: their pieces stand alone. */
   objects: Map<string, ObjectNode>;
   names: LoaderNames;
@@ -189,8 +200,15 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
 
   // The items of one piece (a primitive each) follow each other and share an id; pieces belong to an object.
   const pieces = new Map<string, ExportItem[][]>();
+  /** Skinned objects: their mesh node stands at the root of the scene (gltfSkin.ts), so they are no pieces of a hierarchy node. */
+  const skinnedParts = new Map<string, ExportItem[]>();
   let last: ExportItem[] | null = null;
   for (const item of items) {
+    if (options.skins?.objects.has(item.id)) {
+      skinnedParts.set(item.id, [...(skinnedParts.get(item.id) ?? []), item]);
+      last = null;
+      continue;
+    }
     if (last?.[0].id === item.id) {
       last.push(item);
       continue;
@@ -208,7 +226,10 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   const needed = new Set<string>();
   const withChildren = new Set<string>();
   const hierarchy = new Set<string>([...empties, ...(options.own ?? []), ...(options.split ?? [])].filter((id) => pieces.has(id) || own(source.objects, id)?.empty));
-  for (const id of [...pieces.keys(), ...empties]) {
+  // The armatures that deform an exported mesh have a node, with the bones below it.
+  const armatures = [...(options.skins?.armatures ?? [])].filter((id) => own(source.objects, id)?.armature);
+  for (const id of armatures) hierarchy.add(id);
+  for (const id of [...pieces.keys(), ...empties, ...armatures]) {
     for (let at: string | undefined = id; at !== undefined && !needed.has(at); ) {
       needed.add(at);
       const parent = parentOf(source, at);
@@ -244,6 +265,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     return around;
   };
   for (const id of written) if (!parentOf(source, id)) for (const group of groupsAround(groupOf(source.objects[id]))) usedGroups.add(group);
+  for (const id of skinnedParts.keys()) for (const group of groupsAround(groupOf(source.objects[id]))) usedGroups.add(group);
   for (const id of source.groupOrder) if (usedGroups.has(id)) nodeOfGroup(id);
 
   // --- Objects -----------------------------------------------------------------------------------------------
@@ -266,7 +288,8 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     if (known) return known;
     const { transform } = source.objects[id];
     const below = withChildren.has(id) || (pieces.has(id) && !isSingle(id));
-    const split = options.split?.has(id) || (below && (!isUniformScale(transform.scale) || hasZeroScale(transform)));
+    // An armature keeps its scale: the skin is written relative to it.
+    const split = !source.objects[id].armature && (options.split?.has(id) || (below && (!isUniformScale(transform.scale) || hasZeroScale(transform))));
     const frame = split ? { ...transform, scale: UNIT } : transform;
     frames.set(id, frame);
     return frame;
@@ -291,6 +314,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     const split = frame !== obj.transform;
     const note: TesselNode = {
       ...(obj.empty ? { empty: obj.empty } : {}),
+      ...(obj.armature ? { armature: true as const } : {}),
       ...(split && !single ? { scale: obj.transform.scale } : {}),
       ...(parent && !inheritsScale(obj) ? { inheritScale: false } : {}),
     };
@@ -327,11 +351,23 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   }
   for (const [parent, child] of attachments) attach(objects.get(parent)!.node, child);
 
+  // --- Skins: the mesh nodes of skinned objects at the root, the bones below the armatures (gltfSkin.ts) ------------
+  for (const [id, parts] of skinnedParts) {
+    const obj = source.objects[id];
+    const hierarchyNode = objects.get(id)?.node;
+    const name = hierarchyNode === undefined ? obj.name : `${obj.name}_mesh`;
+    const index = add(name, { mesh: -1 });
+    meshes.push({ node: nodes[index], parts, name, skin: options.skins!.objects.get(id)!.skin });
+    attach(nodeOfGroup(groupOf(obj)), index);
+    if (hierarchyNode !== undefined) notes[hierarchyNode] = { ...notes[hierarchyNode], skinMesh: index };
+  }
+  const skins = options.skins ? addRigNodes(options.skins, source, { objects, add, attach }) : [];
+
   // --- Names and notes -------------------------------------------------------------------------------------------
   const loader = new LoaderNames();
   // Objects first, then groups, then inner mesh nodes: an object keeps its name if one of the others has the same.
   const groupNodes = new Set(groupNode.values());
-  const ranks = notes.map((note, i) => (groupNodes.has(i) ? 1 : note.kind === 'mesh' ? 2 : 0));
+  const ranks = notes.map((note, i) => (groupNodes.has(i) ? 1 : note.kind === 'mesh' ? 2 : note.bone ? 0.5 : 0));
   const order = names.map((_, i) => i).sort((a, b) => ranks[a] - ranks[b] || a - b);
   const unique = loader.nodes(order.map((i) => names[i]));
   order.forEach((i, n) => {
@@ -340,5 +376,5 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     if (Object.keys(note).length > 0) nodes[i].extras = { tessel: note };
   });
   for (const mesh of meshes) mesh.name = mesh.node.name as string;
-  return { nodes, roots, meshes, objects, names: loader, hierarchy: hierarchy.size > 0 };
+  return { nodes, roots, meshes, skins, objects, names: loader, hierarchy: hierarchy.size > 0 };
 }

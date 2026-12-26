@@ -28,7 +28,7 @@ export interface SoupInput {
  * become one vertex, UVs stay per face corner, and triangles that are degenerate after welding or
  * have non-finite coordinates are dropped.
  */
-export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: number } {
+export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: number; sources: number[] } {
   const { positions: p, indices, uvs: uvIn = null, matrix: m = null, flipV = false } = input;
   const total = indices ? indices.length : p.length / 3;
   const start = Math.max(0, input.start ?? 0);
@@ -40,6 +40,8 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
   // Pass 1: every source vertex gets the id of its welded position (-1 = unusable).
   const welded = new Map<string, number>();
   const coords: number[] = [];
+  /** The first source vertex of every welded position. */
+  const firstOf: number[] = [];
   const weldOf = new Int32Array(p.length / 3);
   for (let i = 0; i < weldOf.length; i++) {
     let x = p[i * 3];
@@ -58,6 +60,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
     if (id === undefined) {
       id = coords.length / 3;
       coords.push(x, y, z);
+      firstOf.push(i);
       welded.set(key, id);
     }
     weldOf[i] = id;
@@ -68,10 +71,13 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
   const faces: number[][] = [];
   const uvs: number[][] = [];
   const vertexOf = new Int32Array(coords.length / 3).fill(-1);
+  /** The source vertex that every vertex of the mesh came from (the first one at its position). */
+  const sources: number[] = [];
   const vertex = (id: number) => {
     if (vertexOf[id] === -1) {
       vertexOf[id] = positions.length / 3;
       positions.push(coords[id * 3], coords[id * 3 + 1], coords[id * 3 + 2]);
+      sources.push(firstOf[id]);
     }
     return vertexOf[id];
   };
@@ -114,7 +120,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
       uvs.push(uv);
     }
   }
-  return { mesh: uvIn ? { positions, faces, uvs } : { positions, faces }, dropped };
+  return { mesh: uvIn ? { positions, faces, uvs } : { positions, faces }, dropped, sources };
 }
 
 /**

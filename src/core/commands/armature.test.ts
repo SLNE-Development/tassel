@@ -427,7 +427,7 @@ describe('formats, files and export', () => {
     }
   });
 
-  it('exports the posed mesh (static pose) and warns for glTF that skins are missing', async () => {
+  it('exports the posed mesh (static pose) to OBJ, and a skin with the rest mesh to glTF', async () => {
     const { createExporter } = await import('../../io');
     const id = await skeleton();
     const mesh = await cylinder();
@@ -439,7 +439,8 @@ describe('formats, files and export', () => {
     expect(Math.min(...xs)).toBeLessThan(-0.7);
     expect(obj.warnings ?? []).toEqual([]);
     const glb = await exporter.export(state(), { format: 'glb' });
-    expect(glb.warnings?.some((w) => /Skins are not exported/.test(w))).toBe(true);
+    // Skins are written now (src/io/gltfSkin.test.ts compares them with the posed mesh).
+    expect(glb.warnings ?? []).toEqual([]);
     expect(glb.base64).toBeTruthy();
   });
 });

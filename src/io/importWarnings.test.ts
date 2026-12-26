@@ -39,7 +39,7 @@ const gltf = (parts: Record<string, unknown> = {}) =>
     buffers: [{ byteLength: 36, uri: `data:application/octet-stream;base64,${triangle}` }],
     ...parts,
   });
-const warningsOf = async (parts?: Record<string, unknown>) => (await importer.import({ format: 'gltf', name: 'a.gltf', text: gltf(parts) })).warnings;
+const warningsOf = async (parts?: Record<string, unknown>, hierarchy?: 'groups') => (await importer.import({ format: 'gltf', name: 'a.gltf', text: gltf(parts), hierarchy })).warnings;
 
 describe('glTF import warnings for ignored features', () => {
   it('says nothing about a plain file', async () => {
@@ -49,6 +49,7 @@ describe('glTF import warnings for ignored features', () => {
 
   it('names each feature once, with what it affects', async () => {
     const primitive = { attributes: { POSITION: 0, COLOR_0: 0 }, targets: [{ POSITION: 0 }], material: 0 };
+    // Skins are only skipped where the nodes become groups; as objects they become armatures (gltfSkin.test.ts).
     const warnings = await warningsOf({
       nodes: [{ name: 'Body', mesh: 0, skin: 0, camera: 0 }],
       meshes: [{ name: 'Hull', primitives: [primitive, primitive] }],
@@ -61,7 +62,7 @@ describe('glTF import warnings for ignored features', () => {
       skins: [{ joints: [0] }],
       cameras: [{ name: 'Shot', type: 'perspective', perspective: { yfov: 1, znear: 0.1 } }],
       extensions: { KHR_lights_punctual: { lights: [{ name: 'Sun', type: 'directional' }] } },
-    });
+    }, 'groups');
     expect(warnings).toEqual([
       'Skipped 2 animation(s), which cannot be imported: Walk, #1',
       'Skipped 1 skin(s): bones and weights cannot be imported, so meshes stay in their bind pose: Body',
