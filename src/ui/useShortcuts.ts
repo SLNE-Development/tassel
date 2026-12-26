@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { matchHold, matchShortcut, physicalKeyOf, runAction } from './actions';
 // Also registers the shortcuts of commands and own commands.
 import './shortcuts/bindables';
-import { startHold, stopAllHolds, stopHoldsOfKey, syncModifierHolds, type HoldAction } from './shortcuts/holds';
+import { heldIds, startHold, stopAllHolds, stopHoldsOfKey, syncModifierHolds, type HoldAction } from './shortcuts/holds';
 import { comboOfTrigger, createWheelSteps, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from './shortcuts/triggers';
 import { useUi } from './uiStore';
 
@@ -139,6 +139,15 @@ export function triggerShortcut(trigger: TriggerEvent, target: TargetLike | null
   return true;
 }
 
+/**
+ * Whether a dialog of the window is open, one that the modal check does not see: the settings window, the palette, the
+ * new document, close and locked-close dialogs (Base UI does not always hide the page behind them).
+ */
+export function uiDialogOpen(): boolean {
+  const s = useUi.getState();
+  return s.paletteOpen || s.preferencesOpen || s.newDocOpen || !!s.closeDocId || !!s.lockedCloseId;
+}
+
 /** The part of a key event the hold path reads. */
 type HoldKeyEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
 
@@ -189,7 +198,8 @@ export function useShortcuts(): void {
         // A modifier that went up unseen (the window was behind) ends its hold with the next key of any kind.
         syncModifierHolds(event);
         if (event.defaultPrevented || event.isComposing) return;
-        const hold = holdKeyDown(event, event.target instanceof Element ? event.target : null, currentEnv(tracker));
+        const env = currentEnv(tracker);
+        const hold = holdKeyDown(event, event.target instanceof Element ? event.target : null, { ...env, modalOpen: env.modalOpen || uiDialogOpen() });
         if (hold.took) {
           // A plain key (Space) keeps its browser default (scrolling, pressing a button) from; a modifier has none.
           if (!hold.modifier) event.preventDefault();
@@ -217,11 +227,11 @@ export function useShortcuts(): void {
     // A dialog that opens takes the keys (and their release) away from the page: nothing stays held.
     const root = document.getElementById('root');
     const watchDialogs = () => {
-      if (modalDialogOpen() || useUi.getState().paletteOpen) stopAllHolds();
+      if (heldIds().length > 0 && (modalDialogOpen() || uiDialogOpen())) stopAllHolds();
     };
     const dialogObserver = typeof MutationObserver === 'undefined' || !root ? null : new MutationObserver(watchDialogs);
     dialogObserver?.observe(root!, { attributes: true, attributeFilter: ['aria-hidden'] });
-    const stopWatchingPalette = useUi.subscribe((s, p) => s.paletteOpen && !p.paletteOpen && stopAllHolds());
+    const stopWatchingDialogs = useUi.subscribe(watchDialogs);
     const elementOf = (event: Event) => (event.target instanceof Element ? event.target : null);
     const env = () => currentEnv(tracker);
     const run = (id: string) => {
@@ -271,7 +281,7 @@ export function useShortcuts(): void {
     return () => {
       stopAllHolds();
       dialogObserver?.disconnect();
-      stopWatchingPalette();
+      stopWatchingDialogs();
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', endHolds);
       document.removeEventListener('visibilitychange', onVisibility);
