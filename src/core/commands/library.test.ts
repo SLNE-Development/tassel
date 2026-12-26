@@ -289,7 +289,7 @@ describe('keeping linked textures in step', () => {
     expect(t.app().docs[docId].dirty).toBe(true);
     const again = await t.run('document.mark_saved', {});
     expect(again.unsavedChanges).toBe(true);
-    expect(again.unsavedTextures).toEqual([{ textureId: id, location: 'surf_textures:block/rock' }]);
+    expect(again.unsavedTextures).toEqual([{ textureId: id, location: 'surf_textures:block/rock', code: 'differs' }]);
     expect(again.library.skipped).toHaveLength(1);
     expect(t.app().docs[docId].dirty).toBe(true);
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
@@ -1527,7 +1527,11 @@ describe('saving textures that have nothing to write', () => {
     const saved = await t.run('document.mark_saved', {});
     expect(saved.library.skipped).toEqual([{ textureId: id, location, reason: expect.stringMatching(/source is unavailable/), code: 'sourceUnavailable', file: '' }]);
     expect(saved.unsavedChanges).toBe(true);
+    expect(saved.unsavedTextures).toEqual([{ textureId: id, location, code: 'sourceUnavailable' }]);
     expect(lib.files.has(location)).toBe(false);
+    // Kept as such on the next save too (the reason is remembered with the painting).
+    const again = await t.run('document.mark_saved', {});
+    expect(again.unsavedTextures).toEqual([{ textureId: id, location, code: 'sourceUnavailable' }]);
   });
 
   // Before any read of the file (restored tabs, a save during the first rescan) nothing says what the file holds: an image that is
