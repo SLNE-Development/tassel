@@ -13,7 +13,7 @@ const num = (n: number) => n.toLocaleString(locale);
 /** Warum die Bemalung verknüpfter Texturen ungespeichert bleibt: ein Satz je Grund, die Texturen eines Grundes zusammen. */
 const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
   const reasons: Record<SkipCode, (names: string) => string> = {
-    differs: (n) => `Die Bibliotheksdatei hat andere Pixel als die Bemalung von ${n} und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie durch die Bemalung.`,
+    differs: (n) => `Die Bibliotheksdatei hat andere Pixel als die Bemalung von ${n} und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie durch die Bemalung, oder übernimm die Bibliotheksversion.`,
     sourceUnavailable: (n) => `Die Bibliotheksquelle von ${n} ist nicht verfügbar. Verbinde die Bibliotheksquelle wieder und speichere erneut.`,
     refused: (n) => `Die Bibliotheksdatei von ${n} kann nicht als Bild verwendet werden (beschädigt oder kein PNG) und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie.`,
     sameFile: (n) => `Eine andere Textur dieses Dokuments wurde in dieselbe Bibliotheksdatei geschrieben wie ${n}. „In die Bibliotheksdatei schreiben“ schreibt stattdessen diese.`,
@@ -1021,7 +1021,7 @@ export const de = {
     discard: 'Verwerfen',
     keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
     keptText: (name: string, textures: readonly { name: string; code: SkipCode }[]) =>
-      `„${name}“ wurde gespeichert, bleibt aber ungespeichert. ${keptReasons(textures)} Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
+      `„${name}“ wurde gespeichert, das Dokument bleibt aber ungespeichert. ${keptReasons(textures)} Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
     closeAnyway: 'Trotzdem schließen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
@@ -1070,7 +1070,7 @@ export const de = {
     stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Nicht in die Texturbibliothek geschrieben: ${names.join(', ')}.`,
     texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
-      `${items.map((i) => `${i.name} bleibt ungespeichert. ${keptReasons(i.textures)}`).join(' ')} Bis dahin ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
+      `${items.map((i) => `${i.name} bleibt ungespeichert. ${keptReasons(i.textures)}`).join(' ')} Solange sie nicht geschrieben sind, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
     closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
     busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
     busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',

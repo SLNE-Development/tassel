@@ -11,7 +11,7 @@ const num = (n: number) => n.toLocaleString(locale);
 /** Why painting of linked textures stays unsaved: one sentence per reason, the textures of one reason together. */
 const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
   const reasons: Record<SkipCode, (names: string) => string> = {
-    differs: (n) => `The library file has other pixels than the painting of ${n}, so it was not overwritten. "Write to the library file" replaces it with the painting.`,
+    differs: (n) => `The library file has other pixels than the painting of ${n}, so it was not overwritten. "Write to the library file" replaces it with the painting, or take the library version.`,
     sourceUnavailable: (n) => `The library source of ${n} is not available. Reconnect the library source and save again.`,
     refused: (n) => `The library file of ${n} cannot be used as an image (damaged or not a PNG), so it was not overwritten. "Write to the library file" replaces it.`,
     sameFile: (n) => `Another texture of this document was written to the same library file as ${n}. "Write to the library file" writes this one instead.`,
@@ -937,7 +937,7 @@ export const en: Dictionary = {
     discard: 'Discard',
     keptTitle: 'Painting not written to the library',
     keptText: (name, textures) =>
-      `“${name}” was saved, but stays unsaved. ${keptReasons(textures)} If you close it now, the library file replaces the painting the next time the file is opened.`,
+      `“${name}” was saved, but the document stays unsaved. ${keptReasons(textures)} If you close it now, the library file replaces the painting the next time the file is opened.`,
     closeAnyway: 'Close Anyway',
     save: 'Save',
     quitTitle: 'Quit Tessel?',
@@ -986,7 +986,7 @@ export const en: Dictionary = {
     stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Not written to the texture library: ${names.join(', ')}.`,
     texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
-      `${items.map((i) => `${i.name} stays unsaved. ${keptReasons(i.textures)}`).join(' ')} Until then, the library file replaces the painting the next time the file is opened.`,
+      `${items.map((i) => `${i.name} stays unsaved. ${keptReasons(i.textures)}`).join(' ')} Unless they are written, the library file replaces the painting the next time the file is opened.`,
     closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
     busyReloadConfirm: 'Reload anyway and stop the running work?',
     busyQuitConfirm: 'Quit anyway and stop the running work?',

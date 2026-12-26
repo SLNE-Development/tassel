@@ -81,6 +81,7 @@ describe('document.mark_saved with a skipped library painting', () => {
     const failed = await save(t);
     expect(failed.library.failed).toHaveLength(1);
     expect(failed.unsavedChanges).toBe(true);
+    expect(failed.unsavedTextures).toEqual([{ textureId: id, location, code: 'differs' }]);
     lib.broken.delete(location);
     const again = await save(t);
     expect(again.unsavedChanges).toBe(true);
