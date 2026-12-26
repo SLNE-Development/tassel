@@ -4,7 +4,8 @@ import { resolveObjectId } from '../refs';
 import { own } from '../state';
 import { z } from 'zod';
 import { selectedFaces } from '../mesh/selection';
-import { clearUvs, packUvs, transformUvs, unwrap, unwrapMethods, uvCharts } from '../mesh/uv';
+import { assertMarkable, withSeams } from '../mesh/marks';
+import { clearUvs, packUvs, transformUvs, unwrap, unwrapMethods, uvCharts, uvSeamEdges } from '../mesh/uv';
 import type { DocState, PolyMesh, SceneObject } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
@@ -137,6 +138,33 @@ export const uvCommands = [
       const result = packUvs(object.mesh, p.margin, faces);
       setUvs(ctx, object.id, result.mesh);
       return { charts: result.charts, coverage: result.coverage, margin: result.margin };
+    },
+  }),
+
+  defineCommand({
+    id: 'uv.seams_from_islands',
+    title: 'Nähte aus UV-Inseln',
+    description:
+      'Mark the cut lines of the UV layout as seams: the boundaries of the UV islands, and any other edge where the UVs are not continuous, so that they are marked on the mesh (and can be shown, edited or reused). ' +
+      'An edge becomes a seam when two faces that share it have different UVs at either end of it (the same test uv.pack and uv.get use to tell islands apart). ' +
+      'Edges on the outline of the mesh (one face only) are NOT seams; an edge with three or more faces is a seam if any two of its faces differ. ' +
+      '`replace` (default true) replaces the seams the mesh had; with false the new seams are added to them. ' +
+      'Fails if the object has no UVs (uv.unwrap), is a cuboid element (its mesh cannot hold seams) or places an asset. ' +
+      'Always works on the whole mesh, whatever is selected. Returns { seams, added, removed }: the number of seams afterwards and how many were added and removed. Nothing changes (no undo step) if the seams stay as they are.',
+    params: z.object({
+      objectId,
+      replace: z.boolean().default(true).describe('Replace the existing seams (true) or add to them (false).'),
+    }),
+    run(ctx, p) {
+      const { object } = target(docState(ctx), p.objectId);
+      assertMarkable(object, 'uv.seams_from_islands');
+      assertOwnMesh(docState(ctx), object);
+      requireUvs(object, 'uv.seams_from_islands');
+      const result = withSeams(object.mesh, uvSeamEdges(object.mesh), p.replace);
+      if (result.mesh !== object.mesh) {
+        updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [object.id]: { ...s.objects[object.id], mesh: result.mesh } } }));
+      }
+      return { seams: result.total, added: result.added, removed: result.removed };
     },
   }),
 

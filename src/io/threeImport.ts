@@ -2,6 +2,7 @@
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Material as ThreeMaterial, Mesh, Object3D } from 'three';
 import type { ImportedScene, PolyMesh, Transform } from '../core/types';
+import { restoreEdgeMarks } from './edgeMarks';
 import { polygonLoops } from './polygons';
 import { looksSmooth, soupToPolyMesh } from './soup';
 
@@ -57,6 +58,8 @@ export interface TreeOptions {
   name?(node: Object3D): string;
   /** The polygon structure the file notes for a mesh (see polygons.ts), as read: untrusted. */
   polygons?(node: Mesh): unknown;
+  /** The seams and sharp edges the file notes for a mesh (see edgeMarks.ts), as read: untrusted. */
+  edgeMarks?(node: Mesh): unknown;
 }
 
 /**
@@ -125,7 +128,14 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
         }
         result ??= soupToPolyMesh(input);
         dropped += result.dropped;
-        converted = { mesh: result.mesh, smooth: smooth() };
+        let mesh = result.mesh;
+        const marked = options.edgeMarks?.(node);
+        if (marked !== undefined && marked !== null) {
+          const restored = restoreEdgeMarks(mesh, marked, result.sourceVertices);
+          mesh = restored.mesh;
+          if (restored.dropped > 0) warnings.push(`"${name}": ${restored.dropped} marked edge(s) stored in the file do not fit its mesh and were left out`);
+        }
+        converted = { mesh, smooth: smooth() };
         if (transform) shared.set(geometry, converted);
       }
       push(converted.mesh, converted.smooth, materials[byMaterial.size === 1 ? [...byMaterial.keys()][0] : 0]);

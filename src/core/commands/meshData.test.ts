@@ -263,6 +263,11 @@ const rows: Row[] = [
   { command: 'uv.pack', apply: on('uv.pack', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },
+  // These three change the marks by design; the UVs and everything else stay.
+  { command: 'mesh.mark_seam', note: 'one more edge', sameUvs: true, apply: edit('edge', [[0, 1]], 'mesh.mark_seam'), seams: 3, sharp: 2 },
+  { command: 'mesh.mark_sharp', note: 'the four edges of a face, two already marked', sameUvs: true, apply: edit('face', [0], 'mesh.mark_sharp'), seams: 2, sharp: 4 },
+  // Every face of the test cube has a texture of its own, so every edge is where two islands meet.
+  { command: 'uv.seams_from_islands', sameUvs: true, apply: on('uv.seams_from_islands', (objectId) => ({ objectId })), seams: 12, sharp: 2 },
   {
     command: 'asset.define', sameUvs: true,
     note: 'two objects become one asset',

@@ -2124,8 +2124,11 @@ export const commandTitles: Record<string, string> = {
   'mesh.bridge': 'Bridge Edge Loops',
   'mesh.rip': 'Rip',
   'mesh.slide': 'Slide',
+  'mesh.mark_seam': 'Mark Seam',
+  'mesh.mark_sharp': 'Mark Sharp Edge',
 
   'uv.unwrap': 'Unwrap UVs',
+  'uv.seams_from_islands': 'Seams from UV Islands',
   'uv.clear': 'Clear UVs',
   'uv.transform': 'Transform UVs',
   'uv.pack': 'Pack UVs',

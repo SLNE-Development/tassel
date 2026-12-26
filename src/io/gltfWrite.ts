@@ -4,6 +4,7 @@ import { materialAlpha } from '../core/materials';
 import type { DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
 import type { ImageOps, PackedImage } from './imageOps';
+import { edgeMarksExtra } from './edgeMarks';
 import { polygonExtra } from './polygons';
 import { fallbackMaterial, hexToRgb, indexedTriangles, srgbToLinear, transformQuaternion, type ExportItem } from './scene';
 
@@ -222,7 +223,9 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const primitive: Json = { attributes, indices, material, mode: 4 };
     // glTF has only triangles; this note lets the importer restore the polygons (see polygons.ts).
     const polygons = polygonExtra(item.mesh, tris.indices);
-    if (polygons) primitive.extras = { tessel: { polygons } };
+    // Seams and sharp edges have no glTF counterpart either (see edgeMarks.ts).
+    const edges = edgeMarksExtra(item.mesh, tris.indices);
+    if (polygons || edges) primitive.extras = { tessel: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}) } };
     return primitive;
   }
 
