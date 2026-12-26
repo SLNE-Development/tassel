@@ -360,7 +360,8 @@ const others = ids(`
   paint.flatten paint.stroke paint.fill paint.list_layers paint.pixel_stroke paint.pixel_fill paint.shape
   paint.gradient paint.move_pixels paint.copy_brush paint.adjust paint.clear paint.clear_unused
   paint.set_pixels paint.transform paint.frames
-  preferences.get preferences.set preferences.reset
+  preferences.get preferences.set preferences.reset preferences.theme_list preferences.theme_save
+  preferences.theme_delete
   render.get_settings render.set_settings render.image render.set_studio
   scatter script.run
   scene.list_objects scene.get_object scene.query scene.check scene.raycast scene.get_bounds

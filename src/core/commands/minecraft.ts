@@ -7,7 +7,7 @@ import { FACTORY_SIDECAR_REASON, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, l
 import { inheritedSummary } from '../minecraft/parents';
 import { refreshParent } from './minecraftParents';
 import { exportJavaModel, textureLocation } from '../minecraft/javaExport';
-import { pxVec3, textureSizeSchema } from '../minecraft/schema';
+import { importedImageSchema, pxVec3, textureSizeSchema } from '../minecraft/schema';
 import { validateJavaModel } from '../minecraft/validate';
 import { capabilities, isJavaVersion, javaVersions } from '../minecraft/versions';
 import { resolveGroupId } from '../refs';
@@ -26,9 +26,13 @@ function settingsResult(state: DocState) {
   const java = requireJava(state);
   const particle = java.particle !== null ? own(state.textures, java.particle) : undefined;
   // The parent snapshot carries images; only its summary is reported.
-  const { inherited: _inherited, ...rest } = java;
+  const { inherited: _inherited, extra, ...rest } = java;
+  // texture_size and ambientocclusion in `extra` only mark defaults the file wrote explicitly (the exporter
+  // needs them); the current values are textureSize and ambientOcclusion.
+  const { texture_size: _size, ambientocclusion: _ao, ...unknownKeys } = extra ?? {};
   return {
     ...rest,
+    ...(Object.keys(unknownKeys).length > 0 ? { extra: unknownKeys } : {}),
     inherited: inheritedSummary(state),
     particle: particle ? { id: particle.id, name: particle.name, location: textureLocation(particle) } : null,
     versions: javaVersions.map((v) => v.id),
@@ -116,7 +120,7 @@ export const minecraftCommands = [
       const state = docState(ctx);
       const id = resolveTextureId(state, p.texture);
       const texture = state.textures[id];
-      const reference = p.texture !== 'particle' && p.texture !== texture.name && state.java?.textureRefs?.[p.texture] !== undefined;
+      const reference = p.texture !== 'particle' && p.texture !== texture.name && Object.hasOwn(state.java?.textureRefs ?? {}, p.texture);
       if (p.key !== undefined && reference) {
         throw new Error(`"${p.texture}" is a reference to another variable; address the texture by its id to rename its variable`);
       }
@@ -225,9 +229,7 @@ export const minecraftCommands = [
       name: z.string().min(1).default('model'),
       fileName: z.string().min(1).optional().describe('Model file name without .json; default: name.'),
       version: z.string().optional(),
-      images: z
-        .record(z.string(), z.object({ data: z.string().min(1), width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) }))
-        .optional(),
+      images: z.record(z.string(), importedImageSchema).optional(),
       sourcePath: z.string().optional().describe('The file the model was read from, for finding its parent models and textures.'),
       parent: z.enum(parentModes).default('show'),
       activate: z.boolean().default(true),

@@ -180,6 +180,8 @@ struct PendingLogin {
 pub struct GitHub {
   settings_file: PathBuf,
   settings: Mutex<Settings>,
+  /// Why the settings file could not be read at startup; saving is refused then, so it is never overwritten.
+  settings_unreadable: Option<String>,
   tokens: Box<dyn TokenStore>,
   user: Mutex<Option<User>>,
   pending: Mutex<Option<PendingLogin>>,
@@ -197,10 +199,7 @@ pub struct GitHub {
 
 impl GitHub {
   pub fn new(settings_file: PathBuf, tokens: Box<dyn TokenStore>) -> Self {
-    let settings = std::fs::read(&settings_file)
-      .ok()
-      .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-      .unwrap_or_default();
+    let loaded = crate::files::load_json::<Settings>(&settings_file);
     let http = reqwest::Client::builder()
       .user_agent(USER_AGENT)
       .timeout(Duration::from_secs(30))
@@ -208,7 +207,8 @@ impl GitHub {
       .unwrap_or_default();
     Self {
       settings_file,
-      settings: Mutex::new(settings),
+      settings: Mutex::new(loaded.value),
+      settings_unreadable: loaded.unreadable,
       tokens,
       user: Mutex::new(None),
       pending: Mutex::new(None),
@@ -238,16 +238,16 @@ impl GitHub {
       return Err("That does not look like a GitHub client id (letters, digits, '.', '_' and '-' only)".into());
     }
     let mut settings = self.settings.lock().unwrap();
-    settings.client_id = client_id.map(str::to_string);
-    self.save(&settings)
+    let next = Settings { client_id: client_id.map(str::to_string), account: settings.account.clone() };
+    self.save(&next)?;
+    *settings = next;
+    Ok(())
   }
 
   fn save(&self, settings: &Settings) -> Result<(), String> {
+    crate::files::refuse_if_unreadable(&self.settings_unreadable, "GitHub settings file")?;
     let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.settings_file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the GitHub settings: {e}"))?;
-    }
-    std::fs::write(&self.settings_file, json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
+    crate::files::write_bytes_blocking(&self.settings_file, &json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
   }
 
   /// The stored token, for git and the REST calls. Never hand it to the webview or to MCP.
@@ -807,6 +807,29 @@ mod tests {
 
   fn steve() -> crate::git::Identity {
     ("Steve".into(), "7+steve@users.noreply.github.com".into())
+  }
+
+  #[test]
+  fn damaged_settings_are_kept_aside() {
+    let dir = TempDir::new("github-damaged");
+    let file = dir.0.join("github.json");
+    std::fs::write(&file, b"{ not json").unwrap();
+    github(&dir).set_client_id(Some("Ov23liNew")).unwrap();
+    assert_eq!(std::fs::read(dir.0.join("github.json.damaged")).unwrap(), b"{ not json");
+  }
+
+  #[test]
+  fn unreadable_settings_are_never_overwritten() {
+    let dir = TempDir::new("github-unreadable");
+    // A folder in place of the file: reading fails, but not with NotFound.
+    let file = dir.0.join("github.json");
+    std::fs::create_dir(&file).unwrap();
+    let error = github(&dir).set_client_id(Some("Ov23liNew")).unwrap_err();
+    assert!(error.contains("not overwritten"), "{error}");
+    assert!(file.is_dir());
+    let github = github(&dir);
+    assert!(github.set_client_id(Some("Ov23liNew")).is_err());
+    assert_eq!(github.settings_client_id(), None);
   }
 
   #[test]

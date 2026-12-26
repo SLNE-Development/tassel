@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initPreferences } from './app/preferences';
@@ -26,6 +27,7 @@ import { AppErrorBoundary } from './ui/ErrorFallbacks';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
+import { installNativeMenuGuard } from './ui/nativeMenu';
 import { droppedNotice } from './ui/droppedNotice';
 import { initAreaEffects } from './app/areaEffects';
 import { initLayout } from './ui/layout/layoutStore';
@@ -59,6 +61,8 @@ installShellWatch();
 startNativeJobs().catch(notifyError);
 startMcpBridge().catch(notifyError);
 installCloseGuard();
+// The browser build keeps its menu; there `beforeunload` asks before a reload.
+if (isTauri()) installNativeMenuGuard();
 startStartupFiles().catch(notifyError);
 startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.

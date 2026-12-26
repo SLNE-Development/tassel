@@ -35,6 +35,12 @@ export const cuboidSchema = z.object({
   faces: z.object(Object.fromEntries(cuboidFaces.map((f) => [f, cuboidFaceSchema])) as Record<(typeof cuboidFaces)[number], typeof cuboidFaceSchema>),
 }) satisfies z.ZodType<Cuboid, unknown>;
 
+/**
+ * An image handed to an import. Not limited here: one the file format could not hold (empty, huge, wrong size)
+ * becomes the placeholder with a warning, and must not refuse the whole import.
+ */
+export const importedImageSchema = z.object({ data: z.string(), width: z.number().catch(0), height: z.number().catch(0) });
+
 export const textureSizeSchema = z.tuple([z.number().int().min(1).max(4096), z.number().int().min(1).max(4096)]);
 
 export const javaSettingsSchema = z.object({
@@ -67,8 +73,9 @@ export const javaSettingsSchema = z.object({
 export const javaTextureRefSchema = z.object({
   namespace: z.string().default('minecraft'),
   folder: z.string().default('block'),
-  key: z.string().min(1),
-  aliases: z.array(z.string().min(1)).optional(),
+  // A model file can name a texture variable "", so a document can hold one.
+  key: z.string(),
+  aliases: z.array(z.string()).optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 });
 

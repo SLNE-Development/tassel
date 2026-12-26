@@ -197,6 +197,8 @@ export class ViewportEngine {
   private readonly pivot = new Object3D();
   /** The rotate / scale gizmo attaches to this when several objects are selected: the centre of their bounding box. */
   private readonly groupPivot = new Object3D();
+  /** The objects the group pivot was placed for: what a group drag moves, whatever the selection is by the time of the press. */
+  private groupPivotIds: readonly string[] = [];
   /** Painting on the active object in the paint workspace; it handles the left mouse button there. */
   private readonly paintView: PaintView;
   private readonly pixelPaintView: PixelPaintView;
@@ -813,6 +815,7 @@ export class ViewportEngine {
       }),
     );
     if (!box) return false;
+    this.groupPivotIds = [...ids];
     box.getCenter(this.groupPivot.position);
     this.groupPivot.quaternion.identity();
     this.groupPivot.scale.setScalar(1);
@@ -850,10 +853,15 @@ export class ViewportEngine {
     const plan = dragCommand(docId, this.stateOf(docId)?.animation?.tracks, items, frameOf);
     const run = execute(plan.command, plan.params, plan.options);
     run.catch((error) => {
-      console.error(error);
-      notifyError(error);
+      this.reportDragFailure(error, docId);
       this.resetTransforms();
     });
+  }
+
+  /** Shows why a committed drag failed: a document closed while the drag waited in the command queue is told as such. */
+  private reportDragFailure(error: unknown, docId: string | null): void {
+    console.error(error);
+    notifyError(docId && !this.stateOf(docId) ? new Error(getT().viewportNotices.dragTargetGone) : error);
   }
 
   // ---------------------------------------------------------------- mouse
@@ -1042,7 +1050,7 @@ export class ViewportEngine {
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
     if (!hit) return null;
     const id = hit.object.userData.id as string;
     const cuboid = this.entries.get(id)?.obj.cuboid;
@@ -1066,7 +1074,7 @@ export class ViewportEngine {
     if (onObjects) {
       const targets: Mesh[] = [];
       for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
-      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
       if (hit) return [hit.point.x, hit.point.y, hit.point.z];
     }
     const { origin, direction } = this.raycaster.ray;
@@ -1101,7 +1109,7 @@ export class ViewportEngine {
     // Objects are picked where they are displayed (the animated pose), through the camera that displays them.
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
     if (!hit) return null;
     return hit.object.userData.id as string;
   }
@@ -1126,7 +1134,8 @@ export class ViewportEngine {
     pause();
     const state = this.docState();
     if (this.gizmo.object === this.pivot) {
-      const view = state?.edit ? this.entries.get(state.edit.objectId)?.edit : undefined;
+      // The pivot sits in the edited object's group as of the last sync, not necessarily the store's edit object.
+      const view = [...this.entries.values()].find((entry) => entry.group === this.pivot.parent)?.edit;
       if (!view?.shown) return;
       const vertices = selectedVertices(view.mesh, view.shown);
       view.beginPreview(vertices);
@@ -1139,7 +1148,7 @@ export class ViewportEngine {
       const transforms = new Map<string, Transform>();
       const entries = new Map<string, Entry>();
       // The transforms as displayed: at the playhead, animated objects are not where their static values put them.
-      for (const id of state.selection) {
+      for (const id of this.groupPivotIds) {
         const entry = this.entries.get(id);
         if (!entry) continue;
         transforms.set(id, entry.obj.transform);
@@ -1148,7 +1157,8 @@ export class ViewportEngine {
       this.drag = { kind: 'group', docId: this.docId, start: transforms, entries, pivot: this.groupPivot.position.clone() };
       return;
     }
-    const active = state?.activeId ? this.entries.get(state.activeId) : undefined;
+    // The gizmo sits on the object it was attached to at the last sync, which the store may have moved on from.
+    const active = [...this.entries.values()].find((entry) => entry.group === this.gizmo.object);
     if (!state || !active) return;
     const followers = new Map<string, { entry: Entry; start: Vector3; shown: Transform }>();
     for (const id of state.selection) {
@@ -1240,8 +1250,7 @@ export class ViewportEngine {
       return restore();
     }
     execute('mesh.transform', plan.params, plan.options).catch((error) => {
-      console.error(error);
-      notifyError(error);
+      this.reportDragFailure(error, start.docId);
       restore();
     });
     // The screen shows another document by now: nothing rebuilds the view for this change.

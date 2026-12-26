@@ -1,4 +1,5 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
+import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { settingsEn } from './settings.en';
@@ -9,6 +10,20 @@ import { viewportNoticesEn } from './viewportNotices.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
+
+/** Why painting of linked textures stays unsaved: one sentence per reason, the textures of one reason together. */
+const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
+  const reasons: Record<SkipCode, (names: string) => string> = {
+    differs: (n) => `The library file has other pixels than the painting of ${n}, so it was not overwritten. "Write to the library file" replaces it with the painting, or take the library version.`,
+    sourceUnavailable: (n) => `The library source of ${n} is not available. Reconnect the library source and save again.`,
+    refused: (n) => `The library file of ${n} cannot be used as an image (damaged or not a PNG), so it was not overwritten. "Write to the library file" replaces it.`,
+    sameFile: (n) => `Another texture of this document was written to the same library file as ${n}. "Write to the library file" writes this one instead.`,
+  };
+  return (Object.keys(reasons) as SkipCode[])
+    .filter((code) => items.some((item) => item.code === code))
+    .map((code) => reasons[code](items.filter((item) => item.code === code).map((item) => item.name).join(', ')))
+    .join(' ');
+};
 
 /** `of(n)` is the noun after "of n": "3 of 8 vertices". */
 const elements: Dictionary['elements'] = {
@@ -69,6 +84,7 @@ export const en: Dictionary = {
     nothingClosed: 'No closed tab to reopen',
     copied: (n) => (n === 1 ? '1 object copied' : `${num(n)} objects copied`),
     clipboardEmpty: 'Nothing to paste - copy objects with Ctrl+C first',
+    pasteNotes: (n) => (n === 1 ? 'Pasted with 1 note' : `Pasted with ${num(n)} notes`),
     reopenClosed: 'Reopen closed tab',
     nextTab: 'Next tab',
     previousTab: 'Previous tab',
@@ -531,6 +547,12 @@ export const en: Dictionary = {
     emissiveStrength: 'Emission strength',
     strength: 'Strength',
     normalScale: 'Normal strength',
+    transparency: 'Transparency',
+    alphaModes: { opaque: 'Opaque', mask: 'Cutout', blend: 'Blend' },
+    opacity: 'Opacity',
+    alphaCutoff: 'Cutoff',
+    doubleSided: 'Double-sided',
+    doubleSidedHint: 'Only affects glTF export; the editor always shows both sides.',
     pickColor: (label) => `Choose ${label.toLowerCase()}`,
     hex: (label) => `${label} as hex value`,
     maps: 'Textures',
@@ -856,6 +878,8 @@ export const en: Dictionary = {
       allFrames: 'All frames',
       nothingSelected: 'Nothing selected',
       nothingSelectedHint: 'Select an area of the texture first.',
+      adjustClosed: 'Adjustment closed',
+      adjustClosedHint: 'The image changed, so the adjustment no longer fits.',
       noTexture: 'No texture',
       textures: 'Textures',
       noTextures: 'This model has no texture yet',
@@ -908,6 +932,10 @@ export const en: Dictionary = {
     unsavedTitle: 'Save changes?',
     unsavedText: (name) => `“${name}” has unsaved changes. They will be lost if you discard them.`,
     discard: 'Discard',
+    keptTitle: 'Painting not written to the library',
+    keptText: (name, textures) =>
+      `“${name}” was saved, but the document stays unsaved. ${keptReasons(textures)} If you close it now, the library file replaces the painting the next time the file is opened.`,
+    closeAnyway: 'Close Anyway',
     save: 'Save',
     quitTitle: 'Quit Tessel?',
     quitText: (names) =>
@@ -917,6 +945,17 @@ export const en: Dictionary = {
           : `${num(names.length)} documents have unsaved changes: ${names.join(', ')}.`
       } They will be lost if you quit.`,
     quitWithoutSaving: 'Quit Without Saving',
+    quitJobs: (names: readonly string[]) => `Still running: ${names.join(', ')}. Quitting stops it.`,
+    quitLocked: (names: readonly string[]) => `An agent is still working in: ${names.join(', ')}.`,
+    quitIdle: 'Nothing is unsaved or running any more.',
+    quit: 'Quit',
+    quitAnyway: 'Quit Anyway',
+    saveAndQuit: 'Save All and Quit',
+    changedOnDiskTitle: 'File changed on disk',
+    changedOnDiskText: (name) =>
+      `The file of “${name}” was changed since you opened or last saved it (for example by a pull, another program or another Tessel window). Saving now replaces that newer version.`,
+    overwrite: 'Overwrite',
+    saveAsOther: 'Save As…',
   },
 
   /** Error boundaries: what is shown when part of the interface fails. */
@@ -930,9 +969,10 @@ export const en: Dictionary = {
     saveCancelled: 'Saving was cancelled.',
     saveError: (message: string) => `Saving failed: ${message}`,
     appTitle: 'Something went wrong',
-    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload.',
+    appText: 'The interface stopped working. Your documents are still in memory: save them before you reload. A file that changed on disk is saved under a new name.',
     saveAll: 'Save All',
     saved: 'All documents are saved.',
+    savedAsCopies: (names: readonly string[]) => `Saved under a new name because the file changed on disk: ${names.join(', ')}.`,
     reload: 'Reload',
     unknownError: 'Unknown error',
     unsavedDocuments: (names: string[]) => `Unsaved changes: ${names.join(', ')}.`,
@@ -940,6 +980,13 @@ export const en: Dictionary = {
     reloadConfirm: 'Reload and discard changes?',
     quitConfirm: 'Quit and discard changes?',
     reloadCancel: 'Cancel',
+    stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
+    texturesNotWritten: (names: readonly string[]) => `Not written to the texture library: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
+      `${items.map((i) => `${i.name} stays unsaved. ${keptReasons(i.textures)}`).join(' ')} Unless they are written, the library file replaces the painting the next time the file is opened.`,
+    closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
+    busyReloadConfirm: 'Reload anyway and stop the running work?',
+    busyQuitConfirm: 'Quit anyway and stop the running work?',
     unsavedUnknown: 'Unsaved changes may exist — try Save All.',
   },
 
@@ -947,6 +994,9 @@ export const en: Dictionary = {
     project: 'Tessel Project',
     models: '3D Models',
     desktopOnly: 'Only available in the desktop app',
+    /** Added to the name suggested for a copy of a file that changed on disk: "Chair (copy).tessel". */
+    copySuffix: 'copy',
+    changedFileKept: 'The file changed on disk and was not replaced. Save under another name, or save again and choose Overwrite.',
     unsupported: (name: string) => `“${name}” is not in a supported file format.`,
     import: 'Import…',
     exportAs: (format: string) => `Export as ${format}`,
@@ -957,6 +1007,9 @@ export const en: Dictionary = {
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
     droppedTitle: (name: string) => `Content dropped from “${name}”`,
+    repairedTitle: (name: string) => `“${name}” was repaired while opening`,
+    repairedHint: 'Saving writes the repaired values into the file for good.',
+    repairedHintUnchanged: 'The file itself stays unchanged until it is opened and saved.',
     dropped: (entry: DroppedData) => describeDropped(entry),
     droppedHint: 'The document contained content that Tessel no longer supports. Saving removes it from the file for good.',
     droppedHintUnchanged: 'The file contains content that Tessel no longer supports. The file itself stays unchanged until it is opened and saved.',
@@ -980,6 +1033,8 @@ export const en: Dictionary = {
   toasts: {
     failed: 'That didn’t work',
     saved: 'Saved',
+    savedStillUnsaved: 'Saved, but there are still unsaved changes',
+    savedTexturesNotWritten: (names: readonly string[]) => `Saved, but not written to the texture library: ${names.join(', ')}`,
     exported: 'Exported',
     glbWritten: 'GLB file written',
     gltfWritten: 'glTF file written',
@@ -1101,6 +1156,8 @@ export const en: Dictionary = {
     title: 'Timeline',
     show: 'Timeline',
     close: 'Close timeline',
+    more: 'More tools',
+    rangeMenu: 'Frame rate and length',
     toStart: 'Jump to start',
     toEnd: 'Jump to end',
     previousKey: 'Previous keyframe',
@@ -1172,6 +1229,7 @@ export const en: Dictionary = {
     unsavedBeforeGit: (names) =>
       `Unsaved changes: ${names.join(', ')}. If the file of one of these documents changes, the document is detached from it and you choose a location when you save.`,
     proceed: 'Continue',
+    rewriting: 'A pull or branch switch is running in this project. Save again when it has finished, or save outside the project.',
     unlinkedTitle: 'Document detached from its file',
     unlinkedText: (names) => `The file was changed or removed: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
     replacedText: (names) => `The file was overwritten with another document: ${names.join(', ')}. The open version is kept as unsaved; you choose a location when you next save.`,
@@ -1326,8 +1384,6 @@ export const en: Dictionary = {
     badFolder: 'Only a–z, 0–9, _ . - and / are allowed',
     imported: (n: number) => (n === 1 ? 'Texture imported' : `${num(n)} textures imported`),
     updated: (n: number) => (n === 1 ? 'Linked texture updated from the library' : `${num(n)} linked textures updated from the library`),
-    conflictTitle: 'Texture also changed outside',
-    conflict: (locations: string) => `${locations} was painted and also changed on disk. Tessel keeps the painting; saving overwrites the file.`,
     linked: 'Linked',
     vanillaLinked: 'Vanilla',
     embedded: 'Embedded',
@@ -1342,14 +1398,23 @@ export const en: Dictionary = {
     saveToLibrary: 'Write to the library file',
     savedToLibrary: 'Written to the library',
     addedToLibrary: 'Added to the library',
-    outdatedShort: 'Differs',
-    outdated: (location: string) => `The library file has a different image: ${location}. Saving the document does not write this one.`,
+    differsShort: 'Differs',
+    differs: (location: string) => `The library file has a different image: ${location}. Saving the document does not write this one over it.`,
     takeLibraryVersion: 'Take the library version (drops the paint layers, can be undone)',
-    outdatedTitle: 'Texture differs from the library',
-    outdatedKept: (locations: string) => `${locations} has a different image in the library. Because of its paint layers nothing was replaced, and saving the document does not write it. Next to the texture, take the library version (can be undone) or write your image to the library file. Painting on and saving also overwrites the file.`,
+    differsTitle: 'Texture differs from the library',
+    differsKept: (locations: string) =>
+      `${locations} has a different image in the library, which this document did not load or write itself (or it has paint layers, or the file is not a PNG, is damaged or is too large for a document). Nothing was replaced, and saving the document does not write it, so the file is never overwritten by accident. Next to the texture, take the library version (can be undone) or write your image to the library file. Unless you write it with "Write to the library file", the library file replaces your image the next time this document is opened.`,
+    notWrittenTitle: 'Not written to the library',
+    notWritten: (items: readonly { location: string; error?: string }[]) =>
+      `The document was saved, but these library textures were not written: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. A library file is only overwritten if the document loaded or wrote its content itself and the file can be used. Next to the texture you can take the library version or write your image to the file. Unless you write it with "Write to the library file", the library file replaces your image the next time this document is opened.`,
+    sourceDownTitle: 'Library source not available',
+    sourceDown: (items: readonly { location: string }[]) =>
+      `The document was saved, but these library textures were not written because a library source is not available: ${items.map((i) => i.location).join('; ')}. Reconnect the library source and save again. Do not write them with "Write to the library file" now: that would put them into the project instead.`,
     onlyPng: 'Only PNG textures can go into the library.',
     fromLibrary: 'From library…',
     linkAll: 'Link to library',
+    linkRefused: (textures: { location: string; reason: 'tooLarge' | 'notPng' | 'damaged' }[]) =>
+      `Not linked: ${textures.map((t) => `${t.location} (${{ tooLarge: 'too large', notPng: 'not a PNG', damaged: 'damaged' }[t.reason]})`).join(', ')}.`,
     dropHint: 'Drag textures from the library here or onto a cuboid face.',
   },
   mcp: {
@@ -1375,7 +1440,7 @@ export const en: Dictionary = {
     dropUnsupported: (name: string) => `${name} cannot be opened; drop .json, .bbmodel or .tessel files`,
     parent: {
       title: 'Parent Model',
-      prompt: (parent: string) => `This model inherits from "${parent}". How should Tessel handle the parent?`,
+      prompt: (name: string, parent: string) => `"${name}" inherits from "${parent}". How should Tessel handle the parent?`,
       show: 'Show Inherited (Read-only)',
       showText: 'The parent elements and textures appear in the viewport but are not part of the model.',
       merge: 'Merge into Model',

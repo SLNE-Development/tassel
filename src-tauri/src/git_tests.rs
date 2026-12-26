@@ -30,6 +30,12 @@ fn team(name: &str) -> Team {
   Team { _dir: dir, remote, alice, bob }
 }
 
+/// Both halves of a pull in one go: fetches `origin` and brings the branch up to date.
+fn pull(path: &std::path::Path, token: Option<&str>, identity: Option<&Identity>) -> Result<PullResult, String> {
+  let branch = fetch_branch(path, token)?;
+  apply_fetched(path, &branch, identity)
+}
+
 fn write(path: &std::path::Path, name: &str, text: &str) {
   let file = path.join(name);
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -61,6 +67,18 @@ fn status_reports_branch_and_changed_files() {
   let plain = TempDir::new("git-status-plain");
   assert!(!super::status(&plain.0).unwrap().is_repo);
   assert!(status_map(&plain.0).is_empty());
+}
+
+#[test]
+fn leftovers_of_saving_are_neither_listed_nor_committed() {
+  let team = team("git-leftovers");
+  write(&team.alice, ".0123456789abcdef.tessel-tmp", "half");
+  write(&team.alice, "assets/.fedcba9876543210.tessel-tmp", "half");
+  assert!(status(&team.alice).unwrap().files.is_empty());
+  assert!(status_map(&team.alice).is_empty());
+  assert!(commit(&team.alice, "Nothing", None, Some(&identity())).is_err());
+  write(&team.alice, "a.tessel", "a");
+  assert_eq!(commit(&team.alice, "Everything", None, Some(&identity())).unwrap().files, 1);
 }
 
 #[test]
@@ -107,6 +125,61 @@ fn pull_fast_forwards_and_merges() {
   assert!(team.bob.join("lamp.tessel").is_file() && team.bob.join("bed.tessel").is_file());
   push(&team.bob, None).unwrap();
   assert_eq!(pull(&team.alice, None, None).unwrap().result, "fast-forward");
+}
+
+#[test]
+fn fetch_only_downloads_and_apply_needs_no_network() {
+  let team = team("git-fetch-apply");
+  write(&team.alice, "table.tessel", "t");
+  commit(&team.alice, "Add table", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+
+  // Fetching changes neither files nor the branch.
+  let head_before = Repository::open(&team.bob).unwrap().head().unwrap().target();
+  let branch = fetch_branch(&team.bob, None).unwrap();
+  assert!(!team.bob.join("table.tessel").exists());
+  assert_eq!(Repository::open(&team.bob).unwrap().head().unwrap().target(), head_before);
+  assert_eq!(status(&team.bob).unwrap().behind, 1);
+
+  // Applying uses the downloaded refs: it works with the remote gone.
+  std::fs::remove_dir_all(&team.remote).unwrap();
+  assert_eq!(apply_fetched(&team.bob, &branch, Some(&identity())).unwrap().result, "fast-forward");
+  assert!(team.bob.join("table.tessel").is_file());
+  assert_eq!(apply_fetched(&team.bob, &branch, None).unwrap().result, "up-to-date");
+}
+
+#[test]
+fn a_file_changed_after_the_fetch_is_not_overwritten_by_apply() {
+  let team = team("git-fetch-changed");
+  write(&team.alice, "chair.tessel", "{\"v\":\"alice\"}");
+  commit(&team.alice, "Alice's chair", None, Some(&identity())).unwrap();
+  push(&team.alice, None).unwrap();
+
+  let branch = fetch_branch(&team.bob, None).unwrap();
+  write(&team.bob, "chair.tessel", "{\"v\":\"saved meanwhile\"}");
+  let error = apply_fetched(&team.bob, &branch, Some(&identity())).unwrap_err();
+  assert!(error.contains("uncommitted changes"), "{error}");
+  assert_eq!(std::fs::read_to_string(team.bob.join("chair.tessel")).unwrap(), "{\"v\":\"saved meanwhile\"}");
+}
+
+#[test]
+fn apply_refuses_when_the_branch_changed_after_the_fetch() {
+  let team = team("git-fetch-branch");
+  let branch = fetch_branch(&team.bob, None).unwrap();
+  let repo = Repository::open(&team.bob).unwrap();
+  let head = repo.head().unwrap().peel_to_commit().unwrap();
+  repo.branch("other", &head, false).unwrap();
+  switch_branch(&team.bob, "other").unwrap();
+  let error = apply_fetched(&team.bob, &branch, None).unwrap_err();
+  assert_eq!(error, "The branch changed during the pull. Pull again.");
+}
+
+#[test]
+fn fetch_errors_surface_like_pull_errors() {
+  let team = team("git-fetch-error");
+  Repository::open(&team.bob).unwrap().remote_delete("origin").unwrap();
+  let error = fetch_branch(&team.bob, None).unwrap_err();
+  assert!(error.contains("no remote called"), "{error}");
 }
 
 #[test]

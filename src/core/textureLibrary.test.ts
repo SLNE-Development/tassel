@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import type { DocState } from './types';
 import {
+  LibraryMemory,
+  baseImage,
   fileTextureLink,
   filterEntries,
+  fingerprint,
   joinLink,
   libraryTree,
   linkLocation,
+  lookBack,
+  mayOverwrite,
   parseMcmeta,
   parseProjectConfig,
   parseTextureLocation,
@@ -14,7 +20,6 @@ import {
   rewriteProjectLinks,
   serializeProjectConfig,
   shortLinkLocation,
-  syncDecision,
   textureFilePath,
   textureLink,
   type LibraryEntry,
@@ -140,13 +145,87 @@ describe('mcmeta', () => {
   });
 });
 
-describe('sync decisions', () => {
-  it('takes the file unless the document has its own changes', () => {
-    expect(syncDecision('a', 'a', undefined)).toBe('same');
-    expect(syncDecision('cached', 'file', undefined)).toBe('update');
-    expect(syncDecision('base', 'new', 'base')).toBe('update');
-    expect(syncDecision('painted', 'base', 'base')).toBe('local');
-    expect(syncDecision('painted', 'new', 'base')).toBe('conflict');
+describe('what a document knows of a library file', () => {
+  const link = { namespace: 'ns', path: 'a' };
+  const location = 'ns:a';
+  const stateOf = (data: string, textureId = 't', over: object = {}) => ({ textures: { [textureId]: { id: textureId, data, link, ...over } } }) as unknown as DocState;
+  const docOf = (current: string, ...past: string[]) => ({ id: 'd', state: stateOf(current), past: past.map((data) => stateOf(data)), future: [] as DocState[] });
+
+  it('remembers per document and location, learns and wrote apart, and carries it to a moved file', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'a');
+    memory.wrote('d', location, 'b');
+    expect([memory.knows('d', location, 'a'), memory.knows('d', location, 'b'), memory.knows('d', location, 'c')]).toEqual([true, true, false]);
+    expect(memory.written('d', location)).toBe('b');
+    expect(memory.knows('other', location, 'a')).toBe(false);
+    expect(memory.knowsAny('other', location)).toBe(false);
+    memory.move(location, 'ns:b');
+    expect([memory.knows('d', 'ns:b', 'a'), memory.written('d', 'ns:b'), memory.latest('ns:b')]).toEqual([true, 'b', 'b']);
+    expect(memory.wasRead('ns:b')).toBe(true);
+    expect(new LibraryMemory().wasRead(location)).toBe(false);
+  });
+
+  it('forgets a closed document, but only after a write for it has finished', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'a');
+    memory.learn('e', location, 'a');
+    const release = memory.hold('d');
+    memory.forget('d');
+    expect(memory.knows('d', location, 'a')).toBe(true);
+    release();
+    expect(memory.knows('d', location, 'a')).toBe(false);
+    memory.forget('e');
+    expect(memory.knowsAny('e', location)).toBe(false);
+  });
+
+  it('forgets the oldest contents first, and tells its listener what changed', () => {
+    let changes = 0;
+    const memory = new LibraryMemory(() => changes++);
+    for (let i = 0; i < 40; i++) memory.learn('d', location, `v${i}`);
+    expect([memory.knows('d', location, 'v0'), memory.knows('d', location, 'v39')]).toEqual([false, true]);
+    memory.markRead(location, 'x');
+    memory.markRead(location, 'x');
+    expect(changes).toBe(41);
+  });
+
+  it('goes back through the history to the newest image of the texture that the document knows', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'file');
+    const texture = { id: 't', link };
+    expect(baseImage(memory, 'd', texture, lookBack(docOf('painted', 'file', 'older painting')))).toBe('file');
+    expect(baseImage(memory, 'd', texture, lookBack(docOf('painted', 'painted')))).toBeUndefined();
+    expect(baseImage(memory, 'other', texture, lookBack(docOf('file')))).toBeUndefined();
+    // Only states in which the texture is linked to the same file count.
+    const state = stateOf('file', 't', { link: { namespace: 'ns', path: 'other' } });
+    expect(baseImage(memory, 'd', texture, [state])).toBeUndefined();
+  });
+
+  it('looks back from the saved state, not from newer ones', () => {
+    const [saved, newer, newest] = [stateOf('saved'), stateOf('newer'), stateOf('newest')];
+    const doc = { state: newest, past: [stateOf('oldest'), saved, newer], future: [stateOf('redo')] };
+    expect(lookBack(doc, saved).map((s) => s.textures.t.data)).toEqual(['saved', 'oldest']);
+    expect(lookBack(doc).map((s) => s.textures.t.data)).toEqual(['newest', 'newer', 'saved', 'oldest']);
+    expect(lookBack(doc, doc.future[0]).map((s) => s.textures.t.data)).toEqual(['redo', 'newest', 'newer', 'saved', 'oldest']);
+    // A state that is not in the history is looked at first, then the past.
+    expect(lookBack(doc, stateOf('stray')).map((s) => s.textures.t.data)).toEqual(['stray', 'newer', 'saved', 'oldest']);
+  });
+
+  it('writes over a file that is what the image goes back to, or what the document wrote itself last, and over a missing one only if known', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'base');
+    memory.wrote('d', location, 'mine');
+    expect(mayOverwrite(memory, 'd', location, 'base', 'base')).toBe(true);
+    expect(mayOverwrite(memory, 'd', location, 'base', 'mine')).toBe(true);
+    expect(mayOverwrite(memory, 'd', location, 'base', 'other')).toBe(false);
+    expect(mayOverwrite(memory, 'd', location, undefined, 'base')).toBe(false);
+    expect(mayOverwrite(memory, 'd', location, undefined, null)).toBe(true);
+    expect(mayOverwrite(memory, 'x', location, undefined, null)).toBe(false);
+  });
+
+  it('tells contents apart by a fingerprint', () => {
+    expect(fingerprint('abc')).toBe(fingerprint('abc'));
+    expect(fingerprint('abc')).not.toBe(fingerprint('abd'));
+    expect(fingerprint('abc')).not.toBe(fingerprint('abcd'));
   });
 });
 
@@ -159,6 +238,26 @@ describe('rewriting references', () => {
     expect(rewriteModelTextures(model, from, to)).toBe(model.replace('surf:block/rock', 'surf:block/stone/rock'));
     expect(rewriteModelTextures('{"textures":{"all":"surf:block/other"}}', from, to)).toBeNull();
     expect(rewriteModelTextures('not json', from, to)).toBeNull();
+  });
+
+  it('changes the sprite of object entries and keeps their other fields', () => {
+    const model = '{\n  "textures": {\n    "all": { "sprite": "surf:block/rock", "force_translucent": true },\n    "side": "surf:block/rock"\n  }\n}\n';
+    expect(rewriteModelTextures(model, from, to)).toBe(model.replaceAll('surf:block/rock', 'surf:block/stone/rock'));
+    // Not in place: the location also stands outside "textures".
+    const elsewhere = JSON.stringify({ parent: 'surf:block/rock', textures: { all: { sprite: 'surf:block/rock', force_translucent: true } } });
+    expect(JSON.parse(rewriteModelTextures(elsewhere, from, to)!)).toEqual({
+      parent: 'surf:block/rock',
+      textures: { all: { sprite: 'surf:block/stone/rock', force_translucent: true } },
+    });
+    expect(rewriteModelTextures('{"textures":{"all":{"sprite":"#rock"},"x":5,"y":null}}', from, to)).toBeNull();
+  });
+
+  it('reads a model with a byte order mark and keeps the mark', () => {
+    expect(rewriteModelTextures('\uFEFF{"textures":{"all":"surf:block/rock"}}', from, to)).toBe('\uFEFF{"textures":{"all":"surf:block/stone/rock"}}');
+    const elsewhere = '\uFEFF{"parent":"surf:block/rock","textures":{"all":{"sprite":"surf:block/rock"}}}';
+    const out = rewriteModelTextures(elsewhere, from, to)!;
+    expect(out.startsWith('\uFEFF')).toBe(true);
+    expect(JSON.parse(out.slice(1)).textures.all.sprite).toBe('surf:block/stone/rock');
   });
 
   it('leaves a model path that happens to look like the texture alone', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyDragFrame, moveKeyCall, releasedKeyDrag } from './keyDrag';
+import { failedKeyDrag, keyDragFrame, moveKeyCall, releasedKeyDrag } from './keyDrag';
 
 describe('key drag command', () => {
   it('targets the document the key was pressed in', () => {
@@ -48,5 +48,19 @@ describe('releasing a dragged key', () => {
   it('does nothing when the key stayed on its frame', () => {
     expect(releasedKeyDrag({ ...moved, to: 3 }, '__camera__', {})).toBeNull();
     expect(releasedKeyDrag(null, '__camera__', {})).toBeNull();
+  });
+});
+
+describe('a key move that failed in the command queue', () => {
+  const raw = new Error('Document "doc-1" does not exist');
+
+  it('is told as gone when the document was closed while the move waited', () => {
+    const shown = failedKeyDrag(raw, 'doc-1', { 'doc-2': {} }, 'gone');
+    expect(shown).toBeInstanceOf(Error);
+    expect((shown as Error).message).toBe('gone');
+  });
+
+  it('keeps any other error as it is', () => {
+    expect(failedKeyDrag(raw, 'doc-1', { 'doc-1': {} }, 'gone')).toBe(raw);
   });
 });

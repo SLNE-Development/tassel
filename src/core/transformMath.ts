@@ -6,9 +6,21 @@ import type { Transform, Vec3 } from './types';
 /** A 3x3 matrix, row-major. */
 export type Mat3 = readonly number[];
 
-// `+ 0` turns -0 into 0.
-const round = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
+// `+ 0` turns -0 into 0. A number too large to round stays as it is (n * 1e6 would be infinite).
+const round = (n: number) => {
+  const rounded = Math.round(n * 1e6) / 1e6 + 0;
+  return Number.isFinite(rounded) ? rounded : n;
+};
 export const roundVec3 = (v: readonly number[]): Vec3 => [round(v[0]), round(v[1]), round(v[2])];
+
+/** The smallest absolute value a scale that is not exactly 0 is rounded to (project files refuse 0 in scale keys). */
+export const MIN_SCALE = 1e-6;
+
+/** A scale factor rounded, but never to 0: `sign` says which side of 0 it belongs on. */
+export const roundScale = (value: number, sign: number = value): number => round(value) || (sign < 0 ? -MIN_SCALE : MIN_SCALE);
+
+/** A scale as it may be stored in a key: an axis that is exactly 0 (an object may rest like that) gets the smallest scale. */
+export const keyScale = (scale: Vec3): Vec3 => scale.map((s) => s || MIN_SCALE) as Vec3;
 
 /** Rotation matrix of Euler XYZ angles in degrees. */
 export function eulerMatrix(rotation: Vec3): Mat3 {
@@ -87,9 +99,12 @@ export function scaleAbout(t: Transform, pivot: Vec3, scale: Vec3): Transform {
     const stretched = [axis[0] * scale[0], axis[1] * scale[1], axis[2] * scale[2]];
     const dot = stretched[0] * axis[0] + stretched[1] * axis[1] + stretched[2] * axis[2];
     // Mirrored if the stretched axis points away from where it pointed.
-    return s * Math.hypot(stretched[0], stretched[1], stretched[2]) * (dot < 0 ? -1 : 1);
-  });
-  return { position: roundVec3(position), rotation: t.rotation, scale: roundVec3(own) };
+    const mirror = dot < 0 ? -1 : 1;
+    const result = s * Math.hypot(stretched[0], stretched[1], stretched[2]) * mirror;
+    // A scale of 0 stays 0; any other never becomes 0, however small the product is.
+    return s === 0 || scale.every((v) => v === 0) ? round(result) : roundScale(result, s * mirror);
+  }) as Vec3;
+  return { position: roundVec3(position), rotation: t.rotation, scale: own };
 }
 
 /** Determinant of the linear part of an affine matrix: negative if it mirrors. */

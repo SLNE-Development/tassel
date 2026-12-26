@@ -44,7 +44,7 @@ export function HistoryPanel() {
         aria-label={t.history.title}
         aria-activedescendant={`history-entry-${current}`}
         title={t.history.jumpHint}
-        className="min-h-0 flex-1 overflow-y-auto p-1.5 outline-none focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset"
+        className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5 outline-none focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset"
         onKeyDown={onKeyDown}
       >
         {entries.map((entry) => {

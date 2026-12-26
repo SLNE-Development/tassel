@@ -149,7 +149,7 @@ export function AssetBrowser() {
           <Sprout size={14} />
         </button>
       </PanelHeader>
-      <div className="px-2 pt-2 pb-2">
+      <div className="px-2 pb-2">
         <input
           type="search"
           aria-label={t.prefabs.search}

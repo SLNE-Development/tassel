@@ -17,9 +17,10 @@ import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
+import { copyModifiers } from '../modifiers/copy';
 import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
-import { newId, own, uniqueName } from '../state';
+import { nameAllocator, newId, own, uniqueName } from '../state';
 import { applyMat, determinant, eulerMatrix, matrixEuler, multiply3, rotateAbout, roundVec3, scaleAbout, type Mat3 } from '../transformMath';
 import { booleanOperations, type DocState, type InstanceSet, type Modifier, type ObjectTrack, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -415,12 +416,11 @@ export const sceneOpsCommands = [
           ),
         };
       }
-      const taken = objectNames(state);
+      const nextName = nameAllocator(objectNames(state));
       const copyOf = new Map(ids.map((id) => [id, newId()]));
       const copies = ids.map((id): SceneObject => {
         const src = state.objects[id];
-        const name = uniqueName(taken, src.name);
-        taken.push(name);
+        const name = nextName(src.name);
         const mirrored = mirrorObject(src, axis, p.pivot);
         return {
           ...src,
@@ -428,12 +428,8 @@ export const sceneOpsCommands = [
           id: copyOf.get(id)!,
           name,
           groupId: groupId ?? src.groupId,
-          modifiers: mirrored.modifiers.map((m) =>
-            // Fresh modifier ids; a boolean between two mirrored objects stays between their copies.
-            m.type === 'boolean' && m.targetId !== null && copyOf.has(m.targetId)
-              ? { ...m, id: newId(), targetId: copyOf.get(m.targetId)! }
-              : { ...m, id: newId() },
-          ),
+          // A boolean between two mirrored objects stays between their copies.
+          modifiers: copyModifiers(mirrored.modifiers, (target) => copyOf.get(target) ?? target),
         };
       });
       const newIds = copies.map((c) => c.id);
@@ -665,7 +661,7 @@ export const sceneOpsCommands = [
     description:
       'Shoot a ray through the scene and get the nearest surface point it hits - for placing parts on surfaces whose height or slope is not known ' +
       '(e.g. origin high above, direction [0, -1, 0] to find the ground or a roof). `origin` and `direction` are in WORLD space (Y up, meters); the direction need not be normalised. ' +
-      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides. ' +
+      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides, and fully: cut-out (mask) and see-through areas of a material count as surface. ' +
       '`maxDistance` (meters) limits the ray. Returns { hit: false } or { hit: true, objectId, name, point (world), normal (unit, world, the geometric normal of the hit face pointing to its outside), ' +
       'distance (meters from origin), faceIndex (index of the face in the mesh after modifiers; equals the base mesh face index for objects without modifiers), ' +
       'frontFacing (false if the face was hit from behind, i.e. the origin is inside the object or the face is flipped) }. Changes nothing. ' +

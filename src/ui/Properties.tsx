@@ -11,6 +11,7 @@ import { useLiveEdit } from './live';
 import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Modifiers } from './Modifiers';
 import { PanelHeader } from './layout/PanelHeader';
+import { Tip } from './Tip';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
 import { XyzRow } from './XyzRow';
@@ -209,7 +210,13 @@ export function Properties() {
       {/* The fields edit the active object only; say so when more is selected. */}
       {activeId && selected > 1 && (
         <PanelHeader>
-          <span className="px-1 text-[calc(12px*var(--font-scale))] text-faint">{t.properties.activeOf(selected)}</span>
+          {/* Only a count in the strip (the full sentence would push the tabs out of it); the sentence is its tooltip and name. */}
+          <Tip label={t.properties.activeOf(selected)}>
+            <span className="tnum min-w-0 truncate rounded-full bg-line px-1.5 text-[calc(11px*var(--font-scale))] text-dim">
+              <span aria-hidden>×{selected}</span>
+              <span className="sr-only">{t.properties.activeOf(selected)}</span>
+            </span>
+          </Tip>
         </PanelHeader>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -218,7 +225,7 @@ export function Properties() {
         ) : activeId ? (
           <ObjectProperties key={activeId} id={activeId} />
         ) : (
-          <p className="px-3 pt-1 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
+          <p className="px-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
             {hasObjects
               ? t.properties.selectHint
               : t.properties.emptyHint(shortcutLabel('add.menu') ?? '')}

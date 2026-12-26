@@ -1,27 +1,43 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { execute } from '../../app/store';
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { execute, useApp } from '../../app/store';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { useT } from '../../i18n';
 import { PickMenu, Switch } from '../controls';
 import { FieldRow } from '../minecraft/fields';
 import { notifyError } from '../toast';
 import { answerParentPrompt, useModelImport } from './modelImportFlows';
+import { isRepeatedClick, isRepeatedKey } from './repeatedInput';
 
 const popup =
   'anim-pop fixed inset-0 z-50 m-auto flex h-fit max-h-[calc(100%-2rem)] w-[min(34rem,calc(100%-2rem))] flex-col overflow-y-auto rounded-xl border border-line-strong bg-overlay shadow-pop outline-none';
 const text = 'text-[calc(12.5px*var(--font-scale))]';
 const button = `h-8 rounded-md px-3.5 ${text} font-medium`;
 
-function Frame({ title, open: isOpen, onClose, children }: { title: string; open: boolean; onClose(): void; children: ReactNode }) {
+/** Drops the rest of a double click or a held key before a button or the dialog sees it. */
+const ignoreRepeatedInput = {
+  onClickCapture(event: MouseEvent) {
+    if (!isRepeatedClick(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  onKeyDownCapture(event: KeyboardEvent) {
+    if (!isRepeatedKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+};
+
+/** `oneByOne`: the dialog asks several questions in a row, so repeated input must not reach the next one. */
+function Frame({ title, open: isOpen, onClose, oneByOne = false, children }: { title: string; open: boolean; onClose(): void; oneByOne?: boolean; children: ReactNode }) {
   const t = useT();
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(next) => !next && onClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={(next, details) => !next && !(oneByOne && isRepeatedClick(details.event as { detail?: number })) && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
-        <Dialog.Popup className={popup}>
+        <Dialog.Popup className={popup} {...(oneByOne ? ignoreRepeatedInput : {})}>
           <header className="flex shrink-0 items-center border-b border-line py-2.5 pr-2.5 pl-5">
             <Dialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{title}</Dialog.Title>
             <Dialog.Close aria-label={t.common.close} className="ml-auto flex size-7 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text">
@@ -40,20 +56,21 @@ function ParentPrompt() {
   const t = useT().modelImport.parent;
   const prompt = useModelImport((s) => s.parentPrompt);
   const [remember, setRemember] = useState(false);
+  const name = useApp((s) => (prompt ? s.docs[prompt.docId]?.name : undefined));
   const choices: { mode: ParentMode; title: string; description: string }[] = [
     { mode: 'show', title: t.show, description: t.showText },
     { mode: 'merge', title: t.merge, description: t.mergeText },
     { mode: 'reference', title: t.reference, description: t.referenceText },
   ];
   return (
-    <Frame title={t.title} open={prompt !== null} onClose={() => void answerParentPrompt('show', false)}>
+    <Frame title={t.title} open={prompt !== null} onClose={() => void answerParentPrompt('show', false, prompt)} oneByOne>
       <div className="flex flex-col gap-2 px-5 py-4">
-        <p className={`${text} text-dim`}>{t.prompt(prompt?.parent ?? '')}</p>
+        <p className={`${text} text-dim`}>{t.prompt(name ?? '', prompt?.parent ?? '')}</p>
         {choices.map((choice) => (
           <button
             key={choice.mode}
             type="button"
-            onClick={() => void answerParentPrompt(choice.mode, remember)}
+            onClick={() => void answerParentPrompt(choice.mode, remember, prompt)}
             className="flex flex-col gap-0.5 rounded-lg border border-line-strong p-3 text-left hover:border-accent hover:bg-raised/60"
           >
             <span className={`${text} font-medium text-text`}>{choice.title}</span>

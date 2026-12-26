@@ -87,6 +87,10 @@ export interface PaintLayer {
 export const textureSlots = ['baseColor', 'normal', 'roughness', 'metallic', 'emissive', 'occlusion'] as const;
 export type TextureSlot = (typeof textureSlots)[number];
 
+/** How a material's alpha (its opacity times the alpha of the base colour texture) is used, as in glTF. */
+export const alphaModes = ['opaque', 'mask', 'blend'] as const;
+export type AlphaMode = (typeof alphaModes)[number];
+
 /** PBR material (metallic-roughness, as in glTF). Colours are #rrggbb in sRGB. */
 export interface Material {
   readonly id: string;
@@ -100,6 +104,15 @@ export interface Material {
   readonly normalScale: number;
   /** Texture id per slot. Scalar maps (roughness, metallic, occlusion) are read from the image's luminance. */
   readonly maps: Readonly<Partial<Record<TextureSlot, string>>>;
+  // Transparency. A default is never stored (`withoutAlphaDefaults`); read them with `materialAlpha`.
+  /** Default 'opaque': opacity and the image's alpha are ignored. */
+  readonly alphaMode?: AlphaMode;
+  /** 0..1, default 1. */
+  readonly opacity?: number;
+  /** 0..1, default 0.5. For 'mask': shown where opacity * alpha >= cutoff. */
+  readonly alphaCutoff?: number;
+  /** Default true. Only kept for glTF; the app's renderers always show both sides. */
+  readonly doubleSided?: boolean;
 }
 
 export interface Transform {
@@ -537,6 +550,8 @@ export interface Doc {
   readonly filePath: string | null;
   readonly dirty: boolean;
   readonly state: DocState;
+  /** The state whose content is in the document's file (core/savedState.ts); absent if not known. */
+  readonly savedState?: DocState;
   readonly past: readonly DocState[];
   readonly future: readonly DocState[];
   /** What produced `state`. */
@@ -733,9 +748,17 @@ export interface ImportedScene {
     modifiers?: readonly Modifier[];
     /** What boolean modifiers of this scene call this object (its id in the source project). */
     key?: string;
+    meta?: Readonly<Record<string, MetaValue>>;
+    /** A placed asset: `id` is one of `assets`, the values of `overrides` are `materialKeys`. */
+    asset?: AssetRef;
+    instances?: InstanceSet;
+    /** Animation keys of the object, in the frames of `animation.fps`. */
+    track?: ObjectTrack;
+    /** Minecraft elements; the faces' textures are `textureKeys`. */
+    cuboid?: Cuboid;
   }[];
   /** Parents come before their children. */
-  groups: { name: string; parent: number | null }[];
+  groups: { name: string; parent: number | null; pivot?: Vec3 }[];
   /** True: groups without objects are added too (a merged project). Default: only groups that hold objects. */
   keepEmptyGroups?: boolean;
   /**
@@ -744,6 +767,16 @@ export interface ImportedScene {
    */
   materials: (Omit<Material, 'id' | 'maps'> & { maps: Partial<Record<TextureSlot, number>>; nameOnly?: boolean })[];
   textures: Omit<Texture, 'id'>[];
+  // What only a Tessel project (another document) has; importers of other formats leave it out.
+  /** The source's ids of `materials` and `textures`, parallel to them: what asset parts, overrides and faces name. */
+  materialKeys?: readonly string[];
+  textureKeys?: readonly string[];
+  /** Asset definitions of the source; their parts name `materialKeys`. */
+  assets?: readonly AssetDef[];
+  /** Timing of the source's animation. */
+  animation?: { fps: number; frameCount: number };
+  /** UV size of a Minecraft source (the units of cuboid face UVs). */
+  uvSize?: readonly [number, number];
   /** Things the file had that were not imported, in English. */
   warnings: string[];
 }

@@ -66,7 +66,7 @@ export function MaterialsPanel() {
   return (
     <section aria-label={t.workbench.panels.materials} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       {/* In the panel, not in the tab strip: next to two tabs of a narrow column they would push the second one out of sight. */}
-      <div role="group" aria-label={t.workbench.panels.materials} className="flex shrink-0 items-center gap-0.5 px-2 pt-2">
+      <div role="group" aria-label={t.workbench.panels.materials} className="flex shrink-0 items-center gap-0.5 px-2">
         <Tip label={!hasSelection ? w.noSelection : shownId ? w.assignToSelection(materials[shownId].name) : w.assign}>
           <button
             aria-label={w.assign}

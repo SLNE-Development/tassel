@@ -3,8 +3,9 @@
 // *link* to by resource location instead of embedding a copy for good. DOM-free and I/O-free: the
 // files are reached through `TextureLibraryService` (implemented in src/texlib).
 
+import { textureEntry } from './minecraft/textures';
 import { parseResourceLocation } from './minecraftAssets';
-import type { Texture } from './types';
+import type { Doc, DocState, Texture } from './types';
 
 /** Where a linked texture lives: `namespace:path`, `path` below `textures/` without `.png` (e.g. `block/oak_planks`). */
 export interface TextureLink {
@@ -281,48 +282,222 @@ export function libraryTree(entries: readonly LibraryEntry[]): { namespace: stri
     .map(([namespace, item]) => ({ namespace, folders: sortFolders(item.folders), count: item.count }));
 }
 
-// ---- keeping linked textures in step with their files ----------------------------------------------
+// ---- what a document knows of a library file ---------------------------------------------------------
+
+/** Why a save did not write a linked texture's library file. */
+export type SkipCode = 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable';
+
+/** How many file contents are remembered per document and location; the oldest are forgotten first (that only makes a write refuse more often). */
+const MAX_KNOWN = 32;
 
 /**
- * What to do when a linked texture's file was read: `baseline` is the file content this session last
- * read or wrote for the location (undefined before the first read).
- * - `same`: the document already shows the file.
- * - `update`: take the file (the document has no unsaved pixel changes of its own; a texture with paint
- *   layers is kept instead, see `isOutdated`).
- * - `local`: keep the document's pixels; they are newer and will be written on save.
- * - `conflict`: both changed; the document keeps its pixels (saving overwrites the file).
+ * What each document knows of each library file, and what the session has read. This decides whether a
+ * save may write a library file, instead of marks on textures:
+ * - `known`: every content of the file this document loaded, took or wrote itself;
+ * - `written`: the last content it wrote itself.
+ * The memory is not part of the undo history, so undo, redo, rollback and reopening do not touch it.
  */
-export function syncDecision(textureData: string, fileData: string, baseline: string | undefined): 'same' | 'update' | 'local' | 'conflict' {
-  if (fileData === textureData) return 'same';
-  if (baseline === undefined || textureData === baseline) return 'update';
-  if (fileData === baseline) return 'local';
-  return 'conflict';
+export class LibraryMemory {
+  private readonly items = new Map<string, { known: string[]; written?: string }>();
+  private readonly seen = new Map<string, string>();
+
+  /** `onChange` is called whenever something the UI shows (a status) may have changed. */
+  constructor(private readonly onChange: () => void = () => {}) {}
+
+  private key(documentId: string, location: string): string {
+    return `${documentId}\n${location}`;
+  }
+
+  /** Whether the document ever loaded, took or wrote this content of the file. */
+  knows(documentId: string, location: string, data: string): boolean {
+    return this.items.get(this.key(documentId, location))?.known.includes(data) ?? false;
+  }
+
+  /** Whether the document knows any content of the file. */
+  knowsAny(documentId: string, location: string): boolean {
+    return (this.items.get(this.key(documentId, location))?.known.length ?? 0) > 0;
+  }
+
+  /** The last content the document wrote itself. */
+  written(documentId: string, location: string): string | undefined {
+    return this.items.get(this.key(documentId, location))?.written;
+  }
+
+  /** The document loaded or took this content of the file. */
+  learn(documentId: string, location: string, data: string): void {
+    const key = this.key(documentId, location);
+    const item = this.items.get(key) ?? { known: [] };
+    const at = item.known.indexOf(data);
+    if (at >= 0) item.known.splice(at, 1);
+    item.known.push(data);
+    if (item.known.length > MAX_KNOWN) item.known.shift();
+    this.items.set(key, item);
+    this.onChange();
+  }
+
+  /** Painting a save skipped, by document and texture: it keeps the document unsaved for as long as the texture shows it. */
+  private readonly keptPaint = new Map<string, { location: string; data: string; code: SkipCode }>();
+
+  /** The document's own painting of this texture was not written to its library file, for the reason `code`. */
+  keep(documentId: string, textureId: string, location: string, data: string, code: SkipCode): void {
+    this.keptPaint.set(this.key(documentId, textureId), { location, data, code });
+  }
+
+  /** Why the painting of the texture was not written (see `keep`), if it is kept. */
+  keptReason(documentId: string, textureId: string): SkipCode | undefined {
+    return this.keptPaint.get(this.key(documentId, textureId))?.code;
+  }
+
+  /** Whether this image of the texture is painting that a save skipped and that is still not written. */
+  isKept(documentId: string, textureId: string, data: string): boolean {
+    return this.keptPaint.get(this.key(documentId, textureId))?.data === data;
+  }
+
+  /** The painting of the texture is written, replaced or gone: it no longer keeps the document unsaved. */
+  unkeep(documentId: string, textureId: string): void {
+    this.keptPaint.delete(this.key(documentId, textureId));
+  }
+
+  /** The document wrote this content to the file itself. */
+  wrote(documentId: string, location: string, data: string): void {
+    for (const [key, kept] of [...this.keptPaint]) if (key.startsWith(`${documentId}\n`) && kept.location === location) this.keptPaint.delete(key);
+    this.learn(documentId, location, data);
+    this.items.get(this.key(documentId, location))!.written = data;
+    this.seen.set(location, data);
+  }
+
+  /** Whether the file at the location was read (or written) at all in this session. */
+  wasRead(location: string): boolean {
+    return this.seen.has(location);
+  }
+
+  /** The content the file had when it was last read or written in this session by anyone (for showing a status only: never decides a write). */
+  latest(location: string): string | undefined {
+    return this.seen.get(location);
+  }
+
+  /** A read of the file returned this content. */
+  markRead(location: string, data: string): void {
+    if (this.seen.get(location) === data) return;
+    this.seen.set(location, data);
+    this.onChange();
+  }
+
+  private readonly busy = new Map<string, number>();
+  private readonly forgetLater = new Set<string>();
+
+  /** A write for the document is running: what it knows is kept until the returned function is called. */
+  hold(documentId: string): () => void {
+    this.busy.set(documentId, (this.busy.get(documentId) ?? 0) + 1);
+    return () => {
+      const left = (this.busy.get(documentId) ?? 1) - 1;
+      if (left > 0) return void this.busy.set(documentId, left);
+      this.busy.delete(documentId);
+      if (this.forgetLater.delete(documentId)) this.forget(documentId);
+    };
+  }
+
+  /** The document is gone: forgets what it knew (after a running write for it has finished). */
+  forget(documentId: string): void {
+    if (this.busy.has(documentId)) {
+      this.forgetLater.add(documentId);
+      return;
+    }
+    const prefix = `${documentId}\n`;
+    for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+    for (const key of [...this.keptPaint.keys()]) if (key.startsWith(prefix)) this.keptPaint.delete(key);
+  }
+
+  /** The file moved: every document keeps what it knew of it. */
+  move(from: string, to: string): void {
+    const suffix = `\n${from}`;
+    for (const [key, item] of [...this.items]) {
+      if (!key.endsWith(suffix)) continue;
+      this.items.set(`${key.slice(0, -from.length)}${to}`, { known: [...item.known], ...(item.written !== undefined ? { written: item.written } : {}) });
+    }
+    const latest = this.seen.get(from);
+    if (latest !== undefined) this.seen.set(to, latest);
+    this.onChange();
+  }
+}
+
+/** The states of a document to look back through, newest first, from `from` (default: its current state) to the oldest. `from` that is not in the document's history is looked at first, then the past. */
+export function lookBack(doc: Pick<Doc, 'state' | 'past' | 'future'>, from: DocState = doc.state): DocState[] {
+  const timeline = [...doc.past, doc.state, ...doc.future];
+  const at = timeline.indexOf(from);
+  return at >= 0 ? timeline.slice(0, at + 1).reverse() : [from, ...[...doc.past].reverse()];
+}
+
+/** The texture in a state, if it is linked to `link` there. */
+function linkedIn(state: DocState, textureId: string, link: TextureLink): Texture | undefined {
+  const texture = Object.hasOwn(state.textures, textureId) ? state.textures[textureId] : undefined;
+  return texture && sameLink(texture.link, link) ? texture : undefined;
 }
 
 /**
- * Whether a linked texture holds an image that was kept although its file has a different one: it has
- * paint layers, which are never replaced automatically. Saving the document does not write it.
+ * The file content a texture's image goes back to: walking `states` (newest first), the first image of the
+ * texture (with this link) that the document knows. Undo moves it along, so no marks are needed. Undefined
+ * when there is none (an image never seen in the file, or history that was trimmed).
  */
-export function isOutdated(library: Pick<TextureLibraryService, 'baseline' | 'isMarkedOutdated'>, documentId: string, texture: Pick<Texture, 'id' | 'data' | 'link'>): boolean {
-  return !!texture.link && library.isMarkedOutdated(documentId, texture.id, texture.data) && library.baseline(linkLocation(texture.link)) !== texture.data;
+export function baseImage(memory: LibraryMemory, documentId: string, texture: Pick<Texture, 'id' | 'link'>, states: readonly DocState[]): string | undefined {
+  if (!texture.link) return undefined;
+  const location = linkLocation(texture.link);
+  for (const state of states) {
+    const image = linkedIn(state, texture.id, texture.link)?.data;
+    if (image !== undefined && memory.knows(documentId, location, image)) return image;
+  }
+  return undefined;
 }
 
-/** Linked textures whose pixels differ from what the library file had when last read or written. */
-export function pendingWrites(textures: Readonly<Record<string, Texture>>, baseline: (location: string) => string | undefined): Texture[] {
-  return Object.values(textures).filter((t) => t.link && t.mimeType === 'image/png' && baseline(linkLocation(t.link)) !== undefined && baseline(linkLocation(t.link)) !== t.data);
+/**
+ * Whether an automatic write may replace the file. `file` is its content now (null: missing). It may when the
+ * file still is what the texture's image goes back to (`base`) or what the document wrote itself last
+ * (undoing one's own painting). A missing file is written again only if the document knew it.
+ */
+export function mayOverwrite(memory: LibraryMemory, documentId: string, location: string, base: string | undefined, file: string | null): boolean {
+  if (file === null) return memory.knowsAny(documentId, location);
+  return file === base || file === memory.written(documentId, location);
+}
+
+/**
+ * Whether a linked texture shows an image that differs from the library file as last read, which an
+ * automatic write would not replace. Computed; shown as the status "differs".
+ */
+export function differsFromFile(memory: LibraryMemory, doc: Pick<Doc, 'id' | 'state' | 'past' | 'future'>, texture: Pick<Texture, 'id' | 'data' | 'link'>): boolean {
+  if (!texture.link) return false;
+  const location = linkLocation(texture.link);
+  const file = memory.latest(location);
+  if (file === undefined || file === texture.data) return false;
+  return !mayOverwrite(memory, doc.id, location, baseImage(memory, doc.id, texture, lookBack(doc)), file);
+}
+
+/** A short fingerprint of a file's content, to tell notices about different contents apart. */
+export function fingerprint(data: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < data.length; i++) {
+    const c = data.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995);
+    b ^= b >>> 15;
+  }
+  return `${data.length.toString(36)}-${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
 }
 
 // ---- rewriting references after a move ------------------------------------------------------------
 
 /**
  * A model JSON with every texture reference to `from` changed to `to` (short form for minecraft), or
- * null when it has none. Only values of the "textures" object count; the file keeps its formatting
- * where the references can be replaced in place.
+ * null when it has none. Only entries of the "textures" object count, written as a string or as an object
+ * with a "sprite"; the file keeps its formatting where the references can be replaced in place. A leading
+ * byte order mark is ignored for reading and kept.
  */
 export function rewriteModelTextures(text: string, from: TextureLink, to: TextureLink): string | null {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const body = text.slice(bom.length);
   let model: unknown;
   try {
-    model = JSON.parse(text);
+    model = JSON.parse(body);
   } catch {
     return null;
   }
@@ -330,31 +505,39 @@ export function rewriteModelTextures(text: string, from: TextureLink, to: Textur
   const textures = (model as Record<string, unknown>).textures;
   if (!textures || typeof textures !== 'object' || Array.isArray(textures)) return null;
   const forms = new Set([linkLocation(from), shortLinkLocation(from)]);
-  const matches = (value: unknown) => {
-    if (typeof value !== 'string' || value.startsWith('#')) return false;
-    const link = tryTextureLocation(value);
-    return !!link && sameLink(link, from) && forms.has(value);
+  const matchingSprite = (value: unknown): string | null => {
+    const sprite = textureEntry(value)?.sprite;
+    if (sprite === undefined || sprite.startsWith('#')) return null;
+    const link = tryTextureLocation(sprite);
+    return link && sameLink(link, from) && forms.has(sprite) ? sprite : null;
   };
-  const keys = Object.keys(textures).filter((k) => matches((textures as Record<string, unknown>)[k]));
-  if (keys.length === 0) return null;
-  const replacement = JSON.stringify(shortLinkLocation(to));
+  const sprites = new Map(Object.entries(textures).flatMap(([key, value]) => {
+    const sprite = matchingSprite(value);
+    return sprite === null ? [] : [[key, sprite] as const];
+  }));
+  if (sprites.size === 0) return null;
+  const replacement = shortLinkLocation(to);
   // In place: each matching string literal must appear exactly as often as the textures object holds it.
-  let out = text;
+  let out = body;
   let inPlace = true;
-  for (const form of new Set(keys.map((k) => (textures as Record<string, string>)[k]))) {
+  for (const form of new Set(sprites.values())) {
     const literal = JSON.stringify(form);
     const count = out.split(literal).length - 1;
-    const expected = keys.filter((k) => (textures as Record<string, string>)[k] === form).length;
+    const expected = [...sprites.values()].filter((s) => s === form).length;
     if (count !== expected) {
       inPlace = false;
       break;
     }
-    out = out.split(literal).join(replacement);
+    out = out.split(literal).join(JSON.stringify(replacement));
   }
-  if (inPlace) return out;
-  const next = { ...(model as Record<string, unknown>), textures: { ...textures } as Record<string, unknown> };
-  for (const k of keys) (next.textures as Record<string, unknown>)[k] = shortLinkLocation(to);
-  return `${JSON.stringify(next, null, 2)}\n`;
+  if (inPlace) return bom + out;
+  // Entries are rebuilt with fromEntries: a variable called "__proto__" must stay an own key.
+  const entries = Object.entries(textures).map(([key, value]) => {
+    if (!sprites.has(key)) return [key, value] as const;
+    return [key, typeof value === 'string' ? replacement : { ...(value as object), sprite: replacement }] as const;
+  });
+  const next = { ...(model as Record<string, unknown>), textures: Object.fromEntries(entries) };
+  return `${bom}${JSON.stringify(next, null, 2)}\n`;
 }
 
 /** A .tessel file whose textures linked to `from` now link to `to`, or null when it has none. */
@@ -391,11 +574,11 @@ export interface TextureLibraryService {
   sources(): Promise<LibrarySource[]>;
   /** Every entry of every available source (cached; `refresh` rescans). */
   entries(opts?: { refresh?: boolean }): Promise<LibraryEntry[]>;
-  /** The file a link resolves to, with its PNG as base64; null if no source has it. Records the baseline. */
+  /** The file a link resolves to, with its PNG as base64; null if no source has it. */
   read(link: TextureLink, opts?: { source?: string }): Promise<{ entry: LibraryEntry; data: string } | null>;
   /**
    * Writes a PNG (base64) to the location in a writable source (default: where it resolves, else the
-   * project). Optionally its `.mcmeta` text. Records the baseline. Returns the entry.
+   * project). Optionally its `.mcmeta` text. Returns the entry.
    */
   write(link: TextureLink, data: string, opts?: { source?: string; mcmeta?: string }): Promise<LibraryEntry>;
   /** Moves a texture file (and its .mcmeta) inside its source; `rewrite` also updates project models and .tessel files. */
@@ -406,14 +589,9 @@ export interface TextureLibraryService {
   setConfig(config: ProjectConfig): Promise<void>;
   addFolder(path: string, name?: string): Promise<LibrarySource>;
   removeFolder(id: string): Promise<void>;
-  /** The content this session last read or wrote for a location. */
-  baseline(location: string): string | undefined;
   /**
-   * Remembers an image a document's texture was left with although its file has a different one. Per
-   * document: in another one the same pixels may be an undo of its own painting, which is written.
+   * What each document knows of each library file (see `LibraryMemory`). `move` carries it to the new
+   * location. Reading or writing through the service does not change it: the commands do.
    */
-  markOutdated(documentId: string, textureId: string, data: string): void;
-  isMarkedOutdated(documentId: string, textureId: string, data: string): boolean;
-  /** Forgets the texture's marked images, after it was written. */
-  clearOutdated(documentId: string, textureId: string): void;
+  readonly memory: LibraryMemory;
 }
