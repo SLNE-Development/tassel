@@ -111,6 +111,9 @@ fn status_name(status: Status) -> Option<(&'static str, bool)> {
 fn status_options() -> StatusOptions {
   let mut options = StatusOptions::new();
   options.include_untracked(true).recurse_untracked_dirs(true).renames_head_to_index(true).include_ignored(false);
+  // Since git2 0.22 a status refreshes stale index entries and writes the index (taking `index.lock`).
+  // Reading the status must not write to the repository: another git program may be using it.
+  options.update_index(false);
   options
 }
 
@@ -236,7 +239,7 @@ pub fn branches(path: &Path) -> Result<Branches, String> {
   let mut local = Vec::new();
   for branch in repo.branches(Some(BranchType::Local)).map_err(describe)? {
     let (branch, _) = branch.map_err(describe)?;
-    if let Some(name) = branch.name().map_err(describe)? {
+    if let Some(name) = utf8_name(&branch)? {
       local.push(name.to_string());
     }
   }
@@ -248,7 +251,7 @@ pub fn branches(path: &Path) -> Result<Branches, String> {
   let mut remote = Vec::new();
   for branch in repo.branches(Some(BranchType::Remote)).map_err(describe)? {
     let (branch, _) = branch.map_err(describe)?;
-    if let Some(name) = branch.name().map_err(describe)?
+    if let Some(name) = utf8_name(&branch)?
       && let Some(short) = name.strip_prefix("origin/")
       && short != "HEAD"
       && !local.iter().any(|l| l == short)
@@ -259,6 +262,12 @@ pub fn branches(path: &Path) -> Result<Branches, String> {
   local.sort();
   remote.sort();
   Ok(Branches { current, local, remote })
+}
+
+/// The branch's name, or `None` when it is not valid UTF-8 (such a branch is left out of the lists).
+/// `Branch::name()` reports that as an error since git2 0.22, which would fail the whole list.
+fn utf8_name<'a>(branch: &'a git2::Branch<'_>) -> Result<Option<&'a str>, String> {
+  Ok(std::str::from_utf8(branch.name_bytes().map_err(describe)?).ok())
 }
 
 /// Switches to a local branch, or creates one that tracks `origin/<name>`. Refuses when uncommitted
