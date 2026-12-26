@@ -7,6 +7,7 @@ import type { Doc } from '../../core/types';
 import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type ProjectEntry, type ProjectInfo, type PullResult, type RepoStatus } from '../../bridge/projects';
 import { diskTime, rememberDiskTime, rememberFileTime } from '../../bridge/fileTimes';
 import { openOrActivate } from '../../bridge/openFile';
+import { noteRecentFile } from '../../bridge/recentFiles';
 import { confirmSaveOver } from '../../bridge/saveGuard';
 import type { LibrarySaveReport } from '../../bridge/files';
 import { getT } from '../../i18n';
@@ -436,6 +437,7 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
     detachReplaced([filePath], doc.id);
     await rememberDiskTime(doc.id, filePath);
     const marked = (await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision })) as { library?: LibrarySaveReport };
+    noteRecentFile(filePath);
     // Like Ctrl+S: the linked textures that were skipped or failed are named, not hidden behind "saved".
     if (marked.library?.skipped?.length) notifyNotWritten(doc.id, marked.library);
     const dir = parentOf(path);

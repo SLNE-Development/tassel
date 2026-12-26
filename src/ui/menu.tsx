@@ -11,9 +11,9 @@ export const popupClass =
   'anim-pop min-w-52 rounded-lg border border-line-strong bg-overlay p-1 text-[calc(13px*var(--font-scale))] text-text shadow-pop outline-none';
 
 export const itemClass =
-  'flex h-7 items-center gap-2.5 rounded-[5px] pr-2 pl-2 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-ink data-[disabled]:text-faint data-[popup-open]:not-data-[highlighted]:bg-raised';
+  'flex h-7 items-center gap-2.5 rounded-item pr-2 pl-2 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-ink data-[disabled]:text-faint data-[popup-open]:not-data-[highlighted]:bg-raised';
 
-export function MenuPopup({ children, side = 'bottom' }: { children: ReactNode; side?: 'bottom' | 'right' }) {
+export function MenuPopup({ children, side = 'bottom' }: { children: ReactNode; side?: 'bottom' | 'right' | 'left' }) {
   return (
     <Menu.Portal>
       <Menu.Positioner side={side} align="start" sideOffset={side === 'bottom' ? 5 : 8} className="z-50 outline-none">
@@ -75,9 +75,9 @@ export function RadioActionItem({ id, value, title }: { id: string; value: strin
   );
 }
 
-export function Submenu({ title, icon, shortcut, children }: { title: string; icon?: LucideIcon; shortcut?: string; children: ReactNode }) {
+export function Submenu({ title, icon, shortcut, disabled, children }: { title: string; icon?: LucideIcon; shortcut?: string; disabled?: boolean; children: ReactNode }) {
   return (
-    <Menu.SubmenuRoot>
+    <Menu.SubmenuRoot disabled={disabled}>
       <Menu.SubmenuTrigger className={itemClass}>
         <Slot icon={icon} />
         <span>{title}</span>

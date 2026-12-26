@@ -1,7 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
 import { Menubar } from '@base-ui/react/menubar';
-import { Box, Crosshair, Type } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Box, Crosshair, Menu as MenuIcon, Type } from 'lucide-react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { selectActiveDoc, useApp } from '../app/store';
 import { primitiveTypes } from '../core/mesh/primitives';
 import { anglePresets } from '../core/preview';
@@ -19,7 +19,12 @@ import { LayoutMenuItems } from './layout/LayoutMenu';
 import { ActionItem, MenuLabel, MenuPopup, MenuSeparator, RadioActionItem, Submenu } from './menu';
 import { SceneAddItems } from './scene/SceneMenu';
 
+/** True while the menus sit inside the one menu button of a narrow top bar: each becomes a submenu of it. */
+const InOneMenu = createContext(false);
+
 function TopMenu({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
+  const inOneMenu = useContext(InOneMenu);
+  if (inOneMenu) return <Submenu title={title} disabled={disabled}>{children}</Submenu>;
   return (
     <Menu.Root disabled={disabled}>
       <Menu.Trigger className="h-7 rounded-md px-2.5 text-[calc(13px*var(--font-scale))] text-dim outline-none hover:bg-raised hover:text-text focus-visible:bg-raised focus-visible:text-text data-[disabled]:pointer-events-none data-[disabled]:text-faint/60 data-[popup-open]:bg-raised data-[popup-open]:text-text">
@@ -282,11 +287,35 @@ function HelpItems() {
   );
 }
 
-export function MenuBar() {
+/**
+ * The menus of the top bar: side by side, or (`collapsed`, when the bar is too narrow) as the submenus
+ * of one menu button. Both show the same entries.
+ */
+export function MenuBar({ collapsed = false }: { collapsed?: boolean }) {
+  const t = useT();
+  const menus = <Menus />;
+  if (!collapsed) return <Menubar className="flex shrink-0 items-center gap-0.5">{menus}</Menubar>;
+  return (
+    <InOneMenu.Provider value>
+      <Menu.Root>
+        <Menu.Trigger
+          aria-label={t.workbench.shell.menu}
+          title={t.workbench.shell.menu}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-dim outline-none hover:bg-raised hover:text-text focus-visible:bg-raised focus-visible:text-text data-[popup-open]:bg-raised data-[popup-open]:text-text"
+        >
+          <MenuIcon size={16} strokeWidth={1.75} />
+        </Menu.Trigger>
+        <MenuPopup>{menus}</MenuPopup>
+      </Menu.Root>
+    </InOneMenu.Provider>
+  );
+}
+
+function Menus() {
   const t = useT();
   const hasProject = useProjects((s) => s.activeId !== null && s.projects.some((p) => p.id === s.activeId));
   return (
-    <Menubar className="flex items-center gap-0.5">
+    <>
       <TopMenu title={t.menu.file}>
         <ActionItem id="file.new" />
         <ActionItem id="file.open" />
@@ -328,6 +357,6 @@ export function MenuBar() {
       <TopMenu title={t.shell.helpMenu}>
         <HelpItems />
       </TopMenu>
-    </Menubar>
+    </>
   );
 }

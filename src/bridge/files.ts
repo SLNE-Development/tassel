@@ -8,9 +8,11 @@ import { importFormats, type ExportFormat, type ExportResult, type ImportFormat 
 import { documentName, getT } from '../i18n';
 import { samePath } from '../ui/projects/projectModel';
 import { assertNotRewriting, detachReplaced } from '../ui/projects/projectsStore';
+import { openPath, savePath } from './dialogPaths';
 import { suggestedFileName } from './fileNames';
 import { rememberDiskTime } from './fileTimes';
 import { openOrActivate } from './openFile';
+import { noteRecentFile } from './recentFiles';
 import { confirmSaveOver } from './saveGuard';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
@@ -39,7 +41,7 @@ function withExtension(path: string, extension: string): string {
 /** Shows an open dialog and loads the chosen .tessel project into a new tab, or shows its tab if it is open already. */
 export async function openProject(): Promise<void> {
   requireDesktop();
-  const path = await open({ multiple: false, directory: false, filters: [projectFilter()] });
+  const path = await open({ multiple: false, directory: false, filters: [projectFilter()], defaultPath: openPath('projectsFolder') });
   if (!path) return;
   await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });
 }
@@ -85,7 +87,7 @@ export async function saveProject(opts?: {
   } else {
     const changed = opts?.changedOnDisk === true && own !== null;
     const chosen = await save({
-      defaultPath: changed ? copyPath(own) : (own ?? suggestedFileName(documentName(current), 'tessel')),
+      defaultPath: changed ? copyPath(own) : (own ?? savePath('projectsFolder', suggestedFileName(documentName(current), 'tessel'))),
       filters: [projectFilter()],
       ...(changed ? { title: getT().dialogs.changedOnDiskTitle } : {}),
     });
@@ -107,6 +109,8 @@ export async function saveProject(opts?: {
     library?: LibrarySaveReport;
     unsavedTextures?: { textureId: string; location: string; code: SkipCode }[];
   };
+  // Every save counts, not only a new path.
+  noteRecentFile(path);
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
   if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
   if (marked.unsavedTextures?.length) opts?.onLibraryUnsaved?.(marked.unsavedTextures);
@@ -127,7 +131,7 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   // A Minecraft model is named after its model file name, not the document.
   const javaName = (exported as { fileName?: string }).fileName?.replace(/\.json$/, '');
   const chosen = await save({
-    defaultPath: suggestedFileName(javaName ?? documentName(selectActiveDoc(useApp.getState())), format),
+    defaultPath: savePath('exportFolder', suggestedFileName(javaName ?? documentName(selectActiveDoc(useApp.getState())), format)),
     filters: [{ name: getT().files.formats[format], extensions: [format] }],
   });
   if (!chosen) return false;
@@ -194,7 +198,7 @@ export async function saveImage(image: { mimeType: keyof typeof imageExtensions;
     return true;
   }
   const chosen = await save({
-    defaultPath: suggestedFileName(name, extension),
+    defaultPath: savePath('imageFolder', suggestedFileName(name, extension)),
     filters: [{ name: getT().render.imageFile(extension === 'jpg' ? 'JPEG' : extension.toUpperCase()), extensions: extension === 'jpg' ? ['jpg', 'jpeg'] : [extension] }],
   });
   if (!chosen) return false;

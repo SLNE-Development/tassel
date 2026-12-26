@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { execute, useApp } from '../../app/store';
+import { openPath } from '../../bridge/dialogPaths';
 import { anglePresets, type AnglePreset } from '../../core/preview';
 import type { Dictionary } from '../../i18n';
 import { getT } from '../../i18n';
@@ -27,7 +28,7 @@ export function toggleProjection() {
 /** Asks for a skin PNG and uses it for the reference player. */
 export async function chooseSkin(): Promise<void> {
   if (!isTauri()) return notifyError(new Error(getT().preview.assets.unavailable));
-  const path = await open({ multiple: false, directory: false, filters: [{ name: getT().preview.skinFilter, extensions: ['png'] }] });
+  const path = await open({ multiple: false, directory: false, defaultPath: openPath('imageFolder'), filters: [{ name: getT().preview.skinFilter, extensions: ['png'] }] });
   if (path) await execute('view.set_preview', { skin: path, player: true }).catch(notifyError);
 }
 

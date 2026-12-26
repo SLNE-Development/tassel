@@ -2,6 +2,7 @@
 // settings, the open dialogs, and the viewport engine the tools draw into.
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../../app/store';
+import { openPath } from '../../bridge/dialogPaths';
 import type { Vec3 } from '../../core/types';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo } from '../toast';
@@ -59,7 +60,8 @@ export const useSceneUi = create<SceneUiState>(() => ({
   outlinerFilter: '',
   expandedSets: {},
   browserAsset: null,
-  browserOpen: false,
+  // A tab of the default layout (the layout decides once it is stored).
+  browserOpen: true,
 }));
 
 /** The active object if it is an instance set. */
@@ -68,6 +70,9 @@ export function activeInstanceSet(): string | null {
   const id = state.activeId;
   return id && state.objects[id]?.instances ? id : null;
 }
+
+/** The marker of a tool's own panel (its fields are inside): Escape leaves the tool also while one of them has the focus. */
+export const SCENE_TOOL_PANEL = '[data-scene-tool-panel]';
 
 /** Switches a viewport tool on (or off when it is on already). Brush, eraser and lasso need an instance set. */
 export function toggleTool(tool: SceneTool): void {
@@ -95,7 +100,7 @@ export async function defineAssetFromFile(): Promise<void> {
   const { isTauri } = await import('@tauri-apps/api/core');
   if (!isTauri()) throw new Error(getT().files.desktopOnly);
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const path = await open({ multiple: false, directory: false, filters: [{ name: getT().files.project, extensions: ['tessel'] }] });
+  const path = await open({ multiple: false, directory: false, defaultPath: openPath('projectsFolder'), filters: [{ name: getT().files.project, extensions: ['tessel'] }] });
   if (!path) return;
   // Choosing a linked file again reads it again: that is how a refused network link is relinked.
   const linked = Object.values(selectDocState(useApp.getState()).assets ?? {}).find((a) => a.path && sameFile(a.path, path));

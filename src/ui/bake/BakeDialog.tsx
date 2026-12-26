@@ -4,17 +4,20 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { BAKE_CANCELLED, cancelBake, defaultDistance, useBakeProgress } from '../../bake';
 import { evaluateObject } from '../../core/modifiers/evaluate';
+import { bakeSampleCounts, bakeSizes } from '../../core/workDefaults';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { Segmented, Switch } from '../controls';
+import { useLengthUnit } from '../numberFormat';
 import { ScrubField } from '../ScrubField';
 import { notifyError } from '../toast';
+import { bakeStart } from './bakeStart';
 import { useBakeDialog } from './bakeStore';
 
 type BakeType = 'normal' | 'ao';
 
-const sizes = [256, 512, 1024, 2048, 4096] as const;
-const sampleCounts = [16, 32, 64, 128, 256] as const;
+const sizes = bakeSizes;
+const sampleCounts = bakeSampleCounts;
 /** Below this share of texels with a source, the result gets a warning. */
 const LOW_COVERAGE = 0.9;
 
@@ -87,10 +90,10 @@ function ObjectList({ label, ids, checked, disabled, onToggle }: { label: string
               role="checkbox"
               aria-checked={on}
               disabled={disabled}
-              className="flex h-6.5 w-full items-center gap-2 rounded-[4px] px-1.5 text-left text-[calc(12.5px*var(--font-scale))] hover:bg-raised disabled:opacity-60"
+              className="flex h-6.5 w-full items-center gap-2 rounded px-1.5 text-left text-[calc(12.5px*var(--font-scale))] hover:bg-raised disabled:opacity-60"
               onClick={() => onToggle(id)}
             >
-              <span className={`flex size-3.5 shrink-0 items-center justify-center rounded-[3px] ring-1 ring-inset ${on ? 'bg-accent text-accent-ink ring-accent' : 'ring-line-strong'}`}>
+              <span className={`flex size-3.5 shrink-0 items-center justify-center rounded-xs ring-1 ring-inset ${on ? 'bg-accent text-accent-ink ring-accent' : 'ring-line-strong'}`}>
                 {on && <Check size={11} strokeWidth={3} />}
               </span>
               <span className={`truncate ${on ? 'text-text' : 'text-dim'}`}>{objects[id]?.name}</span>
@@ -104,6 +107,7 @@ function ObjectList({ label, ids, checked, disabled, onToggle }: { label: string
 
 function BakeBody({ targetId }: { targetId: string }) {
   const t = useT().bake;
+  const lengthUnit = useLengthUnit();
   const state = useApp(selectDocState);
   const target = state.objects[targetId];
   const progress = useBakeProgress((s) => s.progress);
@@ -111,8 +115,10 @@ function BakeBody({ targetId }: { targetId: string }) {
   const [type, setType] = useState<BakeType>('normal');
   // Both lists start with the other selected objects: the usual way to say "bake these onto that".
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(state.selection.filter((id) => id !== targetId)));
-  const [size, setSize] = useState<number>(1024);
-  const [samples, setSamples] = useState<number>(64);
+  // The size and the samples start from the settings (bakeSize, bakeSamples).
+  const [start] = useState(() => bakeStart(useApp.getState().preferences));
+  const [size, setSize] = useState<number>(start.size);
+  const [samples, setSamples] = useState<number>(start.samples);
   /** Ray lengths the user set; null follows the default, which depends on the objects. */
   const [maxDistance, setMaxDistance] = useState<number | null>(null);
   const [aoDistance, setAoDistance] = useState<number | null>(null);
@@ -218,9 +224,10 @@ function BakeBody({ targetId }: { targetId: string }) {
           )}
           <div className="w-28 shrink-0">
             <ScrubField
-              label="m"
+              label={lengthUnit}
               ariaLabel={type === 'normal' ? t.maxDistance : t.distance}
               color="var(--faint)"
+              length
               value={distance}
               step={Math.max(autoDistance, 0.001) / 100}
               min={0.0001}

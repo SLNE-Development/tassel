@@ -1,15 +1,18 @@
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { onAppearanceChange } from '../../app/preferences';
 import { selectDocState, useApp } from '../../app/store';
 import { faceRegions, frameHeight } from '../../core/minecraft/paintRegions';
 import { brushFootprint, rgbToHex } from '../../imaging/pixelArt';
 import { useT } from '../../i18n';
-import { centeredView, clampZoom, fitZoom, screenToTexture, selectionEdges, stepZoom, wrap, wrapFloat, zoomAt, type Edge, type View } from './editorMath';
+import { centeredView, clampZoom, fitZoom, gridVisible, screenToTexture, selectionEdges, stepZoom, wrap, wrapFloat, zoomAt, type Edge, type View } from './editorMath';
+import { HOLD_PIXEL_PAN } from '../shortcuts/holdActions';
+import { isHeld, subscribeHolds } from '../shortcuts/holds';
+import { registerPixelEditor } from './pixelEditorControl';
 import { pixelSession } from './pixelSession';
 import { frameRect, pixelTools, type PixelPointer } from './pixelTools';
 import { shownFrame, usePixel } from './pixelStore';
 
-const GRID_MIN_ZOOM = 6;
 const TILE_ALPHA = 0.45;
 
 interface Palette {
@@ -100,8 +103,8 @@ export function PixelEditor() {
     let size = { w: 0, h: 0 };
     let raf = 0;
     let drag: Drag | null = null;
-    let space = false;
-    let over = false;
+    // Space (or the key the user gave the hold action) pans while it is held; the shortcuts own the key (holds.ts).
+    const space = () => isHeld(HOLD_PIXEL_PAN);
     let hov: { x: number; y: number } | null = null;
     let wheelAcc = 0;
     let uploaded = -1;
@@ -142,7 +145,7 @@ export function PixelEditor() {
     }
 
     const updateCursorStyle = () => {
-      el.style.cursor = drag?.kind === 'pan' ? 'grabbing' : space ? 'grab' : 'crosshair';
+      el.style.cursor = drag?.kind === 'pan' ? 'grabbing' : space() ? 'grab' : 'crosshair';
     };
 
     // ------------------------------------------------------------------ drawing
@@ -220,7 +223,7 @@ export function PixelEditor() {
       ctx!.globalAlpha = 1;
 
       // Pixel grid.
-      if (state.grid && z >= GRID_MIN_ZOOM) {
+      if (gridVisible(state.grid, z, useApp.getState().preferences.pixelGridZoom)) {
         const x0 = Math.max(0, Math.floor(-fx / z));
         const x1 = Math.min(w, Math.ceil((size.w - fx) / z));
         const y0 = Math.max(0, Math.floor(-fy / z));
@@ -384,7 +387,7 @@ export function PixelEditor() {
       // (and with it change the painted layer), arrows, Home and End.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       const tool = usePixel.getState().tool;
-      const panning = e.button === 1 || (e.button === 0 && space) || (e.button === 2 && tool !== 'picker');
+      const panning = e.button === 1 || (e.button === 0 && space()) || (e.button === 2 && tool !== 'picker');
       if (panning) {
         e.preventDefault();
         drag = { kind: 'pan', x: e.clientX, y: e.clientY, panX: view.panX, panY: view.panY };
@@ -462,42 +465,30 @@ export function PixelEditor() {
       setView(zoomAt(view, stepZoom(view.zoom, direction), sx, sy), true);
     };
 
-    const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && drag?.kind === 'paint') {
-        pixelTools.cancel();
-        drag = null;
-        updateCursorStyle();
-        return;
-      }
-      if (e.code === 'Space' && over && !typing(e.target)) {
-        e.preventDefault();
-        if (!space) {
-          space = true;
-          updateCursorStyle();
-        }
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && space) {
-        space = false;
-        updateCursorStyle();
-      }
-    };
-    const onEnter = () => {
-      over = true;
-    };
-    const onExit = () => {
-      over = false;
-    };
-
     api.current = {
       zoomBy(direction) {
         setView(zoomAt(view, stepZoom(view.zoom, direction), size.w / 2, size.h / 2), true);
       },
       fit: fitNow,
     };
+    // The keys of the shortcuts (zoom, fit, Escape while painting) reach the editor through this.
+    let over = false;
+    const onEnter = () => {
+      over = true;
+    };
+    const onExit = () => {
+      over = false;
+    };
+    box.addEventListener('pointerenter', onEnter);
+    box.addEventListener('pointerleave', onExit);
+    const unregister = registerPixelEditor({
+      ...api.current,
+      hovered: () => over,
+      stroking: () => drag?.kind === 'paint',
+      cancelStroke: onCancel,
+    });
+    // The hold key of the pan went down or up: the cursor shows it.
+    const stopHolds = subscribeHolds(updateCursorStyle);
 
     const observer = new ResizeObserver(() => {
       size = { w: box.clientWidth, h: box.clientHeight };
@@ -512,6 +503,8 @@ export function PixelEditor() {
     });
     const stopPixel = usePixel.subscribe(schedule);
     const stopApp = useApp.subscribe(schedule);
+    // Also without a store change: the operating system switching between light and dark.
+    const stopAppearance = onAppearanceChange(schedule);
 
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointermove', onMove);
@@ -520,10 +513,6 @@ export function PixelEditor() {
     el.addEventListener('pointerleave', onLeave);
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    box.addEventListener('pointerenter', onEnter);
-    box.addEventListener('pointerleave', onExit);
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
     updateCursorStyle();
     schedule();
 
@@ -533,16 +522,17 @@ export function PixelEditor() {
       stopSession();
       stopPixel();
       stopApp();
+      stopAppearance();
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onCancel);
       el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('wheel', onWheel);
+      unregister();
       box.removeEventListener('pointerenter', onEnter);
       box.removeEventListener('pointerleave', onExit);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      stopHolds();
       if (drag?.kind === 'paint') pixelTools.cancel();
     };
   }, []);
@@ -561,7 +551,7 @@ export function PixelEditor() {
   }
 
   const button =
-    'grid h-7 w-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
+    'grid size-7 place-items-center rounded border border-[var(--line-strong)] bg-[var(--raised)] text-[var(--dim)] hover:text-[var(--text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
 
   return (
     <div ref={host} className="absolute inset-0 select-none overflow-hidden bg-[var(--ink)]">

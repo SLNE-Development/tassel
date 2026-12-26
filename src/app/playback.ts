@@ -18,7 +18,7 @@ export interface PlaybackState {
   loop: boolean;
   /** "Kamera-Ansicht": the viewport looks through the animated camera (if the document has camera keys). */
   cameraView: boolean;
-  /** Whether the timeline dock is shown. */
+  /** Whether the timeline panel is open. */
   timelineOpen: boolean;
   /** The running blend preview (`clip.preview_blend`), or null. UI state: nothing of it is stored or undoable. */
   blend: BlendPreview | null;
@@ -38,9 +38,9 @@ const OPEN_KEY = 'tessel.timeline.open';
 
 function storedOpen(): boolean {
   try {
-    return globalThis.localStorage?.getItem(OPEN_KEY) === '1';
+    return globalThis.localStorage?.getItem(OPEN_KEY) !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 

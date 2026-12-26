@@ -9,6 +9,7 @@ import { assetUsers } from '../../core/assets/model';
 import type { AssetDef } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
+import { PanelHeader } from '../layout/PanelHeader';
 import { itemClass, MenuSeparator, popupClass } from '../menu';
 import { notifyError } from '../toast';
 import { ASSET_DRAG_TYPE, defineAssetFromFile, defineAssetFromSelection, openScatter, useSceneUi } from './sceneUi';
@@ -137,8 +138,7 @@ export function AssetBrowser() {
 
   return (
     <section aria-label={t.prefabs.browser} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex h-8 shrink-0 items-center gap-1 pr-2 pl-3">
-        <h2 className="min-w-0 flex-1 truncate text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.prefabs.browser}</h2>
+      <PanelHeader>
         <button aria-label={t.prefabs.defineFromFile} title={t.prefabs.defineFromFile} className={iconButton} onClick={() => defineAssetFromFile().catch(notifyError)}>
           <FilePlus2 size={14} />
         </button>
@@ -148,7 +148,7 @@ export function AssetBrowser() {
         <button aria-label={t.prefabs.scatter} title={t.prefabs.scatter} className={iconButton} onClick={openScatter}>
           <Sprout size={14} />
         </button>
-      </header>
+      </PanelHeader>
       <div className="px-2 pb-2">
         <input
           type="search"

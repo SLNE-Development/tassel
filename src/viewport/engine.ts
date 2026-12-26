@@ -1,6 +1,7 @@
 import { InheritedView } from './inheritedView';
 import {
   Box3,
+  Color,
   DoubleSide,
   Euler,
   Line2NodeMaterial,
@@ -38,7 +39,10 @@ import { draggedPose, poseSetParams, restEdit, withBonePose, type GizmoKind, typ
 import { useRigView } from '../app/rigView';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
-import type { Preferences } from '../core/preferences';
+import { showsScene } from '../core/workspace';
+import { defaultPreferences, type Preferences } from '../core/preferences';
+import { mappingOf, tableFor, type ButtonTable } from '../core/navigation';
+import { selectionColors } from '../core/themes';
 import type {
   AppState,
   Armature,
@@ -58,7 +62,7 @@ import type {
   ViewPreset,
 } from '../core/types';
 import { applyTransform, transformOf, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
-import { snapSteps, type SnapSteps } from './snapping';
+import { gizmoSnap, sameSnap, type GizmoSnap } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
@@ -66,6 +70,7 @@ import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
 import { forceWebGL } from './devFlags';
+import { clipPlanesOf, gridLayoutOf } from './viewSettings';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { WeightPaintView } from './weightPaintView';
@@ -75,11 +80,14 @@ import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
 import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
+import { HOLD_SNAP_FINE, HOLD_SNAP_FINER } from '../ui/shortcuts/holdActions';
+import { isHeld, subscribeHolds } from '../ui/shortcuts/holds';
 import { doubleClickPlan } from '../ui/rig/rigLogic';
 import { BoneOverlay } from './boneOverlay';
 import { boneAtFace } from './bones';
 import { SurfaceMaterials } from './surfaces';
-import { VIEWPORT_PALETTES, type ViewportPalette } from './theme';
+import { setSelectionTint } from './instancing';
+import { paletteOf, type ViewportPalette } from './theme';
 
 /**
  * A drag belongs to the document and the objects it started with: an agent can change the active object, the
@@ -116,10 +124,13 @@ const gizmoModes: Record<Exclude<Tool, 'select'>, 'translate' | 'rotate' | 'scal
 };
 
 const CLICK_TOLERANCE_PX = 4;
-/** How close (in CSS pixels) a click must be to a vertex or edge to pick it. */
-const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
+
+/** How much the accent glows on the clay of [not selected, selected, active] objects (dark themes). */
+const GLOW = [0, 0.06, 0.1];
+/** How far the clay is mixed towards the accent for [not selected, selected, active] objects (light themes). */
+const LIGHT_SELECTION_MIX = [0, 0.35, 0.55];
 
 /** The look in which a document that is not the visible tab is drawn (only what bounding boxes need). */
 const plainLook = (app: AppState): AppState => ({ ...app, workspace: 'modeling', shading: 'solid' });
@@ -160,6 +171,7 @@ export class ViewportEngine {
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
   private readonly unsubscribeAppearance: () => void;
+  private readonly unsubscribeHolds: () => void;
   private readonly unsubscribePlayback: () => void;
   /** Named areas and the outline the area tool draws (areaOverlay.ts). */
   private readonly areaOverlay = new AreaOverlay();
@@ -235,6 +247,10 @@ export class ViewportEngine {
   private needsSync = true;
   private docId: string | null = null;
   private preferences: Preferences | null = null;
+  private navigation = mappingOf(defaultPreferences);
+  private maxPixelRatio = defaultPreferences.maxPixelRatio;
+  /** What the selection look was last set up from (see applyAppearance), to redo it when a preference changes. */
+  private selectionLook = '';
   private pointerDown: { x: number; y: number; onGizmo: boolean; box: boolean } | null = null;
   private drag: Drag | null = null;
 
@@ -277,7 +293,7 @@ export class ViewportEngine {
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       });
-    this.clay = [0, 0.06, 0.1].map(clay);
+    this.clay = GLOW.map(clay);
     this.clayDim = clay(0);
     this.outlineMaterials = [0, 1].map(() => {
       const material = new Line2NodeMaterial({ linewidth: 2, worldUnits: false });
@@ -317,8 +333,11 @@ export class ViewportEngine {
     this.camera.position.set(6.5, 4.5, 8);
     this.orbit = new OrbitControls(this.camera, this.canvas);
     this.orbit.enableDamping = false;
-    // Left is reserved for selection. With shift (or ctrl) a rotate drag pans.
+    // Left is reserved for selection. What the other buttons do is set before each press (onNavigationDown) from the
+    // navigation mapping; this is Lowpo's table, for a press that never passes through there.
     this.orbit.mouseButtons = { LEFT: null, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.ROTATE };
+    // Capture phase on the container: the table has to be set before the controls' own listener on the canvas reads it.
+    this.container.addEventListener('pointerdown', this.onNavigationDown, true);
     this.orbit.addEventListener('change', this.invalidate);
     this.orbit.update();
 
@@ -419,8 +438,9 @@ export class ViewportEngine {
     this.resizeObserver.observe(container);
     // A change of the interface zoom changes the device pixel ratio, not always the viewport's size.
     window.addEventListener('resize', this.onWindowResize);
-    window.addEventListener('keydown', this.onModifierKey);
-    window.addEventListener('keyup', this.onModifierKey);
+    // The hold actions of finer snapping (Shift and Ctrl by default; the shortcuts own the keys, see holds.ts).
+    this.unsubscribeHolds = subscribeHolds(this.onHoldChange);
+    this.onHoldChange();
     this.applyAppearance();
     this.unsubscribeAppearance = onAppearanceChange(this.applyAppearance);
     this.applyPreferences(useApp.getState().preferences);
@@ -493,9 +513,9 @@ export class ViewportEngine {
     this.areaOverlay.dispose();
     this.tools.dispose();
     window.removeEventListener('resize', this.onWindowResize);
-    window.removeEventListener('keydown', this.onModifierKey);
-    window.removeEventListener('keyup', this.onModifierKey);
+    this.unsubscribeHolds();
     this.resizeObserver.disconnect();
+    this.container.removeEventListener('pointerdown', this.onNavigationDown, true);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
@@ -556,7 +576,8 @@ export class ViewportEngine {
     const distance = (this.previewing ? this.animCamera : this.camera).position.distanceTo(target);
     // An orthographic camera stands further back than the view distance; fog has to start that much later.
     this.preview.beforeDraw(distance, camera.position.distanceTo(target) - distance);
-    this.stage.draw(this.renderer, camera, target, distance, this.docScene.worldBox());
+    // Manual clip planes are for what the user looks at; pictures (screenshot) and renders fit their own.
+    this.stage.draw(this.renderer, camera, target, distance, this.docScene.worldBox(), clipPlanesOf(this.preferences ?? defaultPreferences));
   }
 
   // ---------------------------------------------------------------- studio renderer
@@ -579,12 +600,12 @@ export class ViewportEngine {
   /** Whether the viewport draws the visible document with the studio renderer (view.set_renderer). */
   private studioOnScreen(): boolean {
     const app = useApp.getState();
-    return app.renderer === 'studio' && app.workspace === 'modeling' && !isMinecraft(selectDocState(app));
+    return app.renderer === 'studio' && showsScene(app.workspace) && !isMinecraft(selectDocState(app));
   }
 
   /** The look the visible document is synced in: the studio always shows the materials. */
   private screenLook(app: AppState): AppState {
-    return app.renderer === 'studio' && app.workspace === 'modeling' && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
+    return app.renderer === 'studio' && showsScene(app.workspace) && app.shading !== 'material' ? { ...app, shading: 'material' } : app;
   }
 
   /** Draws the visible document with the studio renderer, then the gizmo on top; refines a still view over a few frames. */
@@ -684,7 +705,7 @@ export class ViewportEngine {
     this.animCamera.aspect = width / height;
     this.animCamera.updateProjectionMatrix();
     if (!this.initialised) return;
-    this.renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * cssZoom, 2));
+    this.renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * cssZoom, this.maxPixelRatio));
     this.preview.setPixelRatio(this.renderer.getPixelRatio());
     this.renderer.setSize(width, height, false);
     // Resizing clears the canvas, so draw right away instead of waiting for the next frame.
@@ -695,15 +716,27 @@ export class ViewportEngine {
 
   /** Colours everything for the current theme and accent. Only material properties and uniforms change. */
   private readonly applyAppearance = (): void => {
-    const { theme, accent, accentActive } = getAppearance();
-    const palette = VIEWPORT_PALETTES[theme];
+    const appearance = getAppearance();
+    const { selectionColor, outlineWidth } = this.preferences ?? useApp.getState().preferences;
+    this.selectionLook = `${selectionColor}|${outlineWidth}`;
+    const { accent, accentActive, highlight } = selectionColors(appearance, selectionColor);
+    const palette = paletteOf(appearance);
+    setSelectionTint(highlight);
+    this.docScene.retintInstances();
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
     this.preview.setPalette(palette);
-    for (const material of this.clay) {
+    // Selected and active objects: on a dark theme the accent glows on the clay; a glow barely shows on the bright clay
+    // of a light theme, so there the clay itself is mixed towards the accent, and the outline is a little thicker.
+    const light = appearance.base === 'light';
+    this.clay.forEach((material, i) => {
       material.color.set(palette.clay);
+      if (light && i > 0) material.color.lerp(new Color(accent), LIGHT_SELECTION_MIX[i]);
       material.emissive.set(accent);
-    }
+      material.emissiveIntensity = light ? 0 : GLOW[i];
+    });
+    // 0 = automatic.
+    for (const material of this.outlineMaterials) material.linewidth = outlineWidth > 0 ? outlineWidth : light ? 3 : 2;
     this.clayDim.color.set(palette.clayDim);
     this.wireDim.color.set(palette.wireDim);
     [palette.wire, accent, accentActive].forEach((color, i) => this.wireMaterials[i].color.set(color));
@@ -728,12 +761,25 @@ export class ViewportEngine {
       // The gizmo follows the camera that draws (see updatePreview).
       this.needsSync = true;
     }
-    this.orbit.rotateSpeed = preferences.orbitSpeed;
-    // A negative speed makes the orbit controls zoom the other way.
+    // A negative speed makes the orbit controls turn or zoom the other way.
+    this.orbit.rotateSpeed = preferences.orbitSpeed * (preferences.invertOrbit ? -1 : 1);
+    this.orbit.panSpeed = preferences.panSpeed;
     this.orbit.zoomSpeed = BASE_ZOOM_SPEED * preferences.zoomSpeed * (preferences.invertZoom ? -1 : 1);
+    this.orbit.zoomToCursor = preferences.zoomToCursor;
+    this.navigation = mappingOf(preferences);
     if (this.camera.fov !== preferences.fieldOfView) {
       this.camera.fov = preferences.fieldOfView;
       this.camera.updateProjectionMatrix();
+    }
+    const layout = gridLayoutOf(preferences);
+    this.grid.setLayout(layout);
+    this.backStage?.grid.setLayout(layout);
+    this.gizmo.size = preferences.gizmoSize;
+    this.applySnapping();
+    if (`${preferences.selectionColor}|${preferences.outlineWidth}` !== this.selectionLook) this.applyAppearance();
+    if (preferences.maxPixelRatio !== this.maxPixelRatio) {
+      this.maxPixelRatio = preferences.maxPixelRatio;
+      this.resize();
     }
     this.invalidate();
   }
@@ -840,24 +886,30 @@ export class ViewportEngine {
 
   /** Whether the displayed document is a Minecraft one: its gizmo snaps to the pixel grid. */
   private minecraft = false;
-  private snapping: SnapSteps | null = null;
+  private snapping: GizmoSnap | null = null;
   private fine = { shift: false, ctrl: false };
 
   /**
    * Minecraft documents snap the gizmo: moving to whole model pixels (1/16 m; a quarter with Shift, a tenth
-   * with Ctrl), rotating in 22.5 degree steps (finer with the same keys). Free documents never snap.
+   * with Ctrl), rotating in 22.5 degree steps (finer with the same keys). Free documents snap to the steps of
+   * the settings when `freeSnap` is on; holding Ctrl does the opposite (see `gizmoSnap`).
    */
   private applySnapping(): void {
-    const next = this.minecraft ? snapSteps(this.fine.shift, this.fine.ctrl) : null;
-    if (next?.translation === this.snapping?.translation && next?.rotation === this.snapping?.rotation) return;
+    const next = gizmoSnap(this.minecraft, (this.preferences ?? useApp.getState().preferences), this.fine);
+    if (sameSnap(next, this.snapping)) return;
     this.snapping = next;
     this.gizmo.setTranslationSnap(next ? next.translation : null);
     this.gizmo.setRotationSnap(next ? MathUtils.degToRad(next.rotation) : null);
+    this.gizmo.setScaleSnap(next ? next.scale : null);
   }
 
-  private readonly onModifierKey = (event: KeyboardEvent): void => {
-    const shift = event.shiftKey;
-    const ctrl = event.ctrlKey || event.metaKey;
+  /**
+   * A hold action of snapping started or ended. The first one (Shift) makes the steps a quarter, the second (Ctrl) a
+   * tenth, and in a free document it inverts snapping: the same two flags `gizmoSnap` always took as "shift" and "ctrl".
+   */
+  private readonly onHoldChange = (): void => {
+    const shift = isHeld(HOLD_SNAP_FINE);
+    const ctrl = isHeld(HOLD_SNAP_FINER);
     if (shift === this.fine.shift && ctrl === this.fine.ctrl) return;
     this.fine = { shift, ctrl };
     this.applySnapping();
@@ -935,6 +987,11 @@ export class ViewportEngine {
     if (event.button === 1) event.preventDefault();
   };
 
+  /** Tells the camera controls what this button press does, from the navigation mapping (src/core/navigation.ts). */
+  private readonly onNavigationDown = (event: PointerEvent): void => {
+    tableFor(this.orbit.mouseButtons as unknown as ButtonTable, this.navigation, event);
+  };
+
   private docState(): DocState | undefined {
     return useApp.getState().docs[this.docId ?? '']?.state;
   }
@@ -989,6 +1046,8 @@ export class ViewportEngine {
 
   private readonly onDoubleClick = (event: MouseEvent): void => {
     if (event.button !== 0 || this.gizmo.axis !== null || useApp.getState().workspace === 'paint') return;
+    // The setting `doubleClickEdit`: a double click enters edit mode (today's behaviour) or does nothing.
+    if (!(this.preferences ?? useApp.getState().preferences).doubleClickEdit) return;
     this.syncIfNeeded();
     const state = this.docState();
     if (!state || state.edit) return;
@@ -1018,6 +1077,11 @@ export class ViewportEngine {
   }
 
   // ---------------------------------------------------------------- edit mode picking
+
+  /** How close (in CSS pixels) a click must be to a vertex or edge to pick it (the setting `pickTolerance`). */
+  private pickTolerance(): number {
+    return (this.preferences ?? useApp.getState().preferences).pickTolerance;
+  }
 
   /** The edit state, the view that shows it and a picker for the current camera; null if not ready. */
   private editFrame() {
@@ -1064,7 +1128,7 @@ export class ViewportEngine {
     const y = event.clientY - rect.top;
 
     if (event.altKey) {
-      const edge = picker.pickEdge(x, y, PICK_TOLERANCE_PX);
+      const edge = picker.pickEdge(x, y, this.pickTolerance());
       const command = event.ctrlKey ? 'mesh.select_ring' : 'mesh.select_loop';
       if (edge) this.select(command, { edge, action: event.shiftKey ? 'add' : 'replace' });
       return;
@@ -1072,10 +1136,10 @@ export class ViewportEngine {
 
     let params: { indices?: number[]; edges?: [number, number][] } | null = null;
     if (edit.elementMode === 'vertex') {
-      const vertex = picker.pickVertex(x, y, PICK_TOLERANCE_PX);
+      const vertex = picker.pickVertex(x, y, this.pickTolerance());
       if (vertex !== null) params = { indices: [vertex] };
     } else if (edit.elementMode === 'edge') {
-      const edge = picker.pickEdge(x, y, PICK_TOLERANCE_PX);
+      const edge = picker.pickEdge(x, y, this.pickTolerance());
       if (edge) params = { edges: [edge] };
     } else {
       const ndc = new Vector2((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);
@@ -1561,9 +1625,10 @@ export class ViewportEngine {
   /** The surroundings for a picture of a document in the background, in the current theme and preferences. */
   private backgroundStage(): Stage {
     const stage = (this.backStage ??= new Stage());
-    stage.setPalette(VIEWPORT_PALETTES[getAppearance().theme]);
-    const { showGrid, showAxes } = useApp.getState().preferences;
-    stage.grid.setVisible(showGrid, showAxes);
+    stage.setPalette(paletteOf(getAppearance()));
+    const preferences = useApp.getState().preferences;
+    stage.grid.setVisible(preferences.showGrid, preferences.showAxes);
+    stage.grid.setLayout(gridLayoutOf(preferences));
     return stage;
   }
 
@@ -1731,7 +1796,7 @@ export class ViewportEngine {
       // An empty scene or a single point still needs some room around it.
       if (bounds.getSize(new Vector3()).length() < 1e-6) corners = boxCorners(bounds.expandByScalar(corners.length > 1 ? 0.5 : DEFAULT_SPHERE.radius));
       const frame = { points: corners.map((c) => c.toArray()), centre: bounds.getCenter(new Vector3()) };
-      const palette = VIEWPORT_PALETTES[getAppearance().theme];
+      const palette = paletteOf(getAppearance());
       if (sheet) {
         context.fillStyle = palette.gridMajor;
         context.fillRect(0, 0, width, height);

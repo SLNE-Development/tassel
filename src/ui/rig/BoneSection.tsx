@@ -16,16 +16,11 @@ import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { ScrubField } from '../ScrubField';
+import { XyzRow } from '../XyzRow';
 import { addBone, enterRig, exitRig } from './rigCommands';
 import { restValues, rigSelection } from './rigLogic';
 
 type Mode = 'object' | 'pose' | 'edit';
-
-const axes = [
-  { label: 'X', color: 'var(--axis-x)' },
-  { label: 'Y', color: 'var(--axis-y)' },
-  { label: 'Z', color: 'var(--axis-z)' },
-] as const;
 
 const channels: { key: PoseChannel; unit: string; step: number }[] = [
   { key: 'position', unit: 'm', step: 0.01 },
@@ -123,38 +118,30 @@ function PoseFields({ armatureId, bone }: { armatureId: string; bone: Bone }) {
         const keyed = keys !== undefined && hasKeyAt(keys, frame);
         const label = t.properties[key];
         return (
-          <div key={key} role="group" aria-label={label}>
-            <div className="mb-1 flex items-center gap-1.5 text-[calc(12px*var(--font-scale))]">
-              <span className="text-dim">{label}</span>
-              <span className="text-faint">{unit}</span>
-              <button
-                type="button"
-                aria-label={t.rig.properties.keyChannel(label)}
-                title={t.rig.properties.keyChannel(label)}
-                className={`ml-auto flex size-5 items-center justify-center rounded hover:bg-raised ${keyed ? 'text-accent' : 'text-faint hover:text-text'}`}
-                onClick={() => void dispatch('pose.set', { armatureId, frame, items: [{ bone: bone.id, [key]: value }] })}
-              >
-                <DiamondPlus size={13} strokeWidth={1.75} />
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-              {axes.map((axis, i) => (
-                <ScrubField
-                  key={axis.label}
-                  label={axis.label}
-                  ariaLabel={`${label} ${axis.label}`}
-                  color={axis.color}
-                  value={value[i]}
-                  step={step}
-                  min={key === 'scale' ? 0 : undefined}
-                  onCommit={(next) => {
-                    const values = [...value] as Vec3;
-                    values[i] = next;
-                    void dispatch('pose.set', poseSetParams(state, armatureId, bone.id, key, values, frame, autoKey));
-                  }}
-                />
-              ))}
-            </div>
+          // The same row as the transform of an object (XyzRow), with the key button of the channel beside it.
+          <div key={key} className="flex items-center gap-1">
+            <XyzRow
+              className="min-w-0 flex-1"
+              title={label}
+              unit={unit}
+              values={value}
+              step={step}
+              min={key === 'scale' ? 0 : undefined}
+              onCommit={(i, next) => {
+                const values = [...value] as Vec3;
+                values[i] = next;
+                void dispatch('pose.set', poseSetParams(state, armatureId, bone.id, key, values, frame, autoKey));
+              }}
+            />
+            <button
+              type="button"
+              aria-label={t.rig.properties.keyChannel(label)}
+              title={t.rig.properties.keyChannel(label)}
+              className={`flex size-6 shrink-0 items-center justify-center rounded hover:bg-raised ${keyed ? 'text-accent' : 'text-faint hover:text-text'}`}
+              onClick={() => void dispatch('pose.set', { armatureId, frame, items: [{ bone: bone.id, [key]: value }] })}
+            >
+              <DiamondPlus size={14} strokeWidth={1.75} />
+            </button>
           </div>
         );
       })}
@@ -168,29 +155,17 @@ function RestFields({ armatureId, armature, bone }: { armatureId: string; armatu
   const { head, tail, roll } = headTailRoll(bone);
   const update = (change: Record<string, unknown>) => void dispatch('armature.update_bones', { armatureId, items: [{ bone: bone.id, ...change }] });
   const vector = (label: string, value: Vec3, set: (next: Vec3) => void) => (
-    <div role="group" aria-label={label}>
-      <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
-        <span className="text-dim">{label}</span>
-        <span className="text-faint">m</span>
-      </div>
-      <div className="grid grid-cols-3 gap-1">
-        {axes.map((axis, i) => (
-          <ScrubField
-            key={axis.label}
-            label={axis.label}
-            ariaLabel={`${label} ${axis.label}`}
-            color={axis.color}
-            value={tidyVec(value)[i]}
-            step={0.01}
-            onCommit={(next) => {
-              const values = [...value] as Vec3;
-              values[i] = next;
-              set(values);
-            }}
-          />
-        ))}
-      </div>
-    </div>
+    <XyzRow
+      title={label}
+      unit="m"
+      values={tidyVec(value)}
+      step={0.01}
+      onCommit={(i, next) => {
+        const values = [...value] as Vec3;
+        values[i] = next;
+        set(values);
+      }}
+    />
   );
   return (
     <div className="flex flex-col gap-2.5">
@@ -229,8 +204,9 @@ export function BoneSection({ id }: { id: string }) {
         value={mode}
         options={[
           { value: 'object', title: t.object },
-          { value: 'pose', title: t.pose },
+          // The order of the viewport head's mode switch.
           { value: 'edit', title: t.edit },
+          { value: 'pose', title: t.pose },
         ]}
         onChange={(next) => void (next === 'object' ? exitRig() : enterRig(id, next))}
       />

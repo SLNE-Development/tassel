@@ -1,12 +1,12 @@
 import { Menu } from '@base-ui/react/menu';
-import { AlertTriangle, Bone, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Popover } from '@base-ui/react/popover';
+import { AlertTriangle, Bone, Check, Clock, Ellipsis, Eye, Layers, MousePointer2, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
 import { clipLoops } from '../../core/clips';
-import { docFormat, isMinecraftFormat } from '../../core/formats';
 import { formatSeconds, trackChannels } from '../../core/playhead';
 import { showsStaticPose } from '../../core/rig/rigMode';
 import { own } from '../../core/state';
@@ -16,7 +16,12 @@ import { checkAnimation, type AnimIssue } from '../../core/animWrites';
 import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { getT, useT } from '../../i18n';
-import { runAction, shortcutLabel } from '../actions';
+import { dispatch, runAction, shortcutLabel } from '../actions';
+import { useKeymapChanges, useShortcutLabel } from '../useShortcutLabel';
+import { Segmented } from '../controls';
+import { PanelHeader } from '../layout/PanelHeader';
+import { timelineRowIds } from './rows';
+import { toolbarLevel, toolbarShape, type ToolbarLevel, type ToolbarShape, type ToolbarWidths } from './toolbarLayout';
 import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
@@ -26,10 +31,12 @@ import { boneRowId, boneTrackOf, parseBoneRow } from './boneRows';
 import { toggleLoop } from './clipActions';
 import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
-import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
+import { trackRowHeight } from '../density';
+import { KEY_STEP, maxSpan, zoomWindow } from './zoomWindow';
+import { PAD, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
 const LABEL_WIDTH = 132;
-/** Rows in view before the list scrolls. */
+/** Rows drawn before the list is measured. */
 const VISIBLE_ROWS = 4;
 
 const iconButton = (active = false) =>
@@ -39,12 +46,13 @@ const iconButton = (active = false) =>
 
 /** A timeline button bound to a UI action: tooltip, shortcut and behaviour come from the action. */
 function ActionButton({ id, label, icon: Icon, active, disabled, text }: { id: string; label: string; icon: LucideIcon; active?: boolean; disabled?: boolean; text?: boolean }) {
+  useKeymapChanges();
   return (
     <Tip label={label} shortcut={shortcutLabel(id)} side="top">
       <button aria-label={label} aria-pressed={active} disabled={disabled} className={iconButton(active)} onClick={() => void runAction(id)}>
         <Icon size={15} strokeWidth={1.75} />
-        {/* The words only where the dock is wide enough for them. */}
-        {text && <span className="hidden pr-0.5 @[70rem]:inline">{label}</span>}
+        {/* The words only where the toolbar has the room for them (toolbarLayout.ts). */}
+        {text && <span className="pr-0.5 whitespace-nowrap">{label}</span>}
       </button>
     </Tip>
   );
@@ -75,36 +83,73 @@ function Transport() {
   );
 }
 
-/** Current frame (editable, scrubbable) and its time. */
-function Readout() {
+/** The time of the current frame, as the readout shows it. */
+function useTimeText(): string {
+  const t = useT();
+  const docId = useApp((s) => s.activeDocId);
+  const fps = useApp((s) => selectDocState(s).animation?.fps ?? DEFAULT_FPS);
+  const frame = usePlayback((s) => frameOf(docId, s));
+  return `${formatSeconds(frame / fps, t.locale)} s`;
+}
+
+/** Current frame (editable, scrubbable) and, where there is room, its time. */
+function Readout({ seconds }: { seconds: boolean }) {
   const t = useT();
   const docId = useApp((s) => s.activeDocId);
   const animation = useApp((s) => selectDocState(s).animation);
   const frame = usePlayback((s) => frameOf(docId, s));
-  const fps = animation?.fps ?? DEFAULT_FPS;
+  const time = useTimeText();
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
   const go = (value: number) => {
     pause();
     setFrame(value);
   };
   return (
-    <div className="flex items-center gap-2">
-      <div className="w-[6.25rem]">
+    // Scrubbing a number must not drag the panel.
+    <div data-no-dock-drag className="flex items-center gap-2">
+      {/* Narrower where the time beside it has gone (the narrowest toolbar). */}
+      <div className={seconds ? FRAME_WIDTH : FRAME_WIDTH_NARROW}>
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
-      <span className="tnum w-[4.25rem] shrink-0 text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
-        {formatSeconds(frame / fps, t.locale)} s
-      </span>
+      {seconds && (
+        <span className="tnum min-w-[4.25rem] shrink-0 whitespace-nowrap text-[calc(12.5px*var(--font-scale))] text-dim" aria-live="off">
+          {time}
+        </span>
+      )}
     </div>
   );
 }
 
-function RangeFields() {
+/**
+ * The measuring copies of the readout and the range fields: boxes of the same widths (fixed in rem), with no
+ * fields in them, so that they take no part in what the playback or the document change.
+ */
+const FRAME_WIDTH = 'w-[6.25rem]';
+const FRAME_WIDTH_NARROW = 'w-[4.75rem]';
+function ReadoutGhost({ seconds }: { seconds: boolean }) {
+  return (
+    <div className="flex items-center gap-2">
+      <div className={seconds ? FRAME_WIDTH : FRAME_WIDTH_NARROW} />
+      {seconds && <span className="min-w-[4.25rem] shrink-0" />}
+    </div>
+  );
+}
+
+function RangeGhost() {
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="w-[4.75rem]" />
+      <div className="w-[6.75rem]" />
+    </div>
+  );
+}
+
+function RangeFields({ column }: { column?: boolean }) {
   const t = useT().timeline;
   const animation = useApp((s) => selectDocState(s).animation);
   const set = (params: { fps?: number; frameCount?: number }) => void execute('anim.set_range', params).catch(notifyError);
   return (
-    <div className="flex items-center gap-1.5">
+    <div data-no-dock-drag className={`flex gap-1.5 ${column ? 'flex-col items-start' : 'items-center'}`}>
       <div className="w-[4.75rem]">
         <ScrubField wide label={t.fps} ariaLabel={t.fps} color="var(--dim)" value={animation?.fps ?? DEFAULT_FPS} step={0.1} min={1} max={MAX_FPS} onCommit={(fps) => set({ fps })} />
       </div>
@@ -116,12 +161,19 @@ function RangeFields() {
 }
 
 /** How the value travels on from the picked key. */
-function InterpolationMenu() {
-  const t = useT().timeline;
+/** The interpolation of the picked key (null: no key picked). */
+function useInterpolation() {
   const state = useApp(selectDocState);
   const picked = useTimeline((s) => s.selectedKey);
   const key = picked ? selectedKey(state) : null;
-  const current = key ? keyInterpolation(state, key) : null;
+  return key ? keyInterpolation(state, key) : null;
+}
+
+const chooseInterpolation = (mode: (typeof keyInterpolations)[number]) => void Promise.resolve(setKeyInterpolation(mode)).catch(notifyError);
+
+function InterpolationMenu() {
+  const t = useT().timeline;
+  const current = useInterpolation();
   return (
     <Menu.Root>
       <Tip label={t.interpolation} side="top">
@@ -134,7 +186,7 @@ function InterpolationMenu() {
           <Menu.Popup className={popupClass}>
             <Menu.RadioGroup value={current ?? ''}>
               {keyInterpolations.map((mode) => (
-                <Menu.RadioItem key={mode} value={mode} closeOnClick className={itemClass} onClick={() => void Promise.resolve(setKeyInterpolation(mode)).catch(notifyError)}>
+                <Menu.RadioItem key={mode} value={mode} closeOnClick className={itemClass} onClick={() => chooseInterpolation(mode)}>
                   <span className="flex w-4 shrink-0 justify-center">
                     <Menu.RadioItemIndicator>
                       <Check size={14} strokeWidth={2.25} />
@@ -151,31 +203,295 @@ function InterpolationMenu() {
   );
 }
 
-function Header() {
+// ---- the toolbar -----------------------------------------------------------------------------------------
+// One line: the groups below, in the forms toolbarLayout.ts decides on from their measured widths. What leaves the
+// line is in the overflow menu or the range popover; the close button and the rows switch live in the tab strip.
+
+const group = 'flex items-center';
+
+function KeysGroup({ names }: { names: boolean }) {
   const t = useT().timeline;
-  const tools = useT().animTools;
-  const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
-  const cameraView = usePlayback((s) => s.cameraView);
   return (
-    <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-line px-1.5 py-1">
-      <Transport />
-      <Divider />
-      <Readout />
-      <Divider />
-      <ActionButton id="timeline.set_key" label={t.setKey} icon={DiamondPlus} text />
+    <div className={group}>
+      <ActionButton id="timeline.set_key" label={t.setKey} icon={DiamondPlus} text={names} />
       <ActionButton id="timeline.delete_key" label={t.deleteKey} icon={DiamondMinus} />
       <InterpolationMenu />
-      <Divider />
+    </div>
+  );
+}
+
+function VisibilityGroup() {
+  const tools = useT().animTools;
+  return (
+    <div className={group}>
       <ActionButton id="timeline.show_from_here" label={tools.showFromHere} icon={Eye} />
       <ActionButton id="timeline.hide_from_here" label={tools.hideFromHere} icon={EyeOff} />
-      <Divider />
-      <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text />
+    </div>
+  );
+}
+
+function CameraGroup({ names }: { names: boolean }) {
+  const t = useT().timeline;
+  const cameraView = usePlayback((s) => s.cameraView);
+  return (
+    <div className={group}>
+      <ActionButton id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} text={names} />
       <ActionButton id="timeline.camera_view" label={t.cameraView} icon={Video} active={cameraView} />
-      <div className="ml-auto flex items-center gap-1">
-        <RangeFields />
-        <Divider />
-        <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={toolsOpen} />
-        <ActionButton id="timeline.toggle" label={t.close} icon={X} />
+    </div>
+  );
+}
+
+function ToolsToggle() {
+  const tools = useT().animTools;
+  const open = usePanelOpen(ANIM_TOOLS_PANEL);
+  return <ActionButton id="animtools.toggle" label={tools.toggle} icon={Film} active={open} />;
+}
+
+const menuFace = (open?: boolean) => `${iconButton()} data-[popup-open]:bg-raised data-[popup-open]:text-text ${open ? 'bg-raised text-text' : ''}`;
+
+/** Frame rate and length in one popover button, where the fields do not fit the line. */
+function RangeMenu() {
+  const t = useT().timeline;
+  return (
+    <Popover.Root>
+      <Tip label={t.rangeMenu} side="top">
+        <Popover.Trigger aria-label={t.rangeMenu} className={menuFace()}>
+          <Clock size={15} strokeWidth={1.75} />
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
+          <Popover.Popup aria-label={t.rangeMenu} className={`${popupClass} max-h-[var(--available-height)] overflow-y-auto p-2.5`}>
+            <RangeFields column />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** A menu entry bound to a UI action: the name, a check where it is on, the shortcut. */
+function ActionItem({ id, label, icon: Icon, checked }: { id: string; label: string; icon: LucideIcon; checked?: boolean }) {
+  const shortcut = shortcutLabel(id);
+  const body = (
+    <>
+      <Icon size={14} strokeWidth={1.75} className="shrink-0" />
+      <span className="flex-1 whitespace-nowrap">{label}</span>
+      {shortcut && <span className="ml-4 text-faint">{shortcut}</span>}
+    </>
+  );
+  // An entry that is on or off says so to screen readers too (a checkbox item), as the pressed toolbar button did.
+  if (checked === undefined) {
+    return (
+      <Menu.Item className={itemClass} onClick={() => void runAction(id)}>
+        {body}
+      </Menu.Item>
+    );
+  }
+  return (
+    <Menu.CheckboxItem checked={checked} closeOnClick onCheckedChange={() => void runAction(id)} className={itemClass}>
+      {body}
+      <span className="flex w-4 shrink-0 justify-center">
+        <Menu.CheckboxItemIndicator>
+          <Check size={14} strokeWidth={2.25} className="text-accent" />
+        </Menu.CheckboxItemIndicator>
+      </span>
+    </Menu.CheckboxItem>
+  );
+}
+
+/** The measuring copy of a menu button: a plain box, no subscriptions. */
+function MenuGhost({ icon }: { icon: ReactNode }) {
+  return <span className={menuFace()}>{icon}</span>;
+}
+
+const separator = <div role="separator" className="my-1 h-px bg-line" />;
+
+/** What the line has no room for: the groups that left it, each control with its tooltip text and shortcut. */
+function OverflowMenu({ shape }: { shape: ToolbarShape }) {
+  const t = useT().timeline;
+  const tools = useT().animTools;
+  const cameraView = usePlayback((s) => s.cameraView);
+  const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
+  const current = useInterpolation();
+  const time = useTimeText();
+  return (
+    <Menu.Root>
+      <Tip label={t.more} side="top">
+        <Menu.Trigger aria-label={t.more} className={menuFace()}>
+          <Ellipsis size={15} strokeWidth={1.75} />
+        </Menu.Trigger>
+      </Tip>
+      <Menu.Portal>
+        <Menu.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
+          {/* Never taller than the room there is (a short window): it scrolls instead of running off the screen. */}
+          <Menu.Popup className={`${popupClass} max-h-[var(--available-height)] overflow-y-auto`}>
+            {!shape.seconds && (
+              <>
+                <div className="tnum px-2.5 py-1 text-faint">
+                  {time}
+                </div>
+                {separator}
+              </>
+            )}
+            {!shape.keys && (
+              <>
+                <ActionItem id="timeline.set_key" label={t.setKey} icon={DiamondPlus} />
+                <ActionItem id="timeline.delete_key" label={t.deleteKey} icon={DiamondMinus} />
+                <Menu.Group>
+                  <Menu.GroupLabel className="flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 text-faint">
+                    <Spline size={14} strokeWidth={1.75} className="shrink-0" />
+                    {t.interpolation}
+                  </Menu.GroupLabel>
+                  <Menu.RadioGroup value={current ?? ''}>
+                    {keyInterpolations.map((mode) => (
+                      <Menu.RadioItem key={mode} value={mode} disabled={current === null} closeOnClick className={itemClass} onClick={() => chooseInterpolation(mode)}>
+                        <span className="flex w-4 shrink-0 justify-center">
+                          <Menu.RadioItemIndicator>
+                            <Check size={14} strokeWidth={2.25} />
+                          </Menu.RadioItemIndicator>
+                        </span>
+                        <span>{t.interpolations[mode]}</span>
+                      </Menu.RadioItem>
+                    ))}
+                  </Menu.RadioGroup>
+                </Menu.Group>
+                {separator}
+              </>
+            )}
+            <ActionItem id="timeline.show_from_here" label={tools.showFromHere} icon={Eye} />
+            <ActionItem id="timeline.hide_from_here" label={tools.hideFromHere} icon={EyeOff} />
+            {separator}
+            <ActionItem id="timeline.set_camera_key" label={t.setCameraKey} icon={Diamond} />
+            <ActionItem id="timeline.camera_view" label={t.cameraView} icon={Video} checked={cameraView} />
+            {separator}
+            <ActionItem id="animtools.toggle" label={tools.toggle} icon={Film} checked={toolsOpen} />
+            {separator}
+            <ActionItem id="timeline.toggle" label={t.close} icon={X} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** The toolbar's parts in every form, measured by the ghosts. */
+function measureToolbar(ghosts: HTMLElement): ToolbarWidths {
+  const width = (name: string) => ghosts.querySelector<HTMLElement>(`[data-ghost="${name}"]`)?.offsetWidth ?? 0;
+  return {
+    transport: width('transport'),
+    readout: { full: width('readout-full'), frame: width('readout-frame') },
+    keys: { labels: width('keys-labels'), icons: width('keys-icons') },
+    visibility: width('visibility'),
+    camera: { labels: width('camera-labels'), icons: width('camera-icons') },
+    range: { fields: width('range-fields'), menu: width('range-menu') },
+    tools: width('tools'),
+    more: width('more'),
+    divider: width('divider'),
+  };
+}
+
+function Header() {
+  const [level, setLevel] = useState<ToolbarLevel>(0);
+  const [, remeasure] = useReducer((n: number) => n + 1, 0);
+  const box = useRef<HTMLElement>(null);
+  const ghosts = useRef<HTMLDivElement>(null);
+
+  // Measured before painting, every time the toolbar renders (a language, font or density change renders it too).
+  useLayoutEffect(() => {
+    const container = box.current;
+    const hidden = ghosts.current;
+    if (!container || !hidden) return;
+    const style = getComputedStyle(container);
+    const available = container.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
+    const next = toolbarLevel(measureToolbar(hidden), available);
+    if (next !== level) setLevel(next);
+  });
+
+  useEffect(() => {
+    const container = box.current;
+    if (!container) return;
+    // The font arrives after the first paint and changes every width.
+    void document.fonts?.ready.then(remeasure);
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', remeasure);
+      return () => window.removeEventListener('resize', remeasure);
+    }
+    const observer = new ResizeObserver(remeasure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  const shape = toolbarShape(level);
+  const left: { key: string; node: ReactNode }[] = [
+    { key: 'transport', node: <Transport /> },
+    { key: 'readout', node: <Readout seconds={shape.seconds} /> },
+    ...(shape.keys ? [{ key: 'keys', node: <KeysGroup names={shape.names} /> }] : []),
+    ...(shape.visibility ? [{ key: 'visibility', node: <VisibilityGroup /> }] : []),
+    ...(shape.camera ? [{ key: 'camera', node: <CameraGroup names={shape.names} /> }] : []),
+  ];
+  const right: { key: string; node: ReactNode }[] = [
+    { key: 'range', node: shape.rangeFields ? <RangeFields /> : <RangeMenu /> },
+    ...(shape.tools ? [{ key: 'tools', node: <ToolsToggle /> }] : []),
+    ...(shape.more ? [{ key: 'more', node: <OverflowMenu shape={shape} /> }] : []),
+  ];
+  return (
+    <header ref={box} data-toolbar-level={level} className="relative flex min-h-9 shrink-0 flex-wrap items-center gap-y-0.5 overflow-hidden border-b border-line px-1.5 py-1">
+      {left.map((part, i) => (
+        <Fragment key={part.key}>
+          {i > 0 && <Divider />}
+          {part.node}
+        </Fragment>
+      ))}
+      <div className="ml-auto flex items-center">
+        {right.map((part, i) => (
+          <Fragment key={part.key}>
+            {(i > 0 || left.length > 0) && <Divider />}
+            {part.node}
+          </Fragment>
+        ))}
+      </div>
+      {/* The parts in every form, invisible, to measure what each takes. */}
+      <div ref={ghosts} aria-hidden inert className="invisible absolute top-0 left-0 -z-10 flex flex-col items-start">
+        <div data-ghost="transport" className="w-max">
+          <Transport />
+        </div>
+        <div data-ghost="readout-full" className="w-max">
+          <ReadoutGhost seconds />
+        </div>
+        <div data-ghost="readout-frame" className="w-max">
+          <ReadoutGhost seconds={false} />
+        </div>
+        <div data-ghost="keys-labels" className="w-max">
+          <KeysGroup names />
+        </div>
+        <div data-ghost="keys-icons" className="w-max">
+          <KeysGroup names={false} />
+        </div>
+        <div data-ghost="visibility" className="w-max">
+          <VisibilityGroup />
+        </div>
+        <div data-ghost="camera-labels" className="w-max">
+          <CameraGroup names />
+        </div>
+        <div data-ghost="camera-icons" className="w-max">
+          <CameraGroup names={false} />
+        </div>
+        <div data-ghost="range-fields" className="w-max">
+          <RangeGhost />
+        </div>
+        <div data-ghost="range-menu" className="w-max">
+          <MenuGhost icon={<Clock size={15} strokeWidth={1.75} />} />
+        </div>
+        <div data-ghost="tools" className="w-max">
+          <ToolsToggle />
+        </div>
+        <div data-ghost="more" className="w-max">
+          <MenuGhost icon={<Ellipsis size={15} strokeWidth={1.75} />} />
+        </div>
+        <div data-ghost="divider" className="w-max">
+          <Divider />
+        </div>
       </div>
     </header>
   );
@@ -201,20 +517,25 @@ function withExtras(row: Row, animation: Animation | undefined, staticVisible: b
 /** The ruler and the key rows of the selection. */
 function Tracks() {
   const t = useT().timeline;
+  const setKeyLabel = useShortcutLabel('timeline.set_key');
   const tools = useT().animTools;
   const docId = useApp((s) => s.activeDocId);
   const state = useApp(selectDocState);
   const frame = usePlayback((s) => frameOf(docId, s));
   const fontScale = useApp((s) => s.preferences.fontScale ?? 1);
   const picked = useTimeline((s) => s.selectedKey);
+  const rowHeight = useApp((s) => trackRowHeight(s.preferences));
   const { animation, selection, objects, rig } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
+
+  const rowMode = useApp((s) => s.preferences.timelineRows);
+  const { order } = state;
 
   const issues = useMemo(() => checkAnimation(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo((): Row[] => {
     const camera: Row = { id: CAMERA_ROW, label: t.cameraRow, lists: animation && animation.camera.length > 0 ? [animation.camera] : [] };
     const list: Row[] = [withExtras(camera, animation, null, issues)];
-    for (const id of selection) {
+    for (const id of timelineRowIds({ animation, selection, objects, order }, rowMode)) {
       const object = own(objects, id);
       if (object) list.push(withExtras({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) }, animation, object.visible, issues));
     }
@@ -225,7 +546,7 @@ function Tracks() {
       list.push({ id: row, label: bone.name, lists: trackChannels(boneTrackOf({ animation }, row)) });
     }
     return list;
-  }, [animation, selection, objects, rig, t.cameraRow, issues]);
+  }, [animation, selection, objects, order, rig, rowMode, t.cameraRow, issues]);
   const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0 || Object.keys(animation.bones ?? {}).length > 0);
 
   // The frames in view; null shows the whole animation.
@@ -261,8 +582,8 @@ function Tracks() {
   useEffect(() => {
     if (!palette || size.width === 0) return;
     if (ruler.current) drawRuler(ruler.current, scale, frameCount, frame, fontScale, palette);
-    if (canvas.current) drawRows(canvas.current, scale, { rows, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
-  }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, picked, drag]);
+    if (canvas.current) drawRows(canvas.current, scale, { rows, rowHeight, scrollTop, height: size.height, frameCount, playhead: frame, selected: picked, drag }, palette);
+  }, [palette, scale, size, rows, scrollTop, frameCount, frame, fontScale, rowHeight, picked, drag]);
 
   // Ctrl + wheel (or the wheel over the ruler) zooms about the pointer, Shift + wheel moves along the time.
   const scaleRef = useRef(scale);
@@ -274,7 +595,7 @@ function Tracks() {
       event.preventDefault();
       const s = scaleRef.current;
       const span = s.end - s.start;
-      const limit = Math.max(animationRange(useApp.getState().activeDocId).frameCount - 1, 1) * 1.5 + 10;
+      const limit = maxSpan(animationRange(useApp.getState().activeDocId).frameCount);
       if (event.shiftKey && !event.ctrlKey) {
         const shift = ((event.deltaY || event.deltaX) / 100) * span * 0.15;
         const start = Math.max(-span * 0.2, Math.min(s.start + shift, limit - span));
@@ -282,15 +603,28 @@ function Tracks() {
         return;
       }
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const at = xFrame(s, event.clientX - rect.left);
-      const next = Math.min(limit, Math.max(4, span * Math.exp(event.deltaY * 0.0015)));
-      const start = at - ((at - s.start) / span) * next;
-      setZoom({ start, end: start + next });
+      setZoom(zoomWindow(s, Math.exp(event.deltaY * 0.0015), xFrame(s, event.clientX - rect.left), limit));
     };
     const targets = [ruler.current, canvas.current].filter((e): e is HTMLCanvasElement => e !== null);
     for (const target of targets) target.addEventListener('wheel', onWheel, { passive: false });
     return () => targets.forEach((target) => target.removeEventListener('wheel', onWheel));
   }, []);
+
+  // The zoom actions of the keyboard: a step about the middle of what is shown, or the whole animation again.
+  const lastZoomRequest = useRef(useTimeline.getState().zoomRequest);
+  useEffect(
+    () =>
+      useTimeline.subscribe((state) => {
+        const request = state.zoomRequest;
+        if (request === lastZoomRequest.current) return;
+        lastZoomRequest.current = request;
+        if (request.kind === 'fit') return setZoom(null);
+        const s = scaleRef.current;
+        const limit = maxSpan(animationRange(useApp.getState().activeDocId).frameCount);
+        setZoom(zoomWindow(s, request.kind === 'in' ? 1 / KEY_STEP : KEY_STEP, (s.start + s.end) / 2, limit));
+      }),
+    [],
+  );
 
   const frameAt = (event: ReactPointerEvent<HTMLCanvasElement>) => Math.round(xFrame(scale, event.clientX - event.currentTarget.getBoundingClientRect().left));
 
@@ -318,7 +652,7 @@ function Tracks() {
     if (event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const rect = event.currentTarget.getBoundingClientRect();
-    const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+    const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / rowHeight)];
     const key = row ? keyNear(row, scale, event.clientX - rect.left, 7) : null;
     if (row && key !== null) {
       // A key: pick it, show its frame, and let it be dragged to another one.
@@ -364,11 +698,12 @@ function Tracks() {
       .catch((error) => notifyError(failedKeyDrag(error, pressedIn, useApp.getState().docs, getT().viewportNotices.keyDragGone)));
   };
 
-  const firstRow = Math.floor(scrollTop / ROW_HEIGHT);
-  const visible = rows.slice(firstRow, firstRow + Math.ceil((size.height || VISIBLE_ROWS * ROW_HEIGHT) / ROW_HEIGHT) + 1);
+  const firstRow = Math.floor(scrollTop / rowHeight);
+  const visible = rows.slice(firstRow, firstRow + Math.ceil((size.height || VISIBLE_ROWS * rowHeight) / rowHeight) + 1);
 
   return (
-    <div className="relative flex min-h-0 flex-col">
+    // Keeps the ruler and two rows; in a lower place the panel scrolls.
+    <div className="relative flex flex-1 flex-col" style={{ minHeight: RULER_HEIGHT + 2 * rowHeight }}>
       <div className="flex shrink-0 border-b border-line" style={{ height: RULER_HEIGHT }}>
         <div className="flex shrink-0 items-center justify-end pr-1" style={{ width: LABEL_WIDTH }}>
           {zoom && (
@@ -392,8 +727,8 @@ function Tracks() {
           onDoubleClick={() => setZoom(null)}
         />
       </div>
-      <div ref={scroller} className="relative overflow-x-hidden overflow-y-auto" style={{ height: VISIBLE_ROWS * ROW_HEIGHT }} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
-        <div className="relative" style={{ height: Math.max(rows.length * ROW_HEIGHT, size.height) }}>
+      <div ref={scroller} className="relative min-h-0 flex-1 basis-0 overflow-x-hidden overflow-y-auto" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+        <div className="relative" style={{ height: Math.max(rows.length * rowHeight, size.height) }}>
           <canvas
             ref={canvas}
             role="img"
@@ -418,7 +753,7 @@ function Tracks() {
               if (!preset) return;
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
-              const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+              const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / rowHeight)];
               // Presets move objects, not bones.
               if (row && parseBoneRow(row.id)) return;
               const at = Math.max(0, Math.round(xFrame(scale, event.clientX - rect.left)));
@@ -429,7 +764,7 @@ function Tracks() {
             <div
               key={row.id}
               className="absolute left-0 flex items-center gap-1.5 border-b border-line pr-2 pl-2.5 text-[calc(12px*var(--font-scale))] text-dim"
-              style={{ top: (firstRow + i) * ROW_HEIGHT, height: ROW_HEIGHT, width: LABEL_WIDTH }}
+              style={{ top: (firstRow + i) * rowHeight, height: rowHeight, width: LABEL_WIDTH }}
             >
               {row.id === CAMERA_ROW && <Video size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
               {parseBoneRow(row.id) && <Bone size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
@@ -454,20 +789,51 @@ function Tracks() {
       </div>
       {!hasKeys && (
         <p className="pointer-events-none absolute right-3 bottom-2 max-w-[calc(100%-9.5rem)] truncate rounded-md bg-panel/90 px-2 py-0.5 text-[calc(12px*var(--font-scale))] text-faint" style={{ left: LABEL_WIDTH + 8 }}>
-          {t.empty}
+          {t.empty(setKeyLabel)}
         </p>
       )}
     </div>
   );
 }
 
-/** The timeline: a dock under the viewport, toggled from the view menu. */
-export function TimelineDock() {
-  const open = usePlayback((s) => s.timelineOpen);
-  const t = useT().timeline;
-  if (!open) return null;
+/** Which objects get a row: every animated one (plus the selection), or the selection only. A preference. */
+function RowsOption({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   return (
-    <section aria-label={t.title} className="@container flex shrink-0 flex-col border-t border-line-strong bg-panel">
+    <>
+      <span className="hidden @[25rem]:inline">{text}</span>
+      <Icon size={13} strokeWidth={1.75} aria-hidden className="mx-auto @[25rem]:hidden" />
+    </>
+  );
+}
+
+function RowsSwitch() {
+  const t = useT().workbench.timelineRows;
+  const mode = useApp((s) => s.preferences.timelineRows);
+  return (
+    // Switching must not drag the panel.
+    // In a narrow strip (the container is the tab strip, see Dock.tsx) the names are icons, so that nothing covers the tab title.
+    <div data-no-dock-drag className="w-14 @[25rem]:w-[calc(12.5rem*var(--font-scale))]" title={mode === 'all' ? t.allTip : t.selectionTip}>
+      <Segmented
+        label={t.label}
+        value={mode}
+        options={[
+          { value: 'all', ariaLabel: t.all, title: <RowsOption icon={Layers} text={t.all} /> },
+          { value: 'selection', ariaLabel: t.selection, title: <RowsOption icon={MousePointer2} text={t.selection} /> },
+        ]}
+        onChange={(timelineRows) => void dispatch('preferences.set', { timelineRows })}
+      />
+    </div>
+  );
+}
+
+/** The timeline panel: docked under the views by default. */
+export function TimelinePanel() {
+  const t = useT().timeline;
+  return (
+    <section aria-label={t.title} data-panel-flush className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
+      <PanelHeader>
+        <RowsSwitch />
+      </PanelHeader>
       <Header />
       <ClipBar />
       <Tracks />
@@ -478,20 +844,16 @@ export function TimelineDock() {
 /** Shown over the viewport while it looks through the animated camera: says so, and leads back. */
 export function CameraViewBadge(): ReactNode {
   const t = useT().timeline;
+  useKeymapChanges();
   const active = usePlayback((s) => s.cameraView);
   const possible = useApp((s) => {
     const state = selectDocState(s);
     return !state.edit && s.workspace !== 'paint' && (state.animation?.camera.length ?? 0) > 0;
   });
-  // The same condition under which Centre shows the renderer switch at this spot.
-  const hasSwitch = useApp((s) => {
-    const format = docFormat(selectDocState(s));
-    return s.workspace === 'modeling' && !isMinecraftFormat(format);
-  });
   if (!active || !possible) return null;
   return (
-    // Below the renderer switch, which sits at the same top centre and is painted later.
-    <div className={`pointer-events-none absolute inset-x-0 ${hasSwitch ? 'top-[3.25rem]' : 'top-3'} flex justify-center`}>
+    // Below the viewport head, wherever it ends (the head sets --view-head-bottom on the 3D view, also when it has two rows).
+    <div className="pointer-events-none absolute inset-x-0 top-[var(--view-head-bottom,0.75rem)] flex justify-center">
       <div className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-accent/60 bg-overlay/95 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] text-text shadow-pop backdrop-blur-sm">
         <Video size={13} strokeWidth={1.75} className="text-accent" />
         {t.cameraView}

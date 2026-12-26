@@ -8,6 +8,7 @@ import { installCommandJobs } from './app/commandJobs';
 import { jobService } from './app/jobs';
 import { startUpdater, updateService } from './app/updater';
 import { startNativeJobs } from './bridge/nativeJobs';
+import { startRecentTracking } from './bridge/recentFiles';
 import { startStartupFiles } from './bridge/startupFiles';
 import { installShellWatch } from './ui/shellState';
 import { execute, services, useApp } from './app/store';
@@ -31,6 +32,7 @@ import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
 import { installNativeMenuGuard } from './ui/nativeMenu';
 import { droppedNotice } from './ui/droppedNotice';
+import { initAreaEffects } from './app/areaEffects';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
 import { notifyError } from './ui/toast';
@@ -66,6 +68,7 @@ startMcpBridge().catch(notifyError);
 installCloseGuard();
 // The browser build keeps its menu; there `beforeunload` asks before a reload.
 if (isTauri()) installNativeMenuGuard();
+startRecentTracking();
 startStartupFiles().catch(notifyError);
 startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
@@ -73,6 +76,7 @@ registerBuiltInPanels();
 installAgentTools();
 registerStudioPanels();
 initLayout();
+initAreaEffects();
 // Boolean modifiers need their WASM kernel; everything else works without waiting for it.
 // Once it is loaded, notify the store's subscribers so the viewport re-evaluates objects with booleans.
 initModifiers().then(() => useApp.setState((app) => ({ ...app })), notifyError);

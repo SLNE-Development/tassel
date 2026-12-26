@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Reac
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
-import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
+import { dispatch, getAction, matchesAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
 import { LayerNameField } from '../LayerNameField';
 import { useLayerLive } from '../live';
@@ -12,7 +12,9 @@ import { keepObject } from '../keepObject';
 import { handOverFocus, layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { textureBlob } from '../../viewport/textureImage';
 import { canRemoveLayer, createMaterial, createTexture, moveLayer, normalFromHeight, removeFocusedLayer, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
@@ -73,7 +75,7 @@ function useLayerThumbnail(layer: PaintLayer, texture: Texture): string | null {
 
 function Thumb({ url }: { url: string | null }) {
   return (
-    <span aria-hidden className="size-7 shrink-0 overflow-hidden rounded-[5px] ring-1 ring-line-strong ring-inset" style={checker}>
+    <span aria-hidden className="size-[28px] shrink-0 overflow-hidden rounded-item ring-1 ring-line-strong ring-inset" style={checker}>
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
     </span>
   );
@@ -157,7 +159,7 @@ function Problem({ target }: { target: PaintTarget }) {
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
       {children}
     </div>
@@ -173,7 +175,7 @@ function Target({ target }: { target: PaintTarget }) {
     <div className="flex flex-col gap-1.5">
       <Row title={t.materials.title}>
         <span className="flex h-7 min-w-0 items-center gap-2 text-[calc(12.5px*var(--font-scale))] text-text">
-          <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong ring-inset" style={{ background: material.baseColor }} />
+          <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: material.baseColor }} />
           <span className="truncate">{material.name}</span>
         </span>
       </Row>
@@ -220,6 +222,7 @@ function Height({ materialId, textureId }: { materialId: string; textureId: stri
 
 function ActionButton({ id, icon, disabled }: { id: string; icon: ReactNode; disabled?: boolean }) {
   const { title } = getAction(id);
+  useKeymapChanges();
   return (
     <Tip label={title} shortcut={shortcutLabel(id)}>
       <button aria-label={title} disabled={disabled} className={iconButton} onClick={() => void runAction(id)}>
@@ -267,15 +270,15 @@ function LayerRow({
       draggable={!renaming}
       aria-current={active}
       tabIndex={tabStop ? 0 : -1}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-selection text-selection-ink' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
       onKeyDown={(e) => {
         keepObject(e);
         layerRowKeyDown(e, {
           select: () => selectLayer(texture.id, layer.id),
-          rename: () => setRenaming(true),
+          rename: { matches: (k) => matchesAction(k, 'paint.layer_row_rename'), run: () => setRenaming(true) },
           move: (by) => void stepLayer(texture.id, layer.id, by),
-          remove: { enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
+          remove: { matches: (k) => matchesAction(k, 'paint.layer_row_remove'), enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
         });
       }}
       onDragStart={(e) => {
@@ -291,7 +294,6 @@ function LayerRow({
       onDragEnd={onDragEnd}
     >
       {drop && <span aria-hidden className={`pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-accent ${drop === 'above' ? '-top-px' : '-bottom-px'}`} />}
-      {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
         <button
           aria-label={toggle}
@@ -309,7 +311,7 @@ function LayerRow({
       {renaming ? (
         <LayerNameField name={layer.name} onRename={(name) => void updateLayer(texture.id, layer.id, { name })} onDone={() => setRenaming(false)} />
       ) : (
-        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
+        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? '' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
           {layer.name}
         </span>
       )}
@@ -400,10 +402,11 @@ export function PaintPanel() {
   const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   return (
     <section aria-label={t.paint.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between gap-2 px-3">
-        <h2 className={sectionTitle}>{t.paint.panel}</h2>
-        {target.object && <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>}
-      </header>
+      {target.object && (
+        <PanelHeader>
+          <span className="max-w-32 truncate px-1 text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>
+        </PanelHeader>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <TargetSwitch />
         {weights ? (

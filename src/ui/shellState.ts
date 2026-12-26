@@ -112,7 +112,11 @@ export function copySelection(): void {
 
 /** Ctrl+V: adds what Ctrl+C took to the active document (also another one). */
 export async function pasteClipboard(): Promise<unknown> {
-  if (!objectClipboard()) return notifyInfo(getT().shell.clipboardEmpty);
+  if (!objectClipboard()) {
+    // Loaded here, not at the top: the action list pulls in the whole UI, which this module must not need.
+    const { shortcutLabel } = await import('./actions');
+    return notifyInfo(getT().shell.clipboardEmpty(shortcutLabel('edit.copy')));
+  }
   const result = (await execute('scene.paste_from', {})) as { warnings?: string[] } | undefined;
   // What could not be carried over; the texts come from the command, like error messages.
   if (result?.warnings?.length) notifyInfo(getT().shell.pasteNotes(result.warnings.length), result.warnings.join(' '));

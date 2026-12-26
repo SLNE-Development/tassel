@@ -11,7 +11,6 @@ import {
   FolderPlus,
   ImagePlus,
   Link2,
-  PanelLeftClose,
   PencilLine,
   Plus,
   RefreshCw,
@@ -21,10 +20,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { execute } from '../../app/store';
+import { execute, useApp } from '../../app/store';
 import { filterEntries, libraryTree, type LibraryEntry } from '../../core/textureLibrary';
+import { thumbColumns } from './thumbSize';
 import { useT } from '../../i18n';
 import { trashLibraryTexture } from '../../texlib';
+import { PanelHeader } from '../layout/PanelHeader';
 import { itemClass } from '../menu';
 import { focusRow, tabStop, treeRowKey } from '../rowKeys';
 import { Tip } from '../Tip';
@@ -32,7 +33,6 @@ import { notifyError } from '../toast';
 import { LibraryDialogs } from './LibraryDialogs';
 import {
   refreshLibrary,
-  setLibraryPanelOpen,
   startTextureDrag,
   applyLibraryEntry,
   useLibraryScans,
@@ -204,7 +204,7 @@ function Tree({ tree }: { tree: ReturnType<typeof libraryTree> }) {
           aria-level={row.depth + 1}
           aria-expanded={row.expanded}
           tabIndex={row.key === inTabOrder ? 0 : -1}
-          className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-1.5 text-[calc(12px*var(--font-scale))] outline-offset-[-2px] ${row.active ? 'bg-accent/12 text-text' : 'text-dim hover:bg-raised hover:text-text'}`}
+          className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-1.5 text-[calc(12px*var(--font-scale))] outline-offset-[-2px] ${row.active ? 'bg-selection text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'}`}
           style={{ paddingLeft: 4 + row.depth * 12 }}
           onClick={row.select}
           onKeyDown={(e) => {
@@ -302,6 +302,7 @@ export const dragLeft = (element: Pick<Node, 'contains'>, to: Node | null): bool
 /** The Textures library: resource-pack textures of the project, library folders and vanilla. */
 export function TextureLibraryPanel() {
   const t = useT().library;
+  const thumbSize = useApp((s) => s.preferences.libraryThumbSize);
   const scans = useLibraryScans();
   const source = useLibraryUi((s) => s.source);
   const namespace = useLibraryUi((s) => s.namespace);
@@ -354,15 +355,11 @@ export function TextureLibraryPanel() {
         if (files.length > 0) useLibraryUi.setState({ importing: files });
       }}
     >
-      <header className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.title}</h2>
-        <div className="flex items-center">
-          <IconButton label={t.import} icon={ImagePlus} onClick={() => input.current?.click()} />
-          <IconButton label={t.addFolder} icon={FolderPlus} onClick={() => addFolder(t.chooseFolder)} />
-          <IconButton label={t.refresh} icon={RefreshCw} spin={busy} onClick={() => refreshLibrary(true)} />
-          <IconButton label={t.close} icon={PanelLeftClose} onClick={() => setLibraryPanelOpen(false)} />
-        </div>
-      </header>
+      <PanelHeader>
+        <IconButton label={t.import} icon={ImagePlus} onClick={() => input.current?.click()} />
+        <IconButton label={t.addFolder} icon={FolderPlus} onClick={() => addFolder(t.chooseFolder)} />
+        <IconButton label={t.refresh} icon={RefreshCw} spin={busy} onClick={() => refreshLibrary(true)} />
+      </PanelHeader>
       <input
         ref={input}
         type="file"
@@ -406,7 +403,7 @@ export function TextureLibraryPanel() {
             placeholder={t.search}
             value={search}
             spellCheck={false}
-            className={`${fieldClass} pl-6`}
+            className={`${fieldClass} pl-[24px]`}
             onChange={(e) => useLibraryUi.setState({ search: e.currentTarget.value })}
           />
         </label>
@@ -425,7 +422,7 @@ export function TextureLibraryPanel() {
           <p className="px-1.5 py-2 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{all.length === 0 ? t.empty : t.noMatch}</p>
         ) : (
           <>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(3.6rem,1fr))] gap-0.5">
+            <div className="grid gap-0.5" style={{ gridTemplateColumns: thumbColumns(thumbSize) }}>
               {shown.slice(0, limit).map((entry) => (
                 <Tile key={`${entry.source}|${entry.file}`} entry={entry} shadowed={winners.get(entry.location) !== entry} />
               ))}

@@ -704,7 +704,8 @@ export interface DocLock {
   readonly since: number;
 }
 
-export const workspaces = ['modeling', 'uv', 'paint', 'display'] as const;
+/** The work areas. Display is for Minecraft documents, Animation and Render for free ones (core/workspace.ts). */
+export const workspaces = ['modeling', 'uv', 'paint', 'display', 'animation', 'render'] as const;
 export type Workspace = (typeof workspaces)[number];
 
 export const shadings = ['solid', 'wireframe', 'material'] as const;
@@ -728,6 +729,8 @@ export interface AppState {
   readonly tool: Tool;
   /** What the viewport draws with (core/studio.ts); absent = the editor look ('viewport'). */
   readonly renderer?: ViewportRenderer;
+  /** The renderer each work area that shows the scene was left with, restored when it is entered again (core/workspace.ts). */
+  readonly areaRenderers?: Readonly<Partial<Record<Workspace, ViewportRenderer>>>;
 }
 
 export interface CameraPose {

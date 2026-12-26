@@ -6,6 +6,7 @@ import { selectDocState, useApp } from '../app/store';
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
 import { descendantsOf } from '../core/hierarchy';
 import { useT } from '../i18n';
+import { deleteObjects } from './deleteObjects';
 import { actionAllowedIn, dispatch, formatCombo, getAction, isAvailable, runAction, shortcutLabel } from './actions';
 import { activeFormat } from './format';
 import { parentPlan, selectedChildren } from './scene/parentLogic';
@@ -173,7 +174,7 @@ function Items({ startRename }: { startRename(id: string): void }) {
         {/* Placed assets: open the asset, select or replace its instances (ui/scene). */}
         <AssetContextItems id={id} />
         <MenuSeparator />
-        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => dispatch('scene.delete_objects', { ids })} />
+        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => deleteObjects(ids)} />
       </>
     );
   }
@@ -224,7 +225,7 @@ export function DeleteGroupDialog() {
   return (
     <AlertDialog.Root open={id !== null && name !== undefined} onOpenChange={(next) => !next && close()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">
             {t.grouping.deleteTitle(name ?? '')}

@@ -1,12 +1,8 @@
-import { PanelRightClose } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { selectActiveDoc, useApp } from '../../app/store';
 import { historyEntries } from '../../core/history';
 import { useT } from '../../i18n';
-import { Tip } from '../Tip';
-import { gotoHistoryEntry, historyEntryIcon, historyEntryLabel, historyTime, setHistoryPanelOpen } from './historyUi';
-
-const iconButton = 'flex size-6.5 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text';
+import { gotoHistoryEntry, historyEntryIcon, historyEntryLabel, historyTime } from './historyUi';
 
 /**
  * The History panel: every undo step of the active document, the document as created or opened at the top,
@@ -41,14 +37,6 @@ export function HistoryPanel() {
   const undone = entries.length - 1 - current;
   return (
     <aside aria-label={t.history.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.history.title}</h2>
-        <Tip label={t.history.close}>
-          <button aria-label={t.history.close} className={iconButton} onClick={() => setHistoryPanelOpen(false)}>
-            <PanelRightClose size={14} strokeWidth={1.75} />
-          </button>
-        </Tip>
-      </header>
       <div
         ref={list}
         role="listbox"
@@ -70,11 +58,10 @@ export function HistoryPanel() {
               aria-selected={entry.current}
               onClick={() => jump(entry.index)}
               className={`relative flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-[calc(12.5px*var(--font-scale))] select-none ${
-                entry.current ? 'bg-accent/16 text-text' : entry.undone ? 'text-faint/70 hover:bg-raised hover:text-dim' : 'text-dim hover:bg-raised hover:text-text'
+                entry.current ? 'bg-selection font-semibold text-selection-ink' : entry.undone ? 'text-faint/70 hover:bg-raised hover:text-dim' : 'text-dim hover:bg-raised hover:text-text'
               } ${entry.step.origin ? 'mb-0.5 border-b border-line' : ''}`}
             >
-              {entry.current && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-              <Icon size={14} strokeWidth={1.75} className={`shrink-0 ${entry.current ? 'text-accent' : 'text-faint'} ${entry.undone ? 'opacity-50' : ''}`} />
+              <Icon size={14} strokeWidth={1.75} className={`shrink-0 ${entry.current ? 'text-selection-ink' : 'text-faint'} ${entry.undone ? 'opacity-50' : ''}`} />
               <span className={`min-w-0 flex-1 truncate ${entry.undone ? 'italic' : ''}`} title={label}>
                 {label}
               </span>
