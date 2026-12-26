@@ -95,6 +95,7 @@ export const armatureCommands = [
         space: p.space,
         bones: object.armature.bones.map((b) => describeBone(object.armature, b, space)),
         pose: object.armature.pose ?? {},
+        ...(object.armature.rootBone !== undefined ? { rootBone: object.armature.bones.find((b) => b.id === object.armature.rootBone)?.name ?? object.armature.rootBone } : {}),
         bound: boundMeshes(state, object.id).map((id) => ({ id, name: state.objects[id].name, enabled: state.objects[id].skin?.enabled !== false })),
       };
     },

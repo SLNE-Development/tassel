@@ -147,6 +147,8 @@ export interface NodePlan {
   meshes: { node: Json; parts: ExportItem[]; name: string; skin?: number }[];
   /** One skin per armature that deforms an exported mesh. */
   skins: SkinNodes[];
+  /** The node of every bone (by bone id) of every armature that has a node, skinned or not: where bone animation goes (gltfSkin.ts). */
+  boneNodes: Map<string, ReadonlyMap<string, number>>;
   /** By id in the original document. Assets and instance sets without a hierarchy node are missing: their pieces stand alone. */
   objects: Map<string, ObjectNode>;
   names: LoaderNames;
@@ -362,7 +364,8 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     attach(null, index);
     if (hierarchyNode !== undefined) notes[hierarchyNode] = { ...notes[hierarchyNode], skinMesh: index };
   }
-  const skins = options.skins ? addRigNodes(options.skins, source, { objects, add, attach }) : [];
+  const boneNodes: NodePlan['boneNodes'] = new Map();
+  const skins = options.skins ? addRigNodes(options.skins, source, { objects, add, attach, boneNodes }) : [];
 
   // --- Names and notes -------------------------------------------------------------------------------------------
   const loader = new LoaderNames();
@@ -377,5 +380,5 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     if (Object.keys(note).length > 0) nodes[i].extras = { tessel: note };
   });
   for (const mesh of meshes) mesh.name = mesh.node.name as string;
-  return { nodes, roots, meshes, skins, objects, names: loader, hierarchy: hierarchy.size > 0 };
+  return { nodes, roots, meshes, skins, boneNodes, objects, names: loader, hierarchy: hierarchy.size > 0 };
 }

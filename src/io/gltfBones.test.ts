@@ -339,13 +339,57 @@ describe('bone keys in glTF', () => {
     await expect(run('armature.set_root_bone', { armatureId: id, bone: 'Mid' })).rejects.toThrow(/parent bone/);
   });
 
-  it('warns about bone keys of an armature that no exported mesh is bound to', async () => {
+  it('warns about bone keys of an armature that has no node in the file', async () => {
     const id = await skeleton();
     keyBone(id, 'Mid', 'rotation', [key(0, [0, 0, 0]), key(20, [0, 0, 50])]);
     await run('scene.add_primitive', { type: 'cube', name: 'Würfel' });
     const file = await load();
-    expect(file.warnings.join('\n')).toMatch(/no exported mesh is bound/);
+    expect(file.warnings.join('\n')).toMatch(/has no node in the file/);
     expect(file.json.animations).toBeUndefined();
+  });
+
+  it('animates the bones of an armature that has a node but no skinned mesh (a prop rig)', async () => {
+    const id = await skeleton();
+    const prop = (await run('scene.add_primitive', { type: 'cube', name: 'Griff', position: [0, 3.2, 0], scale: [0.2, 0.2, 0.2] })).id;
+    await run('scene.set_parent', { ids: [prop], parentObjectId: id });
+    keyBone(id, 'Mid', 'rotation', [key(0, [0, 0, 0]), key(20, [0, 0, 50])]);
+    const file = await load();
+    expect(file.warnings.join('\n')).not.toMatch(/not exported/);
+    expect(channelsOf(file, 'Mid')).toEqual([{ path: 'rotation', interpolation: 'LINEAR', count: 3 }]);
+    file.at(20);
+    expect(file.scene.getObjectByName('Mid')!.quaternion.z).toBeGreaterThan(0.3);
+  });
+
+  it('removes root motion of a root bone whose rest is turned, in armature space, and warns when the armature object moves sideways itself', async () => {
+    const { id } = await run('armature.create', {
+      name: 'Quer',
+      bones: [
+        { name: 'Root', head: [0, 0, 0], tail: [1, 0, 0], roll: 25 },
+        { name: 'Arm', parent: 'Root', connected: true, tail: [1, 1, 0] },
+      ],
+    });
+    const mesh = (await run('scene.add_primitive', { type: 'cylinder', name: 'Rohr', radius: 0.2, height: 2, segments: 8, position: [1, 0.5, 0] })).id;
+    await run('skin.bind', { ids: [mesh], armatureId: id, weights: 'envelope' });
+    keyBone(id, 'Root', 'position', [key(0, [0, 0, 0]), key(20, [1.5, 0.7, -0.4])]);
+    await run('armature.set_root_bone', { armatureId: id, bone: 'Root' });
+    await run('clip.update', { rootMotion: 'remove' });
+    const file = await load();
+    expect(file.warnings).toEqual([]);
+    const head = (frame: number) => (file.at(frame), file.scene.getObjectByName('Root')!.position.toArray());
+    const first = head(0);
+    for (const frame of [5, 10, 20, 30]) {
+      const at = head(frame);
+      expect(at[0]).toBeCloseTo(first[0], 5);
+      expect(at[2]).toBeCloseTo(first[2], 5);
+    }
+    // The height of the head in armature space is as animated: the rest turns the bone's own axes, the offset follows them.
+    const rest = animatedState(state(), 20).objects[id].armature!;
+    expect(rest.pose![rest.bones[0].id].position).toEqual([1.5, 0.7, -0.4]);
+    expect(head(20)[1]).not.toBeCloseTo(first[1], 3);
+    // The armature object moving in X by itself stays, with a warning.
+    await run('anim.set_key', { ids: [id], frame: 0, position: [0, 0, 0] });
+    await run('anim.set_key', { ids: [id], frame: 20, position: [4, 0, 0] });
+    expect((await load()).warnings.join('\n')).toMatch(/or an object above it moves in X or Z/);
   });
 
   it('warns about a scale that is not uniform on a bone with bones below it', async () => {

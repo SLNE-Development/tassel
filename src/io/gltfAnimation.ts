@@ -481,20 +481,20 @@ export function writeAnimation(
   }
 
   // --- Bones: the nodes of the joints. A pose offset sits on the right of the rest transform of the bone, so keys stay keys -----
-  for (const skin of plan.skins) {
-    const bones = boneTracksOf(animation, skin.armatureId);
-    const armature = own(source.objects, skin.armatureId)?.armature;
+  for (const [armatureId, boneNodes] of plan.boneNodes) {
+    const bones = boneTracksOf(animation, armatureId);
+    const armature = own(source.objects, armatureId)?.armature;
     if (!bones || !armature) continue;
     const locals = boneLocals(armature);
     armature.bones.forEach((bone, i) => {
       const track = own(bones, bone.id);
-      const node = skin.bones.get(bone.id);
+      const node = boneNodes.get(bone.id);
       if (!track || node === undefined) return;
       const lift = locals[i];
       const base = armature.pose ? own(armature.pose, bone.id) : undefined;
       const local: Transform = { position: base?.position ?? [0, 0, 0], rotation: base?.rotation ?? [0, 0, 0], scale: base?.scale ?? UNIT };
       const job: Job = {
-        id: skin.armatureId,
+        id: armatureId,
         kind: 'hierarchy',
         node,
         item: null,
@@ -520,12 +520,12 @@ export function writeAnimation(
       if (job.wants.position || job.wants.rotation || job.wants.scale) jobs.push(job);
     });
     if (armature.bones.some((bone) => armature.bones.some((b) => b.parentId === bone.id) && (own(bones, bone.id)?.scale ?? []).some((k) => !isUniformScale(k.value)))) {
-      warnings.push(`Bones of "${source.objects[skin.armatureId].name}" are keyed with a scale that is not uniform and have bones below them: that chain can shear, and tools that cannot shear show it differently.`);
+      warnings.push(`Bones of "${source.objects[armatureId].name}" are keyed with a scale that is not uniform and have bones below them: that chain can shear, and tools that cannot shear show it differently.`);
     }
   }
   for (const armatureId of Object.keys(animation.bones ?? {})) {
-    if (own(source.objects, armatureId)?.armature && !plan.skins.some((skin) => skin.armatureId === armatureId)) {
-      warnings.push(`The keys of the bones of "${source.objects[armatureId].name}" are not exported: no exported mesh is bound to the armature, so the file has no skeleton for them.`);
+    if (own(source.objects, armatureId)?.armature && !plan.boneNodes.has(armatureId)) {
+      warnings.push(`The keys of the bones of "${source.objects[armatureId].name}" are not exported: the armature has no node in the file (it is hidden, not selected for the export, or nothing that is written is bound to it or attached to it).`);
     }
   }
 
@@ -613,7 +613,7 @@ export function writeAnimation(
   }
 
   // --- Root motion: X and Z of the root bone (in armature space) or of the root object out of its translation (gltfRootMotion.ts)
-  const removed = removeRootOf !== undefined ? takeOutRootMotion(source, plan, removeRootOf, written, warnings) : removeRootBones && removeRootBones.length > 0 ? takeOutBoneRootMotion(source, plan, removeRootBones, written, warnings) : null;
+  const removed = removeRootOf !== undefined ? takeOutRootMotion(source, plan, removeRootOf, written, warnings) : removeRootBones && removeRootBones.length > 0 ? takeOutBoneRootMotion(source, animation, plan, removeRootBones, written, warnings) : null;
 
   // --- Accessors ----------------------------------------------------------------------------------------
   const samplers: Json[] = [];
@@ -678,17 +678,23 @@ function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written
  * bone's node is relative to the armature node, so its translation is where its head stands there). Only a bone without a
  * parent bone can be the root; the first armature with a root bone that is written is handled, the others are named in a warning.
  */
-function takeOutBoneRootMotion(source: DocState, plan: NodePlan, roots: readonly RootBone[], written: Written[], warnings: string[]) {
-  const usable = roots.filter((root) => plan.skins.some((skin) => skin.armatureId === root.armatureId));
+function takeOutBoneRootMotion(source: DocState, animation: Animation, plan: NodePlan, roots: readonly RootBone[], written: Written[], warnings: string[]) {
+  const usable = roots.filter((root) => plan.boneNodes.has(root.armatureId));
   for (const root of roots) {
-    if (!usable.includes(root)) warnings.push(`rootMotion "remove": the armature "${source.objects[root.armatureId].name}" has a root bone but is not part of the export, so its movement is written as animated.`);
+    if (!usable.includes(root)) warnings.push(`rootMotion "remove": the armature "${source.objects[root.armatureId].name}" has a root bone but has no node in the file, so its movement is written as animated.`);
   }
   const [first, ...others] = usable;
   if (!first) return null;
   if (others.length > 0) warnings.push(`rootMotion "remove": only the root bone of "${source.objects[first.armatureId].name}" is handled; the armatures ${others.map((o) => `"${source.objects[o.armatureId].name}"`).join(', ')} keep their movement.`);
   const armature = source.objects[first.armatureId];
   const bone = armature.armature!.bones.find((b) => b.id === first.boneId)!;
-  const node = plan.skins.find((skin) => skin.armatureId === first.armatureId)!.bones.get(first.boneId);
+  const node = plan.boneNodes.get(first.armatureId)!.get(first.boneId);
+  // Only the bone is handled: moving the armature object (or something above it) sideways stays in the file.
+  const moves = [first.armatureId, ...ancestorsOf(source, first.armatureId).map((o) => o.id)].some((at) => {
+    const keys = own(animation.tracks, at)?.position ?? [];
+    return keys.some((k) => k.value[0] !== keys[0].value[0] || k.value[2] !== keys[0].value[2]);
+  });
+  if (moves) warnings.push(`rootMotion "remove": "${armature.name}" or an object above it moves in X or Z with keys of its own; only the root bone's movement is removed, the movement of the object stays in the file.`);
   const channel = node === undefined ? undefined : written.find((w) => w.node === node && w.path === 'translation');
   return channel && node !== undefined ? { channel, motion: removeHorizontalMotion(channel), node, object: armature.name, bone: bone.name } : null;
 }

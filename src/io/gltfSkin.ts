@@ -59,8 +59,6 @@ export interface SkinNodes {
   extra: number;
   /** 16 numbers per joint, column-major. */
   inverse: Float32Array;
-  /** The node of every bone of the armature (also those that are no joints) by bone id: where its animation goes. */
-  bones: ReadonlyMap<string, number>;
 }
 
 /**
@@ -208,6 +206,8 @@ interface RigHost {
   objects: ReadonlyMap<string, ObjectNode>;
   add(name: string, node: Json, note?: TesselNode): number;
   attach(parent: number | null, child: number): void;
+  /** Receives the node of every bone (by bone id) of every armature that has a node. */
+  boneNodes: Map<string, ReadonlyMap<string, number>>;
 }
 
 /**
@@ -238,6 +238,8 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
       nodeOf.push(at);
       host.attach(above === undefined ? on.node : nodeOf[above], at);
     });
+    // Every armature with a node has its bones animated, whether a written mesh is skinned to it or not.
+    host.boneNodes.set(id, new Map(bones.map((bone, i) => [bone.id, nodeOf[i]])));
     if (!options.armatures.includes(id)) continue;
     // The joints: deforming bones, and the armature node for what no bone moves.
     const deform = bones.map((_, i) => i).filter((i) => bones[i].deform !== false);
@@ -246,7 +248,7 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
     const inverse = new Float32Array(joints.length * 16);
     deform.forEach((i, k) => inverse.set(toMatrix4(invert(rest[i]) ?? IDENTITY).elements, k * 16));
     if (extra) inverse.set(new Matrix4().elements, deform.length * 16);
-    skins.set(id, { armatureId: id, name: obj.name, node: on.node, joints, extra: extra ? deform.length : -1, inverse, bones: new Map(bones.map((bone, i) => [bone.id, nodeOf[i]])) });
+    skins.set(id, { armatureId: id, name: obj.name, node: on.node, joints, extra: extra ? deform.length : -1, inverse });
     // A posed bone with a scale that is not uniform and children: engines multiply real matrices, but some tools decompose them.
     const sheared = bones.filter((bone) => bones.some((b) => b.parentId === bone.id) && !isUniformScale(pose?.[bone.id]?.scale ?? [1, 1, 1]));
     if (sheared.length > 0) {

@@ -28,12 +28,14 @@ export const armatureIdParam = z
 export const bonesParam = z.array(z.string()).optional().describe('With `armatureId`: the bones (names or ids). Default: all bones of the armature (all bones that have keys for commands that remove or move keys).');
 
 /** `{ armatureId, bones }` of a command, checked: bones without an armature make no sense. */
-export function boneMode(p: { armatureId?: string; bones?: readonly string[]; ids?: readonly string[]; groupId?: string }): string | null {
+export function boneMode(p: { armatureId?: string; bones?: readonly string[]; ids?: readonly string[]; groupId?: string; camera?: boolean; all?: boolean; channels?: readonly string[] }): string | null {
   if (p.armatureId === undefined) {
     if (p.bones !== undefined) throw new Error('`bones` needs `armatureId`: the armature object the bones belong to');
     return null;
   }
   if (p.ids !== undefined || p.groupId !== undefined) throw new Error('Give either objects (ids / groupId) or the bones of one armature (armatureId + bones), not both');
+  if (p.camera === true || p.all === true) throw new Error('`camera` and `all` apply to objects and the camera; give either those or the bones of one armature (armatureId + bones), not both');
+  if (p.channels?.includes('visible')) throw new Error('A bone has no visibility: `channels` may name position, rotation and scale');
   return p.armatureId;
 }
 
@@ -58,7 +60,7 @@ const rangeWarning = (animation: Animation, lastFrame: number): { warnings?: str
     ? {}
     : {
         warnings: [
-          `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export uses it only for the value at frame ${animation.frameCount}, the end of the animation. Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
+          `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export uses it only for the value at frame ${animation.frameCount}, the end of the animation (a key ON that frame closes a loop; keys after it only shape that value and are cut). Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
         ],
       };
 
@@ -298,7 +300,7 @@ export function boneTimeline(ctx: CommandContext, p: { armatureId: string; bones
   const animation = animationOf(state);
   const mine = boneTracksOf(animation, object.id) ?? {};
   const bones = ids.flatMap((id) => {
-    const track = mine[id];
+    const track = Object.hasOwn(mine, id) ? mine[id] : undefined;
     if (!track) return [];
     const channels: Record<string, { keys: number; firstFrame: number; lastFrame: number; moving: { from: number; to: number }[] }> = {};
     let changes = false;

@@ -119,6 +119,9 @@ describe('anim.set_key and pose.set with a frame', () => {
     expect(onlyKeyed.keyed).toEqual([{ bone: 'Tip', channels: ['position'] }]);
     expect(onlyKeyed.moved).toEqual([]);
     expect(tracks(id)[boneId(id, 'Root')]).toBeUndefined();
+    expect(onlyKeyed.warnings[0]).toMatch(/Nothing was keyed for "Root"/);
+    await run('armature.set_root_bone', { armatureId: id, bone: 'Root' });
+    expect((await run('armature.get', { id })).rootBone).toBe('Root');
   });
 
   it('without a frame the static pose changes, a keyed bone is warned about, and autoKey needs a frame', async () => {
@@ -189,6 +192,31 @@ describe('evaluation', () => {
     // Other objects are untouched.
     const other = (await run('scene.add_primitive', { type: 'cube', name: 'Würfel' })).id;
     expect(animatedState(state(), 12).objects[other]).toBe(state().objects[other]);
+  });
+
+  it('evaluates from the static pose when the armature object has a track that rests (no stale pose, same armature again)', async () => {
+    const id = await skeleton();
+    await run('anim.set_key', { ids: [id], frame: 0, position: [1, 0, 0] });
+    const mid = boneId(id, 'Mid');
+    // Keys of frames 10 and 20; holdBefore false: before frame 10 the static pose shows.
+    await run('anim.set_key', { armatureId: id, bones: ['Mid'], frame: 10, rotation: [0, 0, 40], interpolation: 'linear' });
+    await run('anim.set_key', { armatureId: id, bones: ['Mid'], frame: 20, rotation: [0, 0, 80], interpolation: 'linear' });
+    const s0 = state();
+    const patched = { ...s0, animation: { ...s0.animation!, bones: { [id]: { [mid]: { ...s0.animation!.bones![id][mid], holdBefore: { rotation: false } } } } } };
+    expect(animatedState(patched, 5).objects[id].armature!.pose?.[mid]?.rotation).toBeUndefined();
+    animatedState(patched, 15);
+    expect(animatedState(patched, 5).objects[id].armature!.pose?.[mid]?.rotation).toBeUndefined();
+    expect(animatedState(patched, 5).objects[id].armature).toBe(patched.objects[id].armature);
+
+    // Returning to the static pose gives the state's armature, not a copy with explicit zeros.
+    await run('anim.clear', { armatureId: id });
+    await run('anim.set_key', { armatureId: id, bones: ['Mid'], frame: 0, rotation: [0, 0, 0], interpolation: 'linear' });
+    await run('anim.set_key', { armatureId: id, bones: ['Mid'], frame: 10, rotation: [0, 0, 40], interpolation: 'linear' });
+    await run('anim.set_key', { armatureId: id, bones: ['Mid'], frame: 20, rotation: [0, 0, 0], interpolation: 'linear' });
+    const s = state();
+    expect(animatedState(s, 10).objects[id].armature).not.toBe(s.objects[id].armature);
+    expect(animatedState(s, 20).objects[id].armature).toBe(s.objects[id].armature);
+    expect(animatedState(s, 0).objects[id].armature).toBe(s.objects[id].armature);
   });
 
   it('deforms bound meshes at a frame (posedMesh of the animated state) and the pose matches the static pose of the same values', async () => {
@@ -312,8 +340,29 @@ describe('the anim.* commands on bones', () => {
     await keyed();
     const result = await run('anim.set_range', { frameCount: 20 });
     expect(result.animatedBones).toBe(2);
-    expect(result.keysBeyondEnd).toBe(0);
+    // The keys on frame 24 of both bones lie beyond frame 19.
+    expect(result.keysBeyondEnd).toBe(2);
+    expect(result.warnings[0]).toMatch(/^2 keys lie on frames beyond/);
     expect(result.keyCount).toBe(6);
+  });
+
+  it('anim.clear with all removes the bone keys too', async () => {
+    const id = await keyed();
+    const cube = (await run('scene.add_primitive', { type: 'cube', name: 'W' })).id;
+    await run('anim.set_key', { ids: [cube], frame: 0, position: [1, 0, 0] });
+    const result = await run('anim.clear', { all: true });
+    expect(result.removed).toBe(7);
+    expect(state().animation!.bones).toBeUndefined();
+    expect(state().animation!.tracks).toEqual({});
+    expect(animatedState(state(), 12)).toBe(state());
+    expect(id).toBeDefined();
+  });
+
+  it('refuses camera / all / channels visible together with armatureId', async () => {
+    const id = await keyed();
+    await expect(run('anim.clear', { armatureId: id, all: true })).rejects.toThrow(/not both|either/);
+    await expect(run('anim.shift_keys', { armatureId: id, camera: true, delta: 1 })).rejects.toThrow(/either/);
+    await expect(run('anim.delete_key', { armatureId: id, frame: 0, channels: ['visible'] })).rejects.toThrow(/no visibility/);
   });
 });
 

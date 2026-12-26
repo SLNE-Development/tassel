@@ -445,9 +445,17 @@ function withAnimatedBones(state: DocState, objects: Record<string, SceneObject>
   let out = objects;
   for (const id of Object.keys(bones)) {
     const obj = (out ?? state.objects)[id];
-    if (obj === undefined || obj.id !== id || !obj.armature) continue;
-    let armature = animatedArmature(obj.armature, bones[id], frame);
-    if (armature === obj.armature) continue;
+    const stat = state.objects[id];
+    if (obj === undefined || obj.id !== id || !obj.armature || stat === undefined || !stat.armature) continue;
+    // Always from the STATIC armature: `obj` may be a resting object of the previous call, posed for another frame.
+    let armature = animatedArmature(stat.armature, bones[id], frame);
+    if (armature === stat.armature) {
+      if (obj.armature !== stat.armature) {
+        out ??= { ...state.objects };
+        out[id] = obj.transform === stat.transform && obj.visible === stat.visible && obj.modifiers === stat.modifiers && obj.instances === stat.instances ? stat : { ...obj, armature: stat.armature };
+      }
+      continue;
+    }
     const previous = before ? before[id] : undefined;
     if (previous?.armature && previous.armature.bones === armature.bones && samePoses(previous.armature.pose, armature.pose)) armature = previous.armature;
     out ??= { ...state.objects };

@@ -185,6 +185,9 @@ export const animCommands = [
       for (const track of Object.values(animation.tracks)) {
         for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
       }
+      for (const tracks of Object.values(animation.bones ?? {})) {
+        for (const track of Object.values(tracks)) for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
+      }
       return {
         ...animationSummary(docState(ctx)),
         keysBeyondEnd: beyond,
@@ -333,9 +336,12 @@ export const animCommands = [
       const ids = wanted.filter((id) => own(animation.tracks, id));
       const camera = p.all || p.camera ? animation.camera.length : 0;
       const before = countKeys(animation);
-      if (ids.length === 0 && camera === 0) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
+      // `all` removes the bone keys as well.
+      const withBones = p.all && animation.bones !== undefined;
+      if (ids.length === 0 && camera === 0 && !withBones) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
       const cleared = new Set(ids);
-      const kept: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      const { bones: _bones, ...plain } = withTracks(animation, ids.map((id) => [id, {}] as const));
+      const kept: Animation = { ...(withBones ? plain : { ...plain, ...(animation.bones ? { bones: animation.bones } : {}) }), camera: camera > 0 ? [] : animation.camera };
       // The write log goes with the keys.
       const next = withoutWrites(kept, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
       commit(ctx, next);
@@ -823,7 +829,8 @@ export const animCommands = [
     }),
     history: false,
     run(ctx, p) {
-      const boneArmature = boneMode(p);
+      // `camera` defaults to true here (include the camera keys); it plays no part for bones.
+      const boneArmature = boneMode({ ...p, camera: undefined });
       if (boneArmature !== null) return getBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);

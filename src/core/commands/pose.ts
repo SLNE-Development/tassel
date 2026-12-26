@@ -145,6 +145,8 @@ function keyPose(ctx: CommandContext, state: DocState, object: ReturnType<typeof
   const statics: Record<string, BonePose> = { ...object.armature.pose };
   const keyed = new Map<string, Set<string>>();
   const moved = new Map<string, Set<string>>();
+  /** Bones of items that had nothing to key (autoKey, no channel given, no keys). */
+  const idle = new Set<string>();
   const note = (list: Map<string, Set<string>>, id: string, channels: readonly string[]) => {
     const set = list.get(id) ?? new Set<string>();
     for (const channel of channels) set.add(channel);
@@ -161,6 +163,7 @@ function keyPose(ctx: CommandContext, state: DocState, object: ReturnType<typeof
     const split = splitPose(track, pose, p.autoKey ?? false);
     // "The pose as shown" has nothing to say about channels that are not animated.
     if (whole && p.autoKey) split.plain = [];
+    if (split.keyed.length === 0 && split.plain.length === 0 && !keyed.has(bone.id) && !moved.has(bone.id)) idle.add(bone.name);
     for (const channel of split.keyed) {
       track[channel] = withKey(track[channel], { frame: p.frame, value: pose[channel]!, interpolation: p.interpolation ?? inheritedInterpolation(track[channel], p.frame) });
     }
@@ -193,7 +196,10 @@ function keyPose(ctx: CommandContext, state: DocState, object: ReturnType<typeof
     moved: named(moved),
     ...(touched.length > LISTED ? { bonesPosed: touched.length } : {}),
     keyCount: countKeys(next),
-    ...(keyed.size > 0 ? rangeWarning(next, p.frame) : {}),
+    ...withWarnings(
+      keyed.size > 0 ? rangeWarning(next, p.frame).warnings : undefined,
+      idle.size > 0 ? [`Nothing was keyed for ${[...idle].slice(0, 5).map((n) => `"${n}"`).join(', ')}: with autoKey an item without channels keys only channels that already have keys, and these bones have none. Give the channels to key, or leave autoKey out.`] : undefined,
+    ),
   };
 }
 

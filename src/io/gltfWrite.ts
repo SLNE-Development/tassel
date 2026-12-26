@@ -243,7 +243,12 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const rootBones = removeRoot ? rootBonesOf(source) : [];
     if (removeRoot && source.rootObject === undefined && rootBones.length === 0) {
       const rigged = source.order.some((id) => source.objects[id]?.armature !== undefined);
-      own.push(`rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
+      // A root bone that is set but gone or given a parent bone since.
+      const stale = source.order.flatMap((id) => {
+        const armature = source.objects[id]?.armature;
+        return armature?.rootBone === undefined ? [] : [`The root bone "${armature.bones.find((b) => b.id === armature.rootBone)?.name ?? armature.rootBone}" of "${source.objects[id].name}" is gone or has a parent bone. `];
+      });
+      own.push(`${stale.join('')}rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
     }
     const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot && rootBones.length === 0 ? source.rootObject : undefined, rootBones);
     const label = several ? `Clip "${names[i]}": ` : '';
