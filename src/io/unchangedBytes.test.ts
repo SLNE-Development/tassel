@@ -36,7 +36,21 @@ describe('documents without transparency', () => {
     const material = (await t.run('material.create', { name: 'Red paint', baseColor: '#cc3311', metallic: 0.25, emissive: '#102030', emissiveStrength: 2, assignTo: [cube] })).id;
     await t.run('material.update', { id: material, maps: { baseColor: texture, normal: texture } });
     await t.run('scene.add_primitive', { type: 'cube', name: 'Plain', position: [0, 0, -4] });
-    expect(await hashes(t.state())).toEqual({ glb: 'f27208a7b41f83a3', gltf: '6065c15ab869b344', obj: 'd682e08e26faa185', mtl: '1482e267ff24e270', files: ['doc_leaf.png'] });
+    // The material has a normal map and the cube UVs, so glb and gltf got a TANGENT attribute (#165); obj and mtl did not change.
+    expect(await hashes(t.state())).toEqual({ glb: 'b92ac1d38ece303b', gltf: 'c256a6aaf22d2ab0', obj: 'd682e08e26faa185', mtl: '1482e267ff24e270', files: ['doc_leaf.png'] });
+  });
+
+  it('writes a document without a normal map as before the TANGENT attribute (hashes of commit 83354f8)', async () => {
+    const t = testApp();
+    const cube = (await t.run('scene.add_primitive', { type: 'cube', name: 'Kiste', position: [1, 2, 3] })).id;
+    await t.run('uv.unwrap', { objectId: cube, method: 'box' });
+    const texture = (await t.run('texture.add', { name: 'leaf.png', mimeType: 'image/png', data: image, width: 1, height: 1 })).id;
+    const material = (await t.run('material.create', { name: 'Red paint', baseColor: '#cc3311', metallic: 0.25, emissive: '#102030', emissiveStrength: 2, assignTo: [cube] })).id;
+    await t.run('material.update', { id: material, maps: { baseColor: texture } });
+    const mirrored = (await t.run('scene.add_primitive', { type: 'cube', name: 'Spiegel', position: [0, 0, -4] })).id;
+    await t.run('scene.set_transform', { items: [{ id: mirrored, scale: [-1, 1, 1] }] });
+    await t.run('uv.unwrap', { objectId: mirrored, method: 'box' });
+    expect(await hashes(t.state())).toEqual({ glb: '735d1813792b630f', gltf: 'cb2d1456167485b2', obj: '35c189642aa7e967', mtl: '3b206c637b677890', files: ['doc_leaf.png'] });
   });
 
   it('writes Minecraft element faces as before', async () => {

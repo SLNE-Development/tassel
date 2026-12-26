@@ -313,7 +313,9 @@ describe('export', () => {
 
     expect(json.meshes).toHaveLength(3);
     const cubePrimitive = json.meshes[kiste.mesh].primitives[0];
-    expect(Object.keys(cubePrimitive.attributes).sort()).toEqual(['NORMAL', 'POSITION', 'TEXCOORD_0']);
+    // The cube has a normal map: its tangents are written (#165).
+    expect(Object.keys(cubePrimitive.attributes).sort()).toEqual(['NORMAL', 'POSITION', 'TANGENT', 'TEXCOORD_0']);
+    expect(json.accessors[cubePrimitive.attributes.TANGENT]).toMatchObject({ type: 'VEC4', componentType: 5126, count: 24 });
     expect(json.accessors[cubePrimitive.attributes.POSITION].count).toBe(24);
     expect(json.accessors[cubePrimitive.attributes.POSITION].min).toEqual([-1, -1, -1]);
     expect(json.accessors[cubePrimitive.indices].count).toBe(36);
