@@ -34,6 +34,9 @@ import { studioActions } from './studio/studioActions';
 import { sceneActions } from './scene/register';
 import { parentActions } from './scene/parentActions';
 import { rigActions } from './rig/rigActions';
+import { toggleRig } from './rig/rigCommands';
+import { activeArmature } from './rig/rigLogic';
+import { own } from '../core/state';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -107,6 +110,9 @@ export const isAvailable = (action: Action) =>
 function toggleEditMode() {
   const state = selectDocState(useApp.getState());
   if (!state.edit && !state.activeId) return notifyInfo(getT().toasts.noActiveObject, getT().toasts.noActiveObjectHint);
+  // On an armature the switch is bone editing; an empty has no mesh to edit.
+  if (!state.edit && (state.rig || activeArmature(state))) return toggleRig('edit');
+  if (!state.edit && state.activeId && own(state.objects, state.activeId)?.empty) return notifyInfo(getT().rig.toasts.emptyNoEdit, getT().rig.toasts.emptyNoEditHint);
   return execute('edit.toggle');
 }
 

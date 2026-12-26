@@ -24,9 +24,13 @@ export const rigEn: typeof rigDe = {
     autoKey: 'Auto-Key',
   },
   status: { pose: 'Pose Mode', edit: 'Bone Editing' },
+  /** Tooltip of the viewport's Edit switch on an armature. */
+  editSwitchTip: 'Edit the bones of the active armature',
   toasts: {
     noArmature: 'No armature',
     noArmatureHint: 'Select an armature: pose mode and bone editing only exist for it.',
+    emptyNoEdit: 'An empty cannot be edited',
+    emptyNoEditHint: 'An empty has no mesh. Select a mesh to edit it, or an armature to edit its bones.',
     noBones: 'No bone selected',
     noBonesHint: 'Click a bone in the viewport or in the outliner.',
     onlyBoneEditing: 'Only in bone editing',

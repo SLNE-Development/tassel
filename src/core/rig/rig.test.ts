@@ -370,6 +370,26 @@ describe('the project file', () => {
     expect(readArmature({})).toBeUndefined();
   });
 
+  it('drops bones whose id has a control character, with their pose, children and root', () => {
+    const repaired = readArmature({
+      bones: [
+        { id: 'A', name: 'Root', parentId: null },
+        { id: 'B\n', name: 'Bad newline', parentId: 'A' },
+        { id: 'C', name: 'Child', parentId: 'B\n', connected: true },
+        { id: 'D\u0000', name: 'Bad nul' },
+        { id: 'E\u007f', name: 'Bad del' },
+        { id: 'F\u0085', name: 'Bad C1' },
+        { id: 'Ünï ok', name: 'Fine', parentId: 'A' },
+      ],
+      pose: { 'B\n': { rotation: [0, 0, 5] }, A: { rotation: [0, 0, 1] } },
+      rootBone: 'D\u0000',
+    })!;
+    expect(repaired.bones.map((b) => [b.id, b.parentId])).toEqual([['A', null], ['C', null], ['Ünï ok', 'A']]);
+    expect(repaired.bones[1].connected).toBeUndefined();
+    expect(repaired.pose).toEqual({ A: { rotation: [0, 0, 1] } });
+    expect(repaired.rootBone).toBeUndefined();
+  });
+
   it('a Minecraft document drops all rig data', () => {
     const state = rig(mesh, armature);
     const json = JSON.parse(serializeProject(docWith(state), { compact: false }));
