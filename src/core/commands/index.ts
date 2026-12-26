@@ -6,6 +6,12 @@ import { animPoseCommands } from './animPose';
 import { animToolCommands } from './animTools';
 import { bakeCommands } from './bake';
 import { clipboardCommands } from './clipboard';
+import { clipCommands } from './clip';
+import { parentingCommands } from './parenting';
+import { armatureCommands } from './armature';
+import { rigModeCommands } from './rigMode';
+import { poseCommands } from './pose';
+import { skinCommands } from './skin';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
@@ -49,6 +55,11 @@ export const commands: readonly AnyCommand[] = [
   ...fileCommands,
   ...sceneCommands,
   ...sceneOpsCommands,
+  ...parentingCommands,
+  ...armatureCommands,
+  ...rigModeCommands,
+  ...poseCommands,
+  ...skinCommands,
   ...shapeCommands,
   ...cuboidCommands,
   ...minecraftCommands,
@@ -71,6 +82,7 @@ export const commands: readonly AnyCommand[] = [
   ...animCommands,
   ...animPoseCommands,
   ...animToolCommands,
+  ...clipCommands,
   ...studioRenderCommands,
   ...jobCommands,
   ...clipboardCommands,

@@ -67,13 +67,13 @@ describe('a drag is committed to the document and objects it started on', () => 
 
   it('addresses the command to the document the drag began in', () => {
     const items = [{ id: 'a', position: [1, 2, 3] as [number, number, number] }];
-    expect(dragCommand('doc-1', undefined, items, () => 7)).toEqual({ command: 'scene.set_transform', params: { items }, options: { documentId: 'doc-1' } });
-    expect(dragCommand(null, undefined, items, () => 7).options).toBeUndefined();
+    expect(dragCommand('doc-1', () => false, items, () => 7)).toEqual({ command: 'scene.set_transform', params: { items }, options: { documentId: 'doc-1' } });
+    expect(dragCommand(null, () => true, items, () => 7).options).toBeUndefined();
   });
 
   it('keys animated objects at the playhead of the drag document', () => {
     const items = [{ id: 'a', position: [1, 2, 3] as [number, number, number] }];
-    const plan = dragCommand('doc-1', { a: {} }, items, (docId) => (docId === 'doc-1' ? 7 : -1));
+    const plan = dragCommand('doc-1', (id) => id === 'a', items, (docId) => (docId === 'doc-1' ? 7 : -1));
     expect(plan).toEqual({ command: 'anim.set_pose', params: { frame: 7, items, autoKey: true }, options: { documentId: 'doc-1' } });
   });
 });

@@ -3,7 +3,7 @@ import { commands } from '../core/commands';
 import { runCommand, type AnyCommand, type CommandContext } from '../core/commands/registry';
 import { activeDoc, createAppState } from '../core/state';
 import type { AppState, DocState } from '../core/types';
-import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type Payload, type TreeRow } from './outlinerTree';
+import { buildRows, dragPayload, groupSummary, parentDropIds, parseRowKey, resolveDrop, rowKey, type DropPosition, type Payload, type TreeRow } from './outlinerTree';
 
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 let app: AppState;
@@ -29,7 +29,8 @@ async function drop(payload: Payload, position: DropPosition) {
   const result = resolveDrop(state(), payload, position);
   if (result.valid && result.changes) {
     const { drop } = result;
-    await run('group.move', { ...payload, targetGroupId: drop.targetGroupId, ...(drop.kind === 'line' ? { index: drop.index } : {}) });
+    if (drop.kind === 'parent') await run('scene.set_parent', { ids: parentDropIds(state(), payload.objectIds, drop.parentObjectId), parentObjectId: drop.parentObjectId });
+    else await run('group.move', { ...payload, targetGroupId: drop.targetGroupId, ...(drop.kind === 'line' ? { index: drop.index } : {}) });
   }
   return { ...result, rows: names(buildRows(state(), {})) };
 }
@@ -149,5 +150,99 @@ describe('resolveDrop', () => {
     expect(mixed.rows).toEqual(['Wheels@0', 'Front@1', 'Body@2', 'a@2', 'b@2', 'd@2', 'c@1', 'e@0']);
     const other = await drop({ objectIds: [e], groupIds: [] }, { row: rowOf(front), part: 'before' });
     expect(other.drop).toEqual({ kind: 'into', targetGroupId: wheels });
+  });
+});
+
+describe('parents in the tree', () => {
+  const parent = (ids: string[], parentObjectId: string | null) => run('scene.set_parent', { ids, parentObjectId });
+
+  it('lists a child once, below its parent and indented, and hides it while the parent is collapsed', async () => {
+    await parent([e], d);
+    await parent([b], e);
+    expect(names(buildRows(state(), {}))).toEqual(['Wheels@0', 'Front@1', 'a@2', 'c@1', 'Body@0', 'd@0', 'e@1', 'b@2']);
+    expect(names(buildRows(state(), { [d]: true }))).toEqual(['Wheels@0', 'Front@1', 'a@2', 'c@1', 'Body@0', 'd@0']);
+    expect(names(buildRows(state(), { [e]: true }))).toEqual(['Wheels@0', 'Front@1', 'a@2', 'c@1', 'Body@0', 'd@0', 'e@1']);
+    // Without nesting (the filter) everything is flat in its own group.
+    expect(names(buildRows(state(), {}, false))).toEqual(['Wheels@0', 'Front@1', 'a@2', 'b@2', 'c@1', 'Body@0', 'd@0', 'e@0']);
+  });
+
+  it('marks the rows that have children and keeps that in the row key', async () => {
+    await parent([e], d);
+    const rows = buildRows(state(), {});
+    expect(rows.filter((r) => r.children).map((r) => r.id)).toEqual([d]);
+    // Also while collapsed, when no child row follows.
+    expect(buildRows(state(), { [d]: true }).find((r) => r.id === d)?.children).toBe(true);
+    for (const row of rows) expect(parseRowKey(rowKey(row))).toEqual(row);
+    expect(rowKey(rows.find((r) => r.id === d)!)).not.toBe(rowKey({ kind: 'object', id: d, depth: 0 }));
+  });
+
+  it('keeps a child in the order of its siblings and below its parent when it is in another group', async () => {
+    await parent([a], d);
+    await parent([b], d);
+    expect(names(buildRows(state(), {}))).toEqual(['Wheels@0', 'Front@1', 'c@1', 'Body@0', 'd@0', 'a@1', 'b@1', 'e@0']);
+    // The child is counted in its own group still.
+    expect(groupSummary(state(), front).count).toBe(2);
+  });
+
+  it('lists a long chain of parents without running out of stack', async () => {
+    const ids = [d, e];
+    for (let i = 0; i < 3; i++) ids.push(await add(`x${i}`));
+    for (let i = 1; i < ids.length; i++) await parent([ids[i]], ids[i - 1]);
+    expect(names(buildRows(state(), {})).slice(-5)).toEqual(['d@0', 'e@1', 'x0@2', 'x1@3', 'x2@4']);
+  });
+
+  it('turns the middle of an object row into a parent drop, and the edges stay places between rows', async () => {
+    const result = await drop({ objectIds: [e], groupIds: [] }, { row: rowOf(d), part: 'into' });
+    expect(result.drop).toEqual({ kind: 'parent', parentObjectId: d });
+    expect(result.rows.slice(-2)).toEqual(['d@0', 'e@1']);
+    expect(state().objects[e].parentId).toBe(d);
+    expect(resolveDrop(state(), { objectIds: [a], groupIds: [] }, { row: rowOf(c), part: 'before' }).drop.kind).toBe('line');
+  });
+
+  it('attaches only the top of dragged objects that are parent and child, and never the target itself', async () => {
+    await parent([b], a);
+    expect(parentDropIds(state(), [a, b, c], d)).toEqual([a, c]);
+    expect(parentDropIds(state(), [a, d], d)).toEqual([a]);
+    // Hovering one of the dragged objects themselves changes nothing, whatever else is dragged along.
+    expect(resolveDrop(state(), { objectIds: [a, d], groupIds: [] }, { row: rowOf(d), part: 'into' })).toMatchObject({ valid: true, changes: false });
+    await drop({ objectIds: [a, b], groupIds: [] }, { row: rowOf(d), part: 'into' });
+    expect(state().objects[a].parentId).toBe(d);
+    expect(state().objects[b].parentId).toBe(a);
+  });
+
+  it('refuses a cycle, and reports a drop onto the present parent or onto itself as no change', async () => {
+    await parent([e], d);
+    const before = state();
+    expect((await drop({ objectIds: [d], groupIds: [] }, { row: rowOf(e), part: 'into' })).valid).toBe(false);
+    expect(resolveDrop(state(), { objectIds: [e], groupIds: [] }, { row: rowOf(d), part: 'into' })).toMatchObject({ valid: true, changes: false });
+    expect(resolveDrop(state(), { objectIds: [d], groupIds: [] }, { row: rowOf(d), part: 'into' })).toMatchObject({ valid: true, changes: false });
+    expect(state()).toBe(before);
+  });
+
+  it('does not drop a group onto an object as a parent', async () => {
+    const result = resolveDrop(state(), { objectIds: [], groupIds: [body] }, { row: rowOf(d), part: 'into' });
+    expect(result.drop).toEqual({ kind: 'into', targetGroupId: null });
+  });
+
+  it('never unparents by moving to a group or to top level', async () => {
+    await parent([a], d);
+    const moved = await drop({ objectIds: [a], groupIds: [] }, { row: rowOf(body), part: 'into' });
+    expect(moved.drop).toEqual({ kind: 'into', targetGroupId: body });
+    expect(state().objects[a].parentId).toBe(d);
+    expect(state().objects[a].groupId).toBe(body);
+    // It is still listed below d (the row carries the mark of its other group), and a drop to top level leaves the link as well.
+    expect(moved.rows).toContain('a@1');
+    expect(resolveDrop(state(), { objectIds: [a], groupIds: [] }, null).drop).toEqual({ kind: 'into', targetGroupId: null });
+    await run('group.move', { objectIds: [a], groupIds: [], targetGroupId: null });
+    expect(state().objects[a]).toMatchObject({ parentId: d, groupId: null });
+  });
+
+  it('has no place between rows next to or for a child', async () => {
+    await parent([e], d);
+    await parent([c], d);
+    const next = (payload: Payload, position: DropPosition) => resolveDrop(state(), payload, position);
+    // Dropping beside a child, or a child beside any row, changes nothing.
+    expect(next({ objectIds: [a], groupIds: [] }, { row: rowOf(e), part: 'before' })).toMatchObject({ valid: true, changes: false });
+    expect(next({ objectIds: [e], groupIds: [] }, { row: rowOf(a), part: 'before' })).toMatchObject({ valid: true, changes: false });
   });
 });

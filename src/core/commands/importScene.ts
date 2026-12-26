@@ -1,7 +1,7 @@
 // Adding what an importer (or another project file) holds to a document: fresh ids, unique names,
 // references rewired, materials and textures reused where the document already has the same ones,
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
-import { countKeys, DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_KEY_FRAME, MAX_KEYS } from '../animation';
+import { countAllKeys, DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_KEY_FRAME, MAX_KEYS } from '../animation';
 import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
@@ -21,7 +21,9 @@ import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
-import { decompose, multiply, placeObject, placementMatrix, type Mat, type Placement } from '../placement';
+import { allClips } from '../clips';
+import { composeTransform, tidyTransform } from '../hierarchy';
+import { decompose, multiply, placeObject, placementMatrix, placementTransform, type Mat, type Placement } from '../placement';
 import { globMatcher } from '../refs';
 import { nameAllocator, newId, own } from '../state';
 import { applyMat, eulerMatrix, matrixEuler, multiply3 } from '../transformMath';
@@ -391,7 +393,9 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const minecraft = isMinecraft(state);
   const reuse = options.reuseMaterials ?? true;
 
-  const sources = scene.keepEmptyGroups ? scene.objects : scene.objects.filter((o) => o.mesh.faces.length > 0);
+  // Minecraft models have neither empties, armatures nor parents.
+  const usable = minecraft ? scene.objects.filter((o) => !o.empty && !o.armature) : scene.objects;
+  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty || o.armature);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
 
   // Asset definitions first: one the document already has brings no materials of its own.
@@ -477,6 +481,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     groupIds.set(index, addGroup(source.name || fallbackName, (source.parent !== null && groupIds.get(source.parent)) || top, minecraft && !placement ? source.pivot : undefined));
   });
 
+  // Objects that are attached to others or have some attached keep their origin when they are placed.
+  const keys = new Set(sources.map((o) => o.key));
+  const parents = new Set(minecraft ? [] : sources.map((o) => o.parentKey).filter((key) => key !== undefined && keys.has(key)));
+  const isLinked = (o: (typeof sources)[number]) => !minecraft && (parents.has(o.key) || parents.has(o.parentKey));
   // Animation: only free documents have one. A document without one takes over the source's timing.
   const animated = !minecraft && sources.some((o) => o.track || o.instances?.tracks);
   const timing = scene.animation ?? { fps: DEFAULT_FPS, frameCount: DEFAULT_FRAME_COUNT };
@@ -504,7 +512,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
         const exact = decompose(multiply(placement, transformMatrix(source.transform)));
         if (!exact) warnings.push(`"${name}": this placement cannot be expressed exactly for ${cuboid ? 'a Minecraft element' : 'a placed asset'}; position, rotation and scale are approximated`);
         placed = { ...placed, transform: exact ?? combine(placementTransform(options), source.transform) };
-      } else placed = placeObject(source.transform, source.mesh, placement);
+      } else if (source.empty || source.armature) {
+        // An empty has no vertices to bake into: where a placement would shear it, it gets the closest transform.
+        placed = { transform: tidyTransform(composeTransform(placementTransform(options), source.transform)), mesh: source.mesh, baked: false };
+      } else placed = placeObject(source.transform, source.mesh, placement, isLinked(source) ? placementTransform(options).scale : undefined);
     }
     let object: SceneObject = {
       id: newId(),
@@ -521,6 +532,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       smooth: source.smooth,
       groupId: (source.group !== null && groupIds.get(source.group)) || top,
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
+      ...(source.empty ? { empty: source.empty } : {}),
+      ...(source.armature ? { armature: source.armature } : {}),
       ...(source.meta ? { meta: source.meta } : {}),
     };
     if (definition) {
@@ -543,7 +556,9 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     if (source.track) {
       if (minecraft) warnings.push(`"${name}": Minecraft documents have no animation; its keys were left out`);
       else if (placed.baked) warnings.push(`"${name}": its animation keys were left out, because the placement was baked into the vertices`);
-      else tracks[object.id] = convertTrack(source.track, factor, report, placement ? { matrix: placement, transform: placementTransform(options) } : null);
+      else if (source.parentKey !== undefined && !keys.has(source.parentKey)) warnings.push(`"${name}": its animation keys were left out, because they are in the space of a parent object that was not copied along`);
+      // Keys of an object with a parent are in the space of that parent: the placement moves the parent, not them.
+      else tracks[object.id] = convertTrack(source.track, factor, report, placement && source.parentKey === undefined ? { matrix: placement, transform: placementTransform(options) } : null);
     }
     if (placed.baked && object.modifiers.length > 0) {
       warnings.push(
@@ -553,7 +568,29 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     if (source.key !== undefined) idOfKey.set(source.key, object.id);
     return object;
   });
-  for (const object of newObjects) {
+  const detached: string[] = [];
+  const armatureIds = new Set(newObjects.filter((o) => o.armature).map((o) => o.id));
+  newObjects.forEach((unlinked, index) => {
+    const { parentKey, inheritScale } = minecraft ? {} : sources[index];
+    const parent = parentKey === undefined ? undefined : idOfKey.get(parentKey);
+    if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
+    let object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
+    // Attached to a bone of its parent: kept when that parent was copied as an armature that has the bone.
+    const parentBone = minecraft ? undefined : sources[index].parentBone;
+    if (parentBone !== undefined && parent !== undefined) {
+      const bones = newObjects.find((o) => o.id === parent)?.armature?.bones;
+      if (bones?.some((b) => b.id === parentBone)) object = { ...object, parentBone };
+      else warnings.push(`"${object.name}": its parent is no armature with the bone it was attached to, so it is attached to the parent itself`);
+    }
+    // Bound to an armature of the same scene; without it (or in a Minecraft model) the weights are dropped.
+    const skinKey = sources[index].skinKey;
+    const armatureId = skinKey === undefined || minecraft ? undefined : idOfKey.get(skinKey);
+    if (armatureId !== undefined && armatureIds.has(armatureId)) object = { ...object, skin: { armatureId } };
+    else if (skinKey !== undefined && object.mesh.weights) {
+      const { weights: _weights, ...mesh } = object.mesh;
+      object = { ...object, mesh };
+      if (!minecraft) warnings.push(`"${object.name}": the armature it is bound to was not imported, so its weights were dropped`);
+    }
     // Boolean modifiers point at objects of the source: rewired to the new ids, or cleared.
     let lost = false;
     const modifiers = copyModifiers(object.modifiers, (target) => {
@@ -563,6 +600,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     });
     if (lost) warnings.push(`"${object.name}": the target of its boolean modifier did not come along, so the modifier has no target now`);
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
+  });
+  if (detached.length > 0) {
+    const listed = detached.slice(0, 3).map((name) => JSON.stringify(name)).join(', ') + (detached.length > 3 ? ` and ${detached.length - 3} more` : '');
+    warnings.push(`${listed}: the parent object was not copied along, so the copy has no parent (it stays at its place)`);
   }
   if (cuboidsFlattened > 0) warnings.push(`${cuboidsFlattened} Minecraft element(s) were added as plain meshes; their face textures are not carried over`);
   if (meshesInMinecraft > 0) warnings.push(`${meshesInMinecraft} object(s) are not Minecraft elements; they are not part of an exported Minecraft model`);
@@ -570,7 +611,8 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   let nextAnimation = animation;
   if (animated) {
     nextAnimation = { ...animation!, tracks };
-    const count = countKeys(nextAnimation);
+    // The limit counts the keys of all clips.
+    const count = countAllKeys({ ...state, objects, animation: nextAnimation });
     if (count > MAX_KEYS) throw new Error(`This would give the animation ${count} keys, more than the ${MAX_KEYS} that are allowed. Copy fewer objects or remove keys with anim.clear.`);
     if (factor !== 1) warnings.push(`Animation keys were converted from ${timing.fps} fps to ${animation!.fps} fps, keeping their time in seconds${report.merged ? '; keys that fell on the same frame were merged' : ''}`);
     if (report.last >= animation!.frameCount) {
@@ -605,11 +647,6 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       warnings,
     },
   };
-}
-
-/** The placement as a transform. */
-function placementTransform({ position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Placement): Transform {
-  return { position, rotation, scale: typeof scale === 'number' ? [scale, scale, scale] : scale };
 }
 
 /**
@@ -693,6 +730,12 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
       key: object.id,
       material: object.materialId === null ? null : (materialIndex.get(object.materialId) ?? null),
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),
+      ...(object.parentId !== undefined ? { parentKey: object.parentId } : {}),
+      ...(object.inheritScale === false ? { inheritScale: false as const } : {}),
+      ...(object.parentId !== undefined && object.parentBone !== undefined ? { parentBone: object.parentBone } : {}),
+      ...(object.empty ? { empty: object.empty } : {}),
+      ...(object.armature ? { armature: object.armature } : {}),
+      ...(object.skin ? { skinKey: object.skin.armatureId } : {}),
       ...(object.meta ? { meta: object.meta } : {}),
       ...(object.asset ? { asset: object.asset } : {}),
       ...(object.instances ? { instances: object.instances } : {}),
@@ -707,6 +750,15 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
     if (state.animation?.camera.length) warnings.push('The camera animation of the project was not imported');
     const areas = Object.keys(state.areas ?? {}).length;
     if (areas > 0) warnings.push(`${areas} named area(s) of the project were not imported`);
+  }
+  if (!only && state.rootObject !== undefined) warnings.push('The root object of the project was not imported');
+  // Only the keys of objects in the active clip come along; the pose keys of bones and the other clips do not.
+  const clips = allClips(state);
+  const bonesKeyed = chosen.filter((o) => o.armature && clips.some((clip) => clip.bones && own(clip.bones, o.id)));
+  if (bonesKeyed.length > 0) warnings.push(`The animation keys of the bones of ${bonesKeyed.map((o) => JSON.stringify(o.name)).join(', ')} were not copied`);
+  const others = clips.slice(1).filter((clip) => chosen.some((o) => (clip.tracks && own(clip.tracks, o.id)) !== undefined));
+  if (state.animation && others.length > 0) {
+    warnings.push(`Only the keys of the active clip${state.animation.clip ? ` ${JSON.stringify(state.animation.clip.name)}` : ''} were copied; the keys of ${others.length} other clip(s) were left out`);
   }
   return {
     objects,

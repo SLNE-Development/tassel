@@ -18,7 +18,7 @@ import {
   type Object3D,
 } from 'three/webgpu';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BVH_TRIANGLES, nearestHit, perFrame, treeFor } from './paintRaycast';
+import { BVH_TRIANGLES, firstShownBeforeTarget, nearestHit, perFrame, treeFor } from './paintRaycast';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -87,6 +87,31 @@ function trianglesTested(object: Object3D): number {
 }
 
 describe('nearestHit', () => {
+  it('weight paint: the target itself is always hit, an occluder with a cut-out in front of it is cast through', () => {
+    const occluder = mesh(new PlaneGeometry(2, 2).translate(0, 0, 1));
+    const target = mesh(new PlaneGeometry(2, 2).translate(0, 0, -1));
+    const raycaster = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1));
+    // Everything is cut out, the target's texels included.
+    const nothingShows = <T extends Intersection>(hits: readonly T[]) => hits.filter(() => false)[0];
+    const first = nearestHit(raycaster, [occluder, target], (hits) => firstShownBeforeTarget(hits, target, nothingShows));
+    expect(first!.object).toBe(target);
+    const solo = nearestHit(raycaster, [target], (hits) => firstShownBeforeTarget(hits, target, nothingShows));
+    expect(solo!.object).toBe(target);
+    const shownOccluder = nearestHit(raycaster, [occluder, target], (hits) => firstShownBeforeTarget(hits, target, (h) => h[0]));
+    expect(shownOccluder!.object).toBe(occluder);
+  });
+
+  it('casts through what the shown filter rejects, over all objects, and gives null when nothing shows', () => {
+    const front = mesh(new PlaneGeometry(2, 2).translate(0, 0, 1));
+    const back = mesh(new PlaneGeometry(2, 2).translate(0, 0, -1));
+    const raycaster = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1));
+    const shown = (hit: Intersection) => hit.object !== front;
+    const filter = <T extends Intersection>(hits: readonly T[]) => hits.find(shown);
+    expect(nearestHit(raycaster, [back, front])!.object).toBe(front);
+    expect(nearestHit(raycaster, [back, front], filter)!.object).toBe(back);
+    expect(nearestHit(raycaster, [front], filter)).toBeNull();
+  });
+
   it('tests only a few triangles of a dense mesh', () => {
     const geometry = sphere();
     expect(geometry.getAttribute('position').count / 3).toBeGreaterThan(BVH_TRIANGLES);

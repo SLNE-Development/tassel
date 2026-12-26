@@ -5,7 +5,7 @@ import { newId } from './state';
 import type { Doc, DocState } from './types';
 
 /** DocState fields that are not part of a file (see serializeProject); every other field is content. */
-const NOT_SAVED: ReadonlySet<string> = new Set<keyof DocState>(['selection', 'activeId', 'edit']);
+const NOT_SAVED: ReadonlySet<string> = new Set<keyof DocState>(['selection', 'activeId', 'edit', 'rig']);
 
 /** Whether both states would be saved as the same file content. States are immutable: compared by reference. */
 export function sameFileContent(a: DocState, b: DocState): boolean {

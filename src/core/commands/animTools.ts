@@ -4,12 +4,14 @@
 import { z } from 'zod';
 import { MAX_KEY_FRAME, animationChannels, holdsBefore, withTracks, type AnimationChannel } from '../animation';
 import { presetChannels, presetNames, PRESET_HINT, applyPreset, resolvePreset } from '../animPresets';
+import { everyFrameNote } from '../parentKeys';
 import { cameraRanges, animationTimeline } from '../animTimeline';
 import { visibilitySpans, writeVisibility } from '../animVisibility';
 import { checkAnimation, collisionWarnings, withWrites, withoutWrites } from '../animWrites';
 import { own } from '../state';
 import type { AnimWrite, Animation, ObjectTrack } from '../types';
 import { animationOf, commit, rangeWarning, seconds, targets } from './anim';
+import { armatureIdParam, boneMode, bonesParam, boneTimeline } from './animBones';
 import { defineCommand, docState, type CommandContext } from './registry';
 
 const refHint = 'Each entry is an object id, an exact object name or a glob pattern with * and ? (case-sensitive); a pattern stands for all objects it matches.';
@@ -114,7 +116,7 @@ function presetRun(ctx: CommandContext, p: z.infer<typeof presetParams>) {
   const next = withWrites(withTracks(animation, outcome.tracks), fresh);
   commit(ctx, next);
   const range = rangeWarning(next, to);
-  const warnings = [...collisions, ...(range.warnings ?? [])];
+  const warnings = [...collisions, ...everyFrameNote(state, outcome.every), ...(range.warnings ?? [])];
   return {
     preset: name,
     ids,
@@ -211,9 +213,12 @@ export const animToolCommands = [
       `A compact overview of what is animated when, between \`from\` / \`fromFrame\` and \`to\` / \`toFrame\` (default: the whole animation). ${TIME_PARAMS_HINT} ` +
       "Returns `fps`, `fromFrame`, `toFrame` and `objects`: per animated object with changes in the range `{ id, name, channels: { position | rotation | scale: { keys, firstFrame, lastFrame, moving: [{ from, to }] } }, visibility?: [{ from, to (exclusive), visible }], hiddenThroughout? }` " +
       '- `moving` lists the frame ranges in which the value changes (a jump has from === to). `camera`: the frame ranges in which the animated camera moves or cuts. ' +
-      '`issues`: what anim.check finds in the range. `ids` / `groupId` limit the objects; `includeStill: true` also lists animated objects without changes in the range. Changes nothing.',
+      '`issues`: what anim.check finds in the range. `ids` / `groupId` limit the objects; `includeStill: true` also lists animated objects without changes in the range. Changes nothing. ' +
+      'BONES: with `armatureId` (+ `bones`, names or ids) it returns `{ id, name, bones: [{ id, name, channels: { position | rotation | scale: { keys, firstFrame, lastFrame, moving } } }] }` for the bones of that armature instead of the objects (offsets from rest in the bone\'s own frame). Example: { armatureId: "Armature", fromFrame: 0, toFrame: 48 }.',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default: all animated objects.`),
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       groupId: groupParam,
       from: secondsParam.optional(),
       to: secondsParam.optional(),
@@ -228,6 +233,8 @@ export const animToolCommands = [
       const from = frameFrom(animation, p.from, p.fromFrame, 'the start') ?? 0;
       const to = frameFrom(animation, p.to, p.toFrame, 'the end') ?? animation.frameCount - 1;
       if (to < from) throw new Error('The end must not come before the start');
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return { fps: animation.fps, frameCount: animation.frameCount, fromFrame: from, toFrame: to, ...boneTimeline(ctx, { ...p, armatureId: boneArmature, from, to }) };
       const ids = p.ids === undefined && p.groupId === undefined ? undefined : targets(state, p.ids, p.groupId);
       const objects = animationTimeline(state, from, to, ids, p.includeStill).map((o) => ({
         ...o,

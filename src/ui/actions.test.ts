@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Action } from './actions';
 
 // The UI modules read `window` while loading (the pointer position of the unwrap menu); tests run in node.
@@ -144,5 +144,122 @@ describe('unlinking a placed asset', () => {
 
     expect(add.mock.calls.map(([toast]) => toast.description)).toEqual(Array(notices).fill(expect.stringContaining('"Wand"')));
     add.mockRestore();
+  });
+});
+
+describe('armature actions', () => {
+  const rigIds = ['rig.pose_mode', 'rig.edit_bones', 'rig.exit', 'rig.reset_position', 'rig.reset_rotation', 'rig.reset_scale', 'rig.reset_pose', 'rig.key_bones', 'rig.delete_bone_keys', 'rig.extrude', 'rig.add_bone', 'rig.delete_bones', 'rig.parent_bones', 'rig.select_all', 'rig.select_none', 'rig.bones_in_front', 'rig.auto_key'];
+
+  it('exist and are offered in free documents only', () => {
+    const free = allowedIn('free');
+    const minecraft = allowedIn('minecraft_java');
+    for (const id of rigIds) {
+      expect(byId(id), id).toBeDefined();
+      expect(free.has(id), `${id} in free`).toBe(true);
+      expect(minecraft.has(id), `${id} in minecraft`).toBe(false);
+    }
+  });
+
+  it('are not available in object mode, so that their keys keep their meaning there', () => {
+    for (const id of rigIds) expect(isAvailable(byId(id)), id).toBe(false);
+  });
+});
+
+describe('clip actions', () => {
+  const clipIds = ['clip.new', 'clip.duplicate', 'clip.rename', 'clip.delete', 'clip.next', 'clip.previous', 'clip.toggle_loop', 'clip.toggle_root_motion', 'clip.set_root', 'clip.blend_preview', 'clip.stop_preview'];
+
+  it('exist, are offered in free documents only and have no default shortcut (they can be bound in the keymap)', () => {
+    const free = allowedIn('free');
+    const minecraft = allowedIn('minecraft_java');
+    for (const id of clipIds) {
+      expect(byId(id), id).toBeDefined();
+      expect(free.has(id), `${id} in free`).toBe(true);
+      expect(minecraft.has(id), `${id} in minecraft`).toBe(false);
+      expect(byId(id).keys, id).toBeUndefined();
+    }
+  });
+});
+
+describe('the viewport switch (mode.toggle / mode.edit / mode.object)', () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    const { useApp } = await import('../app/store');
+    useApp.setState({ workspace: 'modeling' });
+  });
+
+  const setup = async () => {
+    const { execute, selectDocState, useApp } = await import('../app/store');
+    const { toastManager } = await import('./toast');
+    const run = async (id: string, params?: unknown) => (await execute(id, params)) as { id: string };
+    const select = (id: string) => run('scene.select', { ids: [id] });
+    const doc = () => selectDocState(useApp.getState());
+    return { run, select, doc, add: vi.spyOn(toastManager, 'add') };
+  };
+
+  it.each(['mode.toggle', 'mode.edit'])('%s starts bone editing on an armature and leaves it again', async (id) => {
+    const { run, select, doc, add } = await setup();
+    const arm = (await run('armature.create', { name: 'Skelett', bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })).id;
+    await select(arm);
+    byId(id).run();
+    await vi.waitFor(() => expect(doc().rig).toMatchObject({ objectId: arm, mode: 'edit' }));
+    expect(doc().edit).toBeNull();
+    byId('mode.toggle').run();
+    await vi.waitFor(() => expect(doc().rig).toBeUndefined());
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('mode.edit is not offered during bone editing and mode.object leaves pose mode and bone editing', async () => {
+    const { run, select, doc } = await setup();
+    const arm = (await run('armature.create', { name: 'Skelett', bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })).id;
+    await select(arm);
+    expect(isAvailable(byId('mode.object'))).toBe(false);
+    expect(isAvailable(byId('mode.edit'))).toBe(true);
+    byId('mode.edit').run();
+    await vi.waitFor(() => expect(doc().rig?.mode).toBe('edit'));
+    expect(isAvailable(byId('mode.edit'))).toBe(false);
+    expect(isAvailable(byId('mode.object'))).toBe(true);
+    byId('mode.object').run();
+    await vi.waitFor(() => expect(doc().rig).toBeUndefined());
+    await run('armature.enter', { id: arm, mode: 'pose' });
+    expect(isAvailable(byId('mode.object'))).toBe(true);
+    byId('mode.object').run();
+    await vi.waitFor(() => expect(doc().rig).toBeUndefined());
+  });
+
+  it('does not start bone editing in the paint workspace (a toast says so)', async () => {
+    const { run, select, doc, add } = await setup();
+    const { useApp } = await import('../app/store');
+    const { rigDe } = await import('../i18n/rig.de');
+    await select((await run('armature.create', { name: 'Skelett', bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })).id);
+    useApp.setState({ workspace: 'paint' });
+    byId('mode.toggle').run();
+    expect(doc().rig).toBeUndefined();
+    expect(add.mock.calls.map(([toast]) => toast.title)).toEqual([rigDe.toasts.paintNoBones]);
+  });
+
+  it('refuses an empty with a translated toast and starts nothing', async () => {
+    const { run, select, doc, add } = await setup();
+    await select((await run('scene.add_empty', {})).id);
+    byId('mode.toggle').run();
+    expect(doc().edit).toBeNull();
+    expect(doc().rig).toBeUndefined();
+    expect(add).toHaveBeenCalledTimes(1);
+    const { rigDe } = await import('../i18n/rig.de');
+    const { rigEn } = await import('../i18n/rig.en');
+    expect(add.mock.calls[0][0].title).toBe(rigDe.toasts.emptyNoEdit);
+    expect(rigDe.toasts.emptyNoEdit).not.toBe(rigEn.toasts.emptyNoEdit);
+    // Not the English error of edit.enter.
+    expect(String(add.mock.calls[0][0].description)).not.toMatch(/is an empty/);
+  });
+
+  it('still starts mesh editing on a mesh', async () => {
+    const { run, select, doc, add } = await setup();
+    await select((await run('scene.add_primitive', { type: 'cube' })).id);
+    byId('mode.toggle').run();
+    await vi.waitFor(() => expect(doc().edit).not.toBeNull());
+    byId('mode.toggle').run();
+    await vi.waitFor(() => expect(doc().edit).toBeNull());
+    expect(doc().rig).toBeUndefined();
+    expect(add).not.toHaveBeenCalled();
   });
 });

@@ -13,6 +13,7 @@ import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { DroppedData } from './removedFeatures';
+import type { AutoWeightsRequest } from './rig/autoWeightsJob';
 
 export type Vec3 = [number, number, number];
 
@@ -28,6 +29,17 @@ export interface PolyMesh {
   /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
   readonly seams?: readonly Edge[];
   readonly sharp?: readonly Edge[];
+  /** Skin weights (core/rig): the bones of the armature this mesh is bound to, and per vertex its influences. Absent = none. */
+  readonly weights?: MeshWeights;
+}
+
+/**
+ * Skin weights of a mesh: `bones` are bone ids of an armature, `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4
+ * pairs, largest first, sum 1 (or empty = the vertex follows the armature object). Always one entry per vertex.
+ */
+export interface MeshWeights {
+  readonly bones: readonly string[];
+  readonly vertices: readonly (readonly number[])[];
 }
 
 export const textureMimeTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;
@@ -203,6 +215,66 @@ export interface SceneObject {
    * transform applied inside the object's own `transform`. Instance sets always have `asset` too.
    */
   readonly instances?: InstanceSet;
+  /**
+   * The object this one is attached to; absent at top level. Never forms a cycle. `transform` is the static WORLD
+   * transform all the same: the transform in the space of the parent is derived (core/hierarchy.ts), and commands
+   * that move the parent move this object along (core/followParents.ts). Independent of `groupId`.
+   */
+  readonly parentId?: string;
+  /** Only with `parentId`: false = the parent's scale moves this object but does not scale it. Absent = it scales with its parent. */
+  readonly inheritScale?: false;
+  /** Present on empties: objects without geometry (`mesh` has no faces) that others are attached to; only the viewport draws them. */
+  readonly empty?: EmptyDisplay;
+  /** Present on armatures (core/rig): objects without geometry (`mesh` has no faces) that hold bones. Free documents only. */
+  readonly armature?: Armature;
+  /** Meshes bound to an armature: its deformation is applied after all modifiers (core/rig/skinning.ts). Dropped when the armature object is gone. */
+  readonly skin?: { readonly armatureId: string; readonly enabled?: boolean };
+  /** Only with `parentId`, an armature: the bone (id) this object is attached to. Dropped when the parent or the bone is gone. */
+  readonly parentBone?: string;
+}
+
+/** The bones of an armature object and its static pose. */
+export interface Armature {
+  /** Parents before children. */
+  readonly bones: readonly Bone[];
+  /** Static pose by bone id, relative to the rest pose; absent = rest. */
+  readonly pose?: Readonly<Record<string, BonePose>>;
+  /** The bone (id) whose horizontal movement is the root motion of a clip with `rootMotion: 'remove'` (a bone without a parent bone). */
+  readonly rootBone?: string;
+}
+
+/** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
+export interface Bone {
+  /** Unique inside its armature, kept when the armature is duplicated. */
+  readonly id: string;
+  /** Unique inside its armature. */
+  readonly name: string;
+  readonly parentId: string | null;
+  /** Position of the head in armature space, meters. */
+  readonly position: Vec3;
+  /** Euler XYZ degrees in armature space. */
+  readonly rotation: Vec3;
+  /** > 0, meters along the local +Y. */
+  readonly length: number;
+  /** The head sits on the tail of the parent: moving the parent's tail moves it. */
+  readonly connected?: boolean;
+  /** false = the bone moves nothing (a control or helper bone). Absent = true. */
+  readonly deform?: boolean;
+}
+
+/** A pose as offsets from the rest pose, in the bone's own frame: position (m), rotation (Euler XYZ degrees) and scale. */
+export interface BonePose {
+  readonly position?: Vec3;
+  readonly rotation?: Vec3;
+  readonly scale?: Vec3;
+}
+
+export const emptyDisplays = ['axes', 'cube', 'sphere', 'arrow'] as const;
+/** How the viewport shows an empty. */
+export interface EmptyDisplay {
+  readonly display: (typeof emptyDisplays)[number];
+  /** Extent from the origin in local meters, > 0. */
+  readonly size: number;
 }
 
 /** A metadata value. */
@@ -373,6 +445,7 @@ export interface Key<T> {
  * before the first key see `holdBefore`. `visible` always switches at its keys.
  */
 export interface ObjectTrack {
+  /** The transform channels of an object with a parent are in the space of that parent, those of any other object in world space. */
   readonly position?: readonly Key<Vec3>[];
   /** Euler XYZ in degrees; between two keys the rotation takes the shortest way (see core/animation.ts). */
   readonly rotation?: readonly Key<Vec3>[];
@@ -415,8 +488,39 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
+  /**
+   * Keys of bones by armature object id, then bone id (core/animation.ts). A track holds pose OFFSETS from the rest pose in the
+   * bone's own frame (`position` meters, `rotation` Euler XYZ degrees, `scale` factors, never negative); a channel without keys
+   * keeps the static pose of the armature. `visible` is not used. Absent = no bone is animated.
+   */
+  readonly bones?: Readonly<Record<string, Readonly<Record<string, ObjectTrack>>>>;
   /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
   readonly writes?: readonly AnimWrite[];
+  /** Name and settings of this clip (core/clips.ts); absent while the document has one clip without a name. */
+  readonly clip?: ClipInfo;
+}
+
+/** What makes an `Animation` a named clip. `rootMotion` 'remove' takes the horizontal movement of the root out of the export. */
+export interface ClipInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly loop?: boolean;
+  readonly rootMotion?: 'keep' | 'remove';
+}
+
+/** The two modes of working on an armature: moving its bones in the pose, or editing the bones themselves at rest. */
+export const rigModes = ['pose', 'edit'] as const;
+export type RigMode = (typeof rigModes)[number];
+
+/** Pose mode or bone editing of one armature object. */
+export interface RigState {
+  /** The armature object. */
+  readonly objectId: string;
+  readonly mode: RigMode;
+  /** The selected bones (ids), in the order of the armature's bone list. */
+  readonly bones: readonly string[];
+  /** The bone the gizmo and the Properties panel work on; one of `bones` or null. */
+  readonly activeBone: string | null;
 }
 
 /** The undoable part of a document. */
@@ -436,8 +540,24 @@ export interface DocState {
   readonly activeId: string | null;
   /** Set while in edit mode, null in object mode. */
   readonly edit: EditState | null;
+  /**
+   * Pose mode or bone editing of one armature (core/rig/rigMode.ts); absent in object mode. Undoable with the state, never
+   * saved. Excludes `edit` (mesh edit mode) and ends with the armature being the active object.
+   */
+  readonly rig?: RigState;
   /** Keyframe animation; absent = nothing is animated. `objects` always holds the static (un-animated) values. */
   readonly animation?: Animation;
+  /**
+   * The other clips next to the active one (`animation`); absent while there is one clip. `order` holds every clip
+   * id once, the active one included; `others` (by clip id) never holds the active one (core/clips.ts).
+   */
+  readonly clips?: { readonly order: readonly string[]; readonly others: Readonly<Record<string, Animation>> };
+  /**
+   * The object whose movement counts as root motion when the document has no armature (`scene.set_root`). Absent = none.
+   * Stored in the file (`rootObject`), dropped on load when the object is unknown and in Minecraft documents, and
+   * cleared when the object is deleted (core/rootMotion.ts).
+   */
+  readonly rootObject?: string;
   /** How the document is rendered to pictures (render.* commands; see core/render.ts). Absent = the defaults. */
   readonly render?: RenderSettings;
   /** What kind of document this is (core/formats.ts). Absent = 'free'. Never changes after creation. */
@@ -717,6 +837,8 @@ export interface ExportResult {
   mtlName?: string;
   /** OBJ only: the texture images the .mtl refers to, to be written next to it. */
   files?: { name: string; base64: string }[];
+  /** What the file could not hold, e.g. an animation in a format that has none. Absent = nothing to report. */
+  warnings?: string[];
 }
 
 /** Implemented by src/io, registered at startup. */
@@ -724,8 +846,13 @@ export interface ExportService {
   /**
    * Writes the visible objects (limited to `ids` if given) in the given format. `name` is the file name
    * without extension, used where a format refers to its side files (OBJ: .mtl and image names).
+   * If `state` is a copy with its assets resolved (`flattenAssets`), `source` is the document itself and
+   * `sourceIds` are the `ids` in it: glTF writes the parents and empties of that one, and the animation of that one
+   * (unless `animations` is false; default true) as one glTF animation per clip in the order of the clips, or per clip
+   * of `clips` (ids or names, core/clips.ts; default all). Hidden objects that a key shows are written too: for that the exporter
+   * resolves `source` again, so `state` must be exactly `flattenAssets(source)` (or `source` itself) whenever `source` is given.
    */
-  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string }): Promise<ExportResult>;
+  export(state: DocState, opts: { format: ExportFormat; ids?: readonly string[]; name?: string; source?: DocState; sourceIds?: readonly string[]; animations?: boolean; clips?: readonly string[] }): Promise<ExportResult>;
 }
 
 /** What an importer read from a file: plain data that `import.file` adds to the document. Indices refer to the arrays here. */
@@ -743,8 +870,19 @@ export interface ImportedScene {
     visible?: boolean;
     /** Default: none. A boolean modifier's `targetId` names the `key` of another object in `objects`. */
     modifiers?: readonly Modifier[];
-    /** What boolean modifiers of this scene call this object (its id in the source project). */
+    /** What boolean modifiers and `parentKey` of this scene call this object (its id in the source project). */
     key?: string;
+    /** `key` of the object it is attached to; `transform` is in world space all the same. */
+    parentKey?: string;
+    inheritScale?: false;
+    /** Id of the bone of the parent armature it is attached to (kept when that armature is part of the scene). */
+    parentBone?: string;
+    /** An empty: kept although it has no faces. */
+    empty?: EmptyDisplay;
+    /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */
+    armature?: Armature;
+    /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
+    skinKey?: string;
     meta?: Readonly<Record<string, MetaValue>>;
     /** A placed asset: `id` is one of `assets`, the values of `overrides` are `materialKeys`. */
     asset?: AssetRef;
@@ -778,10 +916,18 @@ export interface ImportedScene {
   warnings: string[];
 }
 
+/**
+ * What the nodes of a glTF file become. `objects`: objects with parents, a node without a mesh an empty. `groups`: nodes
+ * above others become groups. `auto`: objects if Tessel wrote the file with parents or empties or if it has skins or
+ * animations, else groups.
+ */
+export const importHierarchies = ['auto', 'objects', 'groups'] as const;
+export type ImportHierarchy = (typeof importHierarchies)[number];
+
 /** Implemented by src/io, registered at startup. */
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'tessel'>; name: string; base64?: string; text?: string }): Promise<ImportedScene>;
+  import(file: { format: Exclude<ImportFormat, 'tessel'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */
@@ -938,6 +1084,23 @@ export interface Services {
   assetFiles?: AssetFileService | null;
   /** Lasting messages to the user from commands (src/ui/droppedNotice.ts; fakes in tests). */
   notices?: NoticeService | null;
+  /** The blend preview of two clips in the viewport (src/app/playback.ts); nothing of it is stored. */
+  clipPreview?: ClipPreviewService | null;
+  /** Automatic skin weights as a background job (src/app/autoWeights.ts; a stand-in in tests). */
+  autoWeights?: AutoWeightsService | null;
+}
+
+/** Runs automatic skin weights in the background. */
+export interface AutoWeightsService {
+  /** Adds a job to the activity list and returns at once; when the computation is done the weights go in through `skin.apply_auto_weights` (one undo step). */
+  start(request: AutoWeightsRequest): { jobId: string };
+}
+
+/** Shows a cross-fade of two clips of the visible document; changes no document. */
+export interface ClipPreviewService {
+  /** Starts it (replacing a running one): `from` fades into `to` over `duration` seconds, then `to` plays on until `stop`. */
+  start(from: Animation, to: Animation, duration: number): void;
+  stop(): void;
 }
 
 /** What a file lost when a command read it (core/droppedData.ts). */
