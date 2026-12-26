@@ -1,13 +1,16 @@
 // UV commands (uv.*): unwrap, pack, transform, clear and query the texture coordinates of an object.
 import { assertOwnMesh } from '../assets/refs';
 import { resolveObjectId } from '../refs';
-import { own } from '../state';
+import { activeDoc, own } from '../state';
 import { z } from 'zod';
 import { selectedFaces } from '../mesh/selection';
 import { assertMarkable, withSeams } from '../mesh/marks';
-import { clearUvs, packUvs, transformUvs, unwrap, unwrapMethods, uvCharts, uvSeamEdges } from '../mesh/uv';
+import { lscmTriangleCount, type LscmPlan } from '../mesh/lscm';
+import { rememberLscm } from '../mesh/lscmCache';
+import { LSCM_SYNC_LIMIT, peekUnwrap, takeUnwrap, unwrapWorkerInput } from '../mesh/lscmJob';
+import { clearUvs, isLscmKept, packUvs, planLscm, transformUvs, unwrap, unwrapMethods, uvCharts, uvSeamEdges, type UvResult } from '../mesh/uv';
 import type { DocState, PolyMesh, SceneObject } from '../types';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { defineCommand, docState, updateDocState, withWarnings, type CommandContext } from './registry';
 
 const objectId = z.string().optional().describe('Object id or name (exact, or a glob matching exactly one object). Defaults to the active object.');
 const uv = z.tuple([z.number(), z.number()]);
@@ -37,6 +40,26 @@ function target(state: DocState, id: string | undefined): { object: SceneObject;
 function requireUvs(object: SceneObject, command: string): void {
   if (!object.mesh.uvs) throw new Error(`${command}: "${object.name}" has no UVs yet. Create them with uv.unwrap first.`);
 }
+
+/** What uv.unwrap returns for a result. */
+function unwrapResult(result: Omit<UvResult, 'mesh'>) {
+  return {
+    charts: result.charts,
+    coverage: result.coverage,
+    ...(result.margin !== undefined && { margin: result.margin }),
+    ...(result.parts !== undefined && {
+      parts: result.parts,
+      cutEdges: result.cutEdges,
+      degenerate: result.degenerate,
+      flipped: result.flipped,
+      overlapping: result.overlapping,
+      ...(result.notes && { notes: result.notes }),
+    }),
+  };
+}
+
+/** The same faces (null = all faces)? */
+const sameFaces = (a: readonly number[] | null, b: readonly number[] | null): boolean => a === b || (a !== null && b !== null && a.length === b.length && a.every((f, i) => f === b[i]));
 
 /** Stores the new UVs of a mesh (`next` has the same faces); everything else of the mesh stays. */
 function setUvs(ctx: CommandContext, id: string, next: PolyMesh): void {
@@ -69,6 +92,9 @@ export const uvCommands = [
       'Returns { charts, coverage }: the number of UV islands and the share of the texture area they use; smart / box also return `margin`, ' +
       'the gap really used, which is smaller than the requested one for many charts. ' +
       "'lscm' also returns `parts` (the number of parts = charts), `cutEdges`, `degenerate` (triangles without an area, left out), `flipped` (triangles that came out turned over) and `overlapping` (parts in which triangles cover each other; they are reported, not repaired: add a seam where the surface folds), and `notes` when there is something to say. " +
+      `Big 'lscm' unwraps (more than ${LSCM_SYNC_LIMIT} triangles, in the editor app) run in the background as a job of the activity list: the call then returns { jobId, parts, triangles, message } at once instead of the result and changes nothing yet. ` +
+      'Poll job_status { jobId } (progress; when it is done, result holds charts, coverage, margin, parts, … as above), stop it with job_cancel { jobId }. When it finishes the UVs are put in as ONE undo step (uv.apply_unwrap); if the mesh or the selected faces were changed meanwhile they are not, and the result says so. ' +
+      'Closed parts and handles still fail the call at once, big or not. Unwrapping the same mesh and faces again with only another `margin` packs the kept flattening again without solving, in the call itself. ' +
       ownMesh,
     params: z.object({
       objectId,
@@ -80,20 +106,82 @@ export const uvCommands = [
     run(ctx, p) {
       const { object, faces } = target(docState(ctx), p.objectId);
       if (object.mesh.faces.length === 0) throw new Error(`uv.unwrap: "${object.name}" has no faces`);
-      const result = unwrap(object.mesh, { method: p.method, angle: p.angle, margin: p.margin, axis: p.axis, faces });
+      // A big conformal unwrap is a job. The parts are cut and checked here and now, so that refusals fail this call.
+      let plan: LscmPlan | undefined;
+      if (p.method === 'lscm' && !isLscmKept(object.mesh, faces)) {
+        plan = planLscm(object.mesh, faces);
+        const triangles = lscmTriangleCount(plan);
+        if (ctx.services.uvUnwrap && triangles > LSCM_SYNC_LIMIT) {
+          const { jobId } = ctx.services.uvUnwrap.start({
+            documentId: activeDoc(ctx.get()).id,
+            objectId: object.id,
+            name: object.name,
+            positions: object.mesh.positions,
+            faces: object.mesh.faces,
+            seams: object.mesh.seams,
+            selection: faces,
+            plan,
+            margin: p.margin,
+            input: unwrapWorkerInput(object.mesh, plan, p.margin),
+          });
+          return {
+            jobId,
+            parts: plan.parts.length,
+            triangles,
+            message: 'Started in the background. Poll job_status { jobId } for progress and the result; job_cancel { jobId } stops it. When it finishes the UVs are put in as one undo step.',
+          };
+        }
+      }
+      const result = unwrap(object.mesh, { method: p.method, angle: p.angle, margin: p.margin, axis: p.axis, faces, plan });
       setUvs(ctx, object.id, result.mesh);
+      return unwrapResult(result);
+    },
+  }),
+
+  defineCommand({
+    id: 'uv.apply_unwrap',
+    title: 'Abgewickelte UVs übernehmen',
+    description:
+      "Plumbing of uv.unwrap method 'lscm': puts the UVs a finished background unwrap computed into its object as one undo step. Called by the app when the job is done; not for direct use. " +
+      'Nothing is put in (and the result says why) if the object, its mesh, its seams or the selected faces were changed while it was computed. Returns { applied } and, when applied, what uv.unwrap returns.',
+    params: z.object({ jobId: z.string().min(1) }),
+    internal: true,
+    run(ctx, p) {
+      const waiting = peekUnwrap(p.jobId);
+      if (!waiting) throw new Error(`There is no finished unwrap for job "${p.jobId}"`);
+      if (waiting.request.documentId !== activeDoc(ctx.get()).id) throw new Error(`The unwrap of job "${p.jobId}" belongs to another document`);
+      const { request, result } = takeUnwrap(p.jobId)!;
+      const state = docState(ctx);
+      const refused = (why: string) => ({ applied: false, ...withWarnings([`${request.name}: ${why}, so no UVs were put in. Run uv.unwrap again.`]) });
+      const object = own(state.objects, request.objectId);
+      if (!object) return refused('the object is gone');
+      if (object.mesh.positions !== request.positions || object.mesh.faces !== request.faces || object.mesh.seams !== request.seams) return refused('the mesh was changed while it was unwrapped');
+      const selection = target(state, object.id).faces;
+      if (!sameFaces(selection, request.selection)) return refused('the selected faces were changed while it was unwrapped');
+      try {
+        assertOwnMesh(state, object);
+      } catch {
+        return refused('the object now places an asset, whose mesh cannot be unwrapped');
+      }
+      const uvs = object.mesh.uvs ? [...object.mesh.uvs] : object.mesh.faces.map((face) => new Array<number>(face.length * 2).fill(0));
+      let at = 0;
+      for (const f of request.plan.faces) {
+        const size = object.mesh.faces[f].length * 2;
+        uvs[f] = Array.from(result.uv.subarray(at, at + size));
+        at += size;
+      }
+      setUvs(ctx, object.id, { positions: object.mesh.positions, faces: object.mesh.faces, uvs });
+      // So that changing only the margin afterwards packs again instead of solving again.
+      rememberLscm(object.mesh, request.plan, {
+        flats: result.flats,
+        degenerate: result.stats.degenerate,
+        flipped: result.stats.flipped,
+        overlapping: result.stats.overlapping,
+      });
+      const { notes, ...stats } = result.stats;
       return {
-        charts: result.charts,
-        coverage: result.coverage,
-        ...(result.margin !== undefined && { margin: result.margin }),
-        ...(result.parts !== undefined && {
-          parts: result.parts,
-          cutEdges: result.cutEdges,
-          degenerate: result.degenerate,
-          flipped: result.flipped,
-          overlapping: result.overlapping,
-          ...(result.notes && { notes: result.notes }),
-        }),
+        applied: true,
+        ...unwrapResult({ charts: result.charts, coverage: result.coverage, margin: result.margin, ...stats, ...(notes.length > 0 && { notes }) }),
       };
     },
   }),

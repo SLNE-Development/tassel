@@ -955,6 +955,11 @@ export function planLscm(mesh: PolyMesh, selection?: readonly number[] | null): 
   return { faces, parts, cutEdges, notes };
 }
 
+/** True if the flattening of this mesh and these faces (all if null) is kept, so that an unwrap only has to pack (lscmCache.ts). */
+export function isLscmKept(mesh: PolyMesh, selection?: readonly number[] | null): boolean {
+  return lookupLscm(mesh, checkedFaces(mesh, selection)) !== undefined;
+}
+
 /** What `solveLscm` can be asked for. */
 export interface LscmSolveOptions {
   /** Called with the share (0..1) of the whole flattening that is done, now and then. */

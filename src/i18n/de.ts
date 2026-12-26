@@ -780,6 +780,8 @@ export const de = {
     lostUvs: (name: string) => `„${name}“ hat keine UVs mehr`,
     unwrapHint: 'Methode, Winkel und Rand stellst du danach unter „Letzte Aktion“ ein.',
     lscmNeedsSeams: 'Konformes Abwickeln legt die Fläche entlang ihrer Nähte flach: markiere sie zuerst (Bearbeitungsmodus, Kantenmenü). Eine geschlossene Form braucht mindestens eine Naht.',
+    lscmRunning: (name: string) => `Konform abwickeln: „${name}“ (im Hintergrund)`,
+    lscmApplying: 'UVs werden übernommen',
     noUvsChip: 'Keine UVs',
     dropped: 'UVs mit dem alten Netz entfernt',
     droppedTip: 'Das Netz wurde durch eines ohne UVs ersetzt. Wickle das Netz neu ab.',

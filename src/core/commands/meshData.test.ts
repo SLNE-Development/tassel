@@ -2,6 +2,8 @@
 // A command that is added has to get a row here, or a place in the list of those that cannot lose data.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { concatMeshes, type MeshSources } from '../mesh/attributes';
+import { stashUnwrap } from '../mesh/lscmJob';
+import { unwrap } from '../mesh/uv';
 import { initModifiers } from '../modifiers/evaluate';
 import { modifierParams } from '../modifiers/schema';
 import { parseProject, serializeProject } from '../project';
@@ -101,6 +103,32 @@ const modifier = (params: Record<string, unknown>) => async (id: string) => {
   await run('modifier.apply', { objectId: id, modifierId: added.id });
   return id;
 };
+
+/** Puts the UVs of a finished background unwrap (a planar one made by hand: the job itself is tested in uvUnwrap.test.ts) into the object. */
+async function applyUnwrap(id: string): Promise<string> {
+  const { mesh } = state().objects[id];
+  const faces = mesh.faces.map((_, f) => f);
+  const uvs = unwrap(mesh, { method: 'planar' }).mesh.uvs!;
+  const stats = { parts: 1, cutEdges: 0, degenerate: 0, flipped: 0, overlapping: 0, notes: [] };
+  stashUnwrap(
+    'job-meshdata',
+    {
+      documentId: activeDoc(app).id,
+      objectId: id,
+      name: 'Block',
+      positions: mesh.positions,
+      faces: mesh.faces,
+      seams: mesh.seams,
+      selection: null,
+      plan: { faces, parts: [], cutEdges: 0, notes: [] },
+      margin: 0.02,
+      input: { positions: new Float64Array(0), faceStart: new Int32Array(0), faceVertex: new Int32Array(0), plan: { faces, parts: [], cutEdges: 0, notes: [] }, margin: 0.02 },
+    },
+    { uv: Float64Array.from(uvs.flat()), flats: [], charts: 1, coverage: 1, margin: 0.02, stats },
+  );
+  await run('uv.apply_unwrap', { jobId: 'job-meshdata' });
+  return id;
+}
 
 /** Runs a command that reports nothing about the object. */
 const on = (command: string, params: (id: string) => unknown) => async (id: string) => {
@@ -264,6 +292,7 @@ const rows: Row[] = [
     steps: 2,
   },
   { command: 'uv.unwrap', apply: on('uv.unwrap', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
+  { command: 'uv.apply_unwrap', note: 'the UVs of a finished background unwrap', apply: applyUnwrap, seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.pack', apply: on('uv.pack', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.transform', apply: on('uv.transform', (objectId) => ({ objectId, rotate: 90 })), seams: 2, sharp: 2, uvs: 'rewritten' },
   { command: 'uv.clear', apply: on('uv.clear', (objectId) => ({ objectId })), seams: 2, sharp: 2, uvs: 'removed' },

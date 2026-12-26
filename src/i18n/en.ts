@@ -696,6 +696,8 @@ export const en: Dictionary = {
     lostUvs: (name) => `“${name}” lost its UVs`,
     unwrapHint: 'Adjust method, angle and margin afterwards under “Last Operation”.',
     lscmNeedsSeams: 'Conformal unwrapping flattens the surface along its seams: mark them first (Edit Mode, Edge menu). A closed shape needs at least one seam.',
+    lscmRunning: (name) => `Unwrapping “${name}” conformally (in the background)`,
+    lscmApplying: 'Applying the UVs',
     noUvsChip: 'No UVs',
     dropped: 'UVs removed with the old mesh',
     droppedTip: 'The mesh was replaced by one without UVs. Unwrap the mesh again.',
@@ -2242,6 +2244,7 @@ export const commandTitles: Record<string, string> = {
   'mesh.mark_sharp': 'Mark Sharp Edge',
 
   'uv.unwrap': 'Unwrap UVs',
+  'uv.apply_unwrap': 'Apply Unwrapped UVs',
   'uv.seams_from_islands': 'Seams from UV Islands',
   'uv.clear': 'Clear UVs',
   'uv.transform': 'Transform UVs',
