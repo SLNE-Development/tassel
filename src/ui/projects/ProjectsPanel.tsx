@@ -233,7 +233,7 @@ function Tree() {
   };
 
   if (rows.length === 0) {
-    return <p className="px-3 py-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.emptyFolder}</p>;
+    return <p className="px-3 pt-0 pb-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.emptyFolder}</p>;
   }
   return (
     <ContextMenu.Root>
@@ -293,7 +293,7 @@ function Tree() {
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-2 px-3 py-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{children}</div>;
+  return <div className="flex flex-col gap-2 px-3 pt-0 pb-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{children}</div>;
 }
 
 /** The Projects sidebar: project picker, git bar and the file tree of the active project. */

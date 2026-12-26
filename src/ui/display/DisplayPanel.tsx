@@ -396,7 +396,7 @@ export function DisplayPanel() {
           <RotateCcw size={13} strokeWidth={1.75} />
         </IconButton>
       </PanelHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         <div role="radiogroup" aria-label={t.panel} className="grid grid-cols-2 gap-1">
           {slots.map((s) => {
             const active = s === slot;

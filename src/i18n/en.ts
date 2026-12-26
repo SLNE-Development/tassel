@@ -1109,6 +1109,8 @@ export const en: Dictionary = {
     title: 'Timeline',
     show: 'Timeline',
     close: 'Close timeline',
+    more: 'More tools',
+    rangeMenu: 'Frame rate and length',
     toStart: 'Jump to start',
     toEnd: 'Jump to end',
     previousKey: 'Previous keyframe',

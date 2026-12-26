@@ -360,6 +360,14 @@ html[data-motion='off'] *::after {
   border-width: 0;
 }
 
+/*
+ * The one gap between the tab strip and the first thing a panel shows, following the density (--pad-scale).
+ * A panel does not add its own top padding; one that brings its own strip (the timeline) says `data-panel-flush`.
+ */
+.dock-panel > :not([data-panel-flush]) {
+  padding-top: var(--padding-2);
+}
+
 /* With a panel gap under 2 px the surfaces would run into each other: each gets a thin edge of its own. */
 [data-tight] [data-surface] {
   outline: 1px solid var(--line);

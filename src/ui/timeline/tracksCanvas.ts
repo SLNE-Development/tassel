@@ -107,6 +107,13 @@ function shadeOutside(context: CanvasRenderingContext2D, scale: Scale, height: n
   context.globalAlpha = 1;
 }
 
+/** Whether the playhead's flag (from `flagLeft`, `flagWidth` wide) covers a scale number that starts at `labelLeft`. */
+export function coversLabel(flagLeft: number, flagWidth: number, labelLeft: number, labelWidth: number): boolean {
+  // A little air around the flag, so that a number does not sit against its edge either.
+  const margin = 3;
+  return labelLeft < flagLeft + flagWidth + margin && labelLeft + labelWidth > flagLeft - margin;
+}
+
 export function drawRuler(canvas: HTMLCanvasElement, scale: Scale, frameCount: number, playhead: number, fontScale: number, palette: Palette): void {
   const context = prepare(canvas, scale.width, RULER_HEIGHT);
   if (!context) return;
@@ -132,22 +139,28 @@ export function drawRuler(canvas: HTMLCanvasElement, scale: Scale, frameCount: n
   context.fillStyle = palette.dim;
   context.font = `${11.5 * fontScale}px ${palette.font}`;
   context.textBaseline = 'middle';
+  // The playhead's flag (a brass box with the frame number), measured first: a scale number it would cover is not drawn.
+  const x = Math.round(frameX(scale, playhead)) + 0.5;
+  const text = String(playhead);
+  const scaleFont = context.font;
+  context.font = `600 ${11.5 * fontScale}px ${palette.font}`;
+  const flag = Math.ceil(context.measureText(text).width) + 10;
+  const left = Math.min(Math.max(x - flag / 2, 0), scale.width - flag);
+  context.font = scaleFont;
   context.beginPath();
   for (let f = Math.ceil(first / step) * step; f <= last; f += step) {
-    const x = Math.round(frameX(scale, f)) + 0.5;
-    context.moveTo(x, height - 9);
-    context.lineTo(x, height);
-    context.fillText(String(f), x + 4, height / 2 - 1);
+    const tickX = Math.round(frameX(scale, f)) + 0.5;
+    context.moveTo(tickX, height - 9);
+    context.lineTo(tickX, height);
+    const label = String(f);
+    if (coversLabel(left, flag, tickX + 4, context.measureText(label).width)) continue;
+    context.fillText(label, tickX + 4, height / 2 - 1);
   }
   context.stroke();
   shadeOutside(context, scale, height, frameCount, palette);
 
   // The playhead: a brass flag with the frame number.
-  const x = Math.round(frameX(scale, playhead)) + 0.5;
-  const text = String(playhead);
   context.font = `600 ${11.5 * fontScale}px ${palette.font}`;
-  const flag = Math.ceil(context.measureText(text).width) + 10;
-  const left = Math.min(Math.max(x - flag / 2, 0), scale.width - flag);
   context.fillStyle = palette.accent;
   context.beginPath();
   context.roundRect(left, 2, flag, height - 7, 3);

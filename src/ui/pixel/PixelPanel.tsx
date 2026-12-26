@@ -208,7 +208,7 @@ export function PixelPanel() {
       <PanelHeader>
         <ImageMenu />
       </PanelHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pt-3 pb-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <ColorPanel />
         <Textures current={texture} />
         {texture && <Layers texture={texture} />}

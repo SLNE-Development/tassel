@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { ChevronsDownUp, ChevronsUpDown, PanelBottom, PanelLeft, PanelRight, X } from 'lucide-react';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
@@ -16,6 +16,7 @@ import * as model from './model';
 import type { ColumnSide, DockColumn, DockGroup } from './model';
 import { PanelHeaderSlot } from './PanelHeader';
 import { isShown, usePanelRegistry, type PanelContext, type PanelDef } from './registry';
+import { collapsedTabs, sameFlags, tabRoom } from './tabStripLayout';
 
 // The two sidebars and the zone under the centre: their columns and groups, the tabs of a group, the
 // dividers that resize them, and dragging panels by their header to dock them elsewhere.
@@ -422,6 +423,37 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
   useEffect(() => {
     tabs.current?.querySelector?.<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active.id, panels.length]);
+  // Where the names do not all fit, the tabs behind the one in front show their icon only (tabStripLayout.ts).
+  // Measured on ghost copies of every tab, before painting, whenever the strip renders and when it or the slot changes size.
+  const strip = useRef<HTMLDivElement>(null);
+  const ghosts = useRef<HTMLDivElement>(null);
+  const [iconOnly, setIconOnly] = useState<boolean[]>([]);
+  const [, remeasure] = useReducer((n: number) => n + 1, 0);
+  const activeIndex = panels.findIndex((p) => p.id === active.id);
+  useLayoutEffect(() => {
+    const container = strip.current;
+    const hidden = ghosts.current;
+    // (Not measurable in the test DOM.)
+    if (!container || !hidden || typeof getComputedStyle !== 'function') return;
+    const width = (name: string) => hidden.querySelector<HTMLElement>(`[data-ghost="${name}"]`)?.offsetWidth ?? 0;
+    const style = getComputedStyle(container);
+    const gaps = 2 * (Number.parseFloat(style.columnGap) || 0);
+    const padding = tabs.current ? Number.parseFloat(getComputedStyle(tabs.current).paddingLeft) || 0 : 0;
+    const room = tabRoom(container.clientWidth, slot.current?.offsetWidth ?? 0, gaps, padding);
+    const next = collapsedTabs({ full: panels.map((_, i) => width(`full-${i}`)), icon: panels.map((_, i) => width(`icon-${i}`)) }, activeIndex, room);
+    setIconOnly((now) => (sameFlags(now, next) ? now : next));
+  });
+  useEffect(() => {
+    const container = strip.current;
+    if (!container) return;
+    // The font arrives after the first paint and changes every width.
+    void document.fonts?.ready.then(remeasure);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(remeasure);
+    observer.observe(container);
+    if (slot.current) observer.observe(slot.current);
+    return () => observer.disconnect();
+  }, []);
   // Controls in the slot are not React children of the strip, so their right click is caught on the element: it opens the panel menu, as the old header did.
   useEffect(() => {
     const element = slot.current;
@@ -435,8 +467,10 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
   }, [active.id, group.id]);
   return (
     <div
+      ref={strip}
       data-dock-strip
-      className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch gap-1 bg-raised"
+      // A container: what a panel puts into the slot can go compact by the room of the strip (container queries).
+      className="@container relative flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch gap-1 bg-raised"
       // (What a panel renders into the slot is a portal: its events reach React parents of the panel, not these.)
       onDoubleClick={() => setCollapsed(group.id, !group.collapsed)}
       onContextMenu={(e) => openMenu(e, active.id, group.id)}
@@ -446,17 +480,19 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
           const selected = panel.id === active.id;
           const Icon = panel.icon;
           const title = panel.title(t, context);
+          const compact = !selected && (iconOnly[index] ?? false);
           return (
             <div
               key={panel.id}
               role="tab"
               aria-selected={selected}
+              aria-label={compact ? title : undefined}
               tabIndex={selected ? 0 : -1}
               title={title}
               aria-keyshortcuts="Delete"
-              className={`group/tab flex min-w-0 shrink-0 cursor-default items-center gap-1.5 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] outline-none select-none focus-visible:bg-line focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset ${
-                selected ? 'font-semibold text-text shadow-[inset_0_-2px_0_var(--accent)]' : 'text-dim hover:text-text'
-              }`}
+              className={`group/tab flex min-w-0 shrink-0 cursor-default items-center gap-1.5 text-[calc(12px*var(--font-scale))] outline-none select-none focus-visible:bg-line focus-visible:ring-1 focus-visible:ring-accent focus-visible:ring-inset ${
+                compact ? 'px-2' : 'pr-1 pl-2.5'
+              } ${selected ? 'font-semibold text-text shadow-[inset_0_-2px_0_var(--accent)]' : 'text-dim hover:text-text'}`}
               onPointerDown={(e) => {
                 openPanel(panel.id);
                 pressPanel(e, panel.id, title, e.currentTarget);
@@ -465,20 +501,42 @@ function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels:
               onKeyDown={(e) => onKeyDown(e, index)}
             >
               <Icon size={13} strokeWidth={1.75} className="shrink-0" />
-              <span className="truncate">{title}</span>
-              <button
-                type="button"
-                aria-label={t.layout.closeNamed(title)}
-                // Closing from the keyboard: Delete on the focused tab; the shortcut that toggles the panel is named here.
-                title={closeTitle(t.layout.closeNamed(title), panel.shortcutAction)}
-                tabIndex={-1}
-                className="flex size-4.5 shrink-0 items-center justify-center rounded text-faint opacity-0 group-hover/tab:opacity-100 group-focus-visible/tab:opacity-100 hover:bg-line-strong hover:text-text focus-visible:opacity-100"
-                // A press on it is no start of a drag of the tab.
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => closePanel(panel.id)}
-              >
-                <X size={12} strokeWidth={2} />
-              </button>
+              {/* A tab that gave up its name keeps its icon and the tooltip; it closes with Delete or its menu. */}
+              {!compact && <span className="truncate">{title}</span>}
+              {!compact && (
+                <button
+                  type="button"
+                  aria-label={t.layout.closeNamed(title)}
+                  // Closing from the keyboard: Delete on the focused tab; the shortcut that toggles the panel is named here.
+                  title={closeTitle(t.layout.closeNamed(title), panel.shortcutAction)}
+                  tabIndex={-1}
+                  className="flex size-4.5 shrink-0 items-center justify-center rounded text-faint opacity-0 group-hover/tab:opacity-100 group-focus-visible/tab:opacity-100 hover:bg-line-strong hover:text-text focus-visible:opacity-100"
+                  // A press on it is no start of a drag of the tab.
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => closePanel(panel.id)}
+                >
+                  <X size={12} strokeWidth={2} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {/* Every tab in both forms, invisible, to measure what each takes. */}
+      <div ref={ghosts} aria-hidden inert className="invisible absolute top-0 left-0 -z-10 flex flex-col items-start">
+        {panels.map((panel, index) => {
+          const Icon = panel.icon;
+          const text = 'flex w-max items-center gap-1.5 text-[calc(12px*var(--font-scale))]';
+          return (
+            <div key={panel.id}>
+              <span data-ghost={`full-${index}`} className={`${text} pr-1 pl-2.5 font-semibold`}>
+                <Icon size={13} strokeWidth={1.75} className="shrink-0" />
+                <span>{panel.title(t, context)}</span>
+                <span className="size-4.5 shrink-0" />
+              </span>
+              <span data-ghost={`icon-${index}`} className={`${text} px-2`}>
+                <Icon size={13} strokeWidth={1.75} className="shrink-0" />
+              </span>
             </div>
           );
         })}
