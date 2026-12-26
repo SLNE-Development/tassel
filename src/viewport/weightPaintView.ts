@@ -7,6 +7,7 @@ import {
   Vector2,
   Vector3,
   type Group,
+  type Intersection,
   type PerspectiveCamera,
   type Raycaster,
 } from 'three/webgpu';
@@ -34,6 +35,8 @@ export interface WeightPaintHost {
   target(objectId: string): { solid: Mesh; mesh: PolyMesh; group: Group } | null;
   /** Every visible object's solid: what can be in front of the painted one. */
   solids(): Mesh[];
+  /** The first of a ray's hits that shows something: cut-out points of a surface are cast through. */
+  firstShown<T extends Intersection>(hits: readonly T[]): T | undefined;
   refresh(): void;
 }
 
@@ -235,7 +238,7 @@ export class WeightPaintView {
     entry.solid.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), camera);
-    const first = nearestHit(raycaster, this.host.solids());
+    const first = nearestHit(raycaster, this.host.solids(), (hits) => this.host.firstShown(hits));
     if (!first || first.object !== entry.solid || first.faceIndex == null) return null;
     const local = entry.solid.worldToLocal(first.point.clone());
     const found = restHit(entry.mesh, evaluateObject(state, object.id).mesh, first.faceIndex, [local.x, local.y, local.z]);

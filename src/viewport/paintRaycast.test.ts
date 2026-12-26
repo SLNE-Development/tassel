@@ -87,6 +87,17 @@ function trianglesTested(object: Object3D): number {
 }
 
 describe('nearestHit', () => {
+  it('casts through what the shown filter rejects, over all objects, and gives null when nothing shows', () => {
+    const front = mesh(new PlaneGeometry(2, 2).translate(0, 0, 1));
+    const back = mesh(new PlaneGeometry(2, 2).translate(0, 0, -1));
+    const raycaster = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1));
+    const shown = (hit: Intersection) => hit.object !== front;
+    const filter = <T extends Intersection>(hits: readonly T[]) => hits.find(shown);
+    expect(nearestHit(raycaster, [back, front])!.object).toBe(front);
+    expect(nearestHit(raycaster, [back, front], filter)!.object).toBe(back);
+    expect(nearestHit(raycaster, [front], filter)).toBeNull();
+  });
+
   it('tests only a few triangles of a dense mesh', () => {
     const geometry = sphere();
     expect(geometry.getAttribute('position').count / 3).toBeGreaterThan(BVH_TRIANGLES);

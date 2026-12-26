@@ -38,10 +38,14 @@ export function treeFor(object: Object3D, raycaster: Raycaster): MeshBVH | null 
   return tree.bvh;
 }
 
-/** The nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`. */
-export function nearestHit(raycaster: Raycaster, objects: Object3D[]): Intersection | null {
+/**
+ * The nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`.
+ * With `firstShown` (the viewport's alpha-cutout-aware pick) it is the first hit it accepts, so cut-out points are cast through.
+ */
+export function nearestHit(raycaster: Raycaster, objects: Object3D[], firstShown?: <T extends Intersection>(hits: readonly T[]) => T | undefined): Intersection | null {
   let nearest: Intersection | null = null;
   const hits: Intersection[] = [];
+  const all: Intersection[] = [];
   for (const object of objects) {
     if (!object.layers.test(raycaster.layers)) continue;
     hits.length = 0;
@@ -53,8 +57,10 @@ export function nearestHit(raycaster: Raycaster, objects: Object3D[]): Intersect
     } else {
       object.raycast(raycaster, hits);
     }
-    for (const hit of hits) if (!nearest || hit.distance < nearest.distance) nearest = hit;
+    if (firstShown) all.push(...hits);
+    else for (const hit of hits) if (!nearest || hit.distance < nearest.distance) nearest = hit;
   }
+  if (firstShown) return firstShown(all.sort((a, b) => a.distance - b.distance)) ?? null;
   return nearest;
 }
 

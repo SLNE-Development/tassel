@@ -403,6 +403,7 @@ export class ViewportEngine {
         return entry && !entry.edit && entry.obj.visible && !isMarker(entry.obj) ? { solid: entry.solid, mesh: entry.geometry.mesh, group: entry.group } : null;
       },
       solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
+      firstShown: (hits) => this.surfaces.firstShown(hits),
       refresh: () => {
         this.needsSync = true;
         this.invalidate();
@@ -1164,7 +1165,7 @@ export class ViewportEngine {
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const face = this.raycaster.intersectObject(entry.solid, false)[0]?.faceIndex;
+    const face = this.surfaces.firstShown(this.raycaster.intersectObject(entry.solid, false))?.faceIndex;
     const index = face === undefined || face === null ? -1 : boneAtFace(armature, face);
     return index >= 0 ? armature.bones[index].id : null;
   }
