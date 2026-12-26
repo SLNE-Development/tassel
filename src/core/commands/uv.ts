@@ -60,11 +60,15 @@ export const uvCommands = [
       "'planar' projects all faces along `axis` like a slide projector (faces on the far side get the same, mirrored image; the proportions are kept and the longer side fills 0..1). " +
       "'cylinder' wraps the texture once around `axis` (u around, v along the axis; flat caps are projected into the full square); " +
       "'sphere' does the same with v as latitude. The seam of both is at the back; faces crossing it continue slightly past u = 0 or 1, which needs a repeating texture. " +
-      '`axis` defaults to y and only applies to planar / cylinder / sphere, `angle` and `margin` only to smart / box. ' +
+      "'lscm' cuts the faces at seams (mesh.mark_seam, uv.seams_from_islands) and at open and non-manifold edges into parts, and flattens each part conformally (angle-preserving, least squares), then packs the parts like smart. " +
+      'Every part needs a boundary and no handles, or the whole call fails and names them: a closed shape (sphere, cylinder with caps) needs seams that open it, a tube needs one lengthwise seam, a part with a handle (torus) needs a seam across it. ' +
+      'Holes are allowed and reported in `notes` (a tube without a lengthwise seam becomes a ring). Edges used by three or more faces, and edges that run the same way in both of their faces, cut the part as well and are counted in `cutEdges`. ' +
+      '`axis` defaults to y and only applies to planar / cylinder / sphere, `angle` only to smart, `margin` to smart / box / lscm. ' +
       `${scope} Faces left out keep their UVs (or get 0,0 if the object had none), and smart / box pack only the unwrapped faces, which may then overlap the others. ` +
       'UVs belong to the base mesh; modifiers and mesh operations carry them along. Faces that are new (extrude, bevel, fill) only take over UVs from their neighbours, so unwrap after modelling. ' +
       'Returns { charts, coverage }: the number of UV islands and the share of the texture area they use; smart / box also return `margin`, ' +
       'the gap really used, which is smaller than the requested one for many charts. ' +
+      "'lscm' also returns `parts` (the number of parts = charts), `cutEdges`, `degenerate` (triangles without an area, left out), `flipped` (triangles that came out turned over) and `overlapping` (parts in which triangles cover each other; they are reported, not repaired: add a seam where the surface folds), and `notes` when there is something to say. " +
       ownMesh,
     params: z.object({
       objectId,
@@ -78,7 +82,19 @@ export const uvCommands = [
       if (object.mesh.faces.length === 0) throw new Error(`uv.unwrap: "${object.name}" has no faces`);
       const result = unwrap(object.mesh, { method: p.method, angle: p.angle, margin: p.margin, axis: p.axis, faces });
       setUvs(ctx, object.id, result.mesh);
-      return { charts: result.charts, coverage: result.coverage, ...(result.margin !== undefined && { margin: result.margin }) };
+      return {
+        charts: result.charts,
+        coverage: result.coverage,
+        ...(result.margin !== undefined && { margin: result.margin }),
+        ...(result.parts !== undefined && {
+          parts: result.parts,
+          cutEdges: result.cutEdges,
+          degenerate: result.degenerate,
+          flipped: result.flipped,
+          overlapping: result.overlapping,
+          ...(result.notes && { notes: result.notes }),
+        }),
+      };
     },
   }),
 

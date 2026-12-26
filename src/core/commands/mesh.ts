@@ -788,7 +788,7 @@ export const meshCommands = [
     'mesh.mark_seam',
     'Naht markieren',
     'seams',
-    'Seams are the lines where the surface is cut open for unwrapping; they are kept on the mesh, but uv.unwrap does not use them yet (uv.seams_from_islands marks the cuts of an existing unwrap instead).',
+    'Seams are the lines where the surface is cut open for unwrapping; they are kept on the mesh and uv.unwrap with method "lscm" cuts the surface along them (the other methods ignore them). uv.seams_from_islands marks the cuts of an existing unwrap instead.',
   ),
 
   markCommand(
