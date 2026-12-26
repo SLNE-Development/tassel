@@ -1,10 +1,11 @@
 // The tangent-space normal map node for geometry with a `tangent` attribute (MikkTSpace, core/mesh/tangents.ts).
 //
-// With a tangent attribute three builds its frame as T = modelView * tangentLocal, B = cross(N, T) * w. That is wrong in
-// two cases (three 0.187): an instanced mesh transforms position and normal by the instance matrix but never the tangent
-// (Instance.js), so a rotated instance keeps the tangent of the un-rotated mesh; and a mirrored object or instance
-// (determinant < 0) turns cross(N, T) round while the sign w stays, so the bitangent points the wrong way. This node
-// rotates the tangent by the instance matrix and multiplies w by the sign of the determinant of the whole matrix.
+// With a tangent attribute three builds its frame as T = modelView * tangentLocal, B = cross(N, T) * w. That is wrong
+// for mirrored objects and instances (determinant < 0): cross(N, T) turns round while the sign w stays, so the
+// bitangent points the wrong way. This node multiplies w by the sign of the determinant of the whole matrix.
+// (three 0.187 also left the tangent of an instanced mesh unrotated, so a rotated instance kept the tangent of the
+// un-rotated mesh; since 0.188 `transformInstance` (Instance.js) rotates `tangentLocal` itself, so this node must not
+// rotate it again and only reads the instance matrix for the determinant.)
 //
 // Without a tangent attribute it is three's own derivative-frame node (the geometry has no tangents yet, or never will).
 import type { Node, NodeBuilder } from 'three/webgpu';
@@ -41,7 +42,8 @@ const surfaceNormalNode = Fn((builder: NodeBuilder) => {
   const texture = materialReference('normalMap', 'texture') as unknown as Node<'vec4'>;
   const scale = materialReference('normalScale', 'vec2') as unknown as Node<'vec2'>;
 
-  if (!builder.geometry.hasAttribute('tangent')) {
+  // `builder.geometry` is null for a build without geometry (not a render object): there is nothing to take a tangent from.
+  if (!builder.geometry?.hasAttribute('tangent')) {
     // A material that gets its map before its geometry has tangents still renders: three's derivative frame.
     return normalMap(texture, scale);
   }
@@ -50,20 +52,19 @@ const surfaceNormalNode = Fn((builder: NodeBuilder) => {
   const perturbed = vec3(map.xy.mul(scale), map.z);
 
   // `tangentLocal` is three's own variable, so anything that deforms it before (skinning) still applies.
-  let local: Node<'vec3'> = tangentLocal;
   let det = determinant(mat3(modelWorldMatrix));
   const object = builder.object as { isInstancedMesh?: boolean };
   if (object.isInstancedMesh) {
     // The same matrices three transforms the position and the normal with, bound per rendered object.
     const instance = mat3(referenceAttribute('instanceMatrix', 'mat4') as unknown as Node<'mat4'>);
-    local = instance.mul(local);
     det = det.mul(determinant(instance));
   }
-  const tangent = modelViewMatrix.mul(vec4(local, 0)).xyz.toVarying('v_surfaceTangent');
+  // `tangentLocal` already has the instance rotation (three 0.188), and anything that deforms it before (skinning).
+  const tangent = modelViewMatrix.mul(vec4(tangentLocal, 0)).xyz.toVarying('v_surfaceTangent');
   const handedness = tangentGeometry.w.mul(sign(det)).toVarying('v_surfaceHandedness');
 
   // Seen from the back of a face (double sided or back side materials) the whole frame turns round, as in three.
-  const flip = (builder as unknown as { isFlatShading(): boolean }).isFlatShading() ?(v: Node<'vec3'>) => v : negateOnBackSide;
+  const flip = (builder as unknown as { isFlatShading(): boolean }).isFlatShading() ? (v: Node<'vec3'>) => v : negateOnBackSide;
   const N = normalView;
   const T = flip(normalize(tangent));
   const B = flip(normalize(cross(N, T).mul(handedness)));
@@ -139,12 +140,13 @@ export function tbnView(input: FrameInput): Frame {
   return { T, B, N };
 }
 
-/** The frame three builds from a tangent attribute (0.187): no instance matrix on the tangent, the sign w as it is. */
+/** The frame three builds from a tangent attribute (0.188): the instance matrix on the tangent (0.187 left it out), the sign w as it is. */
 export function threeTbnView(input: FrameInput): Frame {
-  const { tangent, modelView } = input;
+  const { tangent, modelView, instance } = input;
+  const local = instance ? direction(instance, [tangent[0], tangent[1], tangent[2]]) : ([tangent[0], tangent[1], tangent[2]] as Vec3);
   const turn = input.backFacing ? -1 : 1;
   const N = scaled(viewNormal(input), turn);
-  const T = scaled(unit(direction(modelView, [tangent[0], tangent[1], tangent[2]])), turn);
+  const T = scaled(unit(direction(modelView, local)), turn);
   const B = scaled(unit(scaled(crossOf(N, T), tangent[3])), turn);
   return { T, B, N };
 }

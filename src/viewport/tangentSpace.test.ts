@@ -55,13 +55,13 @@ interface Scene {
 const scenes: Scene[] = [
   { name: 'an object as it is', model: new Matrix4(), threeIsRight: true },
   { name: 'a rotated and uniformly scaled object', model: place(rotation(40, 25, -70), scaling(2, 2, 2)), threeIsRight: true },
-  { name: 'an instance turned 90 degrees about the normal', model: new Matrix4(), instance: rotation(0, 0, 90), threeIsRight: false },
-  { name: 'an instance turned about three axes (35, 20, 60 degrees)', model: new Matrix4(), instance: rotation(35, 20, 60), threeIsRight: false },
-  { name: 'a turned instance of a turned object', model: rotation(10, -50, 30), instance: place(rotation(35, 20, 60), scaling(0.5, 0.5, 0.5)), threeIsRight: false },
+  { name: 'an instance turned 90 degrees about the normal', model: new Matrix4(), instance: rotation(0, 0, 90), threeIsRight: true },
+  { name: 'an instance turned about three axes (35, 20, 60 degrees)', model: new Matrix4(), instance: rotation(35, 20, 60), threeIsRight: true },
+  { name: 'a turned instance of a turned object', model: rotation(10, -50, 30), instance: place(rotation(35, 20, 60), scaling(0.5, 0.5, 0.5)), threeIsRight: true },
   { name: 'an object with scale -1 on x', model: scaling(-1, 1, 1), threeIsRight: false },
   { name: 'an object mirrored on z and rotated', model: place(rotation(0, 30, 0), scaling(1, 1, -1)), threeIsRight: false },
   { name: 'a mirrored instance (scale -1 on x)', model: new Matrix4(), instance: scaling(-1, 1, 1), threeIsRight: false },
-  { name: 'a mirrored instance in a mirrored object (the mirrors cancel, but the tangent is not mirrored by the instance in three)', model: scaling(-1, 1, 1), instance: scaling(-1, 1, 1), threeIsRight: false },
+  { name: 'a mirrored instance in a mirrored object (the mirrors cancel: three is right)', model: scaling(-1, 1, 1), instance: scaling(-1, 1, 1), threeIsRight: true },
   { name: 'a turned, mirrored instance', model: rotation(15, 15, 15), instance: place(rotation(0, 0, 90), scaling(1, -1, 1)), threeIsRight: false },
 ];
 
