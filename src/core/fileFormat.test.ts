@@ -57,7 +57,7 @@ describe('compact project encoding', () => {
     const fromCompact = parseProject(compact).state;
     expect(fromCompact.objects.a.meta).toEqual({ kind: 'haus' });
     expect(fromCompact.objects.a.mesh.faces).toEqual(fromPlain.objects.a.mesh.faces);
-    // A file as written before this format existed (no assets, meta or compact data) opens unchanged.
+    // A plain file (no assets, meta or compact data) opens unchanged.
     const old = JSON.stringify({ format: 'tessel', version: 1, name: 'Alt', objects: [{ id: 'x', name: 'X', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: createPrimitive('cube', {}) }] });
     const loaded = parseProject(old).state;
     expect(loaded.objects.x.mesh.faces).toHaveLength(6);

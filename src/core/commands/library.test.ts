@@ -376,7 +376,7 @@ describe('free documents and the project file', () => {
     expect(t.state().textures[added.id].java).toBeUndefined();
   });
 
-  it('keeps links through .tessel save and load; old files still load', async () => {
+  it('keeps links through .tessel save and load; files without links still load', async () => {
     const t = await mcApp();
     const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
     const { json } = await t.run('document.serialize', {});

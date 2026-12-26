@@ -20,7 +20,7 @@ export const modifierParams = {
     mergeDistance: fields.mergeDistance.default(0.001),
   }),
   subdivision: z.object({ levels: fields.levels.default(1) }),
-  // The fields after `offset` are newer; their defaults keep older project files working unchanged.
+  // The fields after `offset` are optional; their defaults serve minimal modifiers from scripts and MCP clients.
   array: z.object({
     count: fields.count.default(2),
     offset: fields.offset.default([2, 0, 0]),

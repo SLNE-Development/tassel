@@ -137,13 +137,13 @@ describe('format persistence', () => {
     expect(state.format).toBeUndefined();
     expect(state.java).toBeUndefined();
     expect(docFormat(state)).toBe('free');
-    // Free projects are written without format keys, as before formats existed.
+    // Free projects are written without format keys.
     const json = JSON.parse(serializeProject(activeDoc(t.app())));
     expect(json).not.toHaveProperty('documentFormat');
     expect(json).not.toHaveProperty('java');
   });
 
-  it('loads files written before formats existed as free documents', () => {
+  it('loads a file without format keys as a free document', () => {
     const old = JSON.stringify({ format: 'tessel', version: 1, name: 'Old', objects: [] });
     const { state } = parseProject(old);
     expect(docFormat(state)).toBe('free');

@@ -589,7 +589,7 @@ describe('project files', () => {
   it('parseProject accepts a minimal valid file', () => {
     const parsed = parseProject(project([object()]));
     expect(parsed.name).toBe('Test');
-    // Files written before modifiers and groups existed get the defaults.
+    // A minimal file without modifiers and groups gets the defaults.
     expect(parsed.state).toEqual({
       objects: { a: object({ modifiers: [], smooth: false, groupId: null, materialId: null }) },
       order: ['a'],

@@ -329,7 +329,7 @@ describe('array: commands and project files', () => {
     await expect(run('modifier.update', { modifierId: mirror, pivot: [1, 0, 0] })).rejects.toThrow(/not a parameter of a mirror modifier/);
   });
 
-  it('survives a project round trip, and older files load with the defaults', async () => {
+  it('survives a project round trip, and a minimal modifier loads with the defaults', async () => {
     const a = (await run('scene.add_primitive', { type: 'cube', rotation: [0, 30, 0], scale: [2, 1, 1] })).id;
     await run('modifier.add', { type: 'array', count: 5, offset: [0, 0.5, 0], rotation: [0, 72, 0], pivot: [1, 0, 0], offsetSpace: 'world' });
     const doc = activeDoc(app);
@@ -337,7 +337,7 @@ describe('array: commands and project files', () => {
     expect(loaded.objects[a].modifiers).toEqual(state().objects[a].modifiers);
     expect(evaluateObject(loaded, a).mesh).toEqual(evaluateObject(state(), a).mesh);
 
-    // A file written before the array modifier could rotate.
+    // A modifier that leaves out the fields after `offset`.
     const file = JSON.parse(serializeProject(doc));
     file.objects[0].modifiers = [{ id: 'old', enabled: true, type: 'array', count: 3, offset: [2, 0, 0] }];
     const old = parseProject(JSON.stringify(file)).state;

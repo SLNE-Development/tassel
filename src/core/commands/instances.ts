@@ -437,7 +437,7 @@ export const instanceCommands = [
           // Before the first visibility key the static visibility applies, so the "hidden" key goes on frame 0 - or,
           // to leave earlier keys their say, directly before the start.
           // A key on the frame before the start does not count: it is overwritten, and may be the lone "hidden" key
-          // that earlier versions wrote.
+          // of an earlier call.
           const off = track.visible?.some((k) => k.frame < from - 1) ? from - 1 : 0;
           const fresh = [...(from > 0 ? [{ frame: off, value: false, interpolation: 'step' as const }] : []), { frame: from, value: true, interpolation: 'step' as const }];
           track.visible = replaceRange(track.visible, off, from, fresh);
