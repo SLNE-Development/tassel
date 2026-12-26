@@ -6,7 +6,8 @@ export const expected: { keys: Record<string, [ids: string, pattern: string]> } 
     'E': ['- mesh.extrude paint.tool_eraser pixel.tool_eraser', '01012101010121010000300000003000'],
     'G': ['tool.move pixel.tool_fill', '00000000000000000000100000001000'],
     'U': ['uv.unwrap_menu - pixel.tool_shape', '00000000000000001111211111112111'],
-    'Shift+G': ['- pixel.tool_gradient', '00000000000000000000100000001000'],
+    // parent.select_children (Shift+G, parenting) is new in free documents' object mode; the rest is as before.
+    'Shift+G': ['- pixel.tool_gradient parent.select_children', '20202020202020200000100000001000'],
     'M': ['- mesh.merge_menu pixel.tool_select', '01010101010101010101210101012101'],
     'V': ['- pixel.tool_move mesh.rip', '02020202020202020000100000001000'],
     'C': ['- pixel.tool_copy', '00000000000000000000100000001000'],
