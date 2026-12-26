@@ -29,7 +29,7 @@ import { initModifiers } from '../modifiers/evaluate';
 import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
-import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
+import { eulerMatrix, keyScale, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
 import { keyInterpolations } from '../types';
 import type { AnimWrite, Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
@@ -446,7 +446,7 @@ export const animCommands = [
         const track: TrackDraft = { ...own(animation.tracks, id) };
         for (const channel of channels) {
           const keys = samples.map(
-            ({ frame }, i): Key<Vec3> => ({ frame, value: poses[i][channel], interpolation: baked && i < last ? 'linear' : p.interpolation }),
+            ({ frame }, i): Key<Vec3> => ({ frame, value: channel === 'scale' ? keyScale(poses[i].scale) : poses[i][channel], interpolation: baked && i < last ? 'linear' : p.interpolation }),
           );
           track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
         }

@@ -1,6 +1,6 @@
 // Random editing of texture variables with a fixed seed, checking after every step that no face moved on its own and
 // that the exported file shows what the editor shows.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { serializeProject } from '../project';
 import { activeDoc } from '../state';
 import { cuboidFaces } from '../types';
@@ -89,12 +89,7 @@ function random(seed: number) {
 }
 
 describe('random edits of texture variables', () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it('never moves a face that was not meant and exports what is shown', async () => {
-    // Counted ids: random ones of digits only sort first in an object, so a seed would not repeat its steps.
-    let ids = 0;
-    vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `i${String(ids++).padStart(7, '0')}-0-0-0-0`);
     const other = await app(OTHER);
     const project = serializeProject(activeDoc(other.app()));
     for (let seed = 1; seed <= 30; seed++) {

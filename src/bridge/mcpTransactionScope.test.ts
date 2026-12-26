@@ -87,6 +87,21 @@ describe('rollback only touches what the batch changed', () => {
     expect(app().docs[b].future).toHaveLength(0);
   });
 
+  it('closes a document the batch opened with file_open when it rolls back', async () => {
+    await execute('document.new', { name: 'Stored' });
+    const { id: stored, json } = (await execute('document.serialize', { compact: true })) as { id: string; json: string };
+    await execute('document.close', { id: stored });
+    const first = app().activeDocId;
+    await call('history.begin_transaction', batch({ label: 'tx' }));
+    const opened = await call('files.open_project', batch({ json, path: 'C:/models/stored.tessel', name: 'stored' }));
+    const openedId = (opened.result as { id: string }).id;
+    expect(app().docs[openedId]).toBeDefined();
+    const result = await call('history.rollback_transaction', batch({ label: 'tx' }));
+    expect(result).toMatchObject({ ok: true, result: { rolledBack: true, closed: 1 } });
+    expect(app().docs[openedId]).toBeUndefined();
+    expect(app().activeDocId).toBe(first);
+  });
+
   it('does not close a document the user opened while an agent render was running', async () => {
     const first = app().activeDocId;
     await call('history.begin_transaction', batch({ label: 'tx' }));

@@ -114,6 +114,11 @@ fn status_options() -> StatusOptions {
   options
 }
 
+/// A temporary file that saving left behind after a crash: not part of the project.
+fn is_leftover(file: &Path) -> bool {
+  file.file_name().and_then(|name| name.to_str()).is_some_and(crate::files::is_temporary_file)
+}
+
 fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
   let mut options = status_options();
   let statuses = repo.statuses(Some(&mut options)).map_err(describe)?;
@@ -121,6 +126,9 @@ fn changed_files(repo: &Repository) -> Result<Vec<FileStatus>, String> {
     .iter()
     .filter_map(|entry| {
       let path = entry.path().ok()?.to_string();
+      if is_leftover(Path::new(&path)) {
+        return None;
+      }
       let (status, staged) = status_name(entry.status())?;
       Some(FileStatus { path, status, staged })
     })
@@ -478,7 +486,9 @@ pub fn commit(path: &Path, message: &str, files: Option<&[String]>, identity: Op
   let changes = match files {
     None => {
       refuse_conflicts(&index, None)?;
-      index.add_all(["*"], IndexAddOption::DEFAULT, None).map_err(describe)?;
+      // Above zero skips the file.
+      let mut skip_temporary = |file: &Path, _: &[u8]| i32::from(is_leftover(file));
+      index.add_all(["*"], IndexAddOption::DEFAULT, Some(&mut skip_temporary)).map_err(describe)?;
       index.update_all(["*"], None).map_err(describe)?;
       None
     }
@@ -571,23 +581,37 @@ pub fn fetch_all(path: &Path, token: Option<&str>) -> Result<(), String> {
     .map_err(|e| remote_error(e, "fetch"))
 }
 
-/// Fetches the current branch from `origin` and brings it up to date: fast-forward when possible,
-/// otherwise a merge commit. Nothing changes when both sides edited the same files or uncommitted
-/// changes would be overwritten; the error says which files.
-pub fn pull(path: &Path, token: Option<&str>, identity: Option<&Identity>) -> Result<PullResult, String> {
-  let repo = open(path)?;
+/// The branch a pull works on: the repository must be clean and on a branch.
+fn pull_branch(repo: &Repository) -> Result<String, String> {
   if repo.state() != RepositoryState::Clean {
     return Err(format!("The repository is in the middle of a {}; finish it with another git tool first", state_name(repo.state())));
   }
-  let (branch, detached) = current_branch(&repo);
-  let branch = match (branch, detached) {
-    (Some(branch), false) => branch,
-    _ => return Err("No branch is checked out; switch to a branch first".into()),
-  };
+  match current_branch(repo) {
+    (Some(branch), false) => Ok(branch),
+    _ => Err("No branch is checked out; switch to a branch first".into()),
+  }
+}
+
+/// First half of a pull: downloads the current branch of `origin` into `refs/remotes/origin/<branch>`.
+/// Returns the branch it fetched; `apply_fetched` must be given it. Does not touch files, the branch or the
+/// index, so it can run while the project is still being edited.
+pub fn fetch_branch(path: &Path, token: Option<&str>) -> Result<String, String> {
+  let repo = open(path)?;
+  let branch = pull_branch(&repo)?;
   let mut remote = repo.find_remote("origin").map_err(|_| "The project has no remote called \"origin\"".to_string())?;
   let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
   remote.fetch(&[refspec.as_str()], Some(&mut fetch_options(token)), None).map_err(|e| remote_error(e, "pull"))?;
-  drop(remote);
+  Ok(branch)
+}
+
+/// Second half of a pull: brings the branch up to date with what `fetch_branch` downloaded, without
+/// any network access. Checkout is safe: a file changed meanwhile that the update would overwrite stops it.
+pub fn apply_fetched(path: &Path, fetched: &str, identity: Option<&Identity>) -> Result<PullResult, String> {
+  let repo = open(path)?;
+  let branch = pull_branch(&repo)?;
+  if branch != fetched {
+    return Err("The branch changed during the pull. Pull again.".into());
+  }
 
   let Ok(theirs_id) = repo.refname_to_id(&format!("refs/remotes/origin/{branch}")) else {
     return Ok(PullResult { result: "up-to-date", branch, commit: None });

@@ -7,7 +7,7 @@ import { FACTORY_SIDECAR_REASON, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, l
 import { inheritedSummary } from '../minecraft/parents';
 import { refreshParent } from './minecraftParents';
 import { exportJavaModel, textureLocation } from '../minecraft/javaExport';
-import { pxVec3, textureSizeSchema } from '../minecraft/schema';
+import { importedImageSchema, pxVec3, textureSizeSchema } from '../minecraft/schema';
 import { validateJavaModel } from '../minecraft/validate';
 import { capabilities, isJavaVersion, javaVersions } from '../minecraft/versions';
 import { resolveGroupId } from '../refs';
@@ -229,9 +229,7 @@ export const minecraftCommands = [
       name: z.string().min(1).default('model'),
       fileName: z.string().min(1).optional().describe('Model file name without .json; default: name.'),
       version: z.string().optional(),
-      images: z
-        .record(z.string(), z.object({ data: z.string().min(1), width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) }))
-        .optional(),
+      images: z.record(z.string(), importedImageSchema).optional(),
       sourcePath: z.string().optional().describe('The file the model was read from, for finding its parent models and textures.'),
       parent: z.enum(parentModes).default('show'),
       activate: z.boolean().default(true),
