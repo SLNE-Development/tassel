@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { BAKE_CANCELLED, cancelBake, defaultDistance, useBakeProgress } from '../../bake';
 import { evaluateObject } from '../../core/modifiers/evaluate';
+import { bakeSampleCounts, bakeSizes } from '../../core/workDefaults';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { Segmented, Switch } from '../controls';
@@ -14,8 +15,8 @@ import { useBakeDialog } from './bakeStore';
 
 type BakeType = 'normal' | 'ao';
 
-const sizes = [256, 512, 1024, 2048, 4096] as const;
-const sampleCounts = [16, 32, 64, 128, 256] as const;
+const sizes = bakeSizes;
+const sampleCounts = bakeSampleCounts;
 /** Below this share of texels with a source, the result gets a warning. */
 const LOW_COVERAGE = 0.9;
 
@@ -90,8 +91,9 @@ function BakeBody({ targetId }: { targetId: string }) {
   const [type, setType] = useState<BakeType>('normal');
   // Both lists start with the other selected objects: the usual way to say "bake these onto that".
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(state.selection.filter((id) => id !== targetId)));
-  const [size, setSize] = useState<number>(1024);
-  const [samples, setSamples] = useState<number>(64);
+  // The size and the samples start from the settings (bakeSize, bakeSamples).
+  const [size, setSize] = useState<number>(() => useApp.getState().preferences.bakeSize);
+  const [samples, setSamples] = useState<number>(() => useApp.getState().preferences.bakeSamples);
   /** Ray lengths the user set; null follows the default, which depends on the objects. */
   const [maxDistance, setMaxDistance] = useState<number | null>(null);
   const [aoDistance, setAoDistance] = useState<number | null>(null);

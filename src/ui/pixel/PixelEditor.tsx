@@ -10,7 +10,6 @@ import { pixelSession } from './pixelSession';
 import { frameRect, pixelTools, type PixelPointer } from './pixelTools';
 import { shownFrame, usePixel } from './pixelStore';
 
-const GRID_MIN_ZOOM = 6;
 const TILE_ALPHA = 0.45;
 
 interface Palette {
@@ -221,7 +220,7 @@ export function PixelEditor() {
       ctx!.globalAlpha = 1;
 
       // Pixel grid.
-      if (state.grid && z >= GRID_MIN_ZOOM) {
+      if (state.grid && z >= useApp.getState().preferences.pixelGridZoom) {
         const x0 = Math.max(0, Math.floor(-fx / z));
         const x1 = Math.min(w, Math.ceil((size.w - fx) / z));
         const y0 = Math.max(0, Math.floor(-fy / z));

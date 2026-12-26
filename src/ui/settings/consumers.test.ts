@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { defaultLocal } from '../../app/localSettings';
 import { defaultPreferences, preferencesSchema } from '../../core/preferences';
+import { defaultRenderSettings } from '../../core/render';
 import { fieldsOf, settings } from './registry';
 
 // Every setting of the 3D view and the navigation page has to do something: this table names the module that reads
@@ -71,6 +72,60 @@ const localConsumers: Record<string, readonly string[]> = {
 
 /** `cloneFolder` (the GitHub dialog) is older than this table and read by its dialog. */
 const olderLocal = ['cloneFolder'];
+
+// The textures, rendering and Minecraft pages: the module that reads each field (behaviour is tested in
+// workDefaults.test.ts, renderDefaults.test.ts, snapping.test.ts, DisplayView.test.ts and the stores' own tests).
+const textureConsumers: Record<string, readonly string[]> = {
+  paintBrushSize: ['src/ui/paint/paintStore.ts'],
+  paintOpacity: ['src/ui/paint/paintStore.ts'],
+  paintHardness: ['src/ui/paint/paintStore.ts'],
+  paintColor: ['src/ui/paint/paintStore.ts'],
+  paintTextureSize: ['src/ui/paint/paintStore.ts'],
+  pixelBrushSize: ['src/ui/pixel/pixelStore.ts'],
+  pixelBrushShape: ['src/ui/pixel/pixelStore.ts'],
+  pixelPerfect: ['src/ui/pixel/pixelStore.ts'],
+  pixelGrid: ['src/ui/pixel/pixelStore.ts'],
+  pixelGridZoom: ['src/ui/pixel/PixelEditor.tsx'],
+  pixelTiled: ['src/ui/pixel/pixelStore.ts'],
+  uvBackground: ['src/ui/uv/uvStore.ts'],
+  uvSplit: ['src/ui/uv/uvStore.ts'],
+  libraryThumbSize: ['src/ui/library/TextureLibraryPanel.tsx'],
+};
+
+const renderConsumers: Record<string, readonly string[]> = {
+  renderWidth: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
+  renderHeight: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
+  renderSamples: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
+  renderEnvironment: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
+  renderFormat: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
+  bakeSize: ['src/ui/bake/BakeDialog.tsx'],
+  bakeSamples: ['src/ui/bake/BakeDialog.tsx'],
+};
+
+const minecraftConsumers: Record<string, readonly string[]> = {
+  minecraftAssets: ['src/mcassets/index.ts'],
+  previewSkin: ['src/viewport/preview/controller.ts'],
+  previewPlayer: ['src/viewport/preview/controller.ts'],
+  previewCraftingTable: ['src/viewport/preview/controller.ts'],
+  newModelTextureWidth: ['src/ui/minecraft/NewDocDialog.tsx'],
+  newModelTextureHeight: ['src/ui/minecraft/NewDocDialog.tsx'],
+  minecraftSnapMove: ['src/viewport/snapping.ts', 'src/viewport/engine.ts#gizmoSnap('],
+  minecraftSnapRotate: ['src/viewport/snapping.ts', 'src/viewport/engine.ts#gizmoSnap('],
+  displaySlot: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayThirdPerson: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayHandAngle: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayHeadAngle: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayFirstPerson: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayGround: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayGroundAnimation: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayFrame: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayShelf: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayShelfAlign: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+  displayGui: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],
+};
+
+/** The Minecraft page also has the parent mode (local, read when a Java model with a parent is opened). */
+const minecraftLocal: Record<string, readonly string[]> = { parentMode: ['src/ui/modelImport/modelImportFlows.ts'] };
 
 function reads(field: string, entry: string): string | null {
   // "file": reads the field by name; "file#token": calls the helper or reads the member.
@@ -177,5 +232,79 @@ describe('the viewport and navigation settings', () => {
       invertOrbit: false,
       zoomToCursor: false,
     });
+  });
+});
+
+describe('the textures, rendering and Minecraft settings', () => {
+  const rows = settings.filter((s) => s.category === 'textures' || s.category === 'rendering' || s.category === 'minecraft');
+  const preferenceFields = rows.filter((s) => s.store === 'preferences').flatMap(fieldsOf);
+  const tables = { ...textureConsumers, ...renderConsumers, ...minecraftConsumers };
+
+  it('are all in the tables of what reads them, and the tables have nothing else', () => {
+    expect(Object.keys(tables).sort()).toEqual([...new Set(preferenceFields)].sort());
+    expect(Object.keys(minecraftLocal).sort()).toEqual(rows.filter((s) => s.store === 'local').flatMap(fieldsOf).sort());
+  });
+
+  it('are each read by the module the table names', () => {
+    const problems = [...Object.entries(tables), ...Object.entries(minecraftLocal)].flatMap(([field, files]) => files.flatMap((entry) => reads(field, entry) ?? []));
+    expect(problems).toEqual([]);
+  });
+
+  it('keep today\'s behaviour as the default', () => {
+    expect(defaultPreferences).toMatchObject({
+      paintBrushSize: 32,
+      paintOpacity: 1,
+      paintHardness: 0.8,
+      paintColor: '#c2452d',
+      paintTextureSize: 1024,
+      pixelBrushSize: 1,
+      pixelBrushShape: 'square',
+      pixelPerfect: false,
+      pixelGrid: true,
+      pixelGridZoom: 6,
+      pixelTiled: false,
+      uvBackground: 'texture',
+      uvSplit: 0.5,
+      libraryThumbSize: 'medium',
+      bakeSize: 1024,
+      bakeSamples: 64,
+      newModelTextureWidth: 16,
+      newModelTextureHeight: 16,
+      minecraftSnapMove: 1,
+      minecraftSnapRotate: 22.5,
+      previewPlayer: false,
+      previewCraftingTable: false,
+      previewSkin: '',
+    });
+  });
+
+  it('start the render settings of a new document with the ones the command always made', () => {
+    expect(defaultPreferences).toMatchObject({
+      renderWidth: defaultRenderSettings.output.width,
+      renderHeight: defaultRenderSettings.output.height,
+      renderSamples: defaultRenderSettings.output.samples,
+      renderFormat: defaultRenderSettings.output.format,
+      renderEnvironment: defaultRenderSettings.environment.preset,
+    });
+  });
+
+  it('have the defaults of the commands and stores they stand for', async () => {
+    const { commandsById } = await import('../../core/commands');
+    const param = (command: string, name: string) => {
+      const shape = (commandsById.get(command)!.params as unknown as { shape: Record<string, { parse(value: undefined): unknown }> }).shape;
+      return shape[name].parse(undefined);
+    };
+    expect(param('bake.normal', 'size')).toBe(defaultPreferences.bakeSize);
+    expect(param('bake.ao', 'size')).toBe(defaultPreferences.bakeSize);
+    expect(param('bake.ao', 'samples')).toBe(defaultPreferences.bakeSamples);
+    expect(param('document.new', 'textureSize')).toEqual([defaultPreferences.newModelTextureWidth, defaultPreferences.newModelTextureHeight]);
+    expect(param('document.new', 'render')).toBeUndefined();
+  });
+
+  it('are fields of the preferences with a default, so that MCP can set them and an export carries them', () => {
+    for (const field of Object.keys(tables)) {
+      expect(Object.keys(preferencesSchema.shape), field).toContain(field);
+      expect(defaultPreferences, field).toHaveProperty(field);
+    }
   });
 });

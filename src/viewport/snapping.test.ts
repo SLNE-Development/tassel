@@ -11,6 +11,22 @@ describe('Minecraft gizmo snapping', () => {
   });
 });
 
+describe('the steps of Minecraft snapping from the settings', () => {
+  const steps = { minecraftSnapMove: 2, minecraftSnapRotate: 45 };
+
+  it('scale the pixel and the angle, and Shift and Ctrl take their share of them', () => {
+    expect(snapSteps(false, false, steps)).toEqual({ translation: 2 / 16, rotation: 45 });
+    expect(snapSteps(true, false, steps)).toEqual({ translation: 2 / 64, rotation: 11.25 });
+    expect(snapSteps(false, true, steps).rotation).toBeCloseTo(4.5);
+  });
+
+  it('are read by the gizmo of a Minecraft document, and left out of free ones', () => {
+    const settings = { freeSnap: false, freeSnapMove: 0.1, freeSnapRotate: 15, freeSnapScale: 0.1, ...steps };
+    expect(gizmoSnap(true, settings, { shift: false, ctrl: false })).toEqual({ translation: 2 / 16, rotation: 45, scale: null });
+    expect(gizmoSnap(false, settings, { shift: false, ctrl: false })).toBeNull();
+  });
+});
+
 const free = (changes: Partial<FreeSnapSettings> = {}): FreeSnapSettings => ({ freeSnap: false, freeSnapMove: 0.1, freeSnapRotate: 15, freeSnapScale: 0.1, ...changes });
 
 describe('snapping in free documents', () => {

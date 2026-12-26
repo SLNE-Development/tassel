@@ -52,7 +52,11 @@ describe('the settings registry', () => {
       if (def.store === 'external') expect(def.field, def.id).toBeUndefined();
       else expect(def.field, def.id).toBeTruthy();
     }
-    expect(visibleCategories).toEqual(['appearance', 'layout', 'viewport', 'navigation', 'editing', 'files', 'minecraft', 'ai', 'shortcuts', 'updates']);
+    expect(visibleCategories).toEqual(['appearance', 'layout', 'viewport', 'navigation', 'editing', 'files', 'textures', 'rendering', 'minecraft', 'ai', 'shortcuts', 'updates']);
+  });
+
+  it('exempts only what the user made: every other field has a setting', () => {
+    expect(Object.keys(exemptFields).sort()).toEqual([...keptOnReset].sort());
   });
 
   it('lets the theme editor reach every colour of a theme', () => {

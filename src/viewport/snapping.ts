@@ -19,10 +19,18 @@ const PIXEL = 1 / 16;
  * Moving snaps to whole model pixels, rotating to 22.5 degrees. Shift makes the steps a quarter as big
  * (a quarter pixel, 5.625 degrees), Ctrl a tenth (a tenth of a pixel, 2.25 degrees); Ctrl wins over Shift.
  */
-export function snapSteps(shift: boolean, ctrl: boolean): SnapSteps {
+export function snapSteps(shift: boolean, ctrl: boolean, base: MinecraftSnapSettings = minecraftSnapDefaults): SnapSteps {
   const factor = ctrl ? 0.1 : shift ? 0.25 : 1;
-  return { translation: PIXEL * factor, rotation: 22.5 * factor };
+  return { translation: PIXEL * base.minecraftSnapMove * factor, rotation: base.minecraftSnapRotate * factor };
 }
+
+/** The steps of snapping in Minecraft documents (preferences): model pixels and degrees. */
+export interface MinecraftSnapSettings {
+  minecraftSnapMove: number;
+  minecraftSnapRotate: number;
+}
+
+const minecraftSnapDefaults: MinecraftSnapSettings = { minecraftSnapMove: 1, minecraftSnapRotate: 22.5 };
 
 /** The settings of snapping in free documents (preferences). */
 export interface FreeSnapSettings {
@@ -31,6 +39,9 @@ export interface FreeSnapSettings {
   freeSnapRotate: number;
   freeSnapScale: number;
 }
+
+/** What `gizmoSnap` reads from the preferences; the Minecraft steps are the ones of the factory settings when not given. */
+export type SnapSettings = FreeSnapSettings & Partial<MinecraftSnapSettings>;
 
 /**
  * The steps of a free document: none while snapping is off, the three set steps while it is on. Holding the key
@@ -43,8 +54,8 @@ export function freeSnapSteps(settings: FreeSnapSettings, invert: boolean): Gizm
 }
 
 /** What the gizmo snaps to in a document: the pixel grid of a Minecraft one, the settings' steps in a free one. */
-export function gizmoSnap(minecraft: boolean, settings: FreeSnapSettings, keys: { shift: boolean; ctrl: boolean }): GizmoSnap | null {
-  if (minecraft) return { ...snapSteps(keys.shift, keys.ctrl), scale: null };
+export function gizmoSnap(minecraft: boolean, settings: SnapSettings, keys: { shift: boolean; ctrl: boolean }): GizmoSnap | null {
+  if (minecraft) return { ...snapSteps(keys.shift, keys.ctrl, { minecraftSnapMove: settings.minecraftSnapMove ?? minecraftSnapDefaults.minecraftSnapMove, minecraftSnapRotate: settings.minecraftSnapRotate ?? minecraftSnapDefaults.minecraftSnapRotate }), scale: null };
   return freeSnapSteps(settings, keys.ctrl);
 }
 

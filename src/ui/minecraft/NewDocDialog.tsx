@@ -1,8 +1,10 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Box, Shapes, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { execute } from '../../app/store';
+import { execute, useApp } from '../../app/store';
+import type { Preferences } from '../../core/preferences';
 import { DEFAULT_VERSION, javaVersions } from '../../core/minecraft/versions';
+import { newDocumentRender } from '../renderDefaults';
 import type { DocFormat } from '../../core/types';
 import { useT } from '../../i18n';
 import { PickMenu, Switch } from '../controls';
@@ -17,7 +19,13 @@ const inputClass =
   'h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';
 
 /** The settings a new Minecraft Java document starts with; also what the dialog resets to. */
-const initialJava = { fileName: '', parent: '', ambientOcclusion: true, textureSize: [16, 16] as [number, number], version: DEFAULT_VERSION };
+export const initialJava = (preferences: Preferences) => ({
+  fileName: '',
+  parent: '',
+  ambientOcclusion: true,
+  textureSize: [preferences.newModelTextureWidth, preferences.newModelTextureHeight] as [number, number],
+  version: DEFAULT_VERSION,
+});
 
 function FormatCard({ icon, title, description, selected, onSelect }: { icon: ReactNode; title: string; description: string; selected: boolean; onSelect(): void }) {
   return (
@@ -42,14 +50,17 @@ function FormatCard({ icon, title, description, selected, onSelect }: { icon: Re
 function NewDocBody({ close }: { close(): void }) {
   const t = useT().mc.newDoc;
   const [format, setFormat] = useState<DocFormat>('free');
-  const [java, setJava] = useState(initialJava);
-  const patch = (changes: Partial<typeof initialJava>) => setJava((j) => ({ ...j, ...changes }));
+  // The texture size starts from the settings (newModelTextureWidth / newModelTextureHeight).
+  const [java, setJava] = useState(() => initialJava(useApp.getState().preferences));
+  const patch = (changes: Partial<ReturnType<typeof initialJava>>) => setJava((j) => ({ ...j, ...changes }));
 
   const create = () => {
     close();
+    // Every new document starts with the render settings of the settings window; a Minecraft one also with its own.
+    const render = newDocumentRender(useApp.getState().preferences);
     const params =
       format === 'free'
-        ? undefined
+        ? render && { render }
         : {
             format,
             ...(java.fileName.trim() ? { fileName: java.fileName.trim() } : {}),
@@ -57,6 +68,7 @@ function NewDocBody({ close }: { close(): void }) {
             ambientOcclusion: java.ambientOcclusion,
             textureSize: java.textureSize,
             version: java.version,
+            ...(render ? { render } : {}),
           };
     execute('document.new', params).catch(notifyError);
   };
