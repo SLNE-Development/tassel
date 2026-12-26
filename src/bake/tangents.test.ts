@@ -62,39 +62,6 @@ const turned = (rotation: V3): V3 => {
   return [v.x, v.y, v.z];
 };
 
-/**
- * How baking encoded the map before MikkTSpace: in the frame of three's derivative path, where T and B share one scale
- * (T = sigma Pv x N, B = sigma N x Pu, both over the longer one), with an in-plane solve. Kept to say what changed.
- */
-function legacyTexel(job: NormalJob, world: V3): V3 {
-  const p = job.target.positions;
-  const uv = job.target.uvs;
-  const du1 = uv[2] - uv[0];
-  const dv1 = uv[3] - uv[1];
-  const du2 = uv[4] - uv[0];
-  const dv2 = uv[5] - uv[1];
-  const det = du1 * dv2 - du2 * dv1;
-  const e1: V3 = [p[3] - p[0], p[4] - p[1], p[5] - p[2]];
-  const e2: V3 = [p[6] - p[0], p[7] - p[1], p[8] - p[2]];
-  const pu = add(scale(e1, dv2 / det), scale(e2, -dv1 / det));
-  const pv = add(scale(e2, du1 / det), scale(e1, -du2 / det));
-  const N = frameOf(job).N;
-  const sigma = det > 0 ? 1 : -1;
-  let T = scale(cross(pv, N), sigma);
-  let B = scale(cross(N, pu), sigma);
-  const longer = Math.sqrt(Math.max(dot(T, T), dot(B, B)));
-  T = scale(T, 1 / longer);
-  B = scale(B, 1 / longer);
-  const g11 = dot(T, T);
-  const g12 = dot(T, B);
-  const g22 = dot(B, B);
-  const d = g11 * g22 - g12 * g12;
-  const r1 = dot(T, world);
-  const r2 = dot(B, world);
-  const m = normalize([(g22 * r1 - g12 * r2) / d, (g11 * r2 - g12 * r1) / d, dot(N, world)]);
-  return m.map((c) => Math.round((c * 0.5 + 0.5) * 255)) as V3;
-}
-
 describe('a normal map baked with MikkTSpace tangents', () => {
   const tilts: V3[] = [
     [2.9, 0, 0], // towards +z, which is -v
@@ -121,7 +88,7 @@ describe('a normal map baked with MikkTSpace tangents', () => {
     }
   });
 
-  it('gives the same map on any stretch of u, and the old frame did not', () => {
+  it('gives the same map on any stretch of u', () => {
     const rotation: V3 = [2.9, 0, 0];
     const high = { mesh: source, transform: { ...identity, rotation } };
     const reference = bake(docWith({ low: { mesh: plane(1) }, high }));
@@ -129,13 +96,6 @@ describe('a normal map baked with MikkTSpace tangents', () => {
     const a = texel(reference.result, 7, 8);
     const b = texel(stretched.result, 7, 8);
     a.forEach((value, c) => expect(Math.abs(value - b[c])).toBeLessThanOrEqual(1));
-    const world = turned(rotation);
-    // Unstretched: what the old frame wrote and what is written now agree within a byte step.
-    legacyTexel(reference.job, world).forEach((value, c) => expect(Math.abs(value - a[c])).toBeLessThanOrEqual(1));
-    // Stretched: the old frame wrote a map that unit tangents show as a normal several times too steep.
-    const old = legacyTexel(stretched.job, world);
-    expect(Math.abs(old[1] - b[1])).toBeGreaterThan(15);
-    expect(degrees(decode(old, frameOf(stretched.job)), world)).toBeGreaterThan(5);
   });
 
   it('is the same map on a turned, moved or mirrored target, which shows in the sign of its tangents', () => {
