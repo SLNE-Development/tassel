@@ -22,7 +22,7 @@ function Color() {
   const t = useT().paint;
   return (
     <>
-      <div className="w-27 shrink-0">
+      <div className="w-[calc(6.75rem*var(--font-scale))] shrink-0">
         <ColorField label={t.color} value={color} onCommit={(next) => void set({ color: next })} onScrub={(next) => set({ color: next })} onScrubEnd={noop} />
       </div>
       {recent.length > 0 && (

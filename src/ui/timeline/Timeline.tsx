@@ -812,7 +812,7 @@ function RowsSwitch() {
   return (
     // Switching must not drag the panel.
     // In a narrow strip (the container is the tab strip, see Dock.tsx) the names are icons, so that nothing covers the tab title.
-    <div data-no-dock-drag className="w-14 @[22rem]:w-[12.5rem]" title={mode === 'all' ? t.allTip : t.selectionTip}>
+    <div data-no-dock-drag className="w-14 @[22rem]:w-[calc(12.5rem*var(--font-scale))]" title={mode === 'all' ? t.allTip : t.selectionTip}>
       <Segmented
         label={t.label}
         value={mode}

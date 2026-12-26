@@ -108,8 +108,9 @@ function Canvas({ label }: { label: string }) {
 
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-5">
-      <div className="pointer-events-auto flex max-w-[17rem] flex-col items-center rounded-xl border border-line bg-panel/90 px-5 py-4 text-center backdrop-blur-sm">
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-3">
+      {/* Taller than the view (narrow window, large text): the card scrolls instead of being cut off. */}
+      <div className="pointer-events-auto flex max-h-full max-w-[17rem] flex-col overflow-y-auto items-center rounded-xl border border-line bg-panel/90 px-5 py-4 text-center backdrop-blur-sm">
         {icon}
         <h2 className="mt-2.5 text-[calc(13.5px*var(--font-scale))] font-semibold text-text">{title}</h2>
         {children}
