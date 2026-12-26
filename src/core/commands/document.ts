@@ -3,6 +3,7 @@ import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures, type SkipCode } from './library';
 import { docFormat } from '../formats';
+import { defaultRenderSettings, mergeRenderSettings, renderSettingsPatchShape, type RenderSettingsPatch } from '../render';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
 import { forgetRevisions, rememberRevision, revisionOf, sameFileContent } from '../savedState';
@@ -96,10 +97,17 @@ export const documentCommands = [
         .string()
         .default(javaVersions[javaVersions.length - 1].id)
         .describe(`minecraft_java only: target Minecraft Java version, one of ${javaVersions.map((v) => v.id).join(', ')}.`),
+      render: z
+        .object({ environment: renderSettingsPatchShape.environment, sun: renderSettingsPatchShape.sun, output: renderSettingsPatchShape.output })
+        .optional()
+        .describe('Render settings the document starts with (same fields as render_set_settings; only environment, sun and output). Default: the default render settings.'),
     }),
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
-      if (p.format === 'free') return { ...open(ctx, createDoc(name), p.activate, p.locked), format: p.format };
+      const render = p.render ? mergeRenderSettings(defaultRenderSettings, p.render as RenderSettingsPatch) : undefined;
+      // No check for settings that cannot work together: the start has no background, so jpeg is always fine.
+      const start: DocState = render ? { ...emptyDocState, render } : emptyDocState;
+      if (p.format === 'free') return { ...open(ctx, createDoc(name, start), p.activate, p.locked), format: p.format };
       if (!isJavaVersion(p.version)) throw new Error(`Unknown Minecraft Java version "${p.version}". Known: ${javaVersions.map((v) => v.id).join(', ')}`);
       const java = defaultJavaSettings({
         version: p.version,
@@ -108,7 +116,7 @@ export const documentCommands = [
         ambientOcclusion: p.ambientOcclusion,
         textureSize: p.textureSize,
       });
-      const state: DocState = { ...emptyDocState, format: p.format, java };
+      const state: DocState = { ...start, format: p.format, java };
       return { ...open(ctx, createDoc(name, state), p.activate, p.locked), format: p.format };
     },
   }),

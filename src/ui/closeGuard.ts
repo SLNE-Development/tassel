@@ -5,6 +5,7 @@ import { useApp } from '../app/store';
 import { cancelDiskQuestion } from '../bridge/saveGuard';
 import { busyWork } from '../app/updater';
 import { documentName } from '../i18n';
+import { flushLayout } from './layout/layoutStore';
 import type { SaveAllResult } from './saveAll';
 import { notifyError } from './toast';
 import { useUi } from './uiStore';
@@ -95,7 +96,7 @@ export function installCloseGuard(): void {
   getCurrentWindow()
     .onCloseRequested((event) => {
       const decision = currentCloseDecision(useCrashState.getState().crashed);
-      if (decision === 'close') return;
+      if (decision === 'close') return flushLayout();
       event.preventDefault();
       if (decision === 'quit-dialog') openQuitDialog();
       else useCrashState.setState((s) => ({ closeRequests: s.closeRequests + 1 }));
@@ -111,6 +112,7 @@ export function reloadNow(): void {
 
 /** Closes the window without asking again. */
 export function quitNow(): void {
+  flushLayout();
   leaving = true;
   getCurrentWindow()
     .destroy()

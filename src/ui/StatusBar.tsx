@@ -174,7 +174,7 @@ function Mcp() {
 
 export function StatusBar() {
   return (
-    <footer className="flex h-6.5 items-center gap-3 border-t border-line bg-panel pr-2 pl-3 text-[calc(12px*var(--font-scale))]">
+    <footer className="flex h-6.5 shrink-0 items-center gap-3 bg-ink pr-2 pl-3 text-[calc(12px*var(--font-scale))]">
       <Mode />
       <div className="flex-1" />
       <Totals />

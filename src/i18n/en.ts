@@ -1,11 +1,14 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
-import type { Dictionary } from './de';
+import type { Dictionary, HintPart } from './de';
 import { clipsEn } from './clips.en';
 import { parentingEn } from './parenting.en';
 import { rigEn } from './rig.en';
+import { settingsEn } from './settings.en';
+import { shortcutsEn } from './shortcuts.en';
 import { studioCommandTitles, studioEn } from './studio.en';
+import { workbenchCommandTitles, workbenchEn } from './workbench.en';
 import { viewportNoticesEn } from './viewportNotices.en';
 import { weightPaintEn } from './weightPaint.en';
 
@@ -41,6 +44,8 @@ export const en: Dictionary = {
     Shift: 'Shift',
     Alt: 'Alt',
     Delete: 'Del',
+    Escape: 'Esc',
+    Backspace: 'Backspace',
     NumpadAdd: 'Num +',
     NumpadSubtract: 'Num −',
     NumpadDecimal: 'Num .',
@@ -57,7 +62,6 @@ export const en: Dictionary = {
   activity: {
     title: 'Activity',
     toggle: 'Activity / Renders',
-    close: 'Close activity',
     empty: 'Nothing is running. Renders, batches, checks and imports - also those of the agent - show up here with their progress.',
     clearFinished: 'Remove finished',
     kinds: { render: 'Render', batch: 'Batch', generator: 'Generator', check: 'Check', import: 'Import', save: 'Save', update: 'Update', other: 'Task' },
@@ -85,7 +89,7 @@ export const en: Dictionary = {
     helpMenu: 'Help',
     nothingClosed: 'No closed tab to reopen',
     copied: (n) => (n === 1 ? '1 object copied' : `${num(n)} objects copied`),
-    clipboardEmpty: 'Nothing to paste - copy objects with Ctrl+C first',
+    clipboardEmpty: (copyKey?: string) => (copyKey ? `Nothing to paste - copy objects with ${copyKey} first` : 'Nothing to paste - copy objects first'),
     pasteNotes: (n) => (n === 1 ? 'Pasted with 1 note' : `Pasted with ${num(n)} notes`),
     reopenClosed: 'Reopen closed tab',
     nextTab: 'Next tab',
@@ -96,7 +100,7 @@ export const en: Dictionary = {
     rename: 'Rename',
     repeatRender: 'Repeat last render',
     noLastRender: 'No render yet',
-    noLastRenderHint: 'Render a picture first; Ctrl+Shift+R then repeats it with the same settings.',
+    noLastRenderHint: (repeatKey?: string) => (repeatKey ? `Render a picture first; ${repeatKey} then repeats it with the same settings.` : 'Render a picture first; "Repeat last render" then repeats it with the same settings.'),
     renderRepeated: 'Render repeated',
     backSecond: 'One second back',
     forwardSecond: 'One second forward',
@@ -109,18 +113,7 @@ export const en: Dictionary = {
 
   keymap: {
     title: 'Keyboard shortcuts',
-    search: 'Search command or key …',
-    none: 'No matching commands.',
-    resetAll: 'Reset all',
-    hint: 'Press +, then the keys; Esc cancels.',
-    conflict: 'used twice',
-    conflictWith: (list) => `Same key as: ${list}`,
-    remove: (combo) => `Remove ${combo}`,
-    add: 'Add shortcut',
-    pressKeys: 'Press keys …',
     resetOne: 'Restore default',
-    prefLabel: 'All shortcuts',
-    edit: 'Edit …',
   },
 
   updates: {
@@ -314,6 +307,8 @@ export const en: Dictionary = {
     uv: 'UV',
     paint: 'Paint',
     display: 'Display',
+    animation: 'Animation',
+    render: 'Render',
   },
 
   views: {
@@ -354,6 +349,10 @@ export const en: Dictionary = {
     tabs: 'Panels in this group',
     resizeColumn: 'Sidebar width',
     resizeGroups: 'Panel height',
+    moveBottom: 'Move to the Bottom',
+    bottomArea: 'Bottom area',
+    resizeBottom: 'Bottom area height',
+    resizeWidths: 'Panel width',
     resizeHint: 'Drag to resize, double-click to reset',
   },
 
@@ -362,15 +361,7 @@ export const en: Dictionary = {
   },
 
   preferences: {
-    title: 'Preferences',
-    reset: 'Reset to defaults',
-    appearance: 'Appearance',
-    theme: 'Theme',
-    themes: {
-      dark: 'Dark',
-      light: 'Light',
-      system: 'System',
-    },
+    title: 'Settings',
     accent: 'Accent color',
     accents: {
       brass: 'Brass',
@@ -383,16 +374,13 @@ export const en: Dictionary = {
     accentCustom: 'Pick a custom color',
     uiScale: 'UI scale',
     fontScale: 'Text size',
-    language: 'Language',
     languageLabel: 'Interface language',
-    viewport: 'Viewport',
     showGrid: 'Grid',
     showAxes: 'Axes',
     fieldOfView: 'Field of view',
     orbitSpeed: 'Orbit speed',
     zoomSpeed: 'Zoom speed',
     invertZoom: 'Invert zoom',
-    editing: 'Editing',
     undoSteps: 'Undo steps',
     undoStepsField: 'Steps',
     undoStepsHint: 'per document',
@@ -415,10 +403,15 @@ export const en: Dictionary = {
     addObject: 'Add Object',
     shading: 'Shading',
     meshTools: 'Mesh tools',
+    keyframes: 'Keyframes',
   },
 
   viewport: {
-    emptyScene: { before: 'The scene is empty. Press ', between: ' to add an object or ', after: ' to browse all commands.' },
+    emptyScene: (addKey?: string, paletteKey?: string): HintPart[] => [
+      'The scene is empty. ',
+      ...(addKey ? ['Press ', { key: addKey }, ' to add an object'] : ['Use “Add” in the menu bar to add an object']),
+      ...(paletteKey ? [addKey ? ' or ' : ', or press ', { key: paletteKey }, ' to browse all commands.'] : ['.']),
+    ],
     upcoming: {
       paint: { phase: 'coming in phase 4', text: 'This is where you will paint color and material straight onto the model.' },
     },
@@ -440,7 +433,7 @@ export const en: Dictionary = {
     objects: 'Objects',
     hide: (name) => `Hide ${name}`,
     show: (name) => `Show ${name}`,
-    empty: { before: 'No objects yet. Press ', after: ' to add the first one.' },
+    empty: (addKey?: string): HintPart[] => (addKey ? ['No objects yet. Press ', { key: addKey }, ' to add the first one.'] : ['No objects yet. Use “Add” in the menu bar to add the first one.']),
   },
 
   grouping: {
@@ -471,11 +464,10 @@ export const en: Dictionary = {
     title: 'Properties',
     activeOf: (selected) => `active of ${num(selected)} objects`,
     selectHint: 'Select an object to see its name, transform and mesh data.',
-    emptyHint: (addKey) => `The name, transform and mesh data of the selected object appear here. Press ${addKey} to add one.`,
+    emptyHint: (addKey) => `The name, transform and mesh data of the selected object appear here. ${addKey ? `Press ${addKey} to add one.` : 'Use “Add” in the menu bar to add one.'}`,
     position: 'Position',
     rotation: 'Rotation',
     scale: 'Scale',
-    mesh: 'Mesh',
     vertices: 'Vertices',
     edges: 'Edges',
     faces: 'Faces',
@@ -749,6 +741,9 @@ export const en: Dictionary = {
     imageHint: 'The first stroke puts a layer of its own over the image.',
     addLayer: 'Add layer',
     removeLayer: 'Delete layer',
+    layerRowRemove: 'Delete the layer in focus (layer list)',
+    layerRowRename: 'Rename the layer in focus (layer list)',
+    layerRowRenamePixel: 'Rename the layer in focus (pixel layer list)',
     mergeDown: 'Merge down',
     flatten: 'Flatten to one layer',
     showLayer: (name: string) => `Show “${name}”`,
@@ -930,8 +925,9 @@ export const en: Dictionary = {
   paletteConfirm: {
     resetPreferencesTitle: 'Reset all preferences?',
     resetPreferencesText:
-      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source, and display presets all go back to their defaults. Open documents are not changed.',
+      'Appearance (theme, language, scales, accent colour), viewport (grid, axes, camera, field of view), undo steps, preview and Minecraft assets source all go back to their defaults. Own themes, camera angles and display presets are kept. Open documents are not changed.',
     resetPreferencesConfirm: 'Reset preferences',
+    resetFieldsText: (fields: readonly string[]) => `These preferences go back to their defaults: ${fields.join(', ')}. Open documents are not changed.`,
   },
 
   dialogs: {
@@ -1025,13 +1021,22 @@ export const en: Dictionary = {
   },
 
   knife: {
-    hint: 'Knife: click vertices, edges or faces. Enter cuts, Backspace removes the last point, Esc or right click cancels.',
+    /** The keys are the labels of the user's current shortcuts; one that was taken away is left out. */
+    hint: (keys: { confirm?: string; back?: string; cancel?: string }) =>
+      `Knife: click vertices, edges or faces. ${[
+        keys.confirm && `${keys.confirm} cuts`,
+        keys.back && `${keys.back} removes the last point`,
+        `${keys.cancel ? `${keys.cancel} or ` : ''}right click cancels`,
+      ]
+        .filter(Boolean)
+        .join(', ')}.`,
     needTwoPoints: 'A cut needs at least two points.',
     refused: 'This point does not work',
     startOnOutline: 'A cut starts on a vertex or an edge, not inside a face.',
   },
   slide: {
-    hint: (percent: number) => `Slide ${percent}%: move the mouse. Click or Enter keeps it, Esc cancels.`,
+    hint: (percent: number, keys: { confirm?: string; cancel?: string }) =>
+      `Slide ${percent}%: move the mouse. Click${keys.confirm ? ` or ${keys.confirm}` : ''} keeps it${keys.cancel ? `, ${keys.cancel} cancels` : ''}.`,
     needsEdges: 'Slide works on edges: select edges (or vertices) instead of faces.',
     nothingSelected: 'Select edges or one vertex to slide.',
     notVisible: 'The selection is not in view: it has to be on screen to slide it.',
@@ -1163,6 +1168,8 @@ export const en: Dictionary = {
     title: 'Timeline',
     show: 'Timeline',
     close: 'Close timeline',
+    more: 'More tools',
+    rangeMenu: 'Frame rate and length',
     toStart: 'Jump to start',
     toEnd: 'Jump to end',
     previousKey: 'Previous keyframe',
@@ -1187,7 +1194,8 @@ export const en: Dictionary = {
     ruler: 'Time ruler',
     keys: 'Keyframes',
     fit: 'Show whole animation',
-    empty: 'No keyframes yet. Select an object, pick a frame in the ruler and press K to insert the first one.',
+    empty: (setKey?: string) =>
+      `No keyframes yet. Select an object, pick a frame in the ruler and ${setKey ? `press ${setKey}` : 'use "Insert keyframe"'} to insert the first one.`,
     keyAt: (row, frame) => `${row}, keyframe on frame ${frame}`,
     nothingToKey: 'Nothing selected',
     nothingToKeyHint: 'Select the objects whose pose should get a keyframe.',
@@ -1201,7 +1209,6 @@ export const en: Dictionary = {
   projects: {
     title: 'Projects',
     togglePanel: 'Show/Hide Projects',
-    close: 'Hide projects',
     github: 'GitHub…',
     githubTitle: 'GitHub',
     choose: 'Choose project',
@@ -1332,7 +1339,6 @@ export const en: Dictionary = {
   history: {
     title: 'History',
     togglePanel: 'Show/Hide History',
-    close: 'Hide history',
     newDocument: 'New document',
     opened: 'Opened',
     unknown: 'Change',
@@ -1344,7 +1350,6 @@ export const en: Dictionary = {
   library: {
     title: 'Texture library',
     togglePanel: 'Show/Hide Texture Library',
-    close: 'Hide texture library',
     import: 'Import images…',
     addFolder: 'Add library folder…',
     chooseFolder: 'Choose a resource pack or assets folder',
@@ -1794,7 +1799,6 @@ export const en: Dictionary = {
   animTools: {
     title: 'Animation',
     toggle: 'Animation Tools',
-    close: 'Close animation tools',
     tabs: { presets: 'Presets', dope: 'Dope Sheet', checks: 'Checks' },
     presets: { fall: 'Fall', topple: 'Topple', pop: 'Pop', bounce: 'Bounce', wobble: 'Wobble', float: 'Float' },
     presetHints: {
@@ -1834,6 +1838,12 @@ export const en: Dictionary = {
   },
   agentTools: agentToolsEn,
   studio: studioEn,
+  /** Triggers, own commands and command dialogs (shortcuts.en.ts). */
+  shortcuts: shortcutsEn,
+  /** Themes and appearance (workbench.en.ts). */
+  workbench: workbenchEn,
+  /** The settings window (settings.en.ts). */
+  settings: settingsEn,
   parenting: parentingEn,
   rig: rigEn,
   weightPaint: weightPaintEn,
@@ -1939,12 +1949,9 @@ export const en: Dictionary = {
     filterNone: 'No object matches the filter.',
   },
   studioRender: {
-    renderer: 'Renderer',
-    renderers: { viewport: 'Viewport', studio: 'Studio', path: 'Path tracer' },
     rendererTips: {
-      viewport: 'Fast editor view',
       studio: 'Real-time renderer with shadows, sky, fog and anti-aliasing – as in studio pictures',
-      path: 'Render a photorealistic picture (F12)',
+      path: 'Render a photorealistic picture',
     },
     settings: 'Studio settings',
     preset: 'Quality',
@@ -2273,6 +2280,7 @@ export const commandTitles: Record<string, string> = {
   'app.version': 'Show Version',
   ...agentToolCommandTitles,
   ...studioCommandTitles,
+  ...workbenchCommandTitles,
   // Metadata, assets (prefabs), instance sets, areas and scatter.
   'scene.set_meta': 'Set Metadata',
   'scene.list_meta': 'List Metadata',

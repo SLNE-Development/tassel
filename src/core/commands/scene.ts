@@ -199,10 +199,11 @@ export const sceneCommands = [
       scale: vec3.default([1, 1, 1]),
       groupId: z.string().nullable().default(null).describe('Group (id or name) to add the object to. Default: top level.'),
       materialId: z.string().nullable().default(null).describe('Material (id or name) of the object. Default: none.'),
+      smooth: z.boolean().default(false).describe('Smooth shading (averaged vertex normals) instead of flat.'),
       ...primitiveShape,
     }),
     run(ctx, p) {
-      const { type, name, position, rotation, scale, groupId: groupRef, materialId: materialRef, ...shape } = p;
+      const { type, name, position, rotation, scale, groupId: groupRef, materialId: materialRef, smooth, ...shape } = p;
       const state = docState(ctx);
       const groupId = groupRef === null ? null : resolveGroupId(state, groupRef);
       const materialId = materialRef === null ? null : resolveMaterialId(state, materialRef);
@@ -214,7 +215,7 @@ export const sceneCommands = [
         transform: { position, rotation, scale },
         mesh,
         modifiers: [],
-        smooth: false,
+        smooth,
         groupId,
         materialId,
       };

@@ -24,7 +24,7 @@ export function ObjectKindIcon({ id, selected, visible }: { id: string; selected
   const expanded = useSceneUi((s) => Boolean(s.expandedSets[id]));
   const t = useT();
   const Icon = kind === 'set' ? Boxes : kind === 'asset' ? Package : Box;
-  const className = `shrink-0 ${selected ? 'text-accent' : kind === 'plain' ? 'text-faint' : 'text-accent/70'} ${visible ? '' : 'opacity-40'}`;
+  const className = `shrink-0 ${selected ? 'text-selection-ink' : kind === 'plain' ? 'text-faint' : 'text-accent/70'} ${visible ? '' : 'opacity-40'}`;
   if (kind !== 'set') return <Icon size={14} strokeWidth={1.75} className={className} />;
   return (
     <>
@@ -61,7 +61,7 @@ export const InstanceChildren = memo(function InstanceChildren({ id, depth }: { 
         return (
           <div
             key={item.id}
-            className={`group flex h-6 shrink-0 cursor-pointer items-center gap-2 rounded-md pr-1 text-[calc(12px*var(--font-scale))] ${on ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'}`}
+            className={`group flex h-6 shrink-0 cursor-pointer items-center gap-2 rounded-md pr-1 text-[calc(12px*var(--font-scale))] ${on ? 'bg-selection/60 text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'}`}
             style={{ paddingLeft: 10 + (depth + 1) * 16 + 4 }}
             onClick={(e) => void dispatch('instances.select', { set: id, where: { id: item.id }, mode: e.ctrlKey || e.metaKey || e.shiftKey ? (on ? 'remove' : 'add') : 'replace' })}
           >
@@ -124,7 +124,7 @@ export function OutlinerFilter() {
         type="text"
         aria-label={t.prefabs.filter}
         placeholder={t.prefabs.filter}
-        className="h-6.5 w-full min-w-0 rounded-md bg-ink pr-6 pl-6.5 text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent"
+        className="h-6.5 w-full min-w-0 rounded-md bg-ink pr-[24px] pl-[26px] text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent"
         value={filter}
         onChange={(e) => useSceneUi.setState({ outlinerFilter: e.currentTarget.value })}
         onKeyDown={(e) => {

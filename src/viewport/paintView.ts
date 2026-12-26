@@ -402,7 +402,7 @@ export class PaintView {
       width: `${diameter}px`,
       height: `${diameter}px`,
       transform: `translate(${hit.x - diameter / 2}px, ${hit.y - diameter / 2}px)`,
-      borderColor: ui.tool === 'eraser' ? 'rgb(255 255 255 / 0.9)' : getAppearance().accent,
+      borderColor: ui.tool === 'eraser' ? 'rgb(255 255 255 / 0.9)' : getAppearance().colors.accent,
     });
   }
 }

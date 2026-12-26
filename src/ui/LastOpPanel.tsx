@@ -6,7 +6,9 @@ import { commandTitle, useT } from '../i18n';
 import { PickMenu, Switch } from './controls';
 import { BUILTIN_FONT, FontPicker } from './FontPicker';
 import { tweakOp, useLastOp } from './live';
+import { useLengthUnit } from './numberFormat';
 import { ScrubField } from './ScrubField';
+import { XyzRow } from './XyzRow';
 
 /** Parameters a command shows in the panel when not all of them make sense. */
 export const shown: Record<string, (params: Record<string, unknown>) => readonly string[]> = {
@@ -22,6 +24,7 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
       arc: ['innerRadius', 'outerRadius', 'height', 'angle', 'startAngle', 'segments'],
     }[params.type as string] ?? []),
     'position',
+    'smooth',
   ],
   // Bold and italic are styles of an installed font; the built-in one has neither.
   'scene.add_text': (params) => [
@@ -44,6 +47,16 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
   'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],
+};
+
+/** Parameters that are lengths in meters (shown in the unit of the setting `lengthUnit`), by command. */
+export const lengthParams: Record<string, readonly string[]> = {
+  'scene.add_primitive': ['size', 'dimensions', 'radius', 'height', 'minorRadius', 'innerRadius', 'outerRadius', 'position'],
+  'scene.add_text': ['size', 'depth', 'position'],
+  'mesh.extrude': ['distance'],
+  'mesh.inset': ['thickness', 'depth'],
+  'mesh.bevel': ['width'],
+  'mesh.merge_by_distance': ['distance'],
 };
 
 type Field =
@@ -97,11 +110,6 @@ export function fieldsOf(commandId: string): Field[] {
   return fields;
 }
 
-const axes = [
-  { label: 'X', color: 'var(--axis-x)' },
-  { label: 'Y', color: 'var(--axis-y)' },
-  { label: 'Z', color: 'var(--axis-z)' },
-] as const;
 
 const rowLabel = 'min-w-0 flex-1 truncate text-[calc(12px*var(--font-scale))] text-dim';
 
@@ -159,6 +167,7 @@ function TextParam({ label, value, lines, maxLength, onCommit }: { label: string
 export function LastOpPanel() {
   const op = useLastOp((s) => s.op);
   const t = useT();
+  const lengthUnit = useLengthUnit();
   const fields = useMemo(() => (op ? fieldsOf(op.commandId) : []), [op?.commandId]);
   if (!op) return null;
 
@@ -178,7 +187,7 @@ export function LastOpPanel() {
   return (
     <section
       aria-label={t.lastAction.title}
-      className="anim-pop absolute bottom-3 left-3 flex max-h-[calc(100%-4.5rem)] w-56 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border border-line-strong bg-overlay/95 shadow-pop backdrop-blur-sm"
+      className="anim-pop absolute bottom-3 left-3 flex max-h-[calc(100%-1.25rem-var(--view-head-bottom,0.75rem))] w-56 max-w-[calc(100%-1.5rem)] flex-col rounded-lg border border-line-strong bg-overlay/95 shadow-pop backdrop-blur-sm"
     >
       <header className="flex h-8 shrink-0 items-center justify-between gap-2 pr-2.5 pl-3">
         <h2 className="min-w-0 truncate text-[calc(12.5px*var(--font-scale))] font-semibold text-text">{title}</h2>
@@ -190,14 +199,17 @@ export function LastOpPanel() {
             const label = paramLabels[field.key] ?? field.key;
             const value = op.params[field.key] ?? field.fallback;
             if (field.kind === 'number') {
+              const isLength = lengthParams[op.commandId]?.includes(field.key) ?? false;
               return (
                 <ScrubField
                   key={field.key}
                   wide
-                  label={label}
+                  // A length in cm or mm says so in the label (meters are the unit nobody asks about).
+                  label={isLength && lengthUnit !== 'm' ? `${label} (${lengthUnit})` : label}
                   ariaLabel={label}
                   color="var(--dim)"
                   value={value as number}
+                  length={lengthParams[op.commandId]?.includes(field.key)}
                   step={field.integer ? 0.1 : 0.01}
                   integer={field.integer}
                   min={field.min}
@@ -255,26 +267,16 @@ export function LastOpPanel() {
             }
             const vec = value as number[];
             return (
-              <div key={field.key} role="group" aria-label={label}>
-                <div className="pt-0.5 pb-1 pl-2 text-[calc(12px*var(--font-scale))] text-dim">{label}</div>
-                <div className="grid grid-cols-3 gap-1">
-                  {axes.map((axis, i) => {
-                    const change = (v: number) => set(field.key, vec.map((old, j) => (j === i ? v : old)));
-                    return (
-                      <ScrubField
-                        key={axis.label}
-                        label={axis.label}
-                        ariaLabel={`${label} ${axis.label}`}
-                        color={axis.color}
-                        value={vec[i]}
-                        step={0.01}
-                        onCommit={change}
-                        onScrub={change}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
+              <XyzRow
+                key={field.key}
+                title={label}
+                length={lengthParams[op.commandId]?.includes(field.key)}
+                values={vec as [number, number, number]}
+                step={0.01}
+                className="pt-0.5"
+                onCommit={(i, v) => set(field.key, vec.map((old, j) => (j === i ? v : old)))}
+                onScrub={(i, v) => set(field.key, vec.map((old, j) => (j === i ? v : old)))}
+              />
             );
           })}
         </div>

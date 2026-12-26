@@ -93,6 +93,9 @@ export const wheelDirection = (deltaY: number): 1 | -1 => (deltaY < 0 ? 1 : -1);
 /** Unit edge of a pixel grid: [x0, y0, x1, y1] in texture pixels. */
 export type Edge = readonly [number, number, number, number];
 
+/** Whether the pixel grid is drawn: it is on, and a texture pixel is at least `threshold` screen pixels big (setting `pixelGridZoom`). */
+export const gridVisible = (on: boolean, zoom: number, threshold: number): boolean => on && zoom >= threshold;
+
 /**
  * The boundary between selected and unselected pixels of the rows y0..y0+h-1 of a mask (width `width`), as
  * horizontal and vertical unit edges; y is relative to y0.

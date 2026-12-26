@@ -348,7 +348,7 @@ export class WeightPaintView {
       width: `${diameter}px`,
       height: `${diameter}px`,
       transform: `translate(${hit.x - diameter / 2}px, ${hit.y - diameter / 2}px)`,
-      borderColor: getAppearance().accent,
+      borderColor: getAppearance().colors.accent,
     });
   }
 }

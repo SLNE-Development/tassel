@@ -7,7 +7,7 @@ import type { EditState, PolyMesh, Texture } from '../../core/types';
 import { notifyError } from '../toast';
 import { facesInRect, pickFace, uvGeometry, type UvGeometry } from './geometry';
 import { MoveDrag } from './moveDrag';
-import { useUvUi, uvObject, type UvBackground } from './uvStore';
+import { mountUvView, useUvUi, uvObject, type UvBackground } from './uvStore';
 
 /** Device pixels per UV unit and the position of UV (0,0); v points up. */
 interface View {
@@ -33,6 +33,8 @@ const REDRAW_EACH_FRAME_FACES = 3000;
 /** Browsers build a path ever more slowly the longer it gets, so the faces are spread over many short ones. */
 const PATH_FACES = 512;
 const DRAG_THRESHOLD = 4;
+/** One keyboard zoom step is a quarter bigger or smaller (as a natural logarithm: it goes into `Math.exp`). */
+const KEY_ZOOM = Math.log(1.25);
 
 /** Timings of the last redraws in ms, for profiling (`window.__uvPerf` in dev). */
 export const uvPerf = { base: 0, selection: 0, paint: 0, geometry: 0, paths: 0 };
@@ -130,10 +132,13 @@ export class UvView {
   private background: UvBackground = useUvUi.getState().background;
   private texture: Texture | null = null;
   private fitRequests = useUvUi.getState().fitRequests;
+  private zoomRequests = useUvUi.getState().zoomRequests;
 
   private gesture: Gesture | null = null;
   /** Selection commands run one after the other. */
   private queue: Promise<unknown> = Promise.resolve();
+
+  private readonly unmount = mountUvView();
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -188,6 +193,7 @@ export class UvView {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
+    this.unmount();
     for (const dispose of this.disposers) dispose();
   }
 
@@ -199,6 +205,11 @@ export class UvView {
     if (ui.fitRequests !== this.fitRequests) {
       this.fitRequests = ui.fitRequests;
       this.fit();
+      this.invalidate();
+    }
+    if (ui.zoomRequests !== this.zoomRequests) {
+      this.zoomRequests = ui.zoomRequests;
+      this.zoomAbout(this.canvas.width / 2, this.canvas.height / 2, Math.exp(ui.zoomRequests.direction * KEY_ZOOM));
       this.invalidate();
     }
     // While UVs are dragged the view shows its own preview; the document catches up on release.
@@ -540,11 +551,15 @@ export class UvView {
     event.preventDefault();
     const [x, y] = this.position(event);
     const delta = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaY;
-    const scale = Math.min(4e5, Math.max(24, this.view.scale * Math.exp(-delta * 0.0015)));
-    const k = scale / this.view.scale;
-    // The UV point under the cursor stays under the cursor.
-    this.view = { scale, x: x - (x - this.view.x) * k, y: y - (y - this.view.y) * k };
-    this.fitted = false;
+    this.zoomAbout(x, y, Math.exp(-delta * 0.0015));
     this.invalidate();
   };
+
+  /** Zooms by `factor`; the UV point at (x, y) (device pixels) stays where it is. */
+  private zoomAbout(x: number, y: number, factor: number): void {
+    const scale = Math.min(4e5, Math.max(24, this.view.scale * factor));
+    const k = scale / this.view.scale;
+    this.view = { scale, x: x - (x - this.view.x) * k, y: y - (y - this.view.y) * k };
+    this.fitted = false;
+  }
 }

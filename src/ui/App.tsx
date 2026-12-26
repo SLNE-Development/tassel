@@ -1,15 +1,18 @@
 import { Toast } from '@base-ui/react/toast';
 import { Tooltip } from '@base-ui/react/tooltip';
+import { useApp } from '../app/store';
+import { densityValues } from '../core/appearance';
 import { Centre } from './Centre';
 import { BakeDialog } from './bake/BakeDialog';
 import { RenderDialog } from './render/RenderDialog';
+import { CommandDialogs } from './shortcuts/CommandDialogs';
 import { CommandPalette } from './CommandPalette';
 import { Dialogs } from './Dialogs';
 import { DialogErrorBoundary } from './ErrorFallbacks';
 import { useUi } from './uiStore';
 import { NewDocDialog } from './minecraft/NewDocDialog';
 import { ModelImportDialogs } from './modelImport/ModelImportDialogs';
-import { Preferences } from './Preferences';
+import { SettingsWindow } from './settings/SettingsWindow';
 import { StatusBar } from './StatusBar';
 import { toastManager } from './toast';
 import { Toasts } from './Toasts';
@@ -21,7 +24,6 @@ import { GitHubDialog } from './projects/GitHubDialog';
 import { ProjectDialogs } from './projects/ProjectDialogs';
 import { DockFit, DockMenu, DockOverlay, DockSide } from './layout/Dock';
 import { LayoutsDialog } from './layout/LayoutMenu';
-import { KeymapDialog } from './KeymapDialog';
 import { UpdateDialog } from './UpdateDialog';
 import { AgentToolDialogs } from './agentTools/AgentToolDialogs';
 import { SceneDialogs } from './scene/SceneDialogs';
@@ -34,19 +36,28 @@ import { SceneDialogs } from './scene/SceneDialogs';
 export function App() {
   useShortcuts();
   useFormatGuards();
+  const rail = useApp((s) => s.preferences.toolRail);
+  const statusBar = useApp((s) => s.preferences.statusBar);
+  // Surfaces that nearly touch get an edge line of their own (see index.css).
+  const tight = useApp((s) => densityValues(s.preferences).panelGap < 2);
   return (
     <Toast.Provider toastManager={toastManager} limit={4}>
       <Tooltip.Provider delay={450} closeDelay={0}>
-        <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+        <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden bg-ink">
           <TopBar />
-          <div className="grid min-h-0 grid-cols-[44px_auto_minmax(0,1fr)_auto]">
-            <ToolRail />
-            <DockSide side="left" />
-            <Centre />
-            <DockSide side="right" />
+          {/* The surfaces (rail, panel groups, centre) lie on the ink with the panel gap between them and at the edges. */}
+          <div data-dock-shell data-tight={tight || undefined} className="flex min-h-0 flex-col gap-(--panel-gap) p-(--panel-gap) pt-0">
+            {rail === 'top' && <ToolRail position="top" />}
+            <div className="flex min-h-0 flex-1 gap-(--panel-gap)">
+              {rail === 'left' && <ToolRail position="left" />}
+              <DockSide side="left" />
+              <Centre />
+              <DockSide side="right" />
+              {rail === 'right' && <ToolRail position="right" />}
+            </div>
           </div>
           <DockFit />
-          <StatusBar />
+          {statusBar && <StatusBar />}
         </div>
         {/* A dialog that fails renders a small bar instead of taking the app down; dialogs with an open flag in the ui store can be dismissed through it. */}
         <DialogErrorBoundary onDismiss={() => useUi.setState({ paletteOpen: false })}>
@@ -60,7 +71,7 @@ export function App() {
           <ModelImportDialogs />
         </DialogErrorBoundary>
         <DialogErrorBoundary onDismiss={() => useUi.setState({ preferencesOpen: false })}>
-          <Preferences />
+          <SettingsWindow />
         </DialogErrorBoundary>
         <DialogErrorBoundary>
           <BakeDialog />
@@ -77,8 +88,8 @@ export function App() {
         <DialogErrorBoundary>
           <LayoutsDialog />
         </DialogErrorBoundary>
-        <DialogErrorBoundary onDismiss={() => useUi.setState({ keymapOpen: false })}>
-          <KeymapDialog />
+        <DialogErrorBoundary>
+          <CommandDialogs />
         </DialogErrorBoundary>
         <DialogErrorBoundary>
           <UpdateDialog />

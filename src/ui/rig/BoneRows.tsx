@@ -72,13 +72,12 @@ export const ArmatureBones = memo(function ArmatureBones({ id, depth }: { id: st
               tabIndex={stop ? 0 : -1}
               style={{ paddingLeft: PAD + (depth + 2 + row.depth) * INDENT }}
               className={`group relative flex h-6 shrink-0 cursor-pointer items-center gap-2 rounded-md pr-1 text-[calc(12.5px*var(--font-scale))] outline-offset-[-2px] ${
-                active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'
+                active ? 'bg-selection font-semibold text-selection-ink' : selected ? 'bg-selection/60 text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
               }`}
               onClick={(e) => select(e.ctrlKey || e.metaKey || e.shiftKey)}
               onKeyDown={(e) => onBoneKey(e, select)}
             >
-              {active && <span aria-hidden className="absolute top-1 bottom-1 left-0 w-0.5 rounded-full bg-accent" />}
-              <BoneIcon size={12} strokeWidth={1.75} className={`shrink-0 ${selected ? 'text-accent' : 'text-faint'}`} />
+              <BoneIcon size={12} strokeWidth={1.75} className={`shrink-0 ${selected || active ? '' : 'text-faint'}`} />
               <span className="min-w-0 flex-1 truncate">{row.name}</span>
             </div>
           );

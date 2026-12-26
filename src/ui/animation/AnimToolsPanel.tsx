@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUpFromLine, Camera, Cloud, Eye, EyeOff, RotateCw, Sparkles, TreePine, Vibrate, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, ArrowUpFromLine, Camera, Cloud, Eye, EyeOff, RotateCw, Sparkles, TreePine, Vibrate, type LucideIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { frameOf, pause, setFrame, usePlayback } from '../../app/playback';
 import { execute, selectDocState, useApp } from '../../app/store';
@@ -8,13 +8,11 @@ import { animationTimeline, cameraRanges } from '../../core/animTimeline';
 import { checkAnimation } from '../../core/animWrites';
 import { own } from '../../core/state';
 import { useT } from '../../i18n';
-import { closePanel } from '../layout/layoutStore';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { ANIM_TOOLS_PANEL, PRESET_MIME, applyPresetTo, useAnimTools, visibilityFromHere, type AnimToolsTab } from './animToolsUi';
+import { PRESET_MIME, applyPresetTo, useAnimTools, visibilityFromHere, type AnimToolsTab } from './animToolsUi';
 
-const iconButton = 'flex size-6.5 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:opacity-40';
 const small = 'text-[calc(12px*var(--font-scale))]';
 
 export const presetIcons: Record<PresetName, LucideIcon> = { fall: TreePine, topple: RotateCw, pop: Sparkles, bounce: ArrowUpFromLine, wobble: Vibrate, float: Cloud };
@@ -29,15 +27,7 @@ export function AnimToolsPanel() {
   const tabs: AnimToolsTab[] = ['presets', 'dope', 'checks'];
   return (
     <aside aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-l border-line bg-panel">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
-        <h2 className={`${small} font-semibold text-dim`}>{t.title}</h2>
-        <Tip label={t.close}>
-          <button aria-label={t.close} className={iconButton} onClick={() => closePanel(ANIM_TOOLS_PANEL)}>
-            <X size={14} strokeWidth={1.75} />
-          </button>
-        </Tip>
-      </header>
-      <div role="tablist" aria-label={t.title} className="flex shrink-0 gap-0.5 border-b border-line px-1.5 pb-1">
+      <div role="tablist" aria-label={t.title} className="flex shrink-0 gap-0.5 border-b border-line px-1.5 pb-1.5">
         {tabs.map((id) => (
           <button
             key={id}

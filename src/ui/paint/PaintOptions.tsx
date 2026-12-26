@@ -3,6 +3,7 @@ import { formatCombo, getAction } from '../actions';
 import { ColorField, UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
+import { ShadingMenuButton } from '../ViewportHead';
 import { dismissHint, greyHex, isScalarSlot, MAX_BRUSH, MIN_BRUSH, setBrushSize, usePaint, usePaintTarget, type PaintUiState } from './paintStore';
 import { WeightOptions } from './WeightOptions';
 import { useWeightPaint, useWeightTarget } from './weightStore';
@@ -21,7 +22,7 @@ function Color() {
   const t = useT().paint;
   return (
     <>
-      <div className="w-27 shrink-0">
+      <div className="w-[calc(6.75rem*var(--font-scale))] shrink-0">
         <ColorField label={t.color} value={color} onCommit={(next) => void set({ color: next })} onScrub={(next) => set({ color: next })} onScrubEnd={noop} />
       </div>
       {recent.length > 0 && (
@@ -31,7 +32,7 @@ function Color() {
               <button
                 aria-label={t.useColor(c)}
                 aria-pressed={c === color}
-                className="size-4.5 rounded-[5px] ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
+                className="size-4.5 rounded-item ring-1 ring-line-strong ring-inset hover:ring-faint aria-pressed:ring-2 aria-pressed:ring-accent"
                 style={{ background: c }}
                 onClick={() => void set({ color: c })}
               />
@@ -49,8 +50,8 @@ function Value() {
   const t = useT().paint;
   return (
     <>
-      <span aria-hidden className="size-7 shrink-0 rounded-md ring-1 ring-line-strong ring-inset" style={{ background: greyHex(value) }} />
-      <div className="w-28 shrink-0">
+      <span aria-hidden className="size-[28px] shrink-0 rounded-md ring-1 ring-line-strong ring-inset" style={{ background: greyHex(value) }} />
+      <div className="w-[calc(7rem*var(--font-scale))] shrink-0">
         <UnitSlider label={t.value} value={value} onScrub={(next) => set({ value: next })} onScrubEnd={noop} />
       </div>
     </>
@@ -83,7 +84,7 @@ export function PaintOptions() {
         <div className={`flex items-center gap-1.5 ${erasing ? 'opacity-40' : ''}`}>{scalar ? <Value /> : <Color />}</div>
         <Divider />
         <Tip label={t.size} shortcut={keys}>
-          <div className="w-25 shrink-0">
+          <div className="w-[calc(6.25rem*var(--font-scale))] shrink-0">
             <ScrubField
               wide
               label={t.size}
@@ -99,12 +100,15 @@ export function PaintOptions() {
             />
           </div>
         </Tip>
-        <div className="w-30 shrink-0">
+        <div className="w-[calc(7.5rem*var(--font-scale))] shrink-0">
           <UnitSlider label={t.opacity} value={opacity} onScrub={(next) => set({ opacity: next })} onScrubEnd={noop} />
         </div>
-        <div className="w-26 shrink-0">
+        <div className="w-[calc(6.5rem*var(--font-scale))] shrink-0">
           <UnitSlider label={t.hardness} value={hardness} onScrub={(next) => set({ hardness: next })} onScrubEnd={noop} />
         </div>
+        {/* The shading of the view stays reachable here, where the viewport head is not shown. */}
+        <Divider />
+        <ShadingMenuButton />
       </div>
     </div>
   );

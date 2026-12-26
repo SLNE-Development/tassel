@@ -83,7 +83,7 @@ function TrashDialog() {
   return (
     <AlertDialog.Root open={path !== null} onOpenChange={(next) => !next && close()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.projects.trashTitle}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.projects.trashText(path ?? '')}</AlertDialog.Description>
@@ -113,7 +113,7 @@ function ReplaceDialog() {
   return (
     <AlertDialog.Root open={path !== null} onOpenChange={(next) => !next && close()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.projects.replaceTitle}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.projects.replaceText(path ?? '')}</AlertDialog.Description>
@@ -137,7 +137,7 @@ function UnsavedDialog() {
   return (
     <AlertDialog.Root open={names !== null} onOpenChange={(next) => !next && close()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.projects.unsavedTitle}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">{t.projects.unsavedBeforeGit(names ?? [])}</AlertDialog.Description>
@@ -234,7 +234,7 @@ function CommitDialog() {
       <ul className="flex max-h-64 flex-col gap-px overflow-y-auto rounded-md bg-ink p-1 ring-1 ring-line ring-inset">
         {files.map((file) => (
           <li key={file.path}>
-            <label className="flex h-7 cursor-pointer items-center gap-2 rounded-[5px] px-2 text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text">
+            <label className="flex h-7 cursor-pointer items-center gap-2 rounded-item px-2 text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text">
               <input type="checkbox" className="accent-[var(--accent)]" checked={file.status !== 'conflicted' && chosen.has(file.path)} disabled={file.status === 'conflicted'} onChange={() => toggle(file.path)} />
               <span className="min-w-0 flex-1 truncate" title={file.path}>
                 {file.path}
@@ -288,7 +288,7 @@ function BranchDialog() {
       <li key={`${remote}-${name}`}>
         <button
           disabled={current || busy !== null}
-          className="flex h-7 w-full items-center gap-2 rounded-[5px] px-2 text-left text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text disabled:pointer-events-none"
+          className="flex h-7 w-full items-center gap-2 rounded-item px-2 text-left text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text disabled:pointer-events-none"
           onClick={() => void choose(name)}
         >
           <span className="flex w-4 justify-center">{current ? <Check size={14} className="text-accent" /> : <GitBranch size={13} strokeWidth={1.75} />}</span>

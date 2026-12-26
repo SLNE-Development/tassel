@@ -3,6 +3,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
+import { getLocal, setLocal } from '../../app/localSettings';
 import { execute, services, useApp } from '../../app/store';
 import { openOrActivate } from '../../bridge/openFile';
 import type { ParentMode } from '../../core/minecraft/openModel';
@@ -11,25 +12,14 @@ import { getT } from '../../i18n';
 import { linkAllTextures } from '../library/libraryUi';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 
-const PARENT_MODE_KEY = 'tessel.parentMode';
-
-/** The remembered answer to the parent question, or null to ask. */
+/** The remembered answer to the parent question (a setting, `tessel.parentMode`), or null to ask. */
 export function rememberedParentMode(): ParentMode | null {
-  try {
-    const value = localStorage.getItem(PARENT_MODE_KEY);
-    return value === 'show' || value === 'merge' || value === 'reference' ? value : null;
-  } catch {
-    return null;
-  }
+  const { parentMode } = getLocal();
+  return parentMode === 'ask' ? null : parentMode;
 }
 
 export function rememberParentMode(mode: ParentMode | null): void {
-  try {
-    if (mode) localStorage.setItem(PARENT_MODE_KEY, mode);
-    else localStorage.removeItem(PARENT_MODE_KEY);
-  } catch {
-    // Not remembered; the question comes again.
-  }
+  setLocal({ parentMode: mode ?? 'ask' });
 }
 
 export interface ParentQuestion {

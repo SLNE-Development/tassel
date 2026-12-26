@@ -8,8 +8,8 @@ import { Tip } from '../Tip';
 
 const iconButton = 'flex size-7 shrink-0 items-center justify-center rounded-md text-dim hover:bg-raised hover:text-text';
 
-/** Preferences → MCP: the server address and the access token (show, copy, regenerate). */
-export function McpSection() {
+/** Settings → AI and MCP: the server address and the access token (show, copy, regenerate). `bare`: without its own heading and frame (the settings page has them). */
+export function McpSection({ bare = false }: { bare?: boolean } = {}) {
   const t = useT().agentTools.mcp;
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [visible, setVisible] = useState(false);
@@ -45,8 +45,8 @@ export function McpSection() {
   };
 
   return (
-    <section className="border-t border-line px-5 pt-3.5 pb-4">
-      <h3 className="mb-2.5 font-display text-[calc(13px*var(--font-scale))] font-semibold text-text">{t.title}</h3>
+    <section className={bare ? '' : 'border-t border-line px-5 pt-3.5 pb-4'}>
+      {!bare && <h3 className="mb-2.5 font-display text-[calc(13px*var(--font-scale))] font-semibold text-text">{t.title}</h3>}
       {!isTauri() || !status ? (
         <p className="text-[calc(12.5px*var(--font-scale))] text-faint">{t.unavailable}</p>
       ) : (

@@ -29,6 +29,7 @@ import { itemClass, popupClass } from '../menu';
 import { FieldRow, smallButton } from '../minecraft/fields';
 import { useMinecraftAssetsStatus } from '../preview/previewActions';
 import { ScrubField } from '../ScrubField';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
 import { notifySuccess } from '../toast';
 import { useDisplayUi } from './displayStore';
@@ -260,7 +261,7 @@ function PresetMenu({ slot }: { slot: DisplaySlot }) {
   const apply = (preset: DisplayPreset, only?: DisplaySlot[]) => void dispatch('display.apply_preset', { preset: preset.id, ...(only ? { slots: only } : {}) });
   return (
     <Menu.Root>
-      <Menu.Trigger className={`${smallButton} flex-1`}>
+      <Menu.Trigger className={`${smallButton} w-full whitespace-nowrap`}>
         <Sparkles size={13} strokeWidth={1.75} />
         {t.applyPreset}
       </Menu.Trigger>
@@ -378,26 +379,23 @@ export function DisplayPanel() {
   const slots = displayRules(java.version).slots;
   return (
     <section aria-label={t.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between px-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.panel}</h2>
-        <div className="flex items-center gap-0.5">
-          <IconButton
-            label={t.copy}
-            onClick={() => {
-              useDisplayUi.setState({ clipboard: transform });
-              notifySuccess(t.copied(t.slots[slot]));
-            }}
-          >
-            <Copy size={13} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label={t.paste} disabled={!clipboard} onClick={() => clipboard && void dispatch('display.paste', { slots: [slot], transform: clipboard })}>
-            <ClipboardPaste size={13} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label={t.resetSlot} onClick={() => void dispatch('display.reset_slot', { slots: [slot] })}>
-            <RotateCcw size={13} strokeWidth={1.75} />
-          </IconButton>
-        </div>
-      </header>
+      <PanelHeader>
+        <IconButton
+          label={t.copy}
+          onClick={() => {
+            useDisplayUi.setState({ clipboard: transform });
+            notifySuccess(t.copied(t.slots[slot]));
+          }}
+        >
+          <Copy size={13} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton label={t.paste} disabled={!clipboard} onClick={() => clipboard && void dispatch('display.paste', { slots: [slot], transform: clipboard })}>
+          <ClipboardPaste size={13} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton label={t.resetSlot} onClick={() => void dispatch('display.reset_slot', { slots: [slot] })}>
+          <RotateCcw size={13} strokeWidth={1.75} />
+        </IconButton>
+      </PanelHeader>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         <div role="radiogroup" aria-label={t.panel} className="grid grid-cols-2 gap-1">
           {slots.map((s) => {
@@ -408,21 +406,24 @@ export function DisplayPanel() {
                 key={s}
                 role="radio"
                 aria-checked={active}
-                className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-left ${text} ${
+                // The names ("Dritte Person rechts") wrap to two lines instead of being cut off.
+                title={t.slots[s]}
+                className={`flex min-h-7 min-w-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-left leading-tight ${text} ${
                   active ? 'bg-raised text-text shadow-[0_0_0_1px_var(--line-strong)]' : 'text-dim hover:bg-raised/60 hover:text-text'
                 }`}
                 onClick={() => setView({ slot: s })}
               >
                 <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${own ? 'bg-accent' : 'bg-line-strong'}`} />
-                <span className="truncate">{t.slots[s]}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{t.slots[s]}</span>
               </button>
             );
           })}
         </div>
         <p className={`mt-2 ${text} text-faint`}>{t.source[source]}</p>
-        <div className="mt-2 flex gap-1">
+        {/* One button per line: neither name wraps in the default column. */}
+        <div className="mt-2 flex flex-col gap-1">
           <PresetMenu slot={slot} />
-          <button className={smallButton} onClick={() => useDisplayUi.setState({ presetDialog: true })}>
+          <button className={`${smallButton} w-full whitespace-nowrap`} onClick={() => useDisplayUi.setState({ presetDialog: true })}>
             <Save size={13} strokeWidth={1.75} />
             {t.newPreset}
           </button>

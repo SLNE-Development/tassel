@@ -21,17 +21,15 @@ describe('layer row keys', () => {
     expect(at(press(' '))).toEqual({ kind: 'select' });
   });
 
-  it('renames and reorders only where the list can do that', () => {
-    expect(at(press('F2'))).toEqual({ kind: 'rename' });
+  it('reorders only where the list can do that', () => {
     // Up in the list is up in the stack, which counts from the bottom.
     expect(at(press('ArrowUp', { altKey: true }))).toEqual({ kind: 'move', by: 1 });
     expect(at(press('ArrowDown', { altKey: true }))).toEqual({ kind: 'move', by: -1 });
-    expect(at(press('F2'), 1, false)).toBeNull();
     expect(at(press('ArrowUp', { altKey: true }), 1, false)).toBeNull();
   });
 
-  it('leaves the painting and global shortcuts alone', () => {
-    for (const key of ['b', 'e', 'x', '[', ']', 'Delete', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight']) expect(at(press(key))).toBeNull();
+  it('leaves the painting and global shortcuts, and the rebindable row keys, alone', () => {
+    for (const key of ['b', 'e', 'x', '[', ']', 'Delete', 'F2', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight']) expect(at(press(key))).toBeNull();
     expect(at(press('z', { ctrlKey: true }))).toBeNull();
     expect(at(press('Enter', { ctrlKey: true }))).toBeNull();
     expect(at(press('ArrowUp', { metaKey: true }))).toBeNull();
@@ -41,27 +39,51 @@ describe('layer row keys', () => {
 });
 
 describe('deleting a layer with its row focused', () => {
+  /** What the keymap says: the default keys of the row's remove and rename, or the keys of a user's own. */
+  const keys = { remove: ['Delete', 'x'], rename: ['F2'] };
+  const on = (list: string[]) => (e: KeyInput) => list.includes(e.key.toLowerCase() === 'x' ? 'x' : e.key);
+
   /** Three rows, the key sent to the one at `index`. */
-  function send(key: string, { index = 1, enabled = true, repeat = false } = {}) {
+  function send(key: string, { index = 1, enabled = true, repeat = false, bound = keys } = {}) {
     const focused: number[] = [];
     const removed: number[] = [];
+    const renamed: number[] = [];
     let claimed = false;
     const children: object[] = [];
     for (let i = 0; i < 3; i++) children.push({ parentElement: { children }, focus: () => focused.push(i) });
-    const e = { ...press(key), repeat, target: children[index], currentTarget: children[index], preventDefault: () => (claimed = true) };
-    layerRowKeyDown(e as unknown as Parameters<typeof layerRowKeyDown>[0], { select: () => {}, remove: { enabled, run: () => removed.push(index) } });
-    return { claimed, focused, removed };
+    const e = { ...press(key), repeat, target: children[index], currentTarget: children[index], nativeEvent: press(key), preventDefault: () => (claimed = true) };
+    layerRowKeyDown(e as unknown as Parameters<typeof layerRowKeyDown>[0], {
+      select: () => {},
+      rename: { matches: on(bound.rename), run: () => renamed.push(index) },
+      remove: { matches: on(bound.remove), enabled, run: () => removed.push(index) },
+    });
+    return { claimed, focused, removed, renamed };
   }
 
   it('takes Delete and X from the object, and hands the focus to a neighbour', () => {
-    for (const key of ['Delete', 'x', 'X']) expect(send(key)).toEqual({ claimed: true, focused: [2], removed: [1] });
+    for (const key of ['Delete', 'x', 'X']) expect(send(key)).toEqual({ claimed: true, focused: [2], removed: [1], renamed: [] });
     // The bottom row has no row below: the one above takes the focus.
-    expect(send('Delete', { index: 2 })).toEqual({ claimed: true, focused: [1], removed: [2] });
+    expect(send('Delete', { index: 2 })).toEqual({ claimed: true, focused: [1], removed: [2], renamed: [] });
   });
 
   it('only claims the key where the delete button is disabled, or while it is held', () => {
-    expect(send('Delete', { enabled: false })).toEqual({ claimed: true, focused: [], removed: [] });
-    expect(send('x', { repeat: true })).toEqual({ claimed: true, focused: [], removed: [] });
+    expect(send('Delete', { enabled: false })).toEqual({ claimed: true, focused: [], removed: [], renamed: [] });
+    expect(send('x', { repeat: true })).toEqual({ claimed: true, focused: [], removed: [], renamed: [] });
+  });
+
+  it('follows the keys the user gave: the new one deletes, the old one does not', () => {
+    const bound = { remove: ['Backspace'], rename: ['F2'] };
+    expect(send('Backspace', { bound })).toEqual({ claimed: true, focused: [2], removed: [1], renamed: [] });
+    // Not claimed here: the keymap decides what Delete means now (the object's keys are claimed by `keepObject`).
+    expect(send('Delete', { bound })).toEqual({ claimed: false, focused: [], removed: [], renamed: [] });
+    expect(send('x', { bound })).toEqual({ claimed: false, focused: [], removed: [], renamed: [] });
+  });
+
+  it('renames with the key the user gave', () => {
+    expect(send('F2')).toEqual({ claimed: true, focused: [], removed: [], renamed: [1] });
+    const bound = { remove: keys.remove, rename: ['r'] };
+    expect(send('r', { bound })).toEqual({ claimed: true, focused: [], removed: [], renamed: [1] });
+    expect(send('F2', { bound })).toEqual({ claimed: false, focused: [], removed: [], renamed: [] });
   });
 });
 

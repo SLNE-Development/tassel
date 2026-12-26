@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { Camera, ImagePlus, Save, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { Camera, ImagePlus, Save, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useApp } from '../../app/store';
 import { anglePresets, basicScenes, isMinecraftScene, minecraftScenes, previewBackgrounds, projections, type PreviewScene } from '../../core/preview';
@@ -8,7 +8,7 @@ import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { popupClass } from '../menu';
 import { Tip } from '../Tip';
-import { useUi } from '../uiStore';
+import { openSettings } from '../uiStore';
 import { chooseSkin, setAngle, useMinecraftAssetsStatus } from './previewActions';
 
 const setPreview = (changes: object) => void dispatch('view.set_preview', changes);
@@ -40,7 +40,7 @@ function AssetsNote({ needed }: { needed: boolean }) {
       <TriangleAlert size={13} className="mt-0.5 shrink-0 text-faint" />
       <span className="min-w-0 flex-1">{message}</span>
       {status.state !== 'loading' && (
-        <button className="shrink-0 text-accent hover:underline" onClick={() => useUi.setState({ preferencesOpen: true })}>
+        <button className="shrink-0 text-accent hover:underline" onClick={() => openSettings('minecraft')}>
           {t.setUpAssets}
         </button>
       )}
@@ -97,7 +97,7 @@ function SavedAngles() {
           {angles.map((angle) => (
             <li key={angle.name} className="group flex items-center gap-1">
               <button
-                className={`flex h-6 min-w-0 flex-1 items-center gap-2 rounded-[5px] px-1.5 text-left ${text} text-text hover:bg-raised`}
+                className={`flex h-6 min-w-0 flex-1 items-center gap-2 rounded-item px-1.5 text-left ${text} text-text hover:bg-raised`}
                 onClick={() => void dispatch('view.set_angle', { name: angle.name })}
               >
                 <Camera size={12} className="shrink-0 text-faint" />
@@ -106,7 +106,7 @@ function SavedAngles() {
               <button
                 aria-label={t.deleteAngle(angle.name)}
                 title={t.deleteAngle(angle.name)}
-                className="flex size-6 shrink-0 items-center justify-center rounded-[5px] text-faint opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-text focus-visible:opacity-100"
+                className="flex size-6 shrink-0 items-center justify-center rounded-item text-faint opacity-0 group-hover:opacity-100 hover:bg-raised hover:text-text focus-visible:opacity-100"
                 onClick={() => void dispatch('view.delete_angle', { name: angle.name })}
               >
                 <Trash2 size={12} />
@@ -205,29 +205,32 @@ function PreviewOptionsBody() {
   );
 }
 
-/** The "Preview options" button in the viewport's top right corner and its popover. */
-export function PreviewOptions() {
+/** The "Preview options" button of the viewport head and its popover. `ghost` draws it for measuring only. */
+export function PreviewOptionsButton({ ghost = false }: { ghost?: boolean }) {
   const t = useT().preview;
   const active = useApp((s) => s.preferences.previewScene !== 'none' || s.preferences.previewPlayer || s.preferences.previewCraftingTable);
+  const className = `flex size-7 shrink-0 items-center justify-center rounded-item hover:bg-raised/60 hover:text-text data-[popup-open]:text-accent ${active ? 'text-accent' : 'text-dim'}`;
+  if (ghost) {
+    return (
+      <span className={className}>
+        <Settings2 size={15} strokeWidth={1.75} />
+      </span>
+    );
+  }
   return (
-    <div className="absolute top-3 right-3">
-      <Popover.Root>
-        <Tip label={t.button}>
-          <Popover.Trigger
-            aria-label={t.button}
-            className={`flex size-7 items-center justify-center rounded-lg border border-line bg-panel/90 backdrop-blur-sm hover:text-text data-[popup-open]:text-accent ${active ? 'text-accent' : 'text-dim'}`}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.75} />
-          </Popover.Trigger>
-        </Tip>
-        <Popover.Portal>
-          <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40 outline-none">
-            <Popover.Popup aria-label={t.button} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
-              <PreviewOptionsBody />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+    <Popover.Root>
+      <Tip label={t.button}>
+        <Popover.Trigger aria-label={t.button} className={className}>
+          <Settings2 size={15} strokeWidth={1.75} />
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40 outline-none">
+          <Popover.Popup aria-label={t.button} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
+            <PreviewOptionsBody />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

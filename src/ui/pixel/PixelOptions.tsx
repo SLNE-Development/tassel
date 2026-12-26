@@ -8,6 +8,7 @@ import { PickMenu, Segmented, Switch } from '../controls';
 import { UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
+import { ShadingMenuButton } from '../ViewportHead';
 import { MAX_PIXEL_BRUSH, pixelFillModes, selectKinds, setPixelSize, shapeKinds, usePixel, type PixelTool, type PixelUiState } from './pixelStore';
 import { selectAll, selectNone, toolOptions } from './pixelTools';
 
@@ -48,14 +49,21 @@ function ActionButton({ label, onClick }: { label: string; onClick(): void }) {
   );
 }
 
-const Field = ({ width, children }: { width: string; children: ReactNode }) => <div className={`${width} shrink-0`}>{children}</div>;
+/** A control of the options bar at a fixed width in spacing steps ("w-30"), which grows with the text size. */
+const scaled = (steps: number) => ({ width: `calc(var(--spacing) * ${steps} * var(--font-scale))` });
+
+const Field = ({ width, children }: { width: number; children: ReactNode }) => (
+  <div className="shrink-0" style={scaled(width)}>
+    {children}
+  </div>
+);
 
 function Size() {
   const size = usePixel((s) => s.size);
   const t = useT().pixel.panel;
   return (
     <Tip label={t.size} shortcut="[ ]">
-      <div className="w-25 shrink-0">
+      <div className="shrink-0" style={scaled(25)}>
         <ScrubField wide label={t.size} ariaLabel={t.size} color="var(--dim)" value={size} step={0.5} min={1} max={MAX_PIXEL_BRUSH} integer onCommit={setPixelSize} onScrub={setPixelSize} />
       </div>
     </Tip>
@@ -66,7 +74,7 @@ function Opacity() {
   const opacity = usePixel((s) => s.opacity);
   const t = useT().pixel.panel;
   return (
-    <Field width="w-30">
+    <Field width={30}>
       <UnitSlider label={t.opacity} value={opacity} onScrub={(next) => set({ opacity: next })} onScrubEnd={noop} />
     </Field>
   );
@@ -76,7 +84,7 @@ function Blending() {
   const blend = usePixel((s) => s.blend);
   const t = useT().pixel.panel;
   return (
-    <Field width="w-36">
+    <Field width={36}>
       <PickMenu label={t.blend} value={blend} placeholder="" options={pixelBlendModes.map((value) => ({ value, title: t.blends[value] }))} onChange={(next) => void set({ blend: next })} />
     </Field>
   );
@@ -86,13 +94,13 @@ function Tolerance() {
   const tolerance = usePixel((s) => s.tolerance);
   const t = useT().pixel.panel;
   return (
-    <Field width="w-32">
+    <Field width={32}>
       <UnitSlider label={t.tolerance} value={tolerance} onScrub={(next) => set({ tolerance: next })} onScrubEnd={noop} />
     </Field>
   );
 }
 
-function LabelledSegmented<T extends string>({ label, value, options, onChange, width }: { label: string; value: T; options: readonly { value: T; title: string }[]; onChange(value: T): void; width: string }) {
+function LabelledSegmented<T extends string>({ label, value, options, onChange, width }: { label: string; value: T; options: readonly { value: T; title: string }[]; onChange(value: T): void; width: number }) {
   return (
     <Field width={width}>
       <Segmented label={label} value={value} options={options} onChange={onChange} />
@@ -179,7 +187,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
         <>
           <Toggle label={t.pixelPerfect} pressed={s.pixelPerfect} onChange={(pixelPerfect) => usePixel.setState({ pixelPerfect })} />
           <Size />
-          <LabelledSegmented width="w-28" label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
+          <LabelledSegmented width={28} label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
           <Opacity />
           <Blending />
           <PaintSwitches tool={tool} />
@@ -189,7 +197,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
     case 'fill':
       return (
         <>
-          <Field width="w-44">
+          <Field width={44}>
             <PickMenu label={t.fillMode} value={s.fillMode} placeholder="" options={pixelFillModes.map((value) => ({ value, title: t.fillModes[value] }))} onChange={(fillMode) => usePixel.setState({ fillMode })} />
           </Field>
           <Tolerance />
@@ -202,9 +210,9 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
     case 'shape':
       return (
         <>
-          <LabelledSegmented width="w-44" label={t.shapeKind} value={s.shapeKind} options={shapeKinds.map((value) => ({ value, title: t.shapeKinds[value] }))} onChange={(shapeKind) => usePixel.setState({ shapeKind })} />
+          <LabelledSegmented width={44} label={t.shapeKind} value={s.shapeKind} options={shapeKinds.map((value) => ({ value, title: t.shapeKinds[value] }))} onChange={(shapeKind) => usePixel.setState({ shapeKind })} />
           <LabelledSegmented
-            width="w-36"
+            width={36}
             label={t.shapeFilled}
             value={s.shapeFilled ? 'filled' : 'hollow'}
             options={[
@@ -214,7 +222,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
             onChange={(value) => usePixel.setState({ shapeFilled: value === 'filled' })}
           />
           {!s.shapeFilled && (
-            <div className="w-32 shrink-0">
+            <div className="shrink-0" style={scaled(32)}>
               <ScrubField wide label={t.lineWidth} ariaLabel={t.lineWidth} color="var(--dim)" value={s.lineWidth} step={0.5} min={1} max={64} integer onCommit={(lineWidth) => usePixel.setState({ lineWidth })} onScrub={(lineWidth) => usePixel.setState({ lineWidth })} />
             </div>
           )}
@@ -235,10 +243,10 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
     case 'select':
       return (
         <>
-          <Field width="w-36">
+          <Field width={36}>
             <PickMenu label={t.selectKind} value={s.selectKind} placeholder="" options={selectKinds.map((value) => ({ value, title: t.selectKinds[value] }))} onChange={(selectKind) => usePixel.setState({ selectKind })} />
           </Field>
-          <Field width="w-36">
+          <Field width={36}>
             <PickMenu label={t.selectMode} value={s.selectMode} placeholder="" options={selectModes.map((value) => ({ value, title: t.selectModes[value] }))} onChange={(selectMode) => usePixel.setState({ selectMode })} />
           </Field>
           {(s.selectKind === 'wand' || s.selectKind === 'color') && <Tolerance />}
@@ -249,7 +257,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
     case 'copy':
       return (
         <>
-          <Field width="w-40">
+          <Field width={40}>
             <PickMenu
               label={t.copyMode}
               value={s.copyMode}
@@ -259,7 +267,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
             />
           </Field>
           <Size />
-          <LabelledSegmented width="w-28" label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
+          <LabelledSegmented width={28} label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
           <Opacity />
           <PaintSwitches tool={tool} />
           <span className="shrink-0 px-1 text-[calc(12px*var(--font-scale))] text-faint">{t.copyHint}</span>
@@ -288,6 +296,9 @@ export function PixelOptions() {
         {tool !== 'move' && tool !== 'picker' && <Divider />}
         <Toggle label={t.tiled} tip={t.tiled} icon={LayoutGrid} pressed={tiled} onChange={(next) => usePixel.setState({ tiled: next })} />
         <Toggle label={t.grid} tip={t.grid} icon={Grid3x3} pressed={grid} onChange={(next) => usePixel.setState({ grid: next })} />
+        {/* The shading of the 3D view stays reachable here, where the viewport head is not shown. */}
+        <Divider />
+        <ShadingMenuButton />
       </div>
     </div>
   );
