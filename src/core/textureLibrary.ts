@@ -322,7 +322,7 @@ export function pendingWrites(textures: Readonly<Record<string, Texture>>, basel
  * byte order mark is ignored for reading and kept.
  */
 export function rewriteModelTextures(text: string, from: TextureLink, to: TextureLink): string | null {
-  const bom = text.startsWith('﻿') ? '﻿' : '';
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const body = text.slice(bom.length);
   let model: unknown;
   try {

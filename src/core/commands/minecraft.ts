@@ -120,7 +120,7 @@ export const minecraftCommands = [
       const state = docState(ctx);
       const id = resolveTextureId(state, p.texture);
       const texture = state.textures[id];
-      const reference = p.texture !== 'particle' && p.texture !== texture.name && state.java?.textureRefs?.[p.texture] !== undefined;
+      const reference = p.texture !== 'particle' && p.texture !== texture.name && Object.hasOwn(state.java?.textureRefs ?? {}, p.texture);
       if (p.key !== undefined && reference) {
         throw new Error(`"${p.texture}" is a reference to another variable; address the texture by its id to rename its variable`);
       }

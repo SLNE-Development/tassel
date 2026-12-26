@@ -174,10 +174,10 @@ describe('rewriting references', () => {
   });
 
   it('reads a model with a byte order mark and keeps the mark', () => {
-    expect(rewriteModelTextures('﻿{"textures":{"all":"surf:block/rock"}}', from, to)).toBe('﻿{"textures":{"all":"surf:block/stone/rock"}}');
-    const elsewhere = '﻿{"parent":"surf:block/rock","textures":{"all":{"sprite":"surf:block/rock"}}}';
+    expect(rewriteModelTextures('\uFEFF{"textures":{"all":"surf:block/rock"}}', from, to)).toBe('\uFEFF{"textures":{"all":"surf:block/stone/rock"}}');
+    const elsewhere = '\uFEFF{"parent":"surf:block/rock","textures":{"all":{"sprite":"surf:block/rock"}}}';
     const out = rewriteModelTextures(elsewhere, from, to)!;
-    expect(out.startsWith('﻿')).toBe(true);
+    expect(out.startsWith('\uFEFF')).toBe(true);
     expect(JSON.parse(out.slice(1)).textures.all.sprite).toBe('surf:block/stone/rock');
   });
 

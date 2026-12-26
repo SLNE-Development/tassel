@@ -341,7 +341,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
       const faces = isObject(element) && isObject(element.faces) ? Object.values(element.faces) : [];
       for (const face of faces) {
         const variable = isObject(face) && typeof face.texture === 'string' ? face.texture.replace(/^#/, '') : null;
-        const location = variable !== null ? opts.inheritedTextures[variable] : undefined;
+        const location = variable !== null && Object.hasOwn(opts.inheritedTextures, variable) ? opts.inheritedTextures[variable] : undefined;
         if (variable === null || location === undefined || textureIds.has(variable) || location.startsWith('#')) continue;
         // A reference of the model to a variable of the parent stays one; the texture gets the parent's name.
         const name = followVariable(textureRefs, `#${variable}`).replace(/^#/, '');

@@ -26,11 +26,17 @@ describe('a texture variable called __proto__', () => {
     expect(Object.entries(out.textures)).toEqual(expect.arrayContaining([['__proto__', 'block/stone'], ['a', 'block/dirt']]));
   });
 
+  it('does not read it from a parent that has no such variable', async () => {
+    const source = { model: async (id: string) => (id === 'mymod:block/base' ? { textures: { a: 'block/dirt' } } : null), texture: async () => null };
+    const child = '{"parent":"mymod:block/base","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#__proto__"}}}]}';
+    await expect(openJavaModelWithParents(child, {}, source)).resolves.toBeDefined();
+  });
+
   it('survives saving and reopening the document', async () => {
-    // Limit: a "__proto__" that is only a reference (textureRefs, inherited textures) is dropped by zod's record on reopening.
-    const refs = '{"textures":{"__proto__":"block/stone","a":"block/dirt"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#__proto__"}}}]}';
+    // Limit: zod drops a "__proto__" on reopening from textureRefs and from the shown parent's inherited textures.
+    // The model's own texture variable survives, as it is stored as texture.java.key.
     const t = await minecraftApp();
-    await t.run('document.import_java', { json: refs });
+    await t.run('document.import_java', { json });
     const reopened = parseProject(serializeProject(activeDoc(t.app()))).state;
     expect(Object.keys(JSON.parse(exportJavaModel(reopened)).textures)).toContain('__proto__');
   });
