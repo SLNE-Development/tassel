@@ -134,11 +134,17 @@ pub fn native_tools() -> Vec<NativeTool> {
         written in world space. Set selectionOnly to export just the selected objects. .glb and .gltf contain the \
         keyframe animation of the document as one glTF animation per clip, named after the clip (position, rotation, \
         scale and visibility of objects, the duration of a clip is frameCount / fps); clips limits them to the given \
-        clip names or ids; animations false writes the static pose only. Missing parent \
+        clip names or ids; animations false writes the static pose only. Armatures become a glTF skin in .glb and \
+        .gltf: bone nodes in their pose, bound meshes in their rest shape with JOINTS_0 / WEIGHTS_0 and inverse \
+        bind matrices, bone keys as channels on the bone nodes; a clip with rootMotion remove takes the horizontal \
+        movement of the root bone or root object out and notes it in the animation's extras. .obj, .stl, .ply and \
+        .usdz contain the posed mesh. Missing parent \
         folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
         selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
         visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
-        .ply or .usdz), warnings (a list of sentences); files lists the absolute path of \
+        .ply or .usdz; for skins a non-uniform armature scale, a posed bone with a non-uniform scale above other \
+        bones, objects attached to a bone, keys on a bound mesh itself, an armature with scale 0, root motion that \
+        cannot be removed), warnings (a list of sentences); files lists the absolute path of \
         every file written (the main file first). This does not save the project - use file_save for that.",
       input_schema: json!({
         "type": "object",
@@ -749,7 +755,7 @@ fn hierarchy_schema() -> Value {
     "type": "string",
     "enum": HIERARCHIES,
     "default": "auto",
-    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. Bones, cameras and lights are left out. Minecraft documents always use groups."
+    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups."
   })
 }
 
