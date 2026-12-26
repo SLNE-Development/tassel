@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
-import { AlertTriangle, Check, Clock, Ellipsis, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Ellipsis, Eye, Layers, MousePointer2, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
@@ -99,7 +99,7 @@ function Readout({ seconds }: { seconds: boolean }) {
     // Scrubbing a number must not drag the panel.
     <div data-no-dock-drag className="flex items-center gap-2">
       {/* Narrower where the time beside it has gone (the narrowest toolbar). */}
-      <div className={seconds ? 'w-[6.25rem]' : 'w-[4.75rem]'}>
+      <div className={seconds ? FRAME_WIDTH : FRAME_WIDTH_NARROW}>
         <ScrubField wide label={t.timeline.frame} ariaLabel={t.timeline.frame} color="var(--dim)" value={frame} step={0.2} integer min={0} max={frameCount - 1} onCommit={go} onScrub={go} />
       </div>
       {seconds && (
@@ -107,6 +107,30 @@ function Readout({ seconds }: { seconds: boolean }) {
           {time}
         </span>
       )}
+    </div>
+  );
+}
+
+/**
+ * The measuring copies of the readout and the range fields: boxes of the same widths (fixed in rem), with no
+ * fields in them, so that they take no part in what the playback or the document change.
+ */
+const FRAME_WIDTH = 'w-[6.25rem]';
+const FRAME_WIDTH_NARROW = 'w-[4.75rem]';
+function ReadoutGhost({ seconds }: { seconds: boolean }) {
+  return (
+    <div className="flex items-center gap-2">
+      <div className={seconds ? FRAME_WIDTH : FRAME_WIDTH_NARROW} />
+      {seconds && <span className="min-w-[4.25rem] shrink-0" />}
+    </div>
+  );
+}
+
+function RangeGhost() {
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="w-[4.75rem]" />
+      <div className="w-[6.75rem]" />
     </div>
   );
 }
@@ -217,20 +241,18 @@ function ToolsToggle() {
 const menuFace = (open?: boolean) => `${iconButton()} data-[popup-open]:bg-raised data-[popup-open]:text-text ${open ? 'bg-raised text-text' : ''}`;
 
 /** Frame rate and length in one popover button, where the fields do not fit the line. */
-function RangeMenu({ ghost }: { ghost?: boolean }) {
+function RangeMenu() {
   const t = useT().timeline;
-  const face = <Clock size={15} strokeWidth={1.75} />;
-  if (ghost) return <span className={menuFace()}>{face}</span>;
   return (
     <Popover.Root>
-      <Tip label={`${t.fps}, ${t.length}`} side="top">
-        <Popover.Trigger aria-label={`${t.fps}, ${t.length}`} className={menuFace()}>
-          {face}
+      <Tip label={t.rangeMenu} side="top">
+        <Popover.Trigger aria-label={t.rangeMenu} className={menuFace()}>
+          <Clock size={15} strokeWidth={1.75} />
         </Popover.Trigger>
       </Tip>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
-          <Popover.Popup aria-label={`${t.fps}, ${t.length}`} className={`${popupClass} p-2.5`}>
+          <Popover.Popup aria-label={t.rangeMenu} className={`${popupClass} max-h-[var(--available-height)] overflow-y-auto p-2.5`}>
             <RangeFields column />
           </Popover.Popup>
         </Popover.Positioner>
@@ -242,39 +264,59 @@ function RangeMenu({ ghost }: { ghost?: boolean }) {
 /** A menu entry bound to a UI action: the name, a check where it is on, the shortcut. */
 function ActionItem({ id, label, icon: Icon, checked }: { id: string; label: string; icon: LucideIcon; checked?: boolean }) {
   const shortcut = shortcutLabel(id);
-  return (
-    <Menu.Item className={itemClass} onClick={() => void runAction(id)}>
+  const body = (
+    <>
       <Icon size={14} strokeWidth={1.75} className="shrink-0" />
       <span className="flex-1 whitespace-nowrap">{label}</span>
-      {checked && <Check size={14} strokeWidth={2.25} className="shrink-0 text-accent" />}
       {shortcut && <span className="ml-4 text-faint">{shortcut}</span>}
-    </Menu.Item>
+    </>
   );
+  // An entry that is on or off says so to screen readers too (a checkbox item), as the pressed toolbar button did.
+  if (checked === undefined) {
+    return (
+      <Menu.Item className={itemClass} onClick={() => void runAction(id)}>
+        {body}
+      </Menu.Item>
+    );
+  }
+  return (
+    <Menu.CheckboxItem checked={checked} onCheckedChange={() => void runAction(id)} className={itemClass}>
+      {body}
+      <span className="flex w-4 shrink-0 justify-center">
+        <Menu.CheckboxItemIndicator>
+          <Check size={14} strokeWidth={2.25} className="text-accent" />
+        </Menu.CheckboxItemIndicator>
+      </span>
+    </Menu.CheckboxItem>
+  );
+}
+
+/** The measuring copy of a menu button: a plain box, no subscriptions. */
+function MenuGhost({ icon }: { icon: ReactNode }) {
+  return <span className={menuFace()}>{icon}</span>;
 }
 
 const separator = <div role="separator" className="my-1 h-px bg-line" />;
 
 /** What the line has no room for: the groups that left it, each control with its tooltip text and shortcut. */
-function OverflowMenu({ shape, ghost }: { shape: ToolbarShape; ghost?: boolean }) {
+function OverflowMenu({ shape }: { shape: ToolbarShape }) {
   const t = useT().timeline;
   const tools = useT().animTools;
-  const more = useT().workbench.timelineRows.more;
   const cameraView = usePlayback((s) => s.cameraView);
   const toolsOpen = usePanelOpen(ANIM_TOOLS_PANEL);
   const current = useInterpolation();
   const time = useTimeText();
-  const face = <Ellipsis size={15} strokeWidth={1.75} />;
-  if (ghost) return <span className={menuFace()}>{face}</span>;
   return (
     <Menu.Root>
-      <Tip label={more} side="top">
-        <Menu.Trigger aria-label={more} className={menuFace()}>
-          {face}
+      <Tip label={t.more} side="top">
+        <Menu.Trigger aria-label={t.more} className={menuFace()}>
+          <Ellipsis size={15} strokeWidth={1.75} />
         </Menu.Trigger>
       </Tip>
       <Menu.Portal>
         <Menu.Positioner side="top" align="end" sideOffset={6} className="z-50 outline-none">
-          <Menu.Popup className={popupClass}>
+          {/* Never taller than the room there is (a short window): it scrolls instead of running off the screen. */}
+          <Menu.Popup className={`${popupClass} max-h-[var(--available-height)] overflow-y-auto`}>
             {!shape.seconds && (
               <>
                 <div className="tnum px-2.5 py-1 text-faint">
@@ -315,6 +357,8 @@ function OverflowMenu({ shape, ghost }: { shape: ToolbarShape; ghost?: boolean }
             <ActionItem id="timeline.camera_view" label={t.cameraView} icon={Video} checked={cameraView} />
             {separator}
             <ActionItem id="animtools.toggle" label={tools.toggle} icon={Film} checked={toolsOpen} />
+            {separator}
+            <ActionItem id="timeline.toggle" label={t.close} icon={X} />
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -404,10 +448,10 @@ function Header() {
           <Transport />
         </div>
         <div data-ghost="readout-full" className="w-max">
-          <Readout seconds />
+          <ReadoutGhost seconds />
         </div>
         <div data-ghost="readout-frame" className="w-max">
-          <Readout seconds={false} />
+          <ReadoutGhost seconds={false} />
         </div>
         <div data-ghost="keys-labels" className="w-max">
           <KeysGroup names />
@@ -425,16 +469,16 @@ function Header() {
           <CameraGroup names={false} />
         </div>
         <div data-ghost="range-fields" className="w-max">
-          <RangeFields />
+          <RangeGhost />
         </div>
         <div data-ghost="range-menu" className="w-max">
-          <RangeMenu ghost />
+          <MenuGhost icon={<Clock size={15} strokeWidth={1.75} />} />
         </div>
         <div data-ghost="tools" className="w-max">
           <ToolsToggle />
         </div>
         <div data-ghost="more" className="w-max">
-          <OverflowMenu shape={toolbarShape(5)} ghost />
+          <MenuGhost icon={<Ellipsis size={15} strokeWidth={1.75} />} />
         </div>
         <div data-ghost="divider" className="w-max">
           <Divider />
@@ -721,18 +765,28 @@ function Tracks() {
 }
 
 /** Which objects get a row: every animated one (plus the selection), or the selection only. A preference. */
+function RowsOption({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
+  return (
+    <>
+      <span className="hidden @[22rem]:inline">{text}</span>
+      <Icon size={13} strokeWidth={1.75} aria-hidden className="mx-auto @[22rem]:hidden" />
+    </>
+  );
+}
+
 function RowsSwitch() {
   const t = useT().workbench.timelineRows;
   const mode = useApp((s) => s.preferences.timelineRows);
   return (
     // Switching must not drag the panel.
-    <div data-no-dock-drag className="w-[12.5rem]" title={mode === 'all' ? t.allTip : t.selectionTip}>
+    // In a narrow strip (the container is the tab strip, see Dock.tsx) the names are icons, so that nothing covers the tab title.
+    <div data-no-dock-drag className="w-14 @[22rem]:w-[12.5rem]" title={mode === 'all' ? t.allTip : t.selectionTip}>
       <Segmented
         label={t.label}
         value={mode}
         options={[
-          { value: 'all', title: t.all },
-          { value: 'selection', title: t.selection },
+          { value: 'all', ariaLabel: t.all, title: <RowsOption icon={Layers} text={t.all} /> },
+          { value: 'selection', ariaLabel: t.selection, title: <RowsOption icon={MousePointer2} text={t.selection} /> },
         ]}
         onChange={(timelineRows) => void dispatch('preferences.set', { timelineRows })}
       />
@@ -747,7 +801,6 @@ export function TimelinePanel() {
     <section aria-label={t.title} data-panel-flush className="@container flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-panel">
       <PanelHeader>
         <RowsSwitch />
-        <ActionButton id="timeline.toggle" label={t.close} icon={X} />
       </PanelHeader>
       <Header />
       <Tracks />

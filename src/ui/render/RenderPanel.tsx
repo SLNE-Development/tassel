@@ -14,7 +14,7 @@ export function RenderPanel() {
   const t = useT();
   const doc = useApp(selectActiveDoc);
   return (
-    <section aria-label={t.workbench.panels.render} className="flex min-h-0 min-w-0 flex-1 flex-col bg-panel">
+    <section aria-label={t.workbench.panels.render} className="flex min-h-0 min-w-0 flex-1 flex-col bg-panel [&>div>section:first-child]:pt-0">
       <RenderSettingsForm settings={renderSettingsOf(doc.state)} />
       <div className="flex shrink-0 border-t border-line p-3">
         <Tip label={t.workbench.renderPanel.renderImageTip}>

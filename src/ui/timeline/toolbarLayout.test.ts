@@ -53,10 +53,13 @@ describe('timeline toolbar level', () => {
     expect(toolbarLevel(full, 0)).toBe(5);
   });
 
-  it('keeps one line at the widths of a 1440 and a 1024 px window', () => {
-    // The bottom dock is about 760 and 350 px wide there.
-    expect(toolbarWidth(full, toolbarLevel(full, 760 - 12))).toBeLessThanOrEqual(760 - 12);
-    expect(toolbarWidth(full, toolbarLevel(full, 350 - 12))).toBeLessThanOrEqual(350 - 12);
+  it('picks the levels the widths of a 1440 and a 1024 px window need', () => {
+    // The bottom dock is about 760 and 350 px wide there, less 12 px of padding. Level widths of the fixture:
+    expect([0, 1, 2, 3, 4, 5].map((level) => toolbarWidth(full, level as ToolbarLevel))).toEqual([950, 830, 674, 536, 437, 337]);
+    expect(toolbarLevel(full, 760 - 12)).toBe(2);
+    expect(toolbarLevel(full, 350 - 12)).toBe(5);
+    // Just under what level 5 takes nothing fits any more, and the last level stays.
+    expect(toolbarLevel(full, 336)).toBe(5);
   });
 });
 

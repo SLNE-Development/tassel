@@ -11,6 +11,7 @@ import { useLiveEdit } from './live';
 import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Modifiers } from './Modifiers';
 import { PanelHeader } from './layout/PanelHeader';
+import { Tip } from './Tip';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
 import { XyzRow } from './XyzRow';
@@ -210,9 +211,12 @@ export function Properties() {
       {activeId && selected > 1 && (
         <PanelHeader>
           {/* Only a count in the strip (the full sentence would push the tabs out of it); the sentence is its tooltip and name. */}
-          <span title={t.properties.activeOf(selected)} aria-label={t.properties.activeOf(selected)} className="tnum shrink-0 rounded-full bg-line px-1.5 text-[calc(11px*var(--font-scale))] text-dim">
-            ×{selected}
-          </span>
+          <Tip label={t.properties.activeOf(selected)}>
+            <span className="tnum min-w-0 truncate rounded-full bg-line px-1.5 text-[calc(11px*var(--font-scale))] text-dim">
+              <span aria-hidden>×{selected}</span>
+              <span className="sr-only">{t.properties.activeOf(selected)}</span>
+            </span>
+          </Tip>
         </PanelHeader>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">

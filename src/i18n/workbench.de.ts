@@ -75,10 +75,7 @@ export const workbenchDe = {
     selection: 'Auswahl',
     allTip: 'Alle Objekte mit Keys, dazu die Auswahl und die Kamera',
     selectionTip: 'Nur die ausgewählten Objekte und die Kamera',
-    preference: 'Zeitleiste: Zeilen',
-    /** The overflow menu of the timeline toolbar (what the line has no room for). */
-    more: 'Weitere Werkzeuge',
-  },
+    preference: 'Zeitleiste: Zeilen',  },
   /** The head over the viewport: the mode switch on the left, the display on the right. */
   head: {
     mode: { object: 'Objekt', vertex: 'Punkte', edge: 'Kanten', face: 'Flächen' },

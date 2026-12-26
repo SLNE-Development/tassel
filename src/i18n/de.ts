@@ -1177,6 +1177,8 @@ export const de = {
     title: 'Zeitleiste',
     show: 'Zeitleiste',
     close: 'Zeitleiste schließen',
+    more: 'Weitere Werkzeuge',
+    rangeMenu: 'Bildrate und Länge',
     toStart: 'Zum Anfang',
     toEnd: 'Zum Ende',
     previousKey: 'Zum vorherigen Key',

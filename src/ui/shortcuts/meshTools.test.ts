@@ -7,6 +7,10 @@ vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: 
 // The mesh tools of master (dissolve, connect, knife, bridge, rip, slide) and the keys of the knife and slide tool
 // (Enter, Escape, Backspace): they are in the shortcut list, can be given any key, and resolve in their context.
 // (The generic "can bind every action" test of bindables.test.ts walks `actions`, which holds all of these too.)
+// Why not rows in matchShortcut.expected.ts: that table is a locked picture of the default keys by format, painted
+// state, work area and mode only. The tool keys depend on a fourth thing, whether a tool runs (state in uiStore), which
+// that table has no axis for. Its rows for Enter, Escape and Backspace stay as they were (the context change must not
+// move them, and does not: the characterisation test passes unchanged); the tool state is covered below.
 
 const toolActions = ['mesh.dissolve', 'mesh.connect', 'mesh.knife', 'mesh.bridge', 'mesh.rip', 'mesh.slide'];
 const toolKeys = ['mesh.tool_confirm', 'mesh.tool_cancel', 'mesh.tool_back'];
