@@ -42,6 +42,8 @@ const TOOL_LIMITS: [(&[&str], Duration); 3] = [
       "modifier_apply",
       "uv_unwrap",
       "uv_pack",
+      "skin_auto_weights",
+      "skin_bind",
       "texture_normal_from_height",
       "texture_export",
       "asset_generate",
@@ -402,6 +404,9 @@ mod tests {
     assert!(frontend_timeout("bake_ao") > tools::FILE_TIMEOUT);
     assert!(frontend_timeout("document_convert_models") > tools::FILE_TIMEOUT);
     assert_eq!(frontend_timeout("uv_unwrap"), tools::FILE_TIMEOUT);
+    // Computed in the call inside scripts and transactions.
+    assert_eq!(frontend_timeout("skin_auto_weights"), tools::FILE_TIMEOUT);
+    assert_eq!(frontend_timeout("skin_bind"), tools::FILE_TIMEOUT);
     // Called directly they are never withdrawn either, as in a transaction batch.
     for tool in ["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"] {
       assert_eq!(frontend_timeout(tool), crate::bridge::UNLIMITED, "{tool}");

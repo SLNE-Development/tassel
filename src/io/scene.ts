@@ -1,6 +1,7 @@
 // What every exporter starts from: the visible objects with their evaluated meshes.
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
+import { shadingOf, type NormalShading } from '../core/mesh/normals';
 import { newell, triangulate, triangulateFaceCorners } from '../core/mesh/polymesh';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
@@ -12,7 +13,8 @@ export interface ExportItem {
   name: string;
   /** The mesh after modifiers, in the object's local space. */
   mesh: PolyMesh;
-  smooth: boolean;
+  /** How the mesh is shaded (flat, or smooth with the object's auto smooth angle and weighting). */
+  shading: NormalShading;
   transform: Transform;
   /** The object's material, or `fallbackMaterial` if it has none. Cuboid elements: the face texture's. */
   material: Material;
@@ -73,21 +75,23 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     // Bound meshes in their static pose: the exporters and the path tracer write what is shown.
     const mesh = posedMesh(state, id);
     if (mesh.faces.length === 0) continue;
-    const item = { id, name: obj.name, smooth: obj.smooth, transform: obj.transform, groupId: obj.groupId };
+    const item = { id, name: obj.name, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {
-      items.push({ ...item, mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
+      items.push({ ...item, shading: shadingOf(obj), mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
       continue;
     }
+    // Cuboid elements are always flat.
+    const flat = { ...item, shading: shadingOf({ smooth: false }) };
     let own = parts.get(obj.cuboid);
     if (!own) parts.set(obj.cuboid, (own = cuboidParts(state, obj.cuboid, mesh)));
     for (const [texture, part] of own) {
       if (!texture) {
-        items.push({ ...item, mesh: part, material: fallbackMaterial, oneSided: true });
+        items.push({ ...flat, mesh: part, material: fallbackMaterial, oneSided: true });
         continue;
       }
       let material = faceMaterials.get(texture);
       if (!material) faceMaterials.set(texture, (material = faceMaterial(texture)));
-      items.push({ ...item, mesh: part, material, pixelated: true, oneSided: true });
+      items.push({ ...flat, mesh: part, material, pixelated: true, oneSided: true });
     }
   }
   return items;
@@ -134,26 +138,6 @@ export function worldMesh(item: ExportItem): PolyMesh {
   return bakeMesh(item.mesh, transformMatrix(item.transform));
 }
 
-/** Unit vertex normals, area weighted (the same normals `triangulate(mesh, true)` uses). */
-export function vertexNormals(mesh: PolyMesh): Float64Array {
-  const normals = new Float64Array(mesh.positions.length);
-  for (const face of mesh.faces) {
-    const n = newell(mesh.positions, face);
-    for (const v of face) {
-      normals[v * 3] += n[0];
-      normals[v * 3 + 1] += n[1];
-      normals[v * 3 + 2] += n[2];
-    }
-  }
-  for (let i = 0; i < normals.length; i += 3) {
-    const len = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
-    normals[i] /= len;
-    normals[i + 1] /= len;
-    normals[i + 2] /= len;
-  }
-  return normals;
-}
-
 /** Four joints and their weights for every vertex of a mesh (skinning, see gltfSkin.ts). */
 export interface SkinVertices {
   /** Four per vertex of the mesh. */
@@ -168,6 +152,8 @@ export interface IndexedTriangles {
   normals: Float32Array;
   /** uv per vertex (v up), if the mesh has UVs. */
   uvs?: Float32Array;
+  /** MikkTSpace tangents (x, y, z, w) per vertex, if asked for and the mesh has UVs. Corners that differ in their tangent are not merged. */
+  tangents?: Float32Array;
   indices: Uint32Array;
   /** With skin data: four joints per vertex. Corners that differ in their joints or weights are not merged. */
   joints?: Uint16Array;
@@ -175,20 +161,27 @@ export interface IndexedTriangles {
   skinWeights?: Float32Array;
 }
 
+export interface IndexedTrianglesOptions {
+  /** Also give `tangents` (see `soupTangents`); needs UVs. */
+  tangents?: boolean;
+}
+
 /**
- * Triangulates a mesh and merges corners that agree in position, normal and UV (and skin data), which is how
- * formats with per-vertex attributes (glTF, PLY) want their data.
+ * Triangulates a mesh and merges corners that agree in position, normal and UV (and tangent and skin data), which is
+ * how formats with per-vertex attributes (glTF, PLY) want their data.
  */
-export function indexedTriangles(mesh: PolyMesh, smooth: boolean, skin?: SkinVertices): IndexedTriangles {
-  const soup = triangulate(mesh, smooth);
+export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShading, skin?: SkinVertices, options: IndexedTrianglesOptions = {}): IndexedTriangles {
+  const soup = triangulate(mesh, shading, { tangents: options.tangents });
   const corners = soup.positions.length / 3;
-  const base = soup.uvs ? 8 : 6;
+  const tangentAt = soup.uvs ? 8 : 6;
+  const base = tangentAt + (soup.tangents ? 4 : 0);
   const stride = skin ? base + 8 : base;
   const data = new Float32Array(corners * stride);
   for (let c = 0; c < corners; c++) {
     data.set(soup.positions.subarray(c * 3, c * 3 + 3), c * stride);
     data.set(soup.normals.subarray(c * 3, c * 3 + 3), c * stride + 3);
     if (soup.uvs) data.set(soup.uvs.subarray(c * 2, c * 2 + 2), c * stride + 6);
+    if (soup.tangents) data.set(soup.tangents.subarray(c * 4, c * 4 + 4), c * stride + tangentAt);
   }
   // The vertex of the mesh behind every corner, in the order `triangulate` writes them.
   const cornerVertex = skin ? new Uint32Array(corners) : null;
@@ -226,18 +219,21 @@ export function indexedTriangles(mesh: PolyMesh, smooth: boolean, skin?: SkinVer
   const positions = new Float32Array(order.length * 3);
   const normals = new Float32Array(order.length * 3);
   const uvs = soup.uvs ? new Float32Array(order.length * 2) : undefined;
+  const tangents = soup.tangents ? new Float32Array(order.length * 4) : undefined;
   const joints = skin ? new Uint16Array(order.length * 4) : undefined;
   const skinWeights = skin ? new Float32Array(order.length * 4) : undefined;
   order.forEach((c, i) => {
     positions.set(soup.positions.subarray(c * 3, c * 3 + 3), i * 3);
     normals.set(soup.normals.subarray(c * 3, c * 3 + 3), i * 3);
     uvs?.set(soup.uvs!.subarray(c * 2, c * 2 + 2), i * 2);
+    tangents?.set(soup.tangents!.subarray(c * 4, c * 4 + 4), i * 4);
     if (skin && cornerVertex) {
       joints!.set(skin.joints.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
       skinWeights!.set(skin.weights.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
     }
   });
   const result: IndexedTriangles = uvs ? { positions, normals, uvs, indices } : { positions, normals, indices };
+  if (tangents) result.tangents = tangents;
   if (joints && skinWeights) return { ...result, joints, skinWeights };
   return result;
 }

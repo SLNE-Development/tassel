@@ -69,6 +69,8 @@ export function ScrubField({
   max = Infinity,
   integer = false,
   wide = false,
+  disabled = false,
+  describedBy,
   length = false,
   plain = false,
   onCommit,
@@ -93,6 +95,10 @@ export function ScrubField({
   integer?: boolean;
   /** The label is a word (a parameter name) instead of a single axis letter. */
   wide?: boolean;
+  /** Shows the value but takes no input and no scrub. */
+  disabled?: boolean;
+  /** Id of the element that explains the field (why it is disabled). */
+  describedBy?: string;
   /** A length in meters: shown and typed in the unit of the setting `lengthUnit` while a free document is active. */
   length?: boolean;
   /** A field of the interface itself (the settings window): always the standard number look. */
@@ -121,6 +127,7 @@ export function ScrubField({
   /** Reports a number (what the field holds) once. */
   const commitValue = (raw: number) => {
     setDraft(null);
+    if (disabled) return;
     const next = fit(raw);
     if (next !== value) onCommit(next);
   };
@@ -134,7 +141,7 @@ export function ScrubField({
   };
 
   const onPointerDown = (e: PointerEvent<HTMLSpanElement>) => {
-    if (e.button !== 0) return;
+    if (disabled || e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     scrub.current = { x: e.clientX, start: value, current: value, moved: false, docId: useApp.getState().activeDocId };
@@ -143,7 +150,7 @@ export function ScrubField({
   const onPointerMove = (e: PointerEvent<HTMLSpanElement>) => {
     const s = scrub.current;
     // After a tab switch the field shows another document: the drag is not for that one.
-    if (!s || s.docId !== useApp.getState().activeDocId) return;
+    if (disabled || !s || s.docId !== useApp.getState().activeDocId) return;
     const dx = e.clientX - s.x;
     if (!s.moved && Math.abs(dx) < 3) return;
     s.moved = true;
@@ -157,7 +164,7 @@ export function ScrubField({
   const onPointerUp = () => {
     const s = scrub.current;
     scrub.current = null;
-    if (!s) return;
+    if (disabled || !s) return;
     scrubbed.current = s.moved;
     if (!s.moved) inputRef.current?.select();
     else if (onScrub) {
@@ -169,7 +176,7 @@ export function ScrubField({
 
   return (
     <label
-      className={`relative flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent ${axis ? (coloured ? axisEdge[axis] : axisEdgeNeutral) : ''}`}
+      className={`relative flex h-7 min-w-0 items-center rounded-md bg-ink ring-1 ring-line ring-inset focus-within:ring-accent hover:ring-line-strong focus-within:hover:ring-accent ${axis ? (coloured ? axisEdge[axis] : axisEdgeNeutral) : ''} ${disabled ? 'pointer-events-none opacity-50' : ''}`}
     >
       <span
         className={`flex h-full cursor-ew-resize touch-none items-center ${
@@ -198,6 +205,8 @@ export function ScrubField({
       <input
         ref={inputRef}
         aria-label={ariaLabel}
+        disabled={disabled}
+        aria-describedby={describedBy}
         inputMode="decimal"
         spellCheck={false}
         autoComplete="off"

@@ -1,6 +1,8 @@
 // A sparse LDL^T factorisation for symmetric positive definite matrices (the up-looking algorithm of Davis' LDL package) with a
-// geometric nested-dissection ordering for surfaces: the matrix is factored once and every bone only costs two triangular solves.
-// DOM-free.
+// geometric nested-dissection ordering for surfaces: the matrix is factored once and every right-hand side only costs two
+// triangular solves. Used by automatic weights (rig) and by the conformal unwrap (mesh/lscm). DOM-free.
+//
+// `Ldl.factor` throws typed errors with no wording of their own: every caller words the message for its own task.
 
 /** A symmetric matrix in compressed rows: the entries off the diagonal, and the diagonal on its own. */
 export interface SymmetricMatrix {
@@ -12,6 +14,27 @@ export interface SymmetricMatrix {
 
 /** More entries than this in L and the factorisation is refused (about 480 MB). */
 export const MAX_FACTOR_ENTRIES = 40_000_000;
+
+/** L would hold more entries than allowed. */
+export class FactorTooBigError extends Error {
+  constructor(
+    /** Entries L would need. */
+    readonly entries: number,
+    /** The limit that was exceeded. */
+    readonly limit: number,
+  ) {
+    super(`The factorisation would need ${entries} entries (limit ${limit})`);
+    this.name = 'FactorTooBigError';
+  }
+}
+
+/** A pivot was not positive: the matrix is not positive definite. */
+export class NotPositiveDefiniteError extends Error {
+  constructor() {
+    super('The matrix is not positive definite');
+    this.name = 'NotPositiveDefiniteError';
+  }
+}
 
 /**
  * A fill-reducing order of the graph of `matrix` by nested dissection along the coordinates `points` (3 per vertex): the
@@ -76,7 +99,7 @@ export class Ldl {
     readonly entries: number,
   ) {}
 
-  /** Factors `matrix` in the given elimination order. Throws when it is not positive definite or L would get too big. */
+  /** Factors `matrix` in the given elimination order. Throws `NotPositiveDefiniteError`, or `FactorTooBigError` when L would get too big. */
   static factor(matrix: SymmetricMatrix, order: Int32Array, shouldCancel?: () => unknown, progress?: (share: number) => void, maxEntries = MAX_FACTOR_ENTRIES): Ldl {
     const n = matrix.diagonal.length;
     const { rowStart, column, value, diagonal } = matrix;
@@ -102,7 +125,7 @@ export class Ldl {
     const lp = new Int32Array(n + 1);
     for (let k = 0; k < n; k++) lp[k + 1] = lp[k] + count[k];
     const entries = lp[n];
-    if (entries > maxEntries) throw new Error(`The mesh is too tangled for automatic weights (the factorisation would need ${entries} entries). Use skin.bind with "envelope" or a simpler mesh.`);
+    if (entries > maxEntries) throw new FactorTooBigError(entries, maxEntries);
     const li = new Int32Array(entries);
     const lx = new Float64Array(entries);
     const lnz = new Int32Array(n);
@@ -144,7 +167,7 @@ export class Ldl {
         lx[end] = l;
         lnz[i]++;
       }
-      if (!(dk > 0)) throw new Error('The weights system is not positive definite (a degenerate mesh?)');
+      if (!(dk > 0)) throw new NotPositiveDefiniteError();
       d[k] = dk;
     }
     return new Ldl(order, lp, li, lx, lnz, d, entries);

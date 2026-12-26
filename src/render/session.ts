@@ -253,6 +253,8 @@ export class RenderSession {
       emissive: 'intensity',
       doubleSided: true,
       groups: false,
+      // The path tracer reads the MikkTSpace tangents of normal-mapped objects, as the viewport does.
+      tangents: true,
       pause: async () => {
         if (control.cancelled) throw new Error(control.cancelled);
         if (performance.now() - last < 12) return;

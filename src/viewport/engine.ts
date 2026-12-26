@@ -69,6 +69,7 @@ import { ElementPicker } from './editPick';
 import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
+import { forceWebGL } from './devFlags';
 import { clipPlanesOf, gridLayoutOf } from './viewSettings';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
@@ -262,7 +263,7 @@ export class ViewportEngine {
     private readonly onUnavailable?: (state: Unavailable) => void,
   ) {
     // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true, forceWebGL: import.meta.env.DEV && forceWebGL() });
     // three.js stops drawing for good after a lost device; keep its own handling and tell the viewport.
     const threeHandler = this.renderer.onDeviceLost;
     this.renderer.onDeviceLost = (info) => {
@@ -476,6 +477,8 @@ export class ViewportEngine {
       this.backend = (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
       // Lets the UI (and tests) see which backend is in use.
       this.container.dataset.backend = this.backend;
+      // The stage (lights, background) of the dev tools: the render checks set up their own light.
+      if (import.meta.env.DEV) (window as unknown as { __tesselStage: unknown }).__tesselStage = this.stage;
       this.surfaces.init(this.renderer);
       // A camera call may have synced already, without the environment the renderer has only now.
       this.needsSync = true;

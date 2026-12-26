@@ -30,7 +30,7 @@ export interface SoupInput {
  * become one vertex, UVs stay per face corner, and triangles that are degenerate after welding or
  * have non-finite coordinates are dropped.
  */
-export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: number; sources: number[] } {
+export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: number; sources: number[]; sourceVertices: Int32Array } {
   const { positions: p, indices, uvs: uvIn = null, matrix: m = null, flipV = false } = input;
   const total = indices ? indices.length : p.length / 3;
   const start = Math.max(0, input.start ?? 0);
@@ -122,7 +122,9 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
       uvs.push(uv);
     }
   }
-  return { mesh: uvIn ? { positions, faces, uvs } : { positions, faces }, dropped, sources };
+  // Which vertex of the mesh each source vertex became (-1: none, as it is unusable or no kept face uses it).
+  const sourceVertices = Int32Array.from(weldOf, (id) => (id === -1 ? -1 : vertexOf[id]));
+  return { mesh: uvIn ? { positions, faces, uvs } : { positions, faces }, dropped, sources, sourceVertices };
 }
 
 /**

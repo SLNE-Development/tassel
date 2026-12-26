@@ -21,6 +21,8 @@ import { alphaTestFor, materialAlpha } from '../core/materials';
 import { cuboidFaces, textureSlots } from '../core/types';
 import type { AppState, Cuboid, DocState, Material, SceneObject, Texture, TextureSlot } from '../core/types';
 import { textureBlob } from './textureImage';
+import { tangentsOverride } from './devFlags';
+import { surfaceNormal } from './tangentSpace';
 import { firstShownHit, texelAlpha, type AlphaReader, type SurfaceAlpha } from './surfacePick';
 import { frameCount } from '../core/minecraft/paintRegions';
 import type { PixelTextures } from './pixelPaintView';
@@ -79,8 +81,11 @@ interface Decoded {
 }
 
 interface Variant {
-  /** `maskShadowNode` is read by three's shadow pass from any material. */
-  material: MeshStandardMaterial & { maskShadowNode?: Node | null };
+  /**
+   * `maskShadowNode` is read by three's shadow pass from any material. `normalNode` replaces the normal map of
+   * three with our frame for geometry with tangents (tangentSpace.ts); null leaves the map to three.
+   */
+  material: MeshStandardMaterial & { maskShadowNode?: Node | null; normalNode?: Node | null };
   /** The document material whose values `material` currently shows. */
   source: Material | null;
   /** Whether `material.maskShadowNode` was built with the map. */
@@ -213,6 +218,8 @@ export class SurfaceMaterials {
   private readonly materials = new Map<string, { plain: Variant | null; mapped: Variant | null }>();
   private environment: GpuTexture | null = null;
   private checker: MeshStandardMaterial | null = null;
+  /** The normal map node of tangentSpace.ts, one for every material (it reads the map from the material it is drawn with). */
+  private tangentFrame: Node | null = null;
   /** Per document texture, the material of cuboid faces that show it. */
   private readonly faceMaterials = new Map<Texture, MeshStandardMaterial>();
   /** What a cuboid face without a texture looks like, and what a disabled face (not drawn) is. */
@@ -369,6 +376,9 @@ export class SurfaceMaterials {
         // A map appearing or going away changes the shader; swapping one image for another does not.
         if ((current === null) !== (next === null)) material.needsUpdate = true;
         material[property] = next;
+        // The normal map is read in our frame (it falls back to three's derivative frame where the geometry has no tangents);
+        // a dev build can ask for three's own with `?tangents=off` or `?tangents=three` to compare.
+        if (slot === 'normal') material.normalNode = next && !(import.meta.env.DEV && tangentsOverride() !== null) ? (this.tangentFrame ??= surfaceNormal()) : null;
       }
     }
     const baseColor = textures?.[source.maps.baseColor ?? ''] ?? null;

@@ -2,6 +2,7 @@
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BufferAttribute, BufferGeometry, InterleavedBufferAttribute, Material as ThreeMaterial, Mesh, Object3D } from 'three';
 import type { ImportedScene, PolyMesh, Transform } from '../core/types';
+import { restoreEdgeMarks } from './edgeMarks';
 import { polygonLoops } from './polygons';
 import { looksSmooth, soupToPolyMesh } from './soup';
 
@@ -63,8 +64,27 @@ export interface TreeOptions {
   name?(node: Object3D): string;
   /** The polygon structure the file notes for a mesh (see polygons.ts), as read: untrusted. */
   polygons?(node: Mesh): unknown;
+  /** The seams and sharp edges the file notes for a mesh (see edgeMarks.ts), as read: untrusted. */
+  edgeMarks?(node: Mesh): unknown;
+  /** The auto smooth angle and weighting the file notes for a mesh (`extras.tessel.shading`), as read: untrusted. */
+  shading?(node: Mesh): unknown;
   /** The weights of a mesh that a skeleton deforms, by vertex of its geometry; undefined for any other mesh. */
   skin?(node: Mesh): { armatureKey: string; bones: string[]; vertices: number[][] } | undefined;
+}
+
+type ShadingNote = { autoSmooth?: number; weightedNormals?: true };
+
+/**
+ * The fields of a `shading` note that make sense (an angle is clamped to 0..180), or null if there are none. The note
+ * is only written for smooth objects, so a mesh that has one is smooth whatever its normals look like.
+ */
+export function readShadingNote(note: unknown): ShadingNote | null {
+  if (typeof note !== 'object' || note === null || Array.isArray(note)) return null;
+  const { autoSmooth, weightedNormals } = note as Record<string, unknown>;
+  const out: ShadingNote = {};
+  if (typeof autoSmooth === 'number' && Number.isFinite(autoSmooth)) out.autoSmooth = Math.min(180, Math.max(0, autoSmooth));
+  if (weightedNormals === true) out.weightedNormals = true;
+  return out.autoSmooth !== undefined || out.weightedNormals ? out : null;
 }
 
 /** What a walk over the tree has to work with, see `convertTree`. */
@@ -128,6 +148,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       }
     }
     const name = nameOf(node);
+    const note = readShadingNote(options.shading?.(node));
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const skin = options.skin?.(node);
     // Vertices at one place that differ in their weights (lids, lips, seams) stay apart.
@@ -137,7 +158,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       skin ? { ...result.mesh, weights: { bones: skin.bones, vertices: result.sources.map((source) => skin.vertices[source] ?? []) } } : result.mesh;
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
-      objects.push({ name, mesh, transform, smooth: isSmooth, material: material ? options.material(material) : null, group, ...(skin ? { skinKey: skin.armatureKey } : {}) });
+      objects.push({ name, mesh, transform, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group, ...(skin ? { skinKey: skin.armatureKey } : {}) });
     };
 
     if (byMaterial.size <= 1) {
@@ -158,7 +179,14 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
         }
         result ??= soupToPolyMesh(input);
         dropped += result.dropped;
-        converted = { mesh: weighted(result), smooth: smooth() };
+        let mesh = result.mesh;
+        const marked = options.edgeMarks?.(node);
+        if (marked !== undefined && marked !== null) {
+          const restored = restoreEdgeMarks(mesh, marked, result.sourceVertices);
+          mesh = restored.mesh;
+          if (restored.dropped > 0) warnings.push(`"${name}": ${restored.dropped} marked edge(s) stored in the file do not fit its mesh and were left out`);
+        }
+        converted = { mesh: weighted({ mesh, sources: result.sources }), smooth: smooth() };
         if (!bake && !skin) shared.set(geometry, converted);
       }
       push(converted.mesh, converted.smooth, materials[byMaterial.size === 1 ? [...byMaterial.keys()][0] : 0]);

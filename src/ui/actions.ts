@@ -338,6 +338,11 @@ export const actions: readonly Action[] = [
   meshOp('mesh.connect', (t) => t.actions.connect, 'mesh.connect', ['J']),
   meshOp('mesh.bridge', (t) => t.actions.bridge, 'mesh.bridge'),
   meshOp('mesh.rip', (t) => t.actions.rip, 'mesh.rip', ['V']),
+  // Marked edges: the same two commands, each with and without `clear`.
+  meshOp('mesh.mark_seam', (t) => t.actions.markSeam, 'mesh.mark_seam'),
+  meshOp('mesh.clear_seam', (t) => t.actions.clearSeam, 'mesh.mark_seam', undefined, { clear: true }),
+  meshOp('mesh.mark_sharp', (t) => t.actions.markSharp, 'mesh.mark_sharp'),
+  meshOp('mesh.clear_sharp', (t) => t.actions.clearSharp, 'mesh.mark_sharp', undefined, { clear: true }),
   // The interactive tools: they start here, the viewport (viewport/editTools.ts) feeds them with clicks.
   action({ id: 'mesh.knife', title: (t) => t.actions.knife, group: 'mesh', keys: ['K'], when: 'edit', command: 'mesh.knife', run: () => runTool(startKnife) }),
   action({ id: 'mesh.slide', title: (t) => t.actions.slide, group: 'mesh', when: 'edit', command: 'mesh.slide', run: () => runTool(startSlide) }),

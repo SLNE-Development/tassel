@@ -10,6 +10,7 @@ import { fillFace } from '../mesh/ops/fill';
 import { flipFaces } from '../mesh/ops/flip';
 import { edgeLoop, edgeRing, loopCut } from '../mesh/ops/loops';
 import { connectVertices, knifeCut } from '../mesh/ops/knife';
+import { assertMarkable, markEdges, type MarkName } from '../mesh/marks';
 import { mergeByDistance, mergeVertices } from '../mesh/ops/merge';
 import { ripEdges } from '../mesh/ops/rip';
 import { slideEdges, slideVertex } from '../mesh/ops/slide';
@@ -146,6 +147,60 @@ function enterEdit(ctx: CommandContext, objectId: string | undefined) {
     updateDocState(ctx, (s) => ({ ...s, selection: [id], activeId: id, edit: fresh }));
   }
   return { objectId: id, elementMode: edit.elementMode, ...meshStats(obj.mesh) };
+}
+
+/** The edges a mark command works on: the given ones, or those of the edit selection (see `markCommand`). */
+function edgesToMark(state: DocState, mesh: PolyMesh, objectId: string, given: readonly Edge[] | undefined, command: string): Edge[] {
+  if (given) return given.map(([a, b]) => makeEdge(a, b));
+  const edit = state.edit;
+  if (!edit || edit.objectId !== objectId) {
+    throw new Error(`${command}: pass \`edges\`, or enter edit mode on the object (edit.enter) and select edges, faces or vertices`);
+  }
+  const edges =
+    edit.elementMode === 'face'
+      ? selectedFaces(mesh, edit).flatMap((f) =>
+          mesh.faces[f].flatMap((v, i, face) => (v === face[(i + 1) % face.length] ? [] : [makeEdge(v, face[(i + 1) % face.length])])),
+        )
+      : selectedEdges(mesh, edit).filter(([a, b]) => a !== b);
+  if (edges.length === 0) throw new Error(`${command}: no edges are selected (select edges, or in face / vertex mode faces / vertices, or pass \`edges\`)`);
+  return edges;
+}
+
+/** `mesh.mark_seam` and `mesh.mark_sharp`: the two differ only in which marks they write. */
+function markCommand(name: MarkName, id: string, title: string, noun: string, effect: string) {
+  return defineCommand({
+    id,
+    title,
+    description:
+      `Mark edges as ${noun}, or with \`clear\` remove the mark again. ${effect} ` +
+      '`edges` are pairs of vertex indices [a, b] (either order; from mesh.get_elements) and have to be edges of the mesh, otherwise the command fails and nothing changes. ' +
+      'Default: the edges of the current edit selection of the object: the selected edges; in face mode all edges of the selected faces; in vertex mode the edges whose two ends are both selected ' +
+      '(so it needs edit mode on the object, see edit.enter; fails if nothing is selected). ' +
+      '`objectId` defaults to the object in edit mode, else the active object. ' +
+      'Returns { marked, cleared, total }: edges that got the mark, edges that lost it (only with `clear`) and edges that carry it afterwards. ' +
+      'Edges that already are as asked are left alone; if nothing changes at all there is no undo step. ' +
+      'The marks stay with the mesh through mesh operations, modifiers, saving and glTF export. ' +
+      'Fails for a cuboid element of a Minecraft model (its mesh is rebuilt from the cuboid) and for a placed asset (asset.open, or asset.unlink first).',
+    params: z.object({
+      objectId: z.string().optional().describe('Object id or name. Defaults to the object in edit mode, else the active object.'),
+      edges: z.array(edgeParam).min(1).max(100000).optional().describe('Vertex pairs to mark. Default: the edges of the edit selection.'),
+      clear: z.boolean().default(false).describe('Remove the mark from the edges instead of adding it.'),
+    }),
+    run(ctx, p) {
+      const state = docState(ctx);
+      const resolved = p.objectId === undefined ? (state.edit?.objectId ?? state.activeId) : resolveObjectId(state, p.objectId);
+      if (!resolved) throw new Error(`${id}: no objectId given and there is no active object`);
+      const object = own(state.objects, resolved);
+      if (!object) throw new Error(`Object "${resolved}" does not exist`);
+      assertMarkable(object, id);
+      assertOwnMesh(state, object);
+      const result = markEdges(object.mesh, name, edgesToMark(state, object.mesh, object.id, p.edges, id), p.clear);
+      if (result.mesh !== object.mesh) {
+        updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [object.id]: { ...s.objects[object.id], mesh: result.mesh } } }));
+      }
+      return { marked: result.marked, cleared: result.cleared, total: result.total };
+    },
+  });
 }
 
 const afterwards = 'Afterwards the selection is';
@@ -727,6 +782,22 @@ export const meshCommands = [
       return { ...applyOp(ctx, result, true), moved: result.moved, stuck: result.stuck };
     },
   }),
+
+  markCommand(
+    'seams',
+    'mesh.mark_seam',
+    'Naht markieren',
+    'seams',
+    'Seams are the lines where the surface is cut open for unwrapping; they are kept on the mesh and uv.unwrap with method "lscm" cuts the surface along them (the other methods ignore them). uv.seams_from_islands marks the cuts of an existing unwrap instead.',
+  ),
+
+  markCommand(
+    'sharp',
+    'mesh.mark_sharp',
+    'Scharfe Kante markieren',
+    'sharp edges',
+    'Sharp edges keep a crease in smooth shading: the faces on both sides of a marked edge get their own normals there (split smooth normals), in the viewport, renders, exports and bakes. They only act while the object is smooth (scene.set_smooth); they are stored on the mesh and carried through edits.',
+  ),
 
   defineCommand({
     id: 'mesh.transform',

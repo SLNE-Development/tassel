@@ -16,12 +16,15 @@ export interface ViewportPalette {
   editEdge: string;
   editVertex: string;
   editVertexRim: string;
+  /** Marked edges of the edited object (the same colours as `--seam` and `--sharp` in index.css). */
+  editSeam: string;
+  editSharp: string;
   /** Captions of screenshot sheets, on `background`. */
   caption: string;
 }
 
 export function paletteOf(theme: ResolvedTheme): ViewportPalette {
-  const { colors, clayDim, wireDim, editEdge, editVertex, editVertexRim, caption } = theme;
+  const { colors, clayDim, wireDim, editEdge, editVertex, editVertexRim, editSeam, editSharp, caption } = theme;
   return {
     background: colors.viewport,
     gridMinor: colors.gridMinor,
@@ -35,6 +38,8 @@ export function paletteOf(theme: ResolvedTheme): ViewportPalette {
     editEdge,
     editVertex,
     editVertexRim,
+    editSeam,
+    editSharp,
     caption,
   };
 }

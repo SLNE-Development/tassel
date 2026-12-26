@@ -1,115 +1,74 @@
-// The tangent frame of a normal map, exactly as the viewport builds it. DOM-free.
+// The tangent frame of a normal map, as the viewport, the path tracer and glTF viewers build it. DOM-free.
 //
-// The viewport renders with three.js node materials and geometries WITHOUT a tangent attribute, so
-// three derives the frame per fragment from screen-space derivatives (nodes/accessors/TangentUtils.js,
-// "Normal Mapping Without Precomputed Tangents"):
+// The target carries MikkTSpace tangents (core/mesh/tangents.ts): four floats per corner, the unit tangent T of the
+// local frame soup and a sign w. The bake turns them to world space with the corner positions and normals
+// (geometry.ts, `toWorld`), and at a texel interpolates them like the normals. A renderer with a tangent attribute
+// (three.js' attribute path, the viewport's node in viewport/tangentSpace.ts, glTF viewers, the path tracer) then builds
 //
-//   q0 = dFdx(P), q1 = dFdy(P), st0 = dFdx(uv), st1 = dFdy(uv), N = interpolated unit normal
-//   T' = (q1 x N) * st0.x + (N x q0) * st1.x
-//   B' = (q1 x N) * st0.y + (N x q0) * st1.y
-//   s  = 1 / sqrt(max(T'.T', B'.B'))          (one common scale: T and B are NOT normalised separately)
-//   n  = normalize(T' s * m.x + B' s * m.y + N * m.z),   m = texel * 2 - 1   (green is used as it is)
+//   T = normalize(interpolated tangent),  N = normalize(interpolated normal),
+//   B = normalize(cross(N, T) * w),       decoded normal = normalize(T m.x + B m.y + N m.z),   m = texel * 2 - 1
 //
-// On a triangle P is an affine function of uv with the gradients Pu = dP/du and Pv = dP/dv, so
-// q0 = Pu st0.x + Pv st0.y and q1 = Pu st1.x + Pv st1.y. Substituting gives, for any view,
-//
-//   T' = D (Pv x N),   B' = D (N x Pu),   D = st0.x st1.y - st0.y st1.x
-//
-// D only matters by its sign (the scale s removes its size): for a front face it is positive when the
-// UVs run counter-clockwise where the triangle does, negative for mirrored UVs. So with
-// sigma = sign of the UV triangle's area (given triangles that wind counter-clockwise seen from the front):
-//
-//   T = s sigma (Pv x N),   B = s sigma (N x Pu)
-//
-// T points along +u, B along +v (v up: OpenGL / glTF convention, green = +v), both perpendicular to N.
+// (green is used as it is; Tessel's UVs have v up and B points to +v). T is a unit vector along +u whatever the UV
+// layout, so a map baked on UVs stretched four times along u shows the same tilt as one on unstretched UVs. T is
+// not exactly perpendicular to N after interpolation, so the frame is not orthonormal: `toTangentSpace` inverts it
+// exactly instead of taking dot products, which is what makes the decoded normal the one that was baked.
 
-export interface Frame {
-  /** Tangent (along +u), bitangent (along +v) and normal as x, y, z triples. */
-  t: [number, number, number];
-  b: [number, number, number];
-  n: [number, number, number];
-}
+/** The frame at a texel: T, B and N as nine numbers, one vector after the other. */
+export type Frame = Float64Array;
 
 /**
- * Position gradients of a triangle over its UVs: [Pu.x, Pu.y, Pu.z, Pv.x, Pv.y, Pv.z, sigma] written
- * to `out`, where sigma is +1 or -1 (mirrored UVs). Returns false if the UV triangle has no area.
- * `p` holds 9 position floats from `po`, `uv` 6 floats from `uo`.
+ * The frame a renderer builds at a point: from the interpolated tangent (tx, ty, tz) and sign w, and the unit shading
+ * normal (nx, ny, nz). Writes T (0..2), B (3..5) and N (6..8) to `out`; false if there is no frame (no tangent, or one
+ * along the normal), which is also where the viewport's node leaves the normal as it is.
  */
-export function uvGradients(p: ArrayLike<number>, po: number, uv: ArrayLike<number>, uo: number, out: Float64Array): boolean {
-  const du1 = uv[uo + 2] - uv[uo];
-  const dv1 = uv[uo + 3] - uv[uo + 1];
-  const du2 = uv[uo + 4] - uv[uo];
-  const dv2 = uv[uo + 5] - uv[uo + 1];
-  const det = du1 * dv2 - du2 * dv1;
-  if (!(Math.abs(det) > 1e-20)) return false;
-  const inv = 1 / det;
-  for (let a = 0; a < 3; a++) {
-    const e1 = p[po + 3 + a] - p[po + a];
-    const e2 = p[po + 6 + a] - p[po + a];
-    out[a] = (e1 * dv2 - e2 * dv1) * inv;
-    out[3 + a] = (e2 * du1 - e1 * du2) * inv;
-  }
-  out[6] = det > 0 ? 1 : -1;
+export function tangentFrame(tx: number, ty: number, tz: number, w: number, nx: number, ny: number, nz: number, out: Frame): boolean {
+  const length = Math.hypot(tx, ty, tz);
+  if (!(length > 1e-12)) return false;
+  tx /= length;
+  ty /= length;
+  tz /= length;
+  // cross(N, T)
+  const cx = ny * tz - nz * ty;
+  const cy = nz * tx - nx * tz;
+  const cz = nx * ty - ny * tx;
+  const side = Math.hypot(cx, cy, cz);
+  // The same limit as the node's: about 0.06 degrees between T and N.
+  if (!(side > 1e-3) || !(Math.abs(w) > 1e-12)) return false;
+  const k = (w < 0 ? -1 : 1) / side;
+  out[0] = tx;
+  out[1] = ty;
+  out[2] = tz;
+  out[3] = cx * k;
+  out[4] = cy * k;
+  out[5] = cz * k;
+  out[6] = nx;
+  out[7] = ny;
+  out[8] = nz;
   return true;
 }
 
 /**
- * The frame three.js uses at a point of a triangle with the gradients `g` (from `uvGradients`) and the
- * unit shading normal (nx, ny, nz). Writes T (0..2) and B (3..5) to `out`; false if there is no frame.
+ * The tangent-space vector m (unit length, written to `out`) that a renderer turns back into the world normal
+ * (wx, wy, wz): T m.x + B m.y + N m.z is parallel to it. `frame` is from `tangentFrame`. T, B and N need not be
+ * orthogonal, so this inverts the 3x3 matrix instead of taking dot products. False if the three are linearly
+ * dependent.
  */
-export function tangentFrame(g: Float64Array, nx: number, ny: number, nz: number, out: Float64Array): boolean {
-  const sigma = g[6];
-  // T' = sigma (Pv x N)
-  const tx = sigma * (g[4] * nz - g[5] * ny);
-  const ty = sigma * (g[5] * nx - g[3] * nz);
-  const tz = sigma * (g[3] * ny - g[4] * nx);
-  // B' = sigma (N x Pu)
-  const bx = sigma * (ny * g[2] - nz * g[1]);
-  const by = sigma * (nz * g[0] - nx * g[2]);
-  const bz = sigma * (nx * g[1] - ny * g[0]);
-  const m = Math.max(tx * tx + ty * ty + tz * tz, bx * bx + by * by + bz * bz);
-  if (!(m > 1e-30)) return false;
-  const s = 1 / Math.sqrt(m);
-  out[0] = tx * s;
-  out[1] = ty * s;
-  out[2] = tz * s;
-  out[3] = bx * s;
-  out[4] = by * s;
-  out[5] = bz * s;
-  return true;
-}
-
-/**
- * The tangent-space vector m (unit length, written to `out`) that three.js turns back into the world
- * normal (wx, wy, wz): T m.x + B m.y + N m.z is parallel to it. `frame` is from `tangentFrame`, N the
- * same unit normal. T and B need not be orthogonal or of equal length, so this solves in the plane
- * instead of taking dot products. False if T and B do not span the plane.
- */
-export function toTangentSpace(
-  frame: Float64Array,
-  nx: number,
-  ny: number,
-  nz: number,
-  wx: number,
-  wy: number,
-  wz: number,
-  out: Float64Array,
-): boolean {
-  const g11 = frame[0] * frame[0] + frame[1] * frame[1] + frame[2] * frame[2];
-  const g12 = frame[0] * frame[3] + frame[1] * frame[4] + frame[2] * frame[5];
-  const g22 = frame[3] * frame[3] + frame[4] * frame[4] + frame[5] * frame[5];
-  const det = g11 * g22 - g12 * g12;
-  if (!(det > 1e-12 * g11 * g22)) return false;
-  const r1 = frame[0] * wx + frame[1] * wy + frame[2] * wz;
-  const r2 = frame[3] * wx + frame[4] * wy + frame[5] * wz;
-  const a = (g22 * r1 - g12 * r2) / det;
-  const b = (g11 * r2 - g12 * r1) / det;
-  const c = nx * wx + ny * wy + nz * wz;
-  const len = Math.hypot(a, b, c);
-  if (!(len > 0)) return false;
-  out[0] = a / len;
-  out[1] = b / len;
-  out[2] = c / len;
+export function toTangentSpace(frame: Frame, wx: number, wy: number, wz: number, out: Float64Array): boolean {
+  const [tx, ty, tz, bx, by, bz, nx, ny, nz] = frame;
+  // The rows of the inverse are the cross products of the other two columns, over the determinant.
+  const rx = by * nz - bz * ny;
+  const ry = bz * nx - bx * nz;
+  const rz = bx * ny - by * nx;
+  const det = tx * rx + ty * ry + tz * rz;
+  if (!(Math.abs(det) > 1e-9)) return false;
+  const a = (rx * wx + ry * wy + rz * wz) / det;
+  const b = ((ny * tz - nz * ty) * wx + (nz * tx - nx * tz) * wy + (nx * ty - ny * tx) * wz) / det;
+  const c = ((ty * bz - tz * by) * wx + (tz * bx - tx * bz) * wy + (tx * by - ty * bx) * wz) / det;
+  const length = Math.hypot(a, b, c);
+  if (!(length > 0)) return false;
+  out[0] = a / length;
+  out[1] = b / length;
+  out[2] = c / length;
   return true;
 }
 

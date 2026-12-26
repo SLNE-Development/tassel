@@ -13,6 +13,7 @@ import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { DroppedData } from './removedFeatures';
+import type { UnwrapRequest } from './mesh/lscmJob';
 import type { AutoWeightsRequest } from './rig/autoWeightsJob';
 
 export type Vec3 = [number, number, number];
@@ -190,6 +191,10 @@ export interface SceneObject {
   readonly modifiers: readonly Modifier[];
   /** Smooth (averaged vertex normals) instead of flat shading. */
   readonly smooth: boolean;
+  /** Smooth only, set only when used: faces meeting at a sharper angle than this (degrees, 0..180) keep their own normals. */
+  readonly autoSmooth?: number;
+  /** Smooth only, set only when on: weight each face by area times corner angle instead of area. */
+  readonly weightedNormals?: true;
   /** The group this object is filed under, or null at top level. */
   readonly groupId: string | null;
   /** The object's material (a key of `DocState.materials`), or null for the default clay look. */
@@ -329,6 +334,9 @@ export interface AssetDef {
   /** All parts in one mesh (in the asset's own space). Shared by every instance. */
   readonly mesh: PolyMesh;
   readonly smooth: boolean;
+  /** As on `SceneObject`; kept only if every smooth source of the asset agrees. */
+  readonly autoSmooth?: number;
+  readonly weightedNormals?: true;
   readonly parts: readonly AssetPart[];
   /** Bumped by every reload. */
   readonly revision: number;
@@ -865,6 +873,9 @@ export interface ImportedScene {
     mesh: PolyMesh;
     transform: Transform;
     smooth: boolean;
+    /** Default: none (see `SceneObject`). */
+    autoSmooth?: number;
+    weightedNormals?: true;
     /** Index into `materials`, or null. */
     material: number | null;
     /** Index into `groups`, or null at top level. */
@@ -1091,6 +1102,16 @@ export interface Services {
   clipPreview?: ClipPreviewService | null;
   /** Automatic skin weights as a background job (src/app/autoWeights.ts; a stand-in in tests). */
   autoWeights?: AutoWeightsService | null;
+  /** Big conformal unwraps as a background job (src/app/uvUnwrap.ts; a stand-in in tests). */
+  uvUnwrap?: UvUnwrapService | null;
+  /** Set where a command's later steps need its result and a rollback must take it back (scripts, transactions): automatic weights are computed in the call, whatever `autoWeights` is. */
+  synchronousJobs?: boolean;
+}
+
+/** Runs conformal unwraps in the background. */
+export interface UvUnwrapService {
+  /** Adds a job to the activity list and returns at once; when the computation is done the UVs go in through `uv.apply_unwrap` (one undo step). */
+  start(request: UnwrapRequest): { jobId: string };
 }
 
 /** Runs automatic skin weights in the background. */

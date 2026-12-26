@@ -119,6 +119,9 @@ export interface ResolvedTheme {
   editEdge: string;
   editVertex: string;
   editVertexRim: string;
+  /** Marked edges: seams and sharp edges, in the viewport and the UV editor. */
+  editSeam: string;
+  editSharp: string;
   caption: string;
   axisLineX: string;
   axisLineZ: string;
@@ -178,6 +181,8 @@ export function resolveColors(theme: Theme, accent = ''): ResolvedTheme {
     editEdge: dark ? '#2c3336' : '#3a4245',
     editVertex: dark ? '#0d1011' : '#14181a',
     editVertexRim: dark ? '#e6eaeb' : '#fbfaf6',
+    editSeam: dark ? '#f0504a' : '#d12a2a',
+    editSharp: dark ? '#35d0e0' : '#0a8fa3',
     caption: dark ? '#dfe4e5' : '#1f2628',
     axisLineX: pinned('axisLineX', colors, () => toViewport(colors.axisX, 0.72)),
     axisLineZ: pinned('axisLineZ', colors, () => toViewport(colors.axisZ, 0.72)),

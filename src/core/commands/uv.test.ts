@@ -52,7 +52,7 @@ beforeEach(async () => {
 
 describe('registration', () => {
   it('the uv commands are registered, documented and have English titles', () => {
-    expect(uvCommands.map((c) => c.id)).toEqual(['uv.unwrap', 'uv.clear', 'uv.transform', 'uv.pack', 'uv.get']);
+    expect(uvCommands.map((c) => c.id)).toEqual(['uv.unwrap', 'uv.apply_unwrap', 'uv.clear', 'uv.transform', 'uv.pack', 'uv.seams_from_islands', 'uv.get']);
     for (const command of uvCommands) {
       expect(commands).toContain(command);
       expect(command.description.length).toBeGreaterThan(60);
@@ -102,9 +102,34 @@ describe('uv.unwrap', () => {
     expect(meshOf(cube).uvs![0]).toEqual([0, 0, 1, 0, 1, 1, 0, 1]);
   });
 
+  it('lscm: a closed cube is refused (nothing changes), along the seams of a box unwrap it works, as one undo step', async () => {
+    const steps = doc().past.length;
+    await expect(run('uv.unwrap', { method: 'lscm' })).rejects.toThrow(/1 of 1 part is closed \(no boundary\), e\.g\. the part with face 0\. Mark seams/);
+    expect(doc().past.length).toBe(steps);
+    expect(meshOf(cube).uvs).toBeUndefined();
+
+    await run('uv.unwrap', { method: 'box' });
+    expect(await run('uv.seams_from_islands')).toEqual({ seams: 12, added: 12, removed: 0 });
+    const before = meshOf(cube);
+    const result = await run('uv.unwrap', { method: 'lscm', margin: 0.03 });
+    expect(result).toEqual({ charts: 6, coverage: expect.any(Number), margin: 0.03, parts: 6, cutEdges: 0, degenerate: 0, flipped: 0, overlapping: 0 });
+    const mesh = meshOf(cube);
+    expect(mesh.seams).toBe(before.seams);
+    expect(polyMeshSchema.safeParse(mesh).success).toBe(true);
+    expect(uvCharts(mesh)).toHaveLength(6);
+
+    await run('history.undo');
+    expect(meshOf(cube)).toBe(before);
+  });
+
+  it('lscm is in the description of the command, with what it needs and what it returns', () => {
+    const { description } = uvCommands[0];
+    for (const word of ["'lscm'", 'mesh.mark_seam', 'cutEdges', 'flipped', 'overlapping', 'Holes are allowed']) expect(description).toContain(word);
+  });
+
   it('explains what is wrong', async () => {
     await expect(run('uv.unwrap', { objectId: 'nope' })).rejects.toThrow('Object "nope" does not exist');
-    await expect(run('uv.unwrap', { method: 'lscm' })).rejects.toThrow();
+    await expect(run('uv.unwrap', { method: 'conformal' })).rejects.toThrow();
     await expect(run('uv.unwrap', { angle: 120 })).rejects.toThrow();
     await expect(run('uv.unwrap', { margin: 0.6 })).rejects.toThrow();
     await run('scene.select', { ids: [] });

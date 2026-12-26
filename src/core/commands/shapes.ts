@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shadingFields } from '../mesh/normals';
 import { createOutlineText } from '../mesh/outlineText';
 import { boundingBox } from '../mesh/polymesh';
 import { createText, LINE_HEIGHT, textAlignments, type TextResult } from '../mesh/text';
@@ -26,6 +27,7 @@ function addObject(
   mesh: PolyMesh,
   transform: Transform,
   smooth: boolean,
+  shading: { autoSmooth?: number; weightedNormals?: boolean } = {},
 ): SceneObject {
   const state = docState(ctx);
   const obj: SceneObject = {
@@ -39,6 +41,7 @@ function addObject(
     mesh,
     modifiers: [],
     smooth,
+    ...shadingFields(shading),
     groupId: p.groupId === null ? null : resolveGroupId(state, p.groupId),
     materialId: p.materialId === null ? null : resolveMaterialId(state, p.materialId),
   };
@@ -71,6 +74,8 @@ export const shapeCommands = [
       closed: z.boolean().default(false).describe('Join the last point to the first (needs at least 3 points). A closed tube has no caps.'),
       caps: z.boolean().default(true).describe('Close both ends of an open tube with a flat cap.'),
       smooth: z.boolean().default(true).describe('Smooth shading (rounded look). false shows the flat sides.'),
+      autoSmooth: z.number().finite().min(0).max(180).optional().describe('Smooth shading only: faces meeting at a sharper angle (degrees, 0-180) keep their own normals, e.g. 30 for crisp caps. Default: none.'),
+      weightedNormals: z.boolean().optional().describe('Smooth shading only: weight each face by area times corner angle instead of area. Default: off.'),
       ...placement,
     }),
     run(ctx, p) {
@@ -83,7 +88,7 @@ export const shapeCommands = [
         const [a, b] = [local[i - 1], local[i % local.length]];
         length += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       }
-      const obj = addObject(ctx, p, 'Rohr', mesh, { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] }, p.smooth);
+      const obj = addObject(ctx, p, 'Rohr', mesh, { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] }, p.smooth, p);
       return {
         id: obj.id,
         name: obj.name,

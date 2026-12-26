@@ -2,6 +2,7 @@
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
 import { clipName, orderedClips, pickClips } from '../core/clips';
 import { materialAlpha } from '../core/materials';
+import { shadingKey } from '../core/mesh/normals';
 import { rootBonesOf } from '../core/rig/model';
 import { uniqueName } from '../core/state';
 import type { Animation, DocState, Material, Texture } from '../core/types';
@@ -10,6 +11,7 @@ import { planMotion, writeAnimation } from './gltfAnimation';
 import { SCENE_NAME, planNodes, type NodeOptions, type NodePlan } from './gltfNodes';
 import { planSkins } from './gltfSkin';
 import type { ImageOps, PackedImage } from './imageOps';
+import { edgeMarksExtra } from './edgeMarks';
 import { polygonExtra } from './polygons';
 import { fallbackMaterial, hexToRgb, indexedTriangles, srgbToLinear, type ExportItem } from './scene';
 
@@ -204,7 +206,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   async function addMesh(parts: readonly ExportItem[], nodeName: string, joints = 0): Promise<number> {
     const used: number[] = [];
     for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
-    const key = parts.map((part, i) => `${idOf(part.mesh)}:${part.smooth ? 1 : 0}:${used[i]}`).join();
+    const key = parts.map((part, i) => `${idOf(part.mesh)}:${shadingKey(part.shading)}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;
     const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints));
@@ -213,12 +215,23 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     meshIndex.set(key, index);
     return index;
   }
+  /** Tangents are only of use to a primitive whose material has a normal texture, and only with UVs. */
+  const wantsTangents = (item: ExportItem, material: number) => item.mesh.uvs !== undefined && materials[material].normalTexture !== undefined;
+  /**
+   * TANGENT is a property of the mesh: xyz and the handedness w are MikkTSpace's, in the space of the mesh, with
+   * bitangent = cross(normal, tangent) * w as the glTF spec says. They do not depend on the node (several nodes can share
+   * the mesh), so a node that mirrors does not change them: engines apply the sign of the determinant themselves. Viewers
+   * that build the bitangent from world-space vectors without that term (three.js GLTFLoader) show a mirrored node with an
+   * inverted bitangent; that is a limitation of those viewers.
+   */
   function addPrimitive(item: ExportItem, material: number, joints: number): Json {
-    const tris = indexedTriangles(item.mesh, item.smooth, item.skin);
+    const tangents = wantsTangents(item, material);
+    const tris = indexedTriangles(item.mesh, item.shading, item.skin, { tangents });
     const attributes: Json = {
       POSITION: buffer.accessor(tris.positions, 'VEC3', ARRAY_BUFFER, true),
       NORMAL: buffer.accessor(tris.normals, 'VEC3', ARRAY_BUFFER),
     };
+    if (tris.tangents) attributes.TANGENT = buffer.accessor(tris.tangents, 'VEC4', ARRAY_BUFFER);
     if (tris.uvs) {
       const uvs = new Float32Array(tris.uvs);
       for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
@@ -234,7 +247,15 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const primitive: Json = { attributes, indices, material, mode: 4 };
     // glTF has only triangles; this note lets the importer restore the polygons (see polygons.ts).
     const polygons = polygonExtra(item.mesh, tris.indices);
-    if (polygons) primitive.extras = { tessel: { polygons } };
+    // Seams and sharp edges have no glTF counterpart either (see edgeMarks.ts).
+    const edges = edgeMarksExtra(item.mesh, tris.indices);
+    // The angle and the weighting are no glTF concept either: without them a round trip would smooth the
+    // sharp edges again (the normals written above only carry their result).
+    const { autoSmooth, weightedNormals } = item.shading;
+    const shading = autoSmooth !== undefined || weightedNormals ? { ...(autoSmooth !== undefined ? { autoSmooth } : {}), ...(weightedNormals ? { weightedNormals: true } : {}) } : null;
+    if (polygons || edges || shading) {
+      primitive.extras = { tessel: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}), ...(shading ? { shading } : {}) } };
+    }
     return primitive;
   }
 
