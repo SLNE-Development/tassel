@@ -67,15 +67,14 @@ class PaintSession {
   readonly vertexTarget = new VertexTarget();
 
   private pixelTarget(): StrokeTarget<StrokePoint, PaintBrush> {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const session = this;
+    const painting = () => this.painting;
     return {
-      begin: (brush) => session.begin(brush),
-      add: (points) => session.add(points),
-      split: () => session.split(),
-      end: () => session.end(),
+      begin: (brush) => this.begin(brush),
+      add: (points) => this.add(points),
+      split: () => this.split(),
+      end: () => this.end(),
       get painting() {
-        return session.painting;
+        return painting();
       },
     };
   }

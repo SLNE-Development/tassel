@@ -140,7 +140,7 @@ describe('skin.paint_stroke', () => {
     expect(huge).toEqual(state().objects[mesh].mesh.weights);
   });
 
-  it('a first stroke on an empty-bound mesh fades in softly (partial sums stay)', async () => {
+  it('weights stay normalised: the first stroke on an empty-bound mesh gives the bone weight 1, and skin.normalize has nothing to do', async () => {
     const { armature } = await rig();
     const { id: bare } = await run('scene.add_primitive', { type: 'uv_sphere', name: 'Bar', radius: 1.5, position: [0, 1, 0] });
     await run('skin.bind', { ids: [bare], armatureId: armature, weights: 'empty' });
@@ -149,9 +149,8 @@ describe('skin.paint_stroke', () => {
     const weights = state().objects[bare].mesh.weights!;
     const sums = weights.vertices.filter((l) => l.length > 0).map((l) => pairsOf(l).reduce((t, [, w]) => t + w, 0));
     expect(sums.length).toBeGreaterThan(1);
-    expect(Math.max(...sums)).toBeCloseTo(0.5, 9);
-    expect(Math.min(...sums)).toBeLessThan(0.5);
-    // skin.normalize keeps the partial sums.
+    sums.forEach((sum) => expect(sum).toBeCloseTo(1, 9));
+    // Nothing for skin.normalize to clean up.
     expect((await run('skin.normalize', { ids: [bare] })).meshes[0].changed).toBe(0);
   });
 

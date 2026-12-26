@@ -5,7 +5,8 @@ import type { StrokeMode } from '../../core/rig/weightPaint';
 import { noWeights } from '../../core/rig/weights';
 import { own } from '../../core/state';
 import type { Vec3 } from '../../core/types';
-import { notifyError } from '../toast';
+import { getT } from '../../i18n';
+import { notifyError, notifyInfo } from '../toast';
 import type { StrokeTarget } from './strokeTarget';
 
 /** Stamp distance as a fraction of the brush diameter, as for texture painting. */
@@ -37,6 +38,8 @@ interface Stroke {
   left: boolean;
   /** The most points the command takes for this mesh. */
   limit: number;
+  /** The stroke ran into a limit (points or reach): the rest of the drag paints nothing. */
+  cut: boolean;
 }
 
 /** What the viewport needs to colour the mesh while a stroke runs. */
@@ -45,6 +48,8 @@ export interface WeightPreview {
   objectId: string;
   /** The bone whose weight is shown. */
   bone: string;
+  /** Points of the stroke so far (what the command will get). */
+  points: number;
   weightOf(vertex: number): number;
 }
 
@@ -76,7 +81,7 @@ export class VertexTarget implements StrokeTarget<Vec3, WeightBrush> {
   get preview(): WeightPreview | null {
     const stroke = this.stroke ?? this.committing[this.committing.length - 1];
     if (!stroke) return null;
-    return { docId: stroke.docId, objectId: stroke.brush.objectId, bone: stroke.brush.bone, weightOf: (v) => stroke.work.weightOf(v, stroke.brush.bone) };
+    return { docId: stroke.docId, objectId: stroke.brush.objectId, bone: stroke.brush.bone, points: stroke.points.length, weightOf: (v) => stroke.work.weightOf(v, stroke.brush.bone) };
   }
 
   begin(brush: WeightBrush): boolean {
@@ -104,7 +109,7 @@ export class VertexTarget implements StrokeTarget<Vec3, WeightBrush> {
       mirror: brush.mirror,
       locked: new Set(locked),
     });
-    this.stroke = { docId: app.activeDocId, brush: { ...brush, radius, locked }, work, points: [], last: null, left: false, limit: maxStrokePoints(count, brush.mode, brush.mirror) };
+    this.stroke = { docId: app.activeDocId, brush: { ...brush, radius, locked }, work, points: [], last: null, left: false, limit: maxStrokePoints(count, brush.mode, brush.mirror), cut: false };
     return true;
   }
 
@@ -117,11 +122,21 @@ export class VertexTarget implements StrokeTarget<Vec3, WeightBrush> {
     }
     const step = stroke.brush.radius * 2 * WEIGHT_SPACING;
     for (const point of points) {
-      const stamps = densify(stroke.last, point, step).slice(0, Math.max(0, stroke.limit - stroke.points.length));
+      if (stroke.cut) return;
+      const all = densify(stroke.last, point, step);
+      let stamps = all.slice(0, Math.max(0, stroke.limit - stroke.points.length));
+      const touched = stamps.length > 0 ? stroke.work.stamp(stamps) : [];
+      // The reach budget may stop the stroke inside these points: only what was applied goes to the command.
+      stamps = stamps.slice(0, stroke.work.applied);
+      if (stamps.length < all.length) {
+        stroke.cut = true;
+        const t = getT().weightPaint;
+        notifyInfo(t.cut, t.cutHint);
+      }
       if (stamps.length === 0) return;
       stroke.points.push(...stamps);
       stroke.last = stamps[stamps.length - 1];
-      this.changed(stroke.work.stamp(stamps));
+      this.changed(touched);
     }
   }
 

@@ -33,6 +33,8 @@ export const weightPaintEn: typeof weightPaintDe = {
   autoWeights: 'Automatic weights',
   autoWeightsTip: 'Computes the weights again from the shape of the mesh and replaces the existing ones (a background job).',
   autoRunning: (percent) => `Computing … ${percent} %`,
+  cut: 'Stroke cut short',
+  cutHint: 'The stroke would be too large for this mesh. Paint with a smaller brush or in several strokes.',
   legend: 'Weight',
   legendLow: '0',
   legendHigh: '1',

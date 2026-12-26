@@ -32,6 +32,8 @@ export const weightPaintDe = {
   autoWeights: 'Automatische Gewichte',
   autoWeightsTip: 'Berechnet die Gewichte aus der Form des Netzes neu und ersetzt die vorhandenen (Hintergrundjob).',
   autoRunning: (percent: number) => `Berechnet … ${percent} %`,
+  cut: 'Strich abgeschnitten',
+  cutHint: 'Der Strich wäre für dieses Netz zu groß. Male mit kleinerem Pinsel oder in mehreren Strichen.',
   legend: 'Gewicht',
   legendLow: '0',
   legendHigh: '1',

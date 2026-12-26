@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MeshWeights, Vec3 } from '../types';
-import { applyStroke, densify, falloff, maxStrokePoints, meshDiagonal, strokeModes, WeightStroke, type StrokeParams } from './weightPaint';
-import { normalizeWeights, packPartial, pairsOf, repairWeights } from './weights';
+import { applyStroke, densify, falloff, maxStrokePoints, meshDiagonal, REACHED_BUDGET, strokeModes, WeightStroke, type StrokeParams } from './weightPaint';
+import { normalizeWeights, pairsOf, repairWeights } from './weights';
 
 const COLUMNS = 21;
 
@@ -23,8 +23,8 @@ const base = (over: Partial<StrokeParams> = {}): StrokeParams => {
   return { positions, faces, weights, bone: 'B', radius: 3, strength: 0.5, mode: 'add', ...over };
 };
 
-/** Every list is at most four bones, strongest first, and sums to at most 1 (less: the rest follows the armature object), or is empty. */
-function expectValid(weights: MeshWeights, full = false) {
+/** Every list is at most four bones, strongest first, and sums to 1, or is empty. */
+function expectValid(weights: MeshWeights, full = true) {
   for (const list of weights.vertices) {
     expect(list.length % 2).toBe(0);
     expect(list.length).toBeLessThanOrEqual(8);
@@ -41,19 +41,40 @@ function expectValid(weights: MeshWeights, full = false) {
   }
 }
 
-describe('partial weights (a sum below 1: the rest follows the armature object)', () => {
-  it('packPartial, normalizeWeights and repairWeights keep them, and still cut to 4 and scale a sum above 1', () => {
-    expect(packPartial([[0, 0.3], [1, 0.2]])).toEqual([0, 0.3, 1, 0.2]);
-    expect(packPartial([[0, 2], [1, 2]])).toEqual([0, 0.5, 1, 0.5]);
-    // Cut off weight goes to the bones that stay.
-    const cut = packPartial([[0, 0.3], [1, 0.2], [2, 0.2], [3, 0.2], [4, 0.1]]);
-    expect(cut).toHaveLength(8);
-    expect(cut.filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
-    const partial: MeshWeights = { bones: ['A', 'B'], vertices: [[0, 0.3, 1, 0.2], [0, 1]] };
-    const normalized = normalizeWeights(partial);
-    expect(normalized.weights).toBe(partial);
-    expect(normalized.changed).toBe(0);
-    expect(repairWeights(['A', 'B'], [[0, 0.3, 1, 0.2]], 1)?.vertices).toEqual([[0, 0.3, 1, 0.2]]);
+describe('weights are always normalised or empty', () => {
+  it('a lone bone has all of the vertex: the first stroke on unweighted vertices gives weight 1 whatever the strength', () => {
+    const { weights } = applyStroke(base({ weights: none(2 * COLUMNS, ['A', 'B']), bone: 'A', strength: 0.01 }), [[0, 0, 0]]);
+    expectValid(weights);
+    expect(weightOf(weights, 10, 'A')).toBe(1);
+    expect(weightOf(weights, 12, 'A')).toBe(1);
+    // Only vertices inside the radius were touched.
+    expect(weights.vertices[0]).toEqual([]);
+  });
+
+  it('subtract leaves a lone bone at 1, and gives the share to another unlocked bone when there is one', () => {
+    const lone: MeshWeights = { bones: ['A', 'B'], vertices: Array.from({ length: 2 * COLUMNS }, () => [0, 1]) };
+    const same = applyStroke(base({ weights: lone, bone: 'A', mode: 'subtract', strength: 1 }), [[0, 0, 0]]);
+    expect(same.changed).toEqual([]);
+    const shared = applyStroke(base({ weights: base().weights, bone: 'B', strength: 0.5 }), [[0, 0, 0]]).weights;
+    const down = applyStroke(base({ weights: shared, bone: 'B', mode: 'subtract', strength: 0.25 }), [[0, 0, 0]]).weights;
+    expectValid(down, true);
+    expect(weightOf(down, 10, 'B')).toBeCloseTo(0.25, 9);
+    expect(weightOf(down, 10, 'A')).toBeCloseTo(0.75, 9);
+  });
+
+  it('smoothing next to unweighted vertices keeps the sum at 1', () => {
+    const { positions, faces } = strip();
+    const vertices = Array.from({ length: positions.length / 3 }, (_, v) => (v % COLUMNS < 10 ? [0, 1] : []));
+    const out = applyStroke({ positions, faces, weights: { bones: ['A'], vertices }, radius: 3, strength: 1, mode: 'smooth' }, [[0, 0, 0]]).weights;
+    expectValid(out, true);
+  });
+
+  it('skin.normalize keeps its job: a list that does not add up to 1 is normalised', () => {
+    const weights: MeshWeights = { bones: ['A', 'B'], vertices: [[0, 0.3, 1, 0.2], [0, 1]] };
+    const out = normalizeWeights(weights);
+    expect(out.changed).toBe(1);
+    expectValid(out.weights, true);
+    expect(repairWeights(['A', 'B'], [[0, 0.3, 1, 0.2]], 1)?.vertices).toEqual([[0, 0.6, 1, 0.4]]);
   });
 });
 
@@ -278,23 +299,6 @@ describe('stroke as a whole', () => {
     }
   });
 
-  it('a first stroke on unweighted vertices fades in with the falloff and leaves the rest at the armature object; subtract fades a lone bone out', () => {
-    const empty = none(2 * COLUMNS, ['A', 'B']);
-    const { weights } = applyStroke(base({ weights: empty, bone: 'A', strength: 0.5 }), [[0, 0, 0]]);
-    expectValid(weights);
-    expect(weightOf(weights, 10, 'A')).toBeCloseTo(0.5, 9);
-    expect(weightOf(weights, 11, 'A')).toBeCloseTo(0.5 * falloff(1, 3), 9);
-    expect(weightOf(weights, 11, 'A')).toBeLessThan(weightOf(weights, 10, 'A'));
-    // Subtract on a lone bone fades it towards rest and lets go of the vertex at 0.
-    const down = applyStroke(base({ weights, bone: 'A', mode: 'subtract', strength: 0.5 }), [[0, 0, 0]]).weights;
-    expect(weightOf(down, 10, 'A')).toBeCloseTo(0, 9);
-    expect(down.vertices[10]).toEqual([]);
-    // The same amount at every vertex of the disc, so all of them are back at rest.
-    expect(down.vertices[11]).toEqual([]);
-    const half = applyStroke(base({ weights, bone: 'A', mode: 'subtract', strength: 0.25 }), [[0, 0, 0]]).weights;
-    expect(weightOf(half, 11, 'A')).toBeCloseTo(0.25 * falloff(1, 3), 9);
-  });
-
   it('mirrored stamps that overlap leave both sides alike', () => {
     const w: MeshWeights = { bones: ['A', 'L', 'R'], vertices: Array.from({ length: 2 * COLUMNS }, () => [0, 1]) };
     for (const mode of ['add', 'replace'] as const) {
@@ -324,6 +328,21 @@ describe('stroke as a whole', () => {
     const out = applyStroke({ positions, faces, weights: { bones, vertices }, bone: 'E', radius: 3, strength: 1, mode: 'add', locked: new Set(['A', 'B', 'C', 'D']) }, [[0, 0, 0]]);
     expect(out.changed).toEqual([]);
     expect(out.weights.vertices[10]).toEqual([0, 0.2, 1, 0.2, 2, 0.2, 3, 0.2]);
+  });
+
+  it('stops a stroke whose brush reaches too many vertices: applied tells how far it got, applyStroke refuses', () => {
+    const { positions, faces } = strip();
+    const params = base({ radius: 100 });
+    const stroke = new WeightStroke(params);
+    const many = Array.from({ length: 2_000_000 }, (): Vec3 => [0, 0, 0]);
+    stroke.stamp(many);
+    expect(stroke.applied).toBeGreaterThan(0);
+    expect(stroke.applied).toBeLessThan(many.length);
+    // 42 vertices reached per point: the budget is spent a little past 2e7 hits.
+    expect(stroke.applied * (positions.length / 3)).toBeLessThan(REACHED_BUDGET + positions.length / 3);
+    expect(() => applyStroke(params, many)).toThrow(/too many vertices/);
+    expect(applyStroke(params, many.slice(0, 5)).changed.length).toBeGreaterThan(0);
+    expect(faces.length).toBeGreaterThan(0);
   });
 
   it('refuses a stroke without a bone, and limits the points by the size of the mesh', () => {
