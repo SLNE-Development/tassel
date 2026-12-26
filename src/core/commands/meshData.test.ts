@@ -200,8 +200,11 @@ const rows: Row[] = [
     command: 'modifier.apply', carries: true,
     note: 'boolean', allNew: true,
     apply: async (id) => modifier({ type: 'boolean', operation: 'union', targetId: await crossingCube() })(id),
-    seams: 3,
-    sharp: 5,
+    // manifold 4 collapses the cut vertices on the shared top plane but keeps the edge where the face of the
+    // first cube ends (x = 3), which lies on its seam: four seam segments instead of three.
+    seams: 4,
+    // The crease of the second cube at x = 2 now lies inside the flat front face and is no edge of the result.
+    sharp: 3,
     linear: true,
     // The second cube is two steps of its own.
     steps: 4,
@@ -212,8 +215,9 @@ const rows: Row[] = [
       const targetId = await crossingCube();
       return on('scene.boolean', () => ({ objectId: id, targetId, operation: 'union' }))(id);
     },
-    seams: 3,
-    sharp: 5,
+    // See the modifier.apply boolean row: manifold 4 keeps the edge where the first cube's top face ends.
+    seams: 4,
+    sharp: 3,
     linear: true,
     steps: 3,
   },
