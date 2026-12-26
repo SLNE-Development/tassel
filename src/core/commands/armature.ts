@@ -95,6 +95,7 @@ export const armatureCommands = [
         space: p.space,
         bones: object.armature.bones.map((b) => describeBone(object.armature, b, space)),
         pose: object.armature.pose ?? {},
+        ...(object.armature.rootBone !== undefined ? { rootBone: object.armature.bones.find((b) => b.id === object.armature.rootBone)?.name ?? object.armature.rootBone } : {}),
         bound: boundMeshes(state, object.id).map((id) => ({ id, name: state.objects[id].name, enabled: state.objects[id].skin?.enabled !== false })),
       };
     },
@@ -150,6 +151,29 @@ export const armatureCommands = [
       if (bone.name === p.name) return { id: bone.id, from: bone.name, name: bone.name };
       updateDocState(ctx, (s) => withArmature(s, object.id, renameBone(object.armature, bone.id, p.name)));
       return { id: bone.id, from: bone.name, name: p.name };
+    },
+  }),
+
+  defineCommand({
+    id: 'armature.set_root_bone',
+    title: 'Root-Knochen setzen',
+    description:
+      'Set the ROOT BONE of an armature, or clear it with `bone: null`: the bone whose horizontal movement counts as root motion for clips with `rootMotion: "remove"` (clip.update). ' +
+      'In a glTF export such a clip takes the movement of this bone in X and Z, in ARMATURE space (its translation relative to the armature object, since frame 0), out of its keys, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.tessel.rootMotion. ' +
+      'It must be a bone without a parent bone and replaces the root object (scene.set_root) while it is set. Example: { armatureId: "Armature", bone: "Root" }. Returns `root` (the bone name or null). One undo step.',
+    params: z.object({ armatureId: armatureRef, bone: z.string().nullable().describe('The bone (name or id), or null for none.') }),
+    run(ctx, p) {
+      const state = docState(ctx);
+      const object = armatureOf(state, p.armatureId);
+      const { rootBone: _old, ...rest } = object.armature;
+      if (p.bone === null) {
+        if (object.armature.rootBone !== undefined) updateDocState(ctx, (s) => withArmature(s, object.id, rest));
+        return { id: object.id, root: null };
+      }
+      const bone = requireBone(object.armature, p.bone);
+      if (bone.parentId !== null) throw new Error(`"${bone.name}" has a parent bone; only a bone without one can be the root bone`);
+      if (object.armature.rootBone !== bone.id) updateDocState(ctx, (s) => withArmature(s, object.id, { ...rest, rootBone: bone.id }));
+      return { id: object.id, root: bone.name };
     },
   }),
 

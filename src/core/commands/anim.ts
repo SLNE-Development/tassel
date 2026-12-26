@@ -35,7 +35,11 @@ import { own } from '../state';
 import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
 import { keyInterpolations } from '../types';
 import type { AnimWrite, Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
+import { armatureIdParam, boneMode, bonesParam, clearBoneKeys, deleteBoneKeys, evaluateBones, getBoneKeys, setBoneKeys, shiftBoneKeys } from './animBones';
 import { defineCommand, docState, updateDocState, withWarnings, type CommandContext } from './registry';
+
+/** Appended to the descriptions of the commands that also work on the keys of bones. */
+const BONES_HINT = ' BONES: with `armatureId` (an armature object) and optionally `bones` (names or ids) the command works on the keys of those bones instead of objects (`ids` / `groupId` must then be left out); bone values are pose offsets from the rest pose in each bone\'s own frame.';
 
 /** Baked rotations get a key at least every this many degrees ... */
 const MAX_BAKE_ANGLE = 5;
@@ -181,6 +185,9 @@ export const animCommands = [
       for (const track of Object.values(animation.tracks)) {
         for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
       }
+      for (const tracks of Object.values(animation.bones ?? {})) {
+        for (const track of Object.values(tracks)) for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
+      }
       return {
         ...animationSummary(docState(ctx)),
         keysBeyondEnd: beyond,
@@ -202,19 +209,25 @@ export const animCommands = [
       'Between keys the value is interpolated, after the last key the last value holds; before the first key position / rotation / scale hold the first value, while visibility shows the object\'s STATIC visibility (so one visible:false key at frame 480 hides it from frame 480 on, not from the start; change this per channel with anim.set_hold_before). Channels without keys keep the static value. For visibility intervals prefer anim.show / anim.hide. ' +
       'Rotation is interpolated along the SHORTEST way between two keys: keys more than 180° apart turn the short way round, so key a long turn in steps below 180° (or use anim.add_motion, which does that for you). ' +
       'For moving or turning objects relative to where they are prefer anim.add_motion, for travelling along a route anim.follow_path. ' +
-      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `ids`, `frame`, `time` (seconds), the `channels` that were keyed and `keyCount` (keys in the document). One undo step.',
+      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `ids`, `frame`, `time` (seconds), the `channels` that were keyed and `keyCount` (keys in the document). One undo step.' +
+      BONES_HINT +
+      ' For bones `space` does not apply, `visible` is refused, and `true` keys the static pose value of each bone. Example: { armatureId: "Armature", bones: ["Forearm"], frame: 12, rotation: [60, 0, 0] }.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       frame: frameParam.describe('Frame of the key (integer, 0 = start).'),
-      position: channelParam('Position [x, y, z] in meters, in `space`'),
-      rotation: channelParam('Euler XYZ in degrees'),
-      scale: channelParam('Scale factors [x, y, z], none of them 0'),
+      position: channelParam('Position [x, y, z] in meters, in `space` (for bones: the offset from the rest position in the bone\'s own frame)'),
+      rotation: channelParam('Euler XYZ in degrees (for bones: relative to the rest rotation, about the bone\'s own axes)'),
+      scale: channelParam('Scale factors [x, y, z], none of them 0 (for bones: factors along the bone\'s own axes, 0 or more)'),
       visible: z.boolean().optional().describe('Whether the object is shown from this frame on.'),
       interpolation: interpolationParam,
       space: z.enum(['world', 'local']).default('world').describe('Space of the given position / rotation / scale: world, or local = relative to the parent of each object.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return setBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const ids = targets(state, p.ids, p.groupId);
       if (Array.isArray(p.scale) && p.scale.some((s) => s === 0)) throw new Error('scale must not be 0 on any axis');
@@ -255,14 +268,20 @@ export const animCommands = [
     description:
       `Delete the keys of objects on one frame. ${TIME_HINT} \`channels\` limits it to some of 'position', 'rotation', 'scale', 'visible' (default: all four). ` +
       'A channel that loses its last key is no longer animated and shows the static value again. Fails if none of the target objects has a key on that frame in those channels (anim.get lists the keys). ' +
-      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `removed` (number of keys deleted) and `ids` of the objects that lost keys. One undo step.',
+      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `removed` (number of keys deleted) and `ids` of the objects that lost keys. One undo step.' +
+      BONES_HINT +
+      ' Example: { armatureId: "Armature", bones: ["Forearm"], frame: 12, channels: ["rotation"] }.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       frame: frameParam,
       channels: z.array(z.enum(animationChannels)).min(1).optional().describe('Channels to delete the key from. Default: all.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return deleteBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const ids = targets(state, p.ids, p.groupId);
       const animation = animationOf(state);
@@ -297,23 +316,32 @@ export const animCommands = [
       'Remove ALL keys of objects in the ACTIVE clip (other clips are not touched), so that they show their static transform and visibility again, and/or all camera keys. ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` removes the camera keys (alone, or together with the given objects); `all: true` removes every object track and the camera keys. ' +
       'With none of these, the tracks of the selected objects are removed. fps and frameCount stay as they are. ' +
-      'Returns `ids` (objects that had keys and lost them), `cameraKeysRemoved` and `removed` (total number of keys deleted). One undo step (nothing happens if there was nothing to remove).',
+      'Returns `ids` (objects that had keys and lost them), `cameraKeysRemoved` and `removed` (total number of keys deleted). One undo step (nothing happens if there was nothing to remove).' +
+      BONES_HINT +
+      ' With `armatureId` only those bones lose their keys (`camera` and `all` do not apply). Example: { armatureId: "Armature" } clears every bone key of that armature in the active clip.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(false).describe('Also remove all camera keys.'),
       all: z.boolean().default(false).describe('Remove the whole animation: all object tracks and all camera keys.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return clearBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const wanted = p.all ? Object.keys(animation.tracks) : p.camera && p.ids === undefined && p.groupId === undefined ? [] : targets(state, p.ids, p.groupId);
       const ids = wanted.filter((id) => own(animation.tracks, id));
       const camera = p.all || p.camera ? animation.camera.length : 0;
       const before = countKeys(animation);
-      if (ids.length === 0 && camera === 0) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
+      // `all` removes the bone keys as well.
+      const withBones = p.all && animation.bones !== undefined;
+      if (ids.length === 0 && camera === 0 && !withBones) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
       const cleared = new Set(ids);
-      const kept: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      const { bones: _bones, ...plain } = withTracks(animation, ids.map((id) => [id, {}] as const));
+      const kept: Animation = { ...(withBones ? plain : { ...plain, ...(animation.bones ? { bones: animation.bones } : {}) }), camera: camera > 0 ? [] : animation.camera };
       // The write log goes with the keys.
       const next = withoutWrites(kept, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
       commit(ctx, next);
@@ -330,10 +358,14 @@ export const animCommands = [
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` shifts the camera keys (alone, or together with the given objects); `all: true` shifts every object track and the camera. With none of these: the selected objects. ' +
       'Nothing is changed and the command fails if a key would land before frame 0, beyond frame 1000000, or - with a negative delta - on or before an earlier key of the same channel that stays where it is (keys never overtake each other). ' +
       'The record of which frames were animated moves along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
-      'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.',
+      'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.' +
+      BONES_HINT +
+      ' Example: { armatureId: "Armature", fromFrame: 12, delta: 6 } delays the bone keys from frame 12 on by 6 frames.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(false).describe('Also shift the camera keys.'),
       all: z.boolean().default(false).describe('Shift the keys of all objects and of the camera.'),
       fromFrame: frameParam.default(0).describe('Only keys on this frame or later are moved.'),
@@ -341,6 +373,8 @@ export const animCommands = [
     }),
     run(ctx, p) {
       if (p.delta === 0) throw new Error('delta must not be 0');
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return shiftBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const wanted = p.all ? animatedObjectIds(state) : p.camera && p.ids === undefined && p.groupId === undefined ? [] : targets(state, p.ids, p.groupId);
@@ -777,12 +811,16 @@ export const animCommands = [
       'A document that was never animated reports the defaults (24 fps, 120 frames) and no keys. ' +
       'Targets: `ids` plus all objects inside `groupId`; with neither, ALL animated objects. Objects are paged with `offset` / `limit` (more remain while offset + objects.length < total). ' +
       'Baked motions have many keys: `includeKeys: false` leaves the `keys` lists out (counts and frame ranges stay), `fromFrame` / `toFrame` list only the keys in that frame range, ' +
-      'and at most `maxKeys` keys are listed per channel (`truncated: true` marks a shortened list). To see where things ARE at a frame use anim.evaluate. Changes nothing.',
+      'and at most `maxKeys` keys are listed per channel (`truncated: true` marks a shortened list). To see where things ARE at a frame use anim.evaluate. Changes nothing.' +
+      BONES_HINT +
+      ' With `armatureId` it returns `{ id, name, total, bones: [{ id, name, channels, holdBefore }] }` for the animated bones of that armature: COUNTS and frame ranges only, the keys are listed only with `includeKeys: true`, so an armature with 100 bones stays small. Example: { armatureId: "Armature", bones: ["Forearm"], includeKeys: true }.',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(true).describe('Include the camera keys.'),
-      includeKeys: z.boolean().default(true).describe('List the keys themselves, not only counts and frame ranges.'),
+      includeKeys: z.boolean().optional().describe('List the keys themselves, not only counts and frame ranges. Default: true for objects, false for bones.'),
       fromFrame: frameParam.optional().describe('Only list keys on this frame or later.'),
       toFrame: frameParam.optional().describe('Only list keys on this frame or earlier.'),
       maxKeys: z.number().int().min(1).max(5000).default(200).describe('Maximum number of keys listed per channel.'),
@@ -791,12 +829,15 @@ export const animCommands = [
     }),
     history: false,
     run(ctx, p) {
+      // `camera` defaults to true here (include the camera keys); it plays no part for bones.
+      const boneArmature = boneMode({ ...p, camera: undefined });
+      if (boneArmature !== null) return getBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const all = p.ids === undefined && p.groupId === undefined ? animatedObjectIds(state) : targets(state, p.ids, p.groupId).filter((id) => own(animation.tracks, id));
       const list = <K extends { readonly frame: number }, O>(keys: readonly K[], out: (key: K) => O) => {
         const info = { count: keys.length, firstFrame: keys[0]?.frame ?? null, lastFrame: keys[keys.length - 1]?.frame ?? null };
-        if (!p.includeKeys) return info;
+        if (p.includeKeys === false) return info;
         const inRange = keys.filter((k) => k.frame >= (p.fromFrame ?? 0) && k.frame <= (p.toFrame ?? Infinity));
         return { ...info, keys: inRange.slice(0, p.maxKeys).map(out), ...(inRange.length > p.maxKeys ? { truncated: true } : {}) };
       };
@@ -843,10 +884,14 @@ export const animCommands = [
       '`camera` is the animated camera `{ position, target, fov }` at that frame, or null when there are no camera keys (the viewport camera is used then). ' +
       'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects and those that move only with a parent (`animated: false`). `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
       'At most 5000 object samples (objects x frames) per call. `warnings` lists problems of the target objects found by anim.check (two motions writing the same frames of a channel, a single visibility key). Changes nothing. ' +
-      EVALUATE_FILTER_HINT,
+      EVALUATE_FILTER_HINT +
+      BONES_HINT +
+      ' With `armatureId` it returns `samples` of `{ frame, time, bones: [{ id, name, animated, pose: { position, rotation, scale }, head, tail }] }`: `pose` is the offset from rest in the bone\'s frame, `head` / `tail` stand in ARMATURE space (meters). Example: { armatureId: "Armature", bones: ["Forearm"], frame: [0, 12] }.',
     params: z.object({
       frame: z.union([num.min(0).max(MAX_KEY_FRAME), z.array(num.min(0).max(MAX_KEY_FRAME)).min(1).max(200)]).describe('Frame or list of frames to evaluate.'),
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects and those that move with a parent.`),
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       groupId: groupParam,
       offset: z.number().int().min(0).default(0).describe('Number of target objects to skip.'),
       limit: z.number().int().min(1).max(1000).default(200).describe('Maximum number of objects per frame.'),
@@ -854,8 +899,10 @@ export const animCommands = [
     }),
     history: false,
     async run(ctx, p) {
-      const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return evaluateBones(ctx, { ...p, armatureId: boneArmature, frames });
+      const keep = evaluateFilter(p);
       const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, movingIds(s)) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
       const ids = all.slice(p.offset, p.offset + p.limit);

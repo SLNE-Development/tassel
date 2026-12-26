@@ -30,6 +30,23 @@ export function requireBone(armature: Armature, ref: string): Bone {
   return bone;
 }
 
+/** A root bone (`Armature.rootBone`) that exists and has no parent bone. */
+export interface RootBone {
+  readonly armatureId: string;
+  readonly boneId: string;
+}
+
+/** The root bones of the armatures of a document, in outliner order; a `rootBone` that is gone or has a parent is left out. */
+export function rootBonesOf(state: Pick<DocState, 'objects' | 'order'>): RootBone[] {
+  const out: RootBone[] = [];
+  for (const id of state.order) {
+    const armature = state.objects[id]?.armature;
+    const root = armature?.rootBone === undefined ? undefined : armature.bones.find((b) => b.id === armature.rootBone);
+    if (root && root.parentId === null) out.push({ armatureId: id, boneId: root.id });
+  }
+  return out;
+}
+
 /** The bones below `id` (all generations), not `id` itself. */
 export function boneDescendants(armature: Armature, id: string): Set<string> {
   const out = new Set<string>();

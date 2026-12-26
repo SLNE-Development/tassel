@@ -27,6 +27,11 @@
 //
 // Objects with a parent (core/hierarchy.ts): their keys and the static value of a channel without keys are in the
 // space of the parent. At a frame the own channels are evaluated first, then composed with the parent as it is there.
+//
+// Bones (`Animation.bones`, armature id -> bone id -> ObjectTrack): the keys are POSE OFFSETS from the rest pose in the
+// bone's own frame, with the same interpolation as the keys of objects. The pose of a bone at a frame is the static pose of
+// the armature with every channel that has keys replaced by its evaluated value; `animatedState` puts that pose into
+// `armature.pose` of the armature object, so everything that reads the armature (skinning, the viewport) shows it.
 import { z } from 'zod';
 import { allClips, mapClips } from './clips';
 import { inheritsScale, localOf, moveChild, parentedIds, parentOf, same3 } from './hierarchy';
@@ -36,7 +41,7 @@ import { objectIndex } from './objectIndex';
 import { localizeWorldOffsets } from './modifiers/worldOffsets';
 import { own } from './state';
 import { keyInterpolations } from './types';
-import type { AnimWrite, Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
+import type { AnimWrite, Animation, Armature, BonePose, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 export const DEFAULT_FPS = 24;
 export const DEFAULT_FRAME_COUNT = 120;
@@ -315,7 +320,8 @@ export function carriedIds(state: DocState): string[] {
  * - objects without a track whose parents rest, and animated objects whose evaluated values equal their static ones, are the same objects as in `state`;
  * - an animated object whose values did not change since the previous call for this state (it rests) is the same object as returned by that call;
  * - a child whose parent only travels keeps the `rotation` and `scale` arrays of its static transform (and so its modifiers);
- * - calling again with the same state and frame returns the same result object.
+ * - calling again with the same state and frame returns the same result object;
+ * - an armature whose bones do not differ from their static pose at this frame is the same armature as in `state`, and one whose pose did not change since the previous call keeps that call's armature.
  * `selection`, `edit`, `animation` etc. are passed through, so the result is a complete DocState.
  */
 export function animatedState(state: DocState, frame: number): DocState {
@@ -375,9 +381,94 @@ export function animatedState(state: DocState, frame: number): DocState {
   }
   // Single instances of instance sets have tracks of their own (core/instances).
   objects = withAnimatedInstanceSets(state, objects, frame);
+  objects = withAnimatedBones(state, objects, frame, before);
   const result = objects ? { ...state, objects } : state;
   lastResult.set(state, { frame, result });
   return result;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Bones
+
+const REST_POSITION: Vec3 = [0, 0, 0];
+const REST_SCALE: Vec3 = [1, 1, 1];
+
+/** The tracks of the bones of one armature object (by bone id) in an animation, or undefined. */
+export function boneTracksOf(animation: Animation | undefined, armatureId: string): Readonly<Record<string, ObjectTrack>> | undefined {
+  return animation?.bones ? own(animation.bones, armatureId) : undefined;
+}
+
+/** The pose of a bone at a (possibly fractional) frame: `base` (its static pose) with every channel that has keys evaluated; `base` itself when nothing differs. */
+export function bonePoseAt(track: ObjectTrack, base: BonePose | undefined, frame: number): BonePose | undefined {
+  const rest: Transform = { position: base?.position ?? REST_POSITION, rotation: base?.rotation ?? REST_POSITION, scale: base?.scale ?? REST_SCALE };
+  const at = transformAt(track, rest, frame);
+  if (at === rest) return base;
+  const pick = (channel: 'position' | 'rotation' | 'scale') => (at[channel] === rest[channel] ? base?.[channel] : at[channel]);
+  const [position, rotation, scale] = [pick('position'), pick('rotation'), pick('scale')];
+  return { ...(position ? { position } : {}), ...(rotation ? { rotation } : {}), ...(scale ? { scale } : {}) };
+}
+
+/** The armature with the pose of the bone tracks `tracks` at a frame; the same armature when no bone differs from its static pose. */
+export function animatedArmature(armature: Armature, tracks: Readonly<Record<string, ObjectTrack>>, frame: number): Armature {
+  let pose: Record<string, BonePose> | null = null;
+  for (const id of Object.keys(tracks)) {
+    const base = armature.pose ? own(armature.pose, id) : undefined;
+    const next = bonePoseAt(tracks[id], base, frame);
+    if (next === base) continue;
+    pose ??= { ...armature.pose };
+    if (next) pose[id] = next;
+    else delete pose[id];
+  }
+  return pose ? { ...armature, pose } : armature;
+}
+
+const eq3 = (a: Vec3 | undefined, b: Vec3 | undefined, rest: Vec3): boolean => same3(a ?? rest, b ?? rest);
+
+/** Whether two poses (by bone id) are the same pose. */
+function samePoses(a: Readonly<Record<string, BonePose>> | undefined, b: Readonly<Record<string, BonePose>> | undefined): boolean {
+  if (a === b) return true;
+  for (const id of new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])) {
+    const [p, q] = [a ? own(a, id) : undefined, b ? own(b, id) : undefined];
+    if (p !== q && !(eq3(p?.position, q?.position, REST_POSITION) && eq3(p?.rotation, q?.rotation, REST_POSITION) && eq3(p?.scale, q?.scale, REST_SCALE))) return false;
+  }
+  return true;
+}
+
+/**
+ * `objects` (what the object animation produced, or null for unchanged) with the armatures posed by the bone tracks of the
+ * active clip at `frame`. `before` is what the previous call returned for this state: an armature whose pose did not change
+ * since then keeps its reference (caches of the skinned meshes compare it).
+ */
+function withAnimatedBones(state: DocState, objects: Record<string, SceneObject> | null, frame: number, before: Record<string, SceneObject> | null): Record<string, SceneObject> | null {
+  const bones = state.animation?.bones;
+  if (!bones) return objects;
+  let out = objects;
+  for (const id of Object.keys(bones)) {
+    const obj = (out ?? state.objects)[id];
+    const stat = state.objects[id];
+    if (obj === undefined || obj.id !== id || !obj.armature || stat === undefined || !stat.armature) continue;
+    // Always from the STATIC armature: `obj` may be a resting object of the previous call, posed for another frame.
+    let armature = animatedArmature(stat.armature, bones[id], frame);
+    if (armature === stat.armature) {
+      if (obj.armature !== stat.armature) {
+        out ??= { ...state.objects };
+        out[id] = obj.transform === stat.transform && obj.visible === stat.visible && obj.modifiers === stat.modifiers && obj.instances === stat.instances ? stat : { ...obj, armature: stat.armature };
+      }
+      continue;
+    }
+    const previous = before ? before[id] : undefined;
+    if (previous?.armature && previous.armature.bones === armature.bones && samePoses(previous.armature.pose, armature.pose)) armature = previous.armature;
+    out ??= { ...state.objects };
+    out[id] = previous && previous.armature === armature && previous.transform === obj.transform && previous.visible === obj.visible && previous.modifiers === obj.modifiers ? previous : { ...obj, armature };
+  }
+  return out;
+}
+
+/** The armatures that have bone tracks in the animation, in outliner order. */
+export function animatedArmatureIds(state: DocState): string[] {
+  const bones = state.animation?.bones;
+  if (!bones) return [];
+  return state.order.filter((id) => Object.hasOwn(bones, id) && state.objects[id]?.armature !== undefined);
 }
 
 /** The animated camera at a (possibly fractional) frame, or null when there are no camera keys. */
@@ -399,10 +490,11 @@ function trackKeyCount(track: ObjectTrack): number {
   return (track.position?.length ?? 0) + (track.rotation?.length ?? 0) + (track.scale?.length ?? 0) + (track.visible?.length ?? 0);
 }
 
-/** Number of keys in the whole animation (all channels of all objects plus the camera keys). */
+/** Number of keys in the whole animation (all channels of all objects, all bones plus the camera keys). */
 export function countKeys(animation: Animation): number {
   let n = animation.camera.length;
   for (const track of Object.values(animation.tracks)) n += trackKeyCount(track);
+  if (animation.bones) for (const tracks of Object.values(animation.bones)) for (const track of Object.values(tracks)) n += trackKeyCount(track);
   return n;
 }
 
@@ -460,6 +552,15 @@ export function animationSummary(state: DocState) {
     last = Math.max(last, keys[keys.length - 1].frame);
   };
   for (const track of Object.values(animation.tracks)) for (const channel of animationChannels) see(track[channel]);
+  let animatedBones = 0;
+  if (animation.bones) {
+    for (const tracks of Object.values(animation.bones)) {
+      for (const track of Object.values(tracks)) {
+        animatedBones++;
+        for (const channel of animationChannels) see(track[channel]);
+      }
+    }
+  }
   see(animation.camera);
   return {
     fps: animation.fps,
@@ -467,6 +568,7 @@ export function animationSummary(state: DocState) {
     /** Length in seconds. */
     duration: animation.frameCount / animation.fps,
     animatedObjects: Object.keys(animation.tracks).length,
+    ...(animatedBones > 0 ? { animatedBones } : {}),
     cameraKeys: animation.camera.length,
     keyCount: countKeys(animation),
     firstKeyFrame: first === Infinity ? null : first,
@@ -535,9 +637,48 @@ export function withTracks(animation: Animation, entries: Iterable<readonly [str
   return { ...animation, tracks };
 }
 
-/** The state without tracks of objects that no longer exist, in every clip (the same state if there are none). */
+/**
+ * The animation with the tracks of bones of the armature `armatureId` replaced (`[boneId, track]`); channels without keys
+ * are dropped, and so are tracks without channels and armatures without tracks (`bones` is then absent).
+ */
+export function withBoneTracks(animation: Animation, armatureId: string, entries: Iterable<readonly [string, ObjectTrack]>): Animation {
+  const mine: Record<string, ObjectTrack> = { ...boneTracksOf(animation, armatureId) };
+  for (const [id, track] of entries) {
+    const clean = cleanTrack(track);
+    if (clean) mine[id] = clean;
+    else delete mine[id];
+  }
+  const { bones: _old, ...rest } = animation;
+  const bones: Record<string, Readonly<Record<string, ObjectTrack>>> = { ..._old };
+  if (Object.keys(mine).length > 0) bones[armatureId] = mine;
+  else delete bones[armatureId];
+  return Object.keys(bones).length > 0 ? { ...rest, bones } : rest;
+}
+
+/** The state without tracks of objects that no longer exist, or of bones that no longer exist, in every clip (the same state if there are none). */
 export function pruneAnimation(state: DocState): DocState {
   return mapClips(state, (animation) => pruneClip(animation, state.objects));
+}
+
+/** The bone tracks without those of armatures and bones that are gone; the same record if all stay, undefined if none is left. */
+function pruneBones(bones: NonNullable<Animation['bones']>, objects: DocState['objects']): Animation['bones'] {
+  let out: Record<string, Readonly<Record<string, ObjectTrack>>> | null = null;
+  for (const armatureId of Object.keys(bones)) {
+    const armature = Object.hasOwn(objects, armatureId) ? objects[armatureId].armature : undefined;
+    const known = armature ? new Set(armature.bones.map((b) => b.id)) : undefined;
+    let kept: Record<string, ObjectTrack> | null = null;
+    for (const boneId of Object.keys(bones[armatureId])) {
+      if (known?.has(boneId)) continue;
+      kept ??= { ...bones[armatureId] };
+      delete kept[boneId];
+    }
+    if (!kept && armature) continue;
+    out ??= { ...bones };
+    if (kept && Object.keys(kept).length > 0) out[armatureId] = kept;
+    else delete out[armatureId];
+  }
+  if (!out) return bones;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function pruneClip(animation: Animation, objects: DocState['objects']): Animation {
@@ -547,11 +688,17 @@ function pruneClip(animation: Animation, objects: DocState['objects']): Animatio
     tracks ??= { ...animation.tracks };
     delete tracks[id];
   }
+  const bones = animation.bones ? pruneBones(animation.bones, objects) : undefined;
+  const bonesChanged = bones !== animation.bones;
   // The write log forgets deleted objects as well.
   const writes = animation.writes?.filter((w) => w.id === '' || Object.hasOwn(objects, w.id));
   const writesChanged = writes !== undefined && writes.length !== animation.writes!.length;
-  if (!tracks && !writesChanged) return animation;
+  if (!tracks && !writesChanged && !bonesChanged) return animation;
   const next: Animation = { ...animation, ...(tracks ? { tracks } : {}) };
+  if (bonesChanged) {
+    if (bones) (next as { bones?: Animation['bones'] }).bones = bones;
+    else delete (next as { bones?: Animation['bones'] }).bones;
+  }
   if (writesChanged) {
     if (writes.length > 0) (next as { writes?: readonly AnimWrite[] }).writes = writes;
     else delete (next as { writes?: readonly AnimWrite[] }).writes;
@@ -567,7 +714,14 @@ function pruneClip(animation: Animation, objects: DocState['objects']): Animatio
 export function duplicateTracks(animation: Animation | undefined, pairs: readonly (readonly [source: string, copy: string, offset?: Vec3])[], shared: Vec3 = [0, 0, 0]): Animation | undefined {
   if (!animation) return animation;
   let tracks: Record<string, ObjectTrack> | null = null;
+  let bones: Record<string, Readonly<Record<string, ObjectTrack>>> | null = null;
   for (const [source, copy, offset = shared] of pairs) {
+    // The copy of an armature gets the keys of its bones; bone ids are kept in a copy, and pose offsets do not move with the object.
+    const armature = animation.bones ? own(animation.bones, source) : undefined;
+    if (armature) {
+      bones ??= { ...animation.bones };
+      bones[copy] = armature;
+    }
     const moved = offset.some((v) => v !== 0);
     const track = own(animation.tracks, source);
     if (!track) continue;
@@ -577,8 +731,8 @@ export function duplicateTracks(animation: Animation | undefined, pairs: readonl
         ? { ...track, position: track.position.map((k) => ({ ...k, value: [k.value[0] + offset[0], k.value[1] + offset[1], k.value[2] + offset[2]] as Vec3 })) }
         : track;
   }
-  if (!tracks) return animation;
-  const next = { ...animation, tracks };
+  if (!tracks && !bones) return animation;
+  const next = { ...animation, ...(tracks ? { tracks } : {}), ...(bones ? { bones } : {}) };
   checkKeyLimit(next);
   return next;
 }
@@ -627,6 +781,16 @@ const writeSchema = z.object({
   by: z.string().max(200),
 });
 
+// A bone may be scaled to 0 (as the static pose may), but not mirrored.
+const boneScaleValue = vec3.refine((v) => v.every((s) => s >= 0), 'animation: a bone scale key must not be negative');
+
+const boneTrackSchema = z.object({
+  position: z.array(keyOf(vec3)).optional(),
+  rotation: z.array(keyOf(vec3)).optional(),
+  scale: z.array(keyOf(boneScaleValue)).optional(),
+  holdBefore: holdBeforeSchema,
+});
+
 /** The `animation` entry of a project file. Order and uniqueness of keys are repaired by `repairAnimation`. */
 export const animationSchema = z.object({
   version: z.number().int().min(1).optional(),
@@ -647,6 +811,8 @@ export const animationSchema = z.object({
   camera: z
     .array(z.object({ frame, position: vec3, target: vec3, fov: z.number().min(1).max(179).default(DEFAULT_CAMERA_FOV), interpolation }))
     .default([]),
+  // Keys of bones by armature object id, then bone id; unknown armatures and bones are dropped by `repairAnimation`.
+  bones: z.record(z.string(), z.record(z.string(), boneTrackSchema)).optional(),
   writes: z.array(writeSchema).optional(),
   clip: z.object({ id: z.string().min(1), name: z.string(), loop: z.boolean().optional(), rootMotion: z.enum(['keep', 'remove']).optional() }).optional(),
 });
@@ -666,6 +832,31 @@ function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[]
   return [...byFrame.values()].sort((a, b) => a.frame - b.frame);
 }
 
+/** The bone tracks of a file: tracks of armatures that are not objects with an armature in the document, and of bones that are not in it, are dropped; keys are made unique per frame. Undefined if none is left. */
+function repairBones(parsed: NonNullable<z.infer<typeof animationSchema>['bones']>, objects: Readonly<Record<string, unknown>>): Animation['bones'] {
+  const bones: Record<string, Record<string, ObjectTrack>> = {};
+  for (const armatureId of Object.keys(parsed)) {
+    if (!Object.hasOwn(objects, armatureId)) continue;
+    const armature = (objects[armatureId] as { readonly armature?: Armature } | null)?.armature;
+    if (!armature || !Array.isArray(armature.bones)) continue;
+    const known = new Set(armature.bones.map((b) => b.id));
+    const mine: Record<string, ObjectTrack> = {};
+    for (const boneId of Object.keys(parsed[armatureId])) {
+      if (!known.has(boneId)) continue;
+      const track = parsed[armatureId][boneId];
+      const clean = cleanTrack({
+        ...(track.position ? { position: tidyKeys(track.position) } : {}),
+        ...(track.rotation ? { rotation: tidyKeys(track.rotation) } : {}),
+        ...(track.scale ? { scale: tidyKeys(track.scale) } : {}),
+        ...(track.holdBefore ? { holdBefore: track.holdBefore } : {}),
+      });
+      if (clean) mine[boneId] = clean;
+    }
+    if (Object.keys(mine).length > 0) bones[armatureId] = mine;
+  }
+  return Object.keys(bones).length > 0 ? bones : undefined;
+}
+
 /**
  * Makes a parsed `animation` entry consistent with the document: tracks of objects that do not exist are
  * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed, write
@@ -675,6 +866,7 @@ function tidyKeys<K extends { readonly frame: number }>(keys: readonly K[]): K[]
 export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, { readonly visible?: boolean } | unknown>>): Animation {
   let count = parsed.camera.length;
   for (const track of Object.values(parsed.tracks)) count += trackKeyCount(track);
+  if (parsed.bones) for (const tracks of Object.values(parsed.bones)) for (const track of Object.values(tracks)) count += trackKeyCount(track);
   if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
   const legacy = (parsed.version ?? 1) < 2;
   const tracks: Record<string, ObjectTrack> = {};
@@ -699,11 +891,13 @@ export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects
     if (clean) tracks[id] = clean;
   }
   const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? (clampFrameRange(w) ?? []) : []));
+  const bones = parsed.bones ? repairBones(parsed.bones, objects) : undefined;
   return {
     fps: parsed.fps,
     frameCount: parsed.frameCount,
     tracks,
     camera: tidyKeys(parsed.camera),
+    ...(bones ? { bones } : {}),
     ...(writes && writes.length > 0 ? { writes } : {}),
     ...(parsed.clip ? { clip: parsed.clip } : {}),
   };

@@ -64,7 +64,9 @@ export function readArmature(raw: unknown): Armature | undefined {
     return rest;
   });
   const pose = readPose(r.pose, ids);
-  return { bones: ordered, ...(Object.keys(pose).length > 0 ? { pose } : {}) };
+  // The root bone must be a bone without a parent bone.
+  const root = typeof r.rootBone === 'string' ? ordered.find((b) => b.id === r.rootBone && b.parentId === null) : undefined;
+  return { bones: ordered, ...(Object.keys(pose).length > 0 ? { pose } : {}), ...(root ? { rootBone: root.id } : {}) };
 }
 
 /** The `skin` of an object in a file. Whether the armature exists is checked afterwards (`repairRig`). */

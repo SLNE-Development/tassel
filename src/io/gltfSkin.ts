@@ -20,7 +20,7 @@ import { evaluateObject } from '../core/modifiers/evaluate';
 import { IDENTITY, boneIndex, invert, mul, poseMatrix, restMatrix } from '../core/rig/pose';
 import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
-import type { Animation, DocState, PolyMesh, Transform } from '../core/types';
+import type { Animation, Armature, DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 import type { ObjectNode, TesselNode } from './gltfNodes';
 import { bakeMesh, transformMatrix, type ExportItem, type SkinVertices } from './scene';
 
@@ -59,6 +59,23 @@ export interface SkinNodes {
   extra: number;
   /** 16 numbers per joint, column-major. */
   inverse: Float32Array;
+}
+
+/**
+ * Per bone, in the order of the armature: its rest pose relative to its parent bone (to the armature node for a root) as a
+ * translation and a unit quaternion (x, y, z, w). A bone node is `rest local * pose`, so a pose offset (translation p,
+ * rotation q, scale s) becomes the node values `translation + rotation * p`, `rotation * q` and `s`: constant factors on the
+ * left, which keep keys exact (a line stays a line, a slerp stays a slerp, a smooth ease stays a cubic).
+ */
+export function boneLocals(armature: Armature): { position: Vec3; rotation: [number, number, number, number] }[] {
+  const index = boneIndex(armature);
+  const rest = armature.bones.map(restMatrix);
+  return armature.bones.map((bone, i) => {
+    const p = bone.parentId === null ? undefined : index.get(bone.parentId);
+    const [position, quaternion, scale] = [new Vector3(), new Quaternion(), new Vector3()];
+    toMatrix4(p !== undefined && p < i ? mul(invert(rest[p]) ?? IDENTITY, rest[i]) : rest[i]).decompose(position, quaternion, scale);
+    return { position: position.toArray().map(clean) as Vec3, rotation: [quaternion.x, quaternion.y, quaternion.z, quaternion.w].map(clean) as [number, number, number, number] };
+  });
 }
 
 const toMatrix4 = (m: Mat): Matrix4 => new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
@@ -189,6 +206,8 @@ interface RigHost {
   objects: ReadonlyMap<string, ObjectNode>;
   add(name: string, node: Json, note?: TesselNode): number;
   attach(parent: number | null, child: number): void;
+  /** Receives the node of every bone (by bone id) of every armature that has a node. */
+  boneNodes: Map<string, ReadonlyMap<string, number>>;
 }
 
 /**
@@ -219,6 +238,8 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
       nodeOf.push(at);
       host.attach(above === undefined ? on.node : nodeOf[above], at);
     });
+    // Every armature with a node has its bones animated, whether a written mesh is skinned to it or not.
+    host.boneNodes.set(id, new Map(bones.map((bone, i) => [bone.id, nodeOf[i]])));
     if (!options.armatures.includes(id)) continue;
     // The joints: deforming bones, and the armature node for what no bone moves.
     const deform = bones.map((_, i) => i).filter((i) => bones[i].deform !== false);

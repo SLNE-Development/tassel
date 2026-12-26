@@ -1,6 +1,7 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
 import { clipName, orderedClips, pickClips } from '../core/clips';
+import { rootBonesOf } from '../core/rig/model';
 import { uniqueName } from '../core/state';
 import type { Animation, DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
@@ -237,10 +238,19 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const animations = (animate?.animations ?? []).flatMap((animation, i) => {
     const { source, names, several, warnings } = animate!;
     const own: string[] = [];
-    // `rootMotion: 'remove'` takes the horizontal movement of the root object out (without one it only warns).
+    // `rootMotion: 'remove'` takes the horizontal movement of the root bone of an armature, else of the root object, out (without one it only warns).
     const removeRoot = animation.clip?.rootMotion === 'remove';
-    if (removeRoot && source.rootObject === undefined) own.push('rootMotion "remove" needs a root object (scene.set_root): the movement of the root is written as animated.');
-    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot ? source.rootObject : undefined);
+    const rootBones = removeRoot ? rootBonesOf(source) : [];
+    if (removeRoot && source.rootObject === undefined && rootBones.length === 0) {
+      const rigged = source.order.some((id) => source.objects[id]?.armature !== undefined);
+      // A root bone that is set but gone or given a parent bone since.
+      const stale = source.order.flatMap((id) => {
+        const armature = source.objects[id]?.armature;
+        return armature?.rootBone === undefined ? [] : [`The root bone "${armature.bones.find((b) => b.id === armature.rootBone)?.name ?? armature.rootBone}" of "${source.objects[id].name}" is gone or has a parent bone. `];
+      });
+      own.push(`${stale.join('')}rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
+    }
+    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot && rootBones.length === 0 ? source.rootObject : undefined, rootBones);
     const label = several ? `Clip "${names[i]}": ` : '';
     warnings.push(...own.map((w) => label + w));
     if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);

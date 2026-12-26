@@ -11,6 +11,7 @@ import { resolveObjectId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { keyInterpolations } from '../types';
 import type { Animation, CameraKey, DocState, Key, KeyInterpolation, ObjectTrack, Transform, Vec3 } from '../types';
+import { armatureIdParam, boneMode, bonesParam, moveBoneKeys } from './animBones';
 import { defineCommand, docState, updateDocState } from './registry';
 
 const num = z.number().finite();
@@ -22,7 +23,7 @@ const refHint = 'an object id, an exact object name or a glob pattern with * and
 type TrackDraft = { -readonly [C in AnimationChannel]?: ObjectTrack[C] };
 
 /** The interpolation a new key on `frame` gets when none is asked for: that of the key it replaces, else of the key before it, else smooth. */
-function inheritedInterpolation(keys: readonly Key<Vec3>[] | undefined, frame: number): KeyInterpolation {
+export function inheritedInterpolation(keys: readonly Key<Vec3>[] | undefined, frame: number): KeyInterpolation {
   if (!keys || keys.length === 0) return 'smooth';
   const i = lowerBound(keys, frame);
   if (i < keys.length && keys[i].frame === frame) return keys[i].interpolation;
@@ -144,8 +145,11 @@ export const animPoseCommands = [
       'Every key of the targets on `frame` (in all channels, or only in `channels`) moves to `toFrame` with its value and interpolation; a key already on `toFrame` in the same channel is replaced. ' +
       'Unlike anim.shift_keys (which moves a key AND everything after it) a moved key may pass other keys. ' +
       'Targets: the objects in `ids`; `camera: true` moves the camera key on that frame (alone, or together with the given objects); with neither, the selected objects. ' +
-      'Fails if none of the targets has a key on `frame`. Returns `moved` (number of keys moved), `replaced` (keys on toFrame that were overwritten), `ids` of the objects whose keys moved and `cameraKeyMoved`. One undo step.',
+      'Fails if none of the targets has a key on `frame`. Returns `moved` (number of keys moved), `replaced` (keys on toFrame that were overwritten), `ids` of the objects whose keys moved and `cameraKeyMoved`. One undo step. ' +
+      'BONES: with `armatureId` (an armature object) and optionally `bones` (names or ids; default all) the keys of those bones move instead (`ids` / `camera` must then be left out); the values stay pose offsets from rest in each bone\'s own frame. Example: { armatureId: "Armature", bones: ["Forearm"], frame: 12, toFrame: 18 }.',
     params: z.object({
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       ids: z.array(z.string()).optional().describe(`Objects; each entry is ${refHint}. Default (unless camera is true): the selection.`),
       camera: z.boolean().default(false).describe('Move the camera key on that frame.'),
       frame: frameParam.describe('Frame the keys are on now.'),
@@ -154,6 +158,8 @@ export const animPoseCommands = [
     }),
     run(ctx, p) {
       if (p.frame === p.toFrame) throw new Error('frame and toFrame are the same, so there is nothing to move');
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return moveBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = state.animation ?? defaultAnimation();
       let ids: string[];
