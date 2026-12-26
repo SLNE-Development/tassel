@@ -7,12 +7,17 @@
 // un-rotated mesh; since 0.188 `transformInstance` (Instance.js) rotates `tangentLocal` itself, so this node must not
 // rotate it again and only reads the instance matrix for the determinant.)
 //
+// Where the tangent lies along the normal (a collapsed UV triangle that no tangent could be made for, see
+// core/mesh/tangents.ts) there is no frame: the node returns the normal as it is, instead of a NaN from normalising a
+// zero cross product. The map is sampled before that branch, so that it keeps its derivatives.
+//
 // Without a tangent attribute it is three's own derivative-frame node (the geometry has no tangents yet, or never will).
 import type { Node, NodeBuilder } from 'three/webgpu';
 import {
   Fn,
   cross,
   determinant,
+  dot,
   mat3,
   materialReference,
   modelViewMatrix,
@@ -22,6 +27,7 @@ import {
   normalView,
   normalize,
   referenceAttribute,
+  select,
   sign,
   tangentGeometry,
   tangentLocal,
@@ -48,8 +54,13 @@ const surfaceNormalNode = Fn((builder: NodeBuilder) => {
     return normalMap(texture, scale);
   }
 
+  // As three's NormalMapNode: in flat shading the scale (not the frame) turns on the back side. Tessel never sets
+  // `flatShading` (flat objects get flat normals in their geometry), so this only keeps the node honest.
+  const flat = (builder as unknown as { isFlatShading(): boolean }).isFlatShading();
   const map = texture.mul(2).sub(1);
-  const perturbed = vec3(map.xy.mul(scale), map.z);
+  const turned = flat ? (negateOnBackSide(scale as unknown as Node<'vec3'>) as unknown as Node<'vec2'>) : scale;
+  // A variable, so that the texture is sampled before the branch below: a sample inside a branch has no derivatives to choose its mip level.
+  const perturbed = vec3(map.xy.mul(turned), map.z).toVar();
 
   // `tangentLocal` is three's own variable, so anything that deforms it before (skinning) still applies.
   let det = determinant(mat3(modelWorldMatrix));
@@ -64,12 +75,17 @@ const surfaceNormalNode = Fn((builder: NodeBuilder) => {
   const handedness = tangentGeometry.w.mul(sign(det)).toVarying('v_surfaceHandedness');
 
   // Seen from the back of a face (double sided or back side materials) the whole frame turns round, as in three.
-  const flip = (builder as unknown as { isFlatShading(): boolean }).isFlatShading() ? (v: Node<'vec3'>) => v : negateOnBackSide;
+  const flip = flat ? (v: Node<'vec3'>) => v : negateOnBackSide;
   const N = normalView;
   const T = flip(normalize(tangent));
-  const B = flip(normalize(cross(N, T).mul(handedness)));
-  return normalize(mat3(T, B, N).mul(perturbed));
+  const side = cross(N, T);
+  const B = flip(normalize(side.mul(handedness)));
+  // A tangent along the normal (or none at all: NaN compares false) has no frame: leave the normal as it is.
+  return select(dot(side, side).greaterThan(MIN_SIDE_SQUARED), normalize(mat3(T, B, N).mul(perturbed)), N);
 }, 'vec3');
+
+/** Smallest squared |cross(N, T)| for the frame to count as one (about 0.06 degrees between T and N). */
+const MIN_SIDE_SQUARED = 1e-6;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The same frame on the CPU, for the tests: what the shader above computes, and what three's own path computes.
@@ -136,7 +152,10 @@ export function tbnView(input: FrameInput): Frame {
   const turn = input.backFacing ? -1 : 1;
   const N = scaled(viewNormal(input), turn);
   const T = scaled(unit(direction(modelView, local)), turn);
-  const B = scaled(unit(scaled(crossOf(N, T), tangent[3] * Math.sign(det))), turn);
+  const side = crossOf(N, T);
+  // No frame where T lies along N: T and B are left out, so that `applyFrame` gives N back (the node returns N).
+  if (!(side[0] * side[0] + side[1] * side[1] + side[2] * side[2] > MIN_SIDE_SQUARED)) return { T: [0, 0, 0], B: [0, 0, 0], N };
+  const B = scaled(unit(scaled(side, tangent[3] * Math.sign(det))), turn);
   return { T, B, N };
 }
 

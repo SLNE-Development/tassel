@@ -40,30 +40,43 @@ function bent(pixels: Uint8ClampedArray): number {
 }
 
 describe('a target without sharp edges, angle or weighting', () => {
-  it('builds the job it always built', () => {
-    const state = docWith({ low: { mesh: unwrapped }, high: { mesh: base, smooth: true } });
+  it('builds the job it always built, with the tangents of the soup that carries the normals', () => {
+    const state = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: true } });
     const built = job(state);
     expect(built.target.frameNormals).toBeUndefined();
     expect(built.target.normals).toEqual(worldSoup(state, 'low', true).normals);
+    expect(built.target.tangents).toHaveLength((built.target.positions.length / 3) * 4);
   });
 
   it('bakes bit for bit the same with or without a frame given explicitly', () => {
-    const state = docWith({ low: { mesh: unwrapped }, high: { mesh: base, smooth: false } });
+    const state = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: false } });
     const built = job(state);
     const explicit: NormalJob = { ...built, target: { ...built.target, frameNormals: built.target.normals } };
     expect(runBake(explicit).pixels).toEqual(runBake(built).pixels);
-    // A target that is flat shaded is baked with its smooth normals, as before.
-    const flatTarget = docWith({ low: { mesh: unwrapped, smooth: false }, high: { mesh: base, smooth: false } });
-    const smoothTarget = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: false } });
-    expect(runBake(job(flatTarget)).pixels).toEqual(runBake(job(smoothTarget)).pixels);
+  });
+
+  it('follows the shading of a flat object: its frame stands on the facets, as in the viewport', () => {
+    // Before MikkTSpace the frame of a flat target was forced smooth (and showed wrong along the facets); now the
+    // normals and the tangents are those of the flat soup, which is what the viewport and glTF viewers draw.
+    const flatTarget = docWith({ low: { mesh: unwrapped, smooth: false }, high: { mesh: base, smooth: true } });
+    const smoothTarget = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: true } });
+    const flat = job(flatTarget);
+    expect(flat.target.frameNormals).toEqual(worldSoup(flatTarget, 'low', false).normals);
+    // The rays still follow the smooth normals.
+    expect(flat.target.normals).toEqual(job(smoothTarget).target.normals);
+    // Seen from the flat frame the smooth source leans away from every facet: not flat. Seen from its own frame it is flat.
+    expect(bent(runBake(flat).pixels)).toBeGreaterThan(0);
+    expect(bent(runBake(job(smoothTarget)).pixels)).toBe(0);
   });
 
   it('is not changed by an angle on a flat object', () => {
-    const plain = docWith({ low: { mesh: unwrapped }, high: { mesh: base, smooth: true } });
+    const plain = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: true } });
+    const flat = docWith({ low: { mesh: unwrapped, smooth: false }, high: { mesh: base, smooth: true } });
     const stale = docWith({ low: { mesh: unwrapped, smooth: false, autoSmooth: 30 }, high: { mesh: base, smooth: true } });
     const used = docWith({ low: { mesh: unwrapped, smooth: true, autoSmooth: 30 }, high: { mesh: base, smooth: true } });
     // The viewport shows a flat object flat whatever angle it holds, so the bake ignores it as well; a smooth one counts.
-    expect(job(stale).target.frameNormals).toBeUndefined();
+    expect(job(stale).target.frameNormals).toEqual(job(flat).target.frameNormals);
+    expect(job(stale).target.tangents).toEqual(job(flat).target.tangents);
     expect(job(plain).target.frameNormals).toBeUndefined();
     expect(job(used).target.frameNormals).toBeDefined();
     expect(job(used).target.normals).toEqual(job(plain).target.normals);
@@ -72,8 +85,8 @@ describe('a target without sharp edges, angle or weighting', () => {
 
 describe('a target with sharp edges', () => {
   it('casts rays along the unsplit smooth normals and builds the frame from the split ones', () => {
-    const plain = docWith({ low: { mesh: unwrapped }, high: { mesh: base, smooth: true } });
-    const state = docWith({ low: { mesh: marked }, high: { mesh: base, smooth: true } });
+    const plain = docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: base, smooth: true } });
+    const state = docWith({ low: { mesh: marked, smooth: true }, high: { mesh: base, smooth: true } });
     const built = job(state);
     expect(built.target.normals).toEqual(job(plain).target.normals);
     expect(built.target.frameNormals).toBeDefined();
@@ -82,14 +95,14 @@ describe('a target with sharp edges', () => {
   });
 
   it('gives a flat map when source and target are shaded the same, and not when they differ', () => {
-    const same = runBake(job(docWith({ low: { mesh: marked }, high: { mesh: marked, smooth: true } })));
+    const same = runBake(job(docWith({ low: { mesh: marked, smooth: true }, high: { mesh: marked, smooth: true } })));
     expect(same.hits).toBe(same.covered);
     expect(bent(same.pixels)).toBe(0);
     // A source without the marks bakes the difference at the ring into the map.
-    const different = runBake(job(docWith({ low: { mesh: marked }, high: { mesh: base, smooth: true } })));
+    const different = runBake(job(docWith({ low: { mesh: marked, smooth: true }, high: { mesh: base, smooth: true } })));
     expect(bent(different.pixels)).toBeGreaterThan(0);
-    // The marks of the source count too: a flat target in front of the marked sphere stays flat only without them.
-    const sourceMarked = runBake(job(docWith({ low: { mesh: unwrapped }, high: { mesh: marked, smooth: true } })));
+    // The marks of the source count too: a target without them stays flat only in front of a source without them.
+    const sourceMarked = runBake(job(docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: marked, smooth: true } })));
     expect(bent(sourceMarked.pixels)).toBeGreaterThan(0);
   });
 
@@ -104,7 +117,7 @@ describe('a target with sharp edges', () => {
 
   it('keeps the frame normals of a mirrored target in step with its triangles', () => {
     const mirrored: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [-1, 1, 1] };
-    const state = docWith({ low: { mesh: marked, transform: mirrored }, high: { mesh: marked, smooth: true, transform: mirrored } });
+    const state = docWith({ low: { mesh: marked, smooth: true, transform: mirrored }, high: { mesh: marked, smooth: true, transform: mirrored } });
     const built = job(state);
     const result = runBake(built);
     expect(result.hits).toBe(result.covered);
