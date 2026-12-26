@@ -39,8 +39,9 @@ export function treeFor(object: Object3D, raycaster: Raycaster): MeshBVH | null 
 }
 
 /**
- * The nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`.
- * With `firstShown` (the viewport's alpha-cutout-aware pick) it is the first hit it accepts, so cut-out points are cast through.
+ * Without `firstShown`, the nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`.
+ * With it (the viewport's alpha-cutout-aware pick) it is the first hit, front to back, that it accepts, so cut-out points are cast through.
+ * That collects and sorts every hit of every object, which is fine for a few solids.
  */
 export function nearestHit(raycaster: Raycaster, objects: Object3D[], firstShown?: <T extends Intersection>(hits: readonly T[]) => T | undefined): Intersection | null {
   let nearest: Intersection | null = null;

@@ -8,6 +8,7 @@ import {
   Vector3,
   type Group,
   type Intersection,
+  type Object3D,
   type PerspectiveCamera,
   type Raycaster,
 } from 'three/webgpu';
@@ -51,6 +52,14 @@ interface Hit {
   y: number;
   clientX: number;
   clientY: number;
+}
+
+/**
+ * The first hit that is the painted mesh (always shown: the weight overlay covers its cut-out texels too) or that shows something.
+ * Only what lies in front of the target is cast through.
+ */
+export function firstShownBeforeTarget<T extends Intersection>(hits: readonly T[], target: Object3D, firstShown: (hits: readonly T[]) => T | undefined): T | undefined {
+  return hits.find((hit) => hit.object === target || firstShown([hit]) !== undefined);
 }
 
 /** A hit further than this many brush radii from the one before is not connected to it (another part of the surface came between). */
@@ -238,7 +247,7 @@ export class WeightPaintView {
     entry.solid.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), camera);
-    const first = nearestHit(raycaster, this.host.solids(), (hits) => this.host.firstShown(hits));
+    const first = nearestHit(raycaster, this.host.solids(), (hits) => firstShownBeforeTarget(hits, entry.solid, this.host.firstShown));
     if (!first || first.object !== entry.solid || first.faceIndex == null) return null;
     const local = entry.solid.worldToLocal(first.point.clone());
     const found = restHit(entry.mesh, evaluateObject(state, object.id).mesh, first.faceIndex, [local.x, local.y, local.z]);

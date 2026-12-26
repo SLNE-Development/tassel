@@ -1165,7 +1165,7 @@ export class ViewportEngine {
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const face = this.surfaces.firstShown(this.raycaster.intersectObject(entry.solid, false))?.faceIndex;
+    const face = this.raycaster.intersectObject(entry.solid, false)[0]?.faceIndex;
     const index = face === undefined || face === null ? -1 : boneAtFace(armature, face);
     return index >= 0 ? armature.bones[index].id : null;
   }
