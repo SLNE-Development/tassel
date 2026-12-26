@@ -49,6 +49,29 @@ function Note({ children, action, onAction }: { children: ReactNode; action?: st
   );
 }
 
+/**
+ * Says that a flat target gets a poor normal map, and offers Shade Smooth. A placed asset takes its shading from the
+ * asset (scene.set_smooth refuses it), so there the note only points to the asset.
+ */
+export function FlatTargetNote({ id }: { id: string }) {
+  const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
+  const placed = useApp((s) => selectDocState(s).objects[id]?.asset !== undefined);
+  const t = useT();
+  if (smooth) return null;
+  if (placed) {
+    return (
+      <Note>
+        {t.bake.flatTarget} {t.properties.shadingFromAsset}
+      </Note>
+    );
+  }
+  return (
+    <Note action={t.bake.shadeSmooth} onAction={() => void dispatch('scene.set_smooth', { ids: [id], smooth: true })}>
+      {t.bake.flatTarget}
+    </Note>
+  );
+}
+
 /** The other objects of the document as a checklist. */
 function ObjectList({ label, ids, checked, disabled, onToggle }: { label: string; ids: readonly string[]; checked: ReadonlySet<string>; disabled: boolean; onToggle(id: string): void }) {
   const objects = useApp((s) => selectDocState(s).objects);
@@ -169,11 +192,7 @@ function BakeBody({ targetId }: { targetId: string }) {
             {t.noUvs}
           </Note>
         )}
-        {hasUvs && type === 'normal' && !target.smooth && (
-          <Note action={t.shadeSmooth} onAction={() => void dispatch('scene.set_smooth', { ids: [targetId], smooth: true })}>
-            {t.flatTarget}
-          </Note>
-        )}
+        {hasUvs && type === 'normal' && <FlatTargetNote id={targetId} />}
 
         <Row label={type === 'normal' ? t.sources : t.occluders} top>
           <ObjectList label={type === 'normal' ? t.sources : t.occluders} ids={others} checked={picked} disabled={running} onToggle={toggle} />

@@ -31,9 +31,16 @@ export function resolveAsset(state: DocState, ref: string): AssetDef {
  * so every command that edits or writes a base mesh of an existing object calls this first.
  */
 export function assertOwnMesh(state: DocState, obj: SceneObject): void {
+  assertNotPlaced(state, obj, 'open the asset to edit it');
+}
+
+/**
+ * Throws if the object places an asset, saying what the asset decides (`action`: "open the asset to edit it").
+ * Instance sets cannot be unlinked, so they are only pointed to asset.open.
+ */
+export function assertNotPlaced(state: DocState, obj: SceneObject, action: string, reason = ''): void {
   if (!obj.asset) return;
   const asset = JSON.stringify(state.assets?.[obj.asset.id]?.name ?? obj.asset.id);
-  // Instance sets cannot be unlinked.
   const unlink = obj.instances ? '' : ', or make the object independent first (asset.unlink)';
-  throw new Error(`"${obj.name}" places the asset ${asset}: open the asset to edit it (asset.open)${unlink}`);
+  throw new Error(`"${obj.name}" places the asset ${asset}${reason}: ${action} (asset.open)${unlink}`);
 }

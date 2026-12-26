@@ -567,6 +567,11 @@ export const de = {
     /** Between the two numbers of "3 von 8 Eckpunkten". */
     of: ' von ',
     smooth: 'Glätten',
+    autoSmooth: 'Automatisch glätten',
+    autoSmoothAngle: 'Winkel',
+    autoSmoothAngleLabel: 'Winkel für automatisches Glätten',
+    shadingFromAsset: 'Das Asset bestimmt die Schattierung. Öffne das Asset, um sie zu ändern.',
+    weightedNormals: 'Gewichtete Normalen',
   },
 
   modifiers: {

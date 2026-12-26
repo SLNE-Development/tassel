@@ -489,6 +489,11 @@ export const en: Dictionary = {
     selected: 'Selected',
     of: ' of ',
     smooth: 'Shade Smooth',
+    autoSmooth: 'Auto Smooth',
+    autoSmoothAngle: 'Angle',
+    autoSmoothAngleLabel: 'Auto Smooth angle',
+    shadingFromAsset: 'The asset decides the shading. Open the asset to change it.',
+    weightedNormals: 'Weighted Normals',
   },
 
   modifiers: {

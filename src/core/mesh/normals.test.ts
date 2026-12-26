@@ -355,8 +355,9 @@ describe('weighted normals', () => {
   });
 
   it('uses the true angle between the edges on a non-planar face, not its projection', () => {
+    // Vertex 3 is moved off the right angle: with a right angle at the probed corner the projected formula agrees.
     const warped: PolyMesh = {
-      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0.4, 0, 1, 0, 0.5, -1, 0.3],
+      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0.4, -0.2, 1, 0, 0.5, -1, 0.3],
       faces: [
         [0, 1, 2, 3],
         [1, 0, 4],
@@ -374,10 +375,22 @@ describe('weighted normals', () => {
   });
 
   it('counts a reflex corner as more than a half turn', () => {
-    // Corner 2 of the L is the reflex one at (1, 1): 270 degrees.
-    const l: PolyMesh = { positions: [0, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 1, 2, 0, 0, 2, 0], faces: [[0, 1, 2, 3, 4, 5]] };
-    const flat = triangulate(l, { smooth: true, autoSmooth: 180, weightedNormals: true });
-    for (let c = 0; c < flat.normals.length; c += 3) expect([...flat.normals.slice(c, c + 3)]).toEqual([0, 0, 1]);
+    // Vertex 3 of the L is the reflex one at (1, 1, 0): 270 degrees. A triangle hangs off the L's edge 2-3, in the
+    // plane y = 1, and shares that vertex, so the group's normal depends on how much the L counts there.
+    const l: PolyMesh = {
+      positions: [0, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 1, 2, 0, 0, 2, 0, 1.5, 1, 1],
+      faces: [
+        [0, 1, 2, 3, 4, 5],
+        [3, 2, 6],
+      ],
+    };
+    const { normals, corner } = cornerNormals(l, { smooth: true, autoSmooth: 180, weightedNormals: true });
+    // The L has area 3, so its raw normal is (0, 0, 6); the triangle's is (0, -1, 0), with a corner of acos(0.5 / |(0.5, 0, 1)|) at vertex 3.
+    const triangleCorner = Math.acos(0.5 / Math.hypot(0.5, 1));
+    const sum = [0, -triangleCorner, 6 * 1.5 * Math.PI];
+    const length = Math.hypot(...sum);
+    const g = corner[3] * 3;
+    for (let a = 0; a < 3; a++) expect(normals[g + a]).toBeCloseTo(sum[a] / length, 10);
   });
 
   it('keeps a large flat face flatter next to small faces than area alone', () => {
@@ -410,5 +423,21 @@ describe('cornerNormals', () => {
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2], [0, 2, 1]] };
     const { normals } = cornerNormals(mesh, { smooth: true, autoSmooth: 180 });
     for (let g = 0; g < normals.length / 3; g++) expect(Math.hypot(normals[g * 3], normals[g * 3 + 1], normals[g * 3 + 2])).toBeCloseTo(1, 12);
+  });
+
+  it.each([false, true])('falls back to the first non-degenerate face, not a degenerate one before it (weighted %s)', (weightedNormals) => {
+    // Face 0 is degenerate (collinear). Face 1 faces +z; face 2 folds back onto it (-z), so the group's sum is zero.
+    const mesh: PolyMesh = {
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0],
+      faces: [
+        [0, 2, 5],
+        [0, 1, 2],
+        [1, 0, 3],
+      ],
+    };
+    const { normals, corner } = cornerNormals(mesh, { smooth: true, autoSmooth: 180, weightedNormals });
+    // Corner 0 of face 1 (its first corner is number 3 in face-major order).
+    const g = corner[3] * 3;
+    expect([...normals.slice(g, g + 3)]).toEqual([0, 0, 1]);
   });
 });
