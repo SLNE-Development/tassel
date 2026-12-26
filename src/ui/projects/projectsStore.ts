@@ -65,7 +65,6 @@ export interface ProjectsState {
   unsaved: { projectId: string; names: string[]; action: RewriteAction } | null;
 }
 
-const PANEL_KEY = 'tessel.projects.open';
 const ACTIVE_KEY = 'tessel.projects.active';
 
 function stored(key: string): string | null {
@@ -86,7 +85,7 @@ function store(key: string, value: string | null): void {
 }
 
 export const useProjects = create<ProjectsState>(() => ({
-  panelOpen: stored(PANEL_KEY) === '1',
+  panelOpen: false,
   projects: [],
   activeId: stored(ACTIVE_KEY),
   entries: {},
@@ -121,7 +120,6 @@ function requireProject(): ProjectInfo {
 
 export function setPanelOpen(open: boolean): void {
   set({ panelOpen: open });
-  store(PANEL_KEY, open ? '1' : '0');
   if (open) void loadProjects();
 }
 
@@ -230,7 +228,6 @@ export async function adoptProject(project: ProjectInfo & { lfs?: boolean }): Pr
   // Stays until dismissed: the images and models here cannot be opened.
   if (project.lfs) toastManager.add({ type: 'info', title: getT().projects.lfsTitle, description: getT().projects.lfsText, timeout: 0 });
   set({ projects: [...get().projects.filter((p) => p.id !== project.id), project], panelOpen: true });
-  store(PANEL_KEY, '1');
   await selectProject(project.id);
 }
 

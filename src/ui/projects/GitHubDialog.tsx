@@ -11,7 +11,7 @@ import { folderForRepo } from './projectModel';
 import { signInFlow } from './signInFlow';
 import { adoptProject, loadAccount, logout, useProjects } from './projectsStore';
 
-// The folder is a setting (settings window, Files), `tessel.projects.cloneFolder`.
+// The folder is a setting (settings window, Files).
 const rememberedParent = (): string => getLocal().cloneFolder;
 const rememberParent = (path: string): void => setLocal({ cloneFolder: path });
 

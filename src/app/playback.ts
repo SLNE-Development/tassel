@@ -34,17 +34,7 @@ export interface BlendPreview {
   elapsed: number;
 }
 
-const OPEN_KEY = 'tessel.timeline.open';
-
-function storedOpen(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(OPEN_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export const usePlayback = create<PlaybackState>(() => ({ frames: {}, playing: null, loop: true, cameraView: false, timelineOpen: storedOpen(), blend: null }));
+export const usePlayback = create<PlaybackState>(() => ({ frames: {}, playing: null, loop: true, cameraView: false, timelineOpen: true, blend: null }));
 
 /** Whether the visible document's playback loops: the `loop` of its active clip if it has one, else the timeline's loop button. */
 export function isLooping(docId: string, playback: PlaybackState = usePlayback.getState()): boolean {
@@ -55,11 +45,6 @@ export function setTimelineOpen(open: boolean): void {
   // The preview is controlled from the clip bar: it ends with it.
   if (!open) stopBlendPreview();
   usePlayback.setState({ timelineOpen: open });
-  try {
-    globalThis.localStorage?.setItem(OPEN_KEY, open ? '1' : '0');
-  } catch {
-    // Not remembered across sessions then.
-  }
 }
 
 /** fps and length of a document's animation (the defaults while it has none). */

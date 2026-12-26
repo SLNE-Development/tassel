@@ -88,12 +88,12 @@ describe('layout store', () => {
   });
 
   it('falls back to the default layout when the stored one is unreadable', async () => {
-    storage.setItem('tessel.layout', '{not json');
     storage.setItem('tessel.layout.v2', '{not json');
     const { registerPanel, initLayout, useLayout, model } = await load();
     registerPanel(panel('outliner'));
     initLayout();
     expect(model.isPanelOpen(useLayout.getState().layout, 'outliner')).toBe(true);
+    expect(storage.getItem('tessel.layout.v2.broken')).toBe('{not json');
   });
 
   it('places a panel registered after start-up at its default place', async () => {
@@ -120,7 +120,10 @@ describe('layout store', () => {
       }),
     );
     initLayout();
-    // No stored layout yet: the store's flag (from older versions) decides.
+    // The layout decides at start-up: the panel is closed there, so the store is closed.
+    expect(model.isPanelOpen(useLayout.getState().layout, 'projects')).toBe(false);
+    expect(projects.getState().open).toBe(false);
+    projects.setState({ open: true });
     expect(model.isPanelOpen(useLayout.getState().layout, 'projects')).toBe(true);
     closePanel('projects');
     expect(projects.getState().open).toBe(false);

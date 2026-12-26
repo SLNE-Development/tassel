@@ -147,26 +147,3 @@ export function parsePreferences(raw: unknown): Preferences {
   for (const key of ['theme', 'systemDarkTheme', 'systemLightTheme'] as const) result[key] = normaliseThemeChoice(result[key] as string);
   return result as Preferences;
 }
-
-/** The accent every preference set had before there were themes. */
-const OLD_ACCENT = '#e9b949';
-
-/** The look before the themes: its font and corner radius. */
-const OLD_LOOK = { fontFamily: 'system', density: 'custom', cornerRadius: 6 } as const;
-
-/**
- * Turns what the version without themes stored into today's preferences, before parsing. Every stored
- * set names a theme and an accent, so only the old defaults get the new look; whoever chose a light
- * theme, a system theme or an own accent keeps what they see.
- */
-export function migratePreferences(raw: unknown): unknown {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
-  const old = raw as Record<string, unknown>;
-  const own = typeof old.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(old.accentColor) && old.accentColor.toLowerCase() !== OLD_ACCENT;
-  const accentColor = own ? old.accentColor : '';
-  const { theme } = old;
-  if (theme === 'light') return { ...old, ...OLD_LOOK, theme: 'slate_light', accentColor };
-  if (theme === 'system') return { ...old, ...OLD_LOOK, theme: 'system', systemDarkTheme: 'slate', systemLightTheme: 'slate_light', accentColor };
-  if (own) return { ...old, ...OLD_LOOK, theme: 'slate', accentColor };
-  return { ...old, theme: 'workbench', accentColor };
-}

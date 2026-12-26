@@ -12,7 +12,7 @@ import { getT } from '../../i18n';
 import { linkAllTextures } from '../library/libraryUi';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 
-/** The remembered answer to the parent question (a setting, `tessel.parentMode`), or null to ask. */
+/** The remembered answer to the parent question (a setting), or null to ask. */
 export function rememberedParentMode(): ParentMode | null {
   const { parentMode } = getLocal();
   return parentMode === 'ask' ? null : parentMode;

@@ -2,27 +2,12 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { notifyError } from '../toast';
 
-// UI state of the activity panel (ActivityPanel.tsx): open or closed, remembered between sessions.
+// UI state of the activity panel (ActivityPanel.tsx): open or closed. The dock layout remembers it between sessions.
 
-const PANEL_KEY = 'tessel.activity.open';
-
-function stored(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(PANEL_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export const useActivityUi = create<{ panelOpen: boolean }>(() => ({ panelOpen: stored() }));
+export const useActivityUi = create<{ panelOpen: boolean }>(() => ({ panelOpen: false }));
 
 export function setActivityPanelOpen(open: boolean): void {
   useActivityUi.setState({ panelOpen: open });
-  try {
-    globalThis.localStorage?.setItem(PANEL_KEY, open ? '1' : '0');
-  } catch {
-    // Remembering the panel state is a convenience only.
-  }
 }
 
 export function toggleActivityPanel(): void {

@@ -33,25 +33,10 @@ import { notifyError } from '../toast';
 
 // UI state and helpers of the History panel (HistoryPanel.tsx).
 
-const PANEL_KEY = 'tessel.history.open';
-
-function stored(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(PANEL_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export const useHistoryUi = create<{ panelOpen: boolean }>(() => ({ panelOpen: stored() }));
+export const useHistoryUi = create<{ panelOpen: boolean }>(() => ({ panelOpen: false }));
 
 export function setHistoryPanelOpen(open: boolean): void {
   useHistoryUi.setState({ panelOpen: open });
-  try {
-    globalThis.localStorage?.setItem(PANEL_KEY, open ? '1' : '0');
-  } catch {
-    // Remembering the panel state is a convenience only.
-  }
 }
 
 export function toggleHistoryPanel(): void {

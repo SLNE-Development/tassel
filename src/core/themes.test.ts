@@ -13,7 +13,7 @@ import {
   themeSchema,
 } from './themes';
 
-// The values on screen before there were themes, taken from index.css, viewport/theme.ts and app/preferences.ts.
+// The pinned values of the slate themes, taken from index.css, viewport/theme.ts and app/preferences.ts.
 const before = {
   dark: {
     ui: {
@@ -45,7 +45,7 @@ describe('built-in themes', () => {
   it.each([
     ['slate', before.dark],
     ['slate_light', before.light],
-  ] as const)('%s is exactly the look from before, viewport included', (id, look) => {
+  ] as const)('%s is exactly the pinned look, viewport included', (id, look) => {
     // With the old default accent, chosen or taken from the theme.
     for (const own of ['', '#e9b949']) {
       const resolved = resolveColors(builtInThemes[id], own);
