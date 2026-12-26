@@ -49,7 +49,6 @@ describe('rig data in project files', () => {
       const text = serializeProject(createDoc('Rig', rigState()), { compact });
       expect(text).not.toContain('"rig"');
       const parsed = parseProject(text);
-      expect(parsed.dropped).toEqual([]);
       expect(parsed.state.rig).toBeUndefined();
       expect(parsed.state.objects[CHILD]).toMatchObject({ parentId: ARM, parentBone: TIP });
       expect(parsed.state.objects[ARM].armature?.bones.map((b) => b.id)).toEqual([ROOT, TIP]);
@@ -58,18 +57,9 @@ describe('rig data in project files', () => {
     });
   }
 
-  it('repairs non-finite values in bone tracks and in other clips, and keeps a bone scale of 0', () => {
-    const raw = JSON.parse(serializeProject(createDoc('Rig', rigState())));
-    raw.animation.bones[ARM][ROOT].rotation[1].value = [null, 45, 0];
-    raw.clips.others.cliprun00001.tracks[CHILD].position[1].value = [null, 2, 0];
-    raw.clips.others.cliprun00001.tracks[CHILD].scale = [{ frame: 0, value: [0, 1, 1], interpolation: 'linear' }];
-    const parsed = parseProject(JSON.stringify(raw));
-    expect(parsed.state.animation!.bones![ARM][ROOT].rotation![1].value).toEqual([0, 45, 0]);
+  it('keeps a bone scale of 0', () => {
+    const parsed = parseProject(serializeProject(createDoc('Rig', rigState())));
     expect(parsed.state.animation!.bones![ARM][TIP].scale![1].value).toEqual([0, 1, 1]);
-    const other = parsed.state.clips!.others.cliprun00001;
-    expect(other.tracks[CHILD].position![1].value).toEqual([0, 2, 0]);
-    expect(other.tracks[CHILD].scale![0].value[0]).toBeGreaterThan(0);
-    expect(parsed.dropped.length).toBeGreaterThan(0);
   });
 
   it('reserves the ids of bones and clips of a file', () => {

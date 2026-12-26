@@ -21,9 +21,7 @@
 // (ObjectTrack.holdBefore): true = the first value holds, false = the object's static value applies.
 // The default is true for position / rotation / scale (a motion that starts later rests in its start
 // pose, which is where every motion command puts its first key anyway) and FALSE for visible: a single
-// "invisible" key at second 20 hides the object from second 20 on, not from frame 0. Project files
-// written before this rule (no `animation.version`) are migrated on load so that they keep their look
-// (repairAnimation sets holdBefore.visible = true on exactly the tracks whose look would change).
+// "invisible" key at second 20 hides the object from second 20 on, not from frame 0.
 //
 // Objects with a parent (core/hierarchy.ts): their keys and the static value of a channel without keys are in the
 // space of the parent. At a frame the own channels are evaluated first, then composed with the parent as it is there.
@@ -757,15 +755,13 @@ export function animationWarning(state: DocState, ids: readonly string[], what: 
 const finite = z.number().finite();
 const vec3 = z.tuple([finite, finite, finite]);
 const frame = z.number().int().min(0).max(MAX_KEY_FRAME);
-// Ends of write ranges: earlier versions could save them outside the frame range, repairAnimation cuts them off.
-const rangeFrame = z.number().int();
 const interpolation = z.enum(keyInterpolations).default('smooth');
 const keyOf = <T extends z.ZodType>(value: T) => z.object({ frame, value, interpolation });
 const scaleValue = vec3.refine((v) => v.every((s) => s !== 0), 'animation: a scale key must not be 0 on any axis');
 
 /**
- * Version of the `animation` entry that project files are written with. 1 (or absent): before the first key
- * of every channel the first value held; 2: `holdBefore` decides, and visibility shows the static value there.
+ * Version of the `animation` entry that project files are written with. It may be left out (the rules of this
+ * version apply); any other number is refused.
  */
 export const ANIMATION_FILE_VERSION = 2;
 
@@ -776,8 +772,8 @@ const holdBeforeSchema = z
 const writeSchema = z.object({
   id: z.string(),
   channel: z.enum(['position', 'rotation', 'scale', 'visible', 'camera']),
-  from: rangeFrame,
-  to: rangeFrame,
+  from: frame,
+  to: frame,
   by: z.string().max(200),
 });
 
@@ -793,7 +789,7 @@ const boneTrackSchema = z.object({
 
 /** The `animation` entry of a project file. Order and uniqueness of keys are repaired by `repairAnimation`. */
 export const animationSchema = z.object({
-  version: z.number().int().min(1).optional(),
+  version: z.literal(ANIMATION_FILE_VERSION).optional(),
   fps: z.number().min(1).max(MAX_FPS).default(DEFAULT_FPS),
   frameCount: z.number().int().min(1).max(MAX_FRAME_COUNT).default(DEFAULT_FRAME_COUNT),
   tracks: z
@@ -859,38 +855,29 @@ function repairBones(parsed: NonNullable<z.infer<typeof animationSchema>['bones'
 
 /**
  * Makes a parsed `animation` entry consistent with the document: tracks of objects that do not exist are
- * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed, write
- * ranges are cut off to the frame range (see `clampFrameRange`). Throws when
+ * dropped, keys are sorted and made unique per frame, empty channels and tracks are removed. Throws when
  * the file holds more than MAX_KEYS keys.
  */
-export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, { readonly visible?: boolean } | unknown>>): Animation {
+export function repairAnimation(parsed: z.infer<typeof animationSchema>, objects: Readonly<Record<string, unknown>>): Animation {
   let count = parsed.camera.length;
   for (const track of Object.values(parsed.tracks)) count += trackKeyCount(track);
   if (parsed.bones) for (const tracks of Object.values(parsed.bones)) for (const track of Object.values(tracks)) count += trackKeyCount(track);
   if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
-  const legacy = (parsed.version ?? 1) < 2;
   const tracks: Record<string, ObjectTrack> = {};
   for (const id of Object.keys(parsed.tracks)) {
     if (!Object.hasOwn(objects, id)) continue;
     const track = parsed.tracks[id];
     const visible = track.visible ? tidyKeys(track.visible) : undefined;
-    let holdBefore = track.holdBefore;
-    // Version 1 held the first visibility value before the first key. Where the static flag differs from
-    // that value and the first key is not on frame 0, the look would change: keep the old rule there.
-    if (legacy && visible && visible.length > 0 && visible[0].frame > 0) {
-      const object = objects[id] as { readonly visible?: boolean } | null;
-      if ((object?.visible ?? true) !== visible[0].value) holdBefore = { ...holdBefore, visible: true };
-    }
     const clean = cleanTrack({
       ...(track.position ? { position: tidyKeys(track.position) } : {}),
       ...(track.rotation ? { rotation: tidyKeys(track.rotation) } : {}),
       ...(track.scale ? { scale: tidyKeys(track.scale) } : {}),
       ...(visible ? { visible } : {}),
-      ...(holdBefore ? { holdBefore } : {}),
+      ...(track.holdBefore ? { holdBefore: track.holdBefore } : {}),
     });
     if (clean) tracks[id] = clean;
   }
-  const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? (clampFrameRange(w) ?? []) : []));
+  const writes: AnimWrite[] | undefined = parsed.writes?.flatMap((w) => (w.id === '' || Object.hasOwn(objects, w.id) ? [w] : []));
   const bones = parsed.bones ? repairBones(parsed.bones, objects) : undefined;
   return {
     fps: parsed.fps,

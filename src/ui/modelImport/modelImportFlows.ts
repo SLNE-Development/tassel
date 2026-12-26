@@ -7,7 +7,7 @@ import { getLocal, setLocal } from '../../app/localSettings';
 import { execute, services, useApp } from '../../app/store';
 import { openOrActivate } from '../../bridge/openFile';
 import type { ParentMode } from '../../core/minecraft/openModel';
-import { factorySidecarByName, modelFileKind } from '../../core/modelFiles';
+import { modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
 import { linkAllTextures } from '../library/libraryUi';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
@@ -125,9 +125,6 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
         notifyInfo(getT().modelImport.dropUnsupported(file.name));
         continue;
       }
-      // The command only gets the content, so the file name is checked here.
-      const refused = factorySidecarByName(file.name);
-      if (refused) throw new Error(refused);
       const text = await file.text();
       if (kind === 'tessel') {
         await execute('document.load', { json: text, name: stem });

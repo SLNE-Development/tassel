@@ -1,7 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
-import { factoryModelName } from '../core/modelFiles';
 import { isProjectPath } from '../core/project';
 import type { SkipCode } from '../core/textureLibrary';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
@@ -136,9 +135,6 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   });
   if (!chosen) return false;
   const path = withExtension(chosen, format);
-  // Like the MCP export (src-tauri/src/tools.rs): the machine data of a factory model is not overwritten.
-  const model = factoryModelName(path);
-  if (model !== null) throw new Error(getT().files.factoryExport(fileName(path), model));
   // A Minecraft model may be an open document's file.
   if (format === 'json') assertNotRewriting([path]);
 
@@ -163,8 +159,6 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
 export interface ImportOutcome {
   objects: { id: string; name: string }[];
   warnings: string[];
-  /** How many of the warnings, at the start, are content Tessel dropped (already shown as a notice). */
-  droppedContent?: number;
 }
 
 /** Shows an open dialog and imports the chosen 3D file into the active document. Resolves null if cancelled. */

@@ -1,7 +1,6 @@
 // German texts: the source dictionary. `en.ts` has to provide exactly the same keys.
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
-import type { DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolsDe } from './agentTools';
 import { clipsDe } from './clips.de';
@@ -33,60 +32,6 @@ const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string
     .map((code) => reasons[code](items.filter((item) => item.code === code).map((item) => item.name).join(', ')))
     .join(' ');
 };
-
-const shotsDe = (n: number) => (n === 1 ? '1 Shot' : `${num(n)} Shots`);
-
-const droppedObjectsDe = {
-  particle: { one: 'Partikelobjekt', many: 'Partikelobjekte', pronoun: 'es', feature: 'Partikelsysteme' },
-  set: { one: 'Set-Einbindung', many: 'Set-Einbindungen', pronoun: 'sie', feature: 'Sets' },
-};
-
-/** What was dropped from a file, in German (the English wording is `describeDropped` in core). */
-function describeDroppedDe(entry: DroppedData): string {
-  switch (entry.kind) {
-    case 'repaired': {
-      const one = entry.count === 1;
-      const n = num(entry.count);
-      return {
-        numbers: `${n} ${one ? 'nicht endliche Zahl wurde' : 'nicht endliche Zahlen wurden'} zu 0 (bei Skalierungen 1).`,
-        instance_keys: `${n} ${one ? 'Instanz-Key hinter dem letzten Frame wurde' : 'Instanz-Keys hinter dem letzten Frame wurden'} dorthin verschoben oder verworfen.`,
-        flipbooks: `${n} ${one ? 'Texturanimation wurde' : 'Texturanimationen wurden'} verworfen: Das Bild ist kein Streifen quadratischer Frames.`,
-        image_sizes: `${n} ${one ? 'Texturgröße wurde' : 'Texturgrößen wurden'} an die Größe des Bildes angepasst.`,
-        image_types: `${n} ${one ? 'Bildtyp wurde' : 'Bildtypen wurden'} an die tatsächlichen Daten angepasst.`,
-        rebuilt_images: `${n} ${one ? 'Texturbild wurde' : 'Texturbilder wurden'} aus der obersten sichtbaren Malebene übernommen (die anderen Ebenen sind nicht eingerechnet), weil das gespeicherte Bild nicht verwendbar war.`,
-        lost_layers: `${n} ${one ? 'Malebene wurde' : 'Malebenen wurden'} verworfen: nicht lesbar oder anders groß als die Textur.`,
-        placeholders: `${n} ${one ? 'Texturbild war' : 'Texturbilder waren'} nicht lesbar und ${one ? 'wurde' : 'wurden'} durch einen Platzhalter ersetzt (${(entry.names ?? []).map((name) => `„${name}“`).join(', ')}${entry.count > (entry.names?.length ?? 0) ? ` und ${num(entry.count - (entry.names?.length ?? 0))} weitere` : ''}).`,
-        texts: `${n} ${one ? 'zu langer Text des Änderungsprotokolls wurde' : 'zu lange Texte des Änderungsprotokolls wurden'} gekürzt.`,
-      }[entry.what];
-    }
-    case 'factory_model':
-      return 'Diese Datei ist ein Minecraft-Factory-Modell. Sie wurde als gewöhnliches Minecraft-Java-Modell geöffnet; die Maschinendaten (Anschlüsse, Grundfläche, Ausrichtungen) wurden verworfen: Tessel unterstützt keine Factory-Modelle mehr.';
-    case 'shot_list':
-      return `Die Kamera-Shotliste (${shotsDe(entry.count)}) wurde verworfen: Tessel unterstützt keine Shotlisten mehr.`;
-    case 'set_shots':
-      return `Die Set-Shots (${shotsDe(entry.count)}) wurden verworfen: Tessel unterstützt keine Sets mehr.`;
-    case 'zoom_chain':
-      return 'Die Zoomkette wurde verworfen: Tessel unterstützt keine Zoomketten mehr.';
-    case 'world':
-      return 'Die Quelldaten der Weltwerkzeuge (Straßen, Gelände, Wasser, Baublöcke) wurden verworfen: Tessel unterstützt sie nicht mehr. Die damit erzeugten Objekte bleiben als gewöhnliche Objekte erhalten.';
-    case 'figures':
-      return `Die Figuren-Rigs (${entry.count === 1 ? '1 Figur' : `${num(entry.count)} Figuren`}) wurden verworfen: Tessel unterstützt keine Figuren mehr. Ihre Körperteile bleiben als gewöhnliche Objekte mit Materialien, Gruppe und Animations-Keys erhalten.`;
-    case 'objects': {
-      const { one, many, pronoun, feature } = droppedObjectsDe[entry.object];
-      const single = entry.count === 1;
-      const names = entry.names.map((name) => (name === null ? '(ohne Namen)' : `„${name}“`)).join(', ');
-      const more = entry.count - entry.names.length;
-      const list = `${names}${more > 0 ? ` und ${num(more)} weitere` : ''}`;
-      const count = `${num(entry.count)} ${single ? one : many}`;
-      const what = entry.removed
-        ? `${single ? 'wurde' : 'wurden'} entfernt`
-        : single
-          ? `bleibt als gewöhnliches Objekt erhalten, weil ${pronoun} eigene Geometrie hat`
-          : 'bleiben als gewöhnliche Objekte erhalten, weil sie eigene Geometrie haben';
-      return `${count} ${what} (${list}): Tessel unterstützt keine ${feature} mehr.`;
-    }
-  }
-}
 
 /** `of(n)` is the noun after "von n": "3 von 8 Eckpunkten". */
 const elements = {
@@ -1101,15 +1046,6 @@ export const de = {
     imported: 'Importiert',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
-    droppedTitle: (name: string) => `„${name}“: Inhalte nicht übernommen`,
-    repairedTitle: (name: string) => `„${name}“ wurde beim Öffnen repariert`,
-    repairedHint: 'Beim Speichern werden die reparierten Werte endgültig in die Datei geschrieben.',
-    repairedHintUnchanged: 'Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
-    dropped: (entry: DroppedData): string => describeDroppedDe(entry),
-    droppedHint: 'Das Dokument enthielt Inhalte, die Tessel nicht mehr unterstützt. Beim Speichern werden sie endgültig aus der Datei entfernt.',
-    droppedHintUnchanged: 'Die Datei enthält Inhalte, die Tessel nicht mehr unterstützt. Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
-    factoryExport: (file: string, model: string) =>
-      `Export nach „${file}“ nicht möglich: .factory.json-Dateien enthalten die Maschinendaten von Factory-Modellen, die Tessel nicht mehr unterstützt und nicht überschreibt. Exportiere stattdessen nach „${model}“.`,
   },
 
   /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */

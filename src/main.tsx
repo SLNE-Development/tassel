@@ -30,7 +30,6 @@ import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
 import { installNativeMenuGuard } from './ui/nativeMenu';
-import { droppedNotice } from './ui/droppedNotice';
 import { initAreaEffects } from './app/areaEffects';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
@@ -48,8 +47,6 @@ services.renderer = createRenderer();
 services.fonts = createFontService();
 services.modelFiles = createModelFileService();
 services.assetFiles = createAssetFileService();
-// Before anything opens files (startup files, MCP).
-services.notices = droppedNotice;
 startAssetWatch();
 registerModelFileOpeners();
 installModelDrop();

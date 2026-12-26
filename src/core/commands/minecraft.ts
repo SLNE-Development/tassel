@@ -3,7 +3,7 @@ import { textureLink } from '../textureLibrary';
 import { followName, withFaceTexture } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG } from '../minecraft/javaImport';
 import { openJavaModelWithParents, parentModes } from '../minecraft/openModel';
-import { FACTORY_SIDECAR_REASON, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, looksLikeFactorySidecar, looksLikeItemDefinition } from '../modelFiles';
+import { ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, looksLikeItemDefinition } from '../modelFiles';
 import { inheritedSummary } from '../minecraft/parents';
 import { refreshParent } from './minecraftParents';
 import { exportJavaModel, textureLocation } from '../minecraft/javaExport';
@@ -235,7 +235,6 @@ export const minecraftCommands = [
       activate: z.boolean().default(true),
     }),
     async run(ctx, p) {
-      if (looksLikeFactorySidecar(p.json)) throw new Error(`This file is ${FACTORY_SIDECAR_REASON}. Open the model .json it belongs to instead.`);
       if (looksLikeItemDefinition(p.json)) throw new Error(`This file is ${ITEM_DEFINITION_REASON}. ${ITEM_DEFINITION_HINT}`);
       const source = ctx.services.modelFiles?.source(p.sourcePath ?? null) ?? null;
       const opened = await openJavaModelWithParents(p.json, { version: p.version, fileName: p.fileName ?? p.name, images: p.images, sourcePath: p.sourcePath, parent: p.parent }, source);

@@ -315,14 +315,11 @@ describe('assets (prefabs)', () => {
     expect(state().order).toHaveLength(1);
   });
 
-  it('names the dropped data when it opens the file of an asset', async () => {
+  it('opens the file of an asset as a document of its own', async () => {
     const asset = await run('asset.define', { path: 'C:/assets/fenster.tessel', name: 'Fenster' });
-    expect(await run('asset.open', { asset: asset.id })).not.toHaveProperty('warnings');
-    files['C:/assets/fenster.tessel'] = JSON.stringify({ ...JSON.parse(windowFile()), figures: [{ id: 'f' }] });
-    await run('document.switch', { id: app.docOrder[0] });
     const opened = await run('asset.open', { asset: asset.id });
-    expect(opened.warnings).toEqual(parseProject(files['C:/assets/fenster.tessel']).warnings);
-    expect(opened.warnings).toHaveLength(1);
+    expect(opened).not.toHaveProperty('warnings');
+    expect(opened).toMatchObject({ name: 'fenster', path: 'C:/assets/fenster.tessel' });
     expect(app.activeDocId).toBe(opened.id);
   });
 

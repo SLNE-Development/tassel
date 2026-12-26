@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { importBbmodel } from '../bbmodel';
 import { exportJavaModel } from '../minecraft/javaExport';
 import { openJavaModelWithParents, parentModes, type ParentMode } from '../minecraft/openModel';
-import { FACTORY_SIDECAR_REASON, factorySidecarByName, ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeFactorySidecar, looksLikeItemDefinition, modelFileKind, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
+import { ITEM_DEFINITION_HINT, ITEM_DEFINITION_REASON, joinPath, looksLikeItemDefinition, modelFileKind, normalisePath, relativePath, splitPath, type ModelFileService } from '../modelFiles';
 import { importedImageSchema } from '../minecraft/schema';
 import { parseProject, serializeProject } from '../project';
 import { addDoc, createDoc, uniqueName } from '../state';
@@ -63,7 +63,6 @@ async function readModel(service: ModelFileService, path: string, parent: Parent
     return { state, warnings: bbmodelNotes(report) };
   }
   const read = await service.readJava(path);
-  if (looksLikeFactorySidecar(read.json)) return { skipped: FACTORY_SIDECAR_REASON };
   if (looksLikeItemDefinition(read.json)) return { skipped: ITEM_DEFINITION_REASON };
   if (!looksLikeJavaModel(read.json)) return { skipped: 'not a block or item model' };
   const opened = await openJavaModelWithParents(read.json, { fileName: stem, images: read.images, sourcePath: path, parent }, service.source(path));
@@ -119,10 +118,7 @@ export const modelImportCommands = [
         const doc = openDoc(ctx, stem, state, p.activate);
         return { id: doc.id, name: doc.name, active: p.activate, format: report.format, elements: report.elements, dropped: report.dropped, warnings: report.warnings };
       }
-      const refused = factorySidecarByName(p.path);
-      if (refused) throw new Error(refused);
       const read = await service.readJava(p.path);
-      if (looksLikeFactorySidecar(read.json)) throw new Error(`"${p.path}" is ${FACTORY_SIDECAR_REASON}. Open the model .json it belongs to instead.`);
       if (looksLikeItemDefinition(read.json)) throw new Error(`"${p.path}" is ${ITEM_DEFINITION_REASON}. ${ITEM_DEFINITION_HINT}`);
       const opened = await openJavaModelWithParents(read.json, { fileName: stem, images: read.images, sourcePath: p.path, parent: p.parent }, service.source(p.path));
       const doc = openDoc(ctx, stem, opened.state, p.activate);
@@ -134,7 +130,7 @@ export const modelImportCommands = [
     id: 'document.convert_models',
     title: 'Modellordner konvertieren',
     description:
-      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "tessel" writes Tessel projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. Sources are taken in path order, and no two of them write the same output in one run: when a later one would (rock.bbmodel and rock.json both become rock.tessel; names that differ only in case count as the same), it is listed under skipped with a reason naming the first source, also with overwrite. .json files that are not models (blockstates, item definitions, lang files, the .factory.json files of factory models) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
+      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "tessel" writes Tessel projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. Sources are taken in path order, and no two of them write the same output in one run: when a later one would (rock.bbmodel and rock.json both become rock.tessel; names that differ only in case count as the same), it is listed under skipped with a reason naming the first source, also with overwrite. .json files that are not models (blockstates, item definitions, lang files) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
     params: z.object({
       folder: z.string().min(1),
       output: z.string().min(1).optional(),
@@ -158,21 +154,12 @@ export const modelImportCommands = [
       const written = new Map<string, { source: string; output: string }>();
       for (const source of files) {
         try {
-          if (factorySidecarByName(source)) {
-            skipped.push({ source, reason: FACTORY_SIDECAR_REASON });
-            continue;
-          }
           const rel = relativePath(p.folder, source) ?? splitPath(source).stem;
           const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
           const { stem } = splitPath(source);
           const target = joinPath(output, `${relDir}${stem}.${p.target}`);
           if (sources.has(pathKey(target))) {
             skipped.push({ source, reason: 'the output would replace a source file; choose another output folder' });
-            continue;
-          }
-          // A source like "gear.factory.bbmodel" would otherwise be written over that sidecar.
-          if (factorySidecarByName(target)) {
-            skipped.push({ source, reason: `the output would be a .factory.json file, ${FACTORY_SIDECAR_REASON} and does not overwrite` });
             continue;
           }
           const result = await readModel(service, source, p.parent);

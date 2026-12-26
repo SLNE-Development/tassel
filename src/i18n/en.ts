@@ -1,4 +1,3 @@
-import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary, HintPart } from './de';
@@ -1009,15 +1008,6 @@ export const en: Dictionary = {
     imported: 'Imported',
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'object' : 'objects'} added`,
     importNotes: (n: number) => (n === 1 ? 'Import note' : `${num(n)} import notes`),
-    droppedTitle: (name: string) => `Content dropped from “${name}”`,
-    repairedTitle: (name: string) => `“${name}” was repaired while opening`,
-    repairedHint: 'Saving writes the repaired values into the file for good.',
-    repairedHintUnchanged: 'The file itself stays unchanged until it is opened and saved.',
-    dropped: (entry: DroppedData) => describeDropped(entry),
-    droppedHint: 'The document contained content that Tessel no longer supports. Saving removes it from the file for good.',
-    droppedHintUnchanged: 'The file contains content that Tessel no longer supports. The file itself stays unchanged until it is opened and saved.',
-    factoryExport: (file: string, model: string) =>
-      `Cannot export to “${file}”: .factory.json files hold the machine data of factory models, which Tessel no longer supports and does not overwrite. Export to “${model}” instead.`,
   },
 
   knife: {
