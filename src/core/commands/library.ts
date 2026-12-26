@@ -528,7 +528,7 @@ export const libraryCommands = [
     id: 'library.sources',
     title: 'Texturbibliotheken',
     description:
-      'The texture library sources in search order: the open project\'s resource pack (assets/<namespace>/textures/**), extra library folders, and the read-only vanilla textures; plus the project\'s texture config (defaultNamespace, defaultFolder from tessel.project.json). A linked texture resolves to the first source that has its file.',
+      'The texture library sources in search order: the open project\'s resource pack (assets/<namespace>/textures/**), extra library folders, and the read-only vanilla textures; plus the project\'s texture config (defaultNamespace, defaultFolder from lowpo.project.json). A linked texture resolves to the first source that has its file.',
     params: z.object({}),
     history: false,
     async run(ctx) {
@@ -563,7 +563,7 @@ export const libraryCommands = [
   defineCommand({
     id: 'library.get_config',
     title: 'Projekt-Texturkonfiguration',
-    description: `The open project's texture config (tessel.project.json at the project root, shared through git): defaultNamespace (e.g. "surf_textures") and defaultFolder (e.g. "block") for new library textures. project is null without an open project.`,
+    description: `The open project's texture config (lowpo.project.json at the project root, shared through git): defaultNamespace (e.g. "surf_textures") and defaultFolder (e.g. "block") for new library textures. project is null without an open project.`,
     params: z.object({}),
     history: false,
     async run(ctx) {
@@ -575,7 +575,7 @@ export const libraryCommands = [
     id: 'library.set_config',
     title: 'Standard-Namespace setzen',
     description:
-      'Change the open project\'s texture config in tessel.project.json (other keys of the file are kept): defaultNamespace ([a-z0-9_.-], null = none) and defaultFolder (e.g. "block", "" = directly under textures/). Locations given without a namespace then use defaultNamespace.',
+      'Change the open project\'s texture config in lowpo.project.json (other keys of the file are kept): defaultNamespace ([a-z0-9_.-], null = none) and defaultFolder (e.g. "block", "" = directly under textures/). Locations given without a namespace then use defaultNamespace.',
     params: z.object({ defaultNamespace: z.string().nullable().optional(), defaultFolder: z.string().optional() }),
     history: false,
     async run(ctx, p) {
@@ -674,7 +674,7 @@ export const libraryCommands = [
     id: 'library.move',
     title: 'Bibliothekstextur verschieben',
     description:
-      'Rename or move a texture file inside its library source (its .png.mcmeta moves along). Open documents that link to it are relinked (an undo step in each), and with rewrite (default true) the project\'s model JSON files (assets/*/models/**) and .tessel files that refer to it are updated on disk too. Returns the new entry and the rewritten files.',
+      'Rename or move a texture file inside its library source (its .png.mcmeta moves along). Open documents that link to it are relinked (an undo step in each), and with rewrite (default true) the project\'s model JSON files (assets/*/models/**) and .lowpo files that refer to it are updated on disk too. Returns the new entry and the rewritten files.',
     params: z.object({ from: locationParam, to: locationParam, rewrite: z.boolean().default(true) }),
     async run(ctx, p) {
       const lib = library(ctx);

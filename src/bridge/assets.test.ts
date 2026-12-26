@@ -19,7 +19,7 @@ vi.mock('../ui/toast', () => toast);
 
 let store: typeof import('../app/store');
 
-const path = String.raw`\\other\share\chair.tessel`;
+const path = String.raw`\\other\share\chair.lowpo`;
 
 beforeAll(async () => {
   store = await import('../app/store');
@@ -44,7 +44,7 @@ async function poll(): Promise<void> {
 
 describe('refused linked assets', () => {
   it('are reported in one message per document, and stay linked', async () => {
-    linkAssets({ a: path, a2: String.raw`\\other\share\table.tessel` });
+    linkAssets({ a: path, a2: String.raw`\\other\share\table.lowpo` });
     await poll();
     await poll();
     expect(toast.notifyError).toHaveBeenCalledTimes(1);
@@ -74,7 +74,7 @@ describe('a missing linked asset', () => {
     toast.notifyError.mockClear();
     backend.times = [];
     backend.refused = false;
-    linkAssets({ b: '/gone.tessel' });
+    linkAssets({ b: '/gone.lowpo' });
     backend.calls.length = 0;
     await poll();
     await poll();

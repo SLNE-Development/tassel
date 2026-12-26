@@ -73,7 +73,7 @@ async function load(params: Record<string, unknown> = {}): Promise<Loaded> {
         const at = animatedState(state(), frame);
         json.nodes.forEach((node: any, i: number) => {
           if (node.mesh === undefined) return;
-          const obj = Object.values(at.objects).find((o) => o.name === (node.extras?.tessel?.name ?? node.name))!;
+          const obj = Object.values(at.objects).find((o) => o.name === (node.extras?.lowpo?.name ?? node.name))!;
           near(byIndex.get(i)!.matrixWorld, transformMatrix(obj.transform), `${obj.name} in ${clipName} at frame ${frame}`);
           checked++;
         });

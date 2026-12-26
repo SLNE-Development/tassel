@@ -442,8 +442,8 @@ describe('documents', () => {
   it('rename and mark_saved update the document metadata', async () => {
     await run('document.rename', { name: 'Haus' });
     expect(doc()).toMatchObject({ name: 'Haus', dirty: true });
-    await run('document.mark_saved', { filePath: 'C:/tmp/haus.tessel' });
-    expect(doc()).toMatchObject({ name: 'Haus', dirty: false, filePath: 'C:/tmp/haus.tessel' });
+    await run('document.mark_saved', { filePath: 'C:/tmp/haus.lowpo' });
+    expect(doc()).toMatchObject({ name: 'Haus', dirty: false, filePath: 'C:/tmp/haus.lowpo' });
     await add();
     expect(doc().dirty).toBe(true);
   });
@@ -517,7 +517,7 @@ describe('project files', () => {
     const source = doc();
     const { json, name } = await run('document.serialize');
     expect(name).toBe('Szene');
-    expect(JSON.parse(json)).toMatchObject({ format: 'tessel', version: 1, name: 'Szene' });
+    expect(JSON.parse(json)).toMatchObject({ format: 'lowpo', version: 1, name: 'Szene' });
 
     const loaded = await run('document.load', { json });
     expect(loaded.name).toBe('Szene');
@@ -548,8 +548,8 @@ describe('project files', () => {
   it('load takes name and file path overrides', async () => {
     await add();
     const { json } = await run('document.serialize');
-    await run('document.load', { json, name: 'Kopie', filePath: 'C:/tmp/kopie.tessel' });
-    expect(doc()).toMatchObject({ name: 'Kopie', filePath: 'C:/tmp/kopie.tessel', dirty: false });
+    await run('document.load', { json, name: 'Kopie', filePath: 'C:/tmp/kopie.lowpo' });
+    expect(doc()).toMatchObject({ name: 'Kopie', filePath: 'C:/tmp/kopie.lowpo', dirty: false });
   });
 
   it('serialize can address a background document', async () => {
@@ -584,7 +584,7 @@ describe('project files', () => {
     ...overrides,
   });
   const project = (objects: unknown[], overrides: Record<string, unknown> = {}) =>
-    JSON.stringify({ format: 'tessel', version: 1, name: 'Test', objects, ...overrides });
+    JSON.stringify({ format: 'lowpo', version: 1, name: 'Test', objects, ...overrides });
 
   it('parseProject accepts a minimal valid file', () => {
     const parsed = parseProject(project([object()]));
@@ -615,12 +615,12 @@ describe('project files', () => {
 
   it('parseProject rejects text that is not JSON', () => {
     expect(() => parseProject('')).toThrow('File is not valid JSON');
-    expect(() => parseProject('{ "format": "tessel", ')).toThrow('File is not valid JSON');
+    expect(() => parseProject('{ "format": "lowpo", ')).toThrow('File is not valid JSON');
     expect(() => parseProject('not json')).toThrow('File is not valid JSON');
   });
 
-  it('parseProject rejects JSON that is not a Tessel project', () => {
-    const invalid = /^Not a valid Tessel file: /;
+  it('parseProject rejects JSON that is not a Lowpo project', () => {
+    const invalid = /^Not a valid Lowpo file: /;
     expect(() => parseProject('null')).toThrow(invalid);
     expect(() => parseProject('[]')).toThrow(invalid);
     expect(() => parseProject('{}')).toThrow(invalid);
@@ -639,13 +639,13 @@ describe('project files', () => {
   });
 
   it('parseProject rejects invalid meshes', () => {
-    const invalid = /^Not a valid Tessel file: /;
+    const invalid = /^Not a valid Lowpo file: /;
     const withMesh = (mesh: unknown) => project([object(), object({ id: 'b', mesh })]);
     expect(() => parseProject(withMesh({ ...triangle, faces: [[0, 1, 3]] }))).toThrow(
-      'Not a valid Tessel file: face references a vertex that does not exist',
+      'Not a valid Lowpo file: face references a vertex that does not exist',
     );
     expect(() => parseProject(withMesh({ ...triangle, positions: [0, 0, 0, 1, 0, 0, 0, 1] }))).toThrow(
-      'Not a valid Tessel file: positions length must be a multiple of 3',
+      'Not a valid Lowpo file: positions length must be a multiple of 3',
     );
     expect(() => parseProject(withMesh({ ...triangle, faces: [[0, 1]] }))).toThrow(invalid);
     expect(() => parseProject(withMesh({ ...triangle, faces: [[0, 1, -2]] }))).toThrow(invalid);
@@ -660,7 +660,7 @@ describe('project files', () => {
     const before = app;
     await expect(run('document.load', { json: 'not json' })).rejects.toThrow('File is not valid JSON');
     await expect(run('document.load', { json: project([object({ mesh: { positions: [], faces: [[0, 1, 2]] } })]) })).rejects.toThrow(
-      /Not a valid Tessel file/,
+      /Not a valid Lowpo file/,
     );
     expect(app).toBe(before);
   });

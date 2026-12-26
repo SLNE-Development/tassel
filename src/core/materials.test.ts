@@ -9,7 +9,7 @@ const material = (extra: Record<string, unknown> = {}) => ({
 });
 /** A project file as the app writes it (key order included). */
 const file = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ format: 'tessel', version: 1, name: 'x', objects: [], groups: [], materials: [material(extra)], textures: [] });
+  JSON.stringify({ format: 'lowpo', version: 1, name: 'x', objects: [], groups: [], materials: [material(extra)], textures: [] });
 const rewritten = (text: string) => {
   const { name, state } = parseProject(text);
   return serializeProject(createDoc(name, state));
@@ -44,7 +44,7 @@ describe('transparency in project files', () => {
 
   it('rejects values out of range', () => {
     for (const extra of [{ alphaMode: 'glass' }, { opacity: -0.1 }, { opacity: 1.1 }, { alphaCutoff: -1 }, { alphaCutoff: 2 }, { doubleSided: 1 }]) {
-      expect(() => parseProject(file(extra)), JSON.stringify(extra)).toThrow(/^Not a valid Tessel file: /);
+      expect(() => parseProject(file(extra)), JSON.stringify(extra)).toThrow(/^Not a valid Lowpo file: /);
     }
   });
 });

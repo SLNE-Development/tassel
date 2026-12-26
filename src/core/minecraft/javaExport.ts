@@ -199,7 +199,7 @@ export function javaModelObject(state: DocState, opts: { ids?: readonly string[]
     const value = rule.write({ state, java, elements, groups });
     if (value !== undefined) model[rule.key] = value;
   }
-  // Keys of an imported model that Tessel does not know go back out unchanged.
+  // Keys of an imported model that Lowpo does not know go back out unchanged.
   for (const [key, value] of Object.entries(java.extra ?? {})) if (!Object.hasOwn(model, key)) model[key] = value;
   return model;
 }

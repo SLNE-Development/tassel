@@ -14,7 +14,7 @@ const model = (rotation: Vec3) =>
   JSON.stringify({ elements: [{ from: [0, 0, 0], to: [4, 4, 4], rotation: { x: rotation[0], y: rotation[1], z: rotation[2], origin: [8, 8, 8] }, faces: { up: {} } }] });
 const imported = (rotation: Vec3) => {
   const { state } = importJavaModel(model(rotation));
-  return { state, tessel: state.objects[state.order[0]].transform.rotation };
+  return { state, lowpo: state.objects[state.order[0]].transform.rotation };
 };
 const written = (state: Parameters<typeof exportJavaModel>[0]) => {
   const r = JSON.parse(exportJavaModel(state)).elements[0].rotation ?? { x: 0, y: 0, z: 0 };
@@ -24,11 +24,11 @@ const written = (state: Parameters<typeof exportJavaModel>[0]) => {
 const angles = [-170, -90, -45, -10, 0, 22.5, 30, 89.9, 90, 135, 180];
 const sweep = angles.flatMap((x) => angles.flatMap((y) => angles.map((z): Vec3 => [x, y, z])));
 
-describe('element rotation order (Minecraft: Rz * Ry * Rx, Tessel: Rx * Ry * Rz)', () => {
+describe('element rotation order (Minecraft: Rz * Ry * Rx, Lowpo: Rx * Ry * Rz)', () => {
   it('keeps the orientation on import and on export', () => {
     for (const rotation of sweep) {
-      const { state, tessel } = imported(rotation);
-      sameMatrix(matrix(tessel, 'XYZ'), matrix(rotation, 'ZYX'));
+      const { state, lowpo } = imported(rotation);
+      sameMatrix(matrix(lowpo, 'XYZ'), matrix(rotation, 'ZYX'));
       sameMatrix(matrix(written(state), 'ZYX'), matrix(rotation, 'ZYX'));
     }
   });
@@ -42,8 +42,8 @@ describe('element rotation order (Minecraft: Rz * Ry * Rx, Tessel: Rx * Ry * Rz)
 
   it('passes rotations about one axis through unchanged', () => {
     for (const rotation of [[0, 135, 0], [-160, 0, 0], [0, 0, 180], [0, 90, 0]] as Vec3[]) {
-      const { state, tessel } = imported(rotation);
-      expect(tessel).toEqual(rotation);
+      const { state, lowpo } = imported(rotation);
+      expect(lowpo).toEqual(rotation);
       expect(written(state)).toEqual(rotation);
     }
   });

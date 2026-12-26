@@ -79,7 +79,7 @@ initAreaEffects();
 initModifiers().then(() => useApp.setState((app) => ({ ...app })), notifyError);
 
 if (import.meta.env.DEV) {
-  (window as unknown as { __tessel: unknown }).__tessel = { execute, useApp, services };
+  (window as unknown as { __lowpo: unknown }).__lowpo = { execute, useApp, services };
 }
 
 createRoot(document.getElementById('root')!).render(

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const NEW = 'tessel.preferences.v2';
+const NEW = 'lowpo.preferences.v2';
 
 /** Just enough of a page for the module: storage, the root element and the system's colour scheme. */
 function page(stored: Record<string, string> = {}, systemDark = true) {

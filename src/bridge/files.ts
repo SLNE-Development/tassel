@@ -14,7 +14,7 @@ import { openOrActivate } from './openFile';
 import { noteRecentFile } from './recentFiles';
 import { confirmSaveOver } from './saveGuard';
 
-const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
+const projectFilter = () => ({ name: getT().files.project, extensions: ['lowpo'] });
 
 function requireDesktop(): void {
   if (!isTauri()) throw new Error(getT().files.desktopOnly);
@@ -37,7 +37,7 @@ function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
 }
 
-/** Shows an open dialog and loads the chosen .tessel project into a new tab, or shows its tab if it is open already. */
+/** Shows an open dialog and loads the chosen .lowpo project into a new tab, or shows its tab if it is open already. */
 export async function openProject(): Promise<void> {
   requireDesktop();
   const path = await open({ multiple: false, directory: false, filters: [projectFilter()], defaultPath: openPath('projectsFolder') });
@@ -45,10 +45,10 @@ export async function openProject(): Promise<void> {
   await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });
 }
 
-/** The suggestion for a copy of the project file `path`, next to it: "<stem> (copy).tessel". */
+/** The suggestion for a copy of the project file `path`, next to it: "<stem> (copy).lowpo". */
 function copyPath(path: string): string {
   const folder = path.slice(0, path.length - fileName(path).length);
-  return folder + suggestedFileName(`${fileStem(path)} (${getT().files.copySuffix})`, 'tessel');
+  return folder + suggestedFileName(`${fileStem(path)} (${getT().files.copySuffix})`, 'lowpo');
 }
 
 /** The `library` of the result of `document.mark_saved`: the linked textures that were written, failed or were not written over a file the document does not know. */
@@ -86,12 +86,12 @@ export async function saveProject(opts?: {
   } else {
     const changed = opts?.changedOnDisk === true && own !== null;
     const chosen = await save({
-      defaultPath: changed ? copyPath(own) : (own ?? savePath('projectsFolder', suggestedFileName(documentName(current), 'tessel'))),
+      defaultPath: changed ? copyPath(own) : (own ?? savePath('projectsFolder', suggestedFileName(documentName(current), 'lowpo'))),
       filters: [projectFilter()],
       ...(changed ? { title: getT().dialogs.changedOnDiskTitle } : {}),
     });
     if (!chosen) return false;
-    path = withExtension(chosen, 'tessel');
+    path = withExtension(chosen, 'lowpo');
     // The file that changed is only replaced when the user said Overwrite, not by picking it here.
     if (changed && samePath(path, own)) throw new Error(getT().files.changedFileKept);
   }

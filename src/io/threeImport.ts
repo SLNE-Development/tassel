@@ -66,7 +66,7 @@ export interface TreeOptions {
   polygons?(node: Mesh): unknown;
   /** The seams and sharp edges the file notes for a mesh (see edgeMarks.ts), as read: untrusted. */
   edgeMarks?(node: Mesh): unknown;
-  /** The auto smooth angle and weighting the file notes for a mesh (`extras.tessel.shading`), as read: untrusted. */
+  /** The auto smooth angle and weighting the file notes for a mesh (`extras.lowpo.shading`), as read: untrusted. */
   shading?(node: Mesh): unknown;
   /** The weights of a mesh that a skeleton deforms, by vertex of its geometry; undefined for any other mesh. */
   skin?(node: Mesh): { armatureKey: string; bones: string[]; vertices: number[][] } | undefined;

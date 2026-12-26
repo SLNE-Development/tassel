@@ -9,7 +9,7 @@ vi.mock('../project', async (original) => {
     ...real,
     // Stands for a converted document the loader would refuse.
     parseProject: (text: string) => {
-      if (text.includes('poisoned')) throw new Error('Not a valid Tessel file: test');
+      if (text.includes('poisoned')) throw new Error('Not a valid Lowpo file: test');
       return real.parseProject(text);
     },
   };
@@ -30,8 +30,8 @@ describe('convert_models', () => {
     };
     const t = testApp({ modelFiles: service });
     const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
-    expect(result.failed).toEqual([{ source: '/p/poisoned.json', error: 'Not a valid Tessel file: test' }]);
+    expect(result.failed).toEqual([{ source: '/p/poisoned.json', error: 'Not a valid Lowpo file: test' }]);
     expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['/p/fine.json']);
-    expect(written).toEqual(['/out/fine.tessel']);
+    expect(written).toEqual(['/out/fine.lowpo']);
   });
 });

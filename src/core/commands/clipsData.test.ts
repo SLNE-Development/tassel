@@ -54,7 +54,7 @@ beforeEach(() => {
 describe('files', () => {
   it('saves a document with one clip exactly as before', async () => {
     const empty = serializeProject(doc());
-    expect(empty).toBe('{"format":"tessel","version":1,"name":"' + doc().name + '","objects":[],"groups":[],"materials":[],"textures":[]}');
+    expect(empty).toBe('{"format":"lowpo","version":1,"name":"' + doc().name + '","objects":[],"groups":[],"materials":[],"textures":[]}');
     setState((s) => ({ ...s, animation: { fps: 24, frameCount: 120, tracks: {}, camera: [] } }));
     const text = serializeProject(doc());
     expect(text).toBe(empty.slice(0, -1) + ',"animation":{"version":2,"fps":24,"frameCount":120,"tracks":{},"camera":[]}}');
@@ -113,7 +113,7 @@ describe('files', () => {
     const object = { id: 'a', name: 'A', mesh: { positions: [], faces: [] }, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, smooth: false, materialId: null, groupId: null, visible: true, modifiers: [] };
     const file = (clips: boolean) =>
       JSON.stringify({
-        format: 'tessel',
+        format: 'lowpo',
         version: 1,
         name: 'Keys',
         objects: [object],

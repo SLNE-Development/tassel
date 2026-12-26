@@ -151,7 +151,7 @@ describe('the TANGENT attribute', () => {
     const mapped = await material(t, true);
     const id = await addQuad(t, 'Quad', mapped);
     const withMap = primitives(await exportGlb(t))[0];
-    expect(withMap.extras.tessel.polygons).toBeDefined();
+    expect(withMap.extras.lowpo.polygons).toBeDefined();
     // The same object without the map.
     await t.run('material.assign', { materialId: await material(t, false), ids: [id] });
     const without = primitives(await exportGlb(t))[0];

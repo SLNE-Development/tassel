@@ -93,7 +93,7 @@ describe('rollback only touches what the batch changed', () => {
     await execute('document.close', { id: stored });
     const first = app().activeDocId;
     await call('history.begin_transaction', batch({ label: 'tx' }));
-    const opened = await call('files.open_project', batch({ json, path: 'C:/models/stored.tessel', name: 'stored' }));
+    const opened = await call('files.open_project', batch({ json, path: 'C:/models/stored.lowpo', name: 'stored' }));
     const openedId = (opened.result as { id: string }).id;
     expect(app().docs[openedId]).toBeDefined();
     const result = await call('history.rollback_transaction', batch({ label: 'tx' }));
@@ -215,7 +215,7 @@ describe('a script cannot end or restart the batch transaction', () => {
     const first = app().activeDocId;
     await call('history.begin_transaction', batch({ label: 'tx' }));
     await call('scene.add_primitive', batch({ type: 'cube' }));
-    const script = await call('script.run', batch({ code: "await tessel.execute('history_commit_transaction', { label: 'tx' });" }));
+    const script = await call('script.run', batch({ code: "await lowpo.execute('history_commit_transaction', { label: 'tx' });" }));
     expect(script.ok).toBe(false);
     // The batch's own end still finds its transaction.
     const result = await call('history.rollback_transaction', batch({ label: 'tx' }));
@@ -225,7 +225,7 @@ describe('a script cannot end or restart the batch transaction', () => {
 
   it('does not take a nested begin for a second begin of the batch', async () => {
     await call('history.begin_transaction', batch({ label: 'tx' }));
-    const script = await call('script.run', batch({ code: "await tessel.execute('history_begin_transaction', { label: 'tx' });" }));
+    const script = await call('script.run', batch({ code: "await lowpo.execute('history_begin_transaction', { label: 'tx' });" }));
     expect(script.ok).toBe(false);
     expect((await call('history.rollback_transaction', batch({ label: 'tx' }))).ok).toBe(true);
   });

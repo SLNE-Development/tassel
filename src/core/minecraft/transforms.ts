@@ -22,7 +22,7 @@ export function transpose(m: Mat3): Mat3 {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 }
 
-/** Rotation matrix of Euler XYZ angles in degrees (Rx * Ry * Rz, as Tessel's transforms). */
+/** Rotation matrix of Euler XYZ angles in degrees (Rx * Ry * Rz, as Lowpo's transforms). */
 export function eulerMatrix(deg: Readonly<Vec3>): Mat3 {
   const [x, y, z] = deg.map((d) => (d * Math.PI) / 180);
   const [a, b, c, d, e, f] = [Math.cos(x), Math.sin(x), Math.cos(y), Math.sin(y), Math.cos(z), Math.sin(z)];
@@ -42,7 +42,7 @@ export function matrixEuler(m: Mat3): Vec3 {
   return eulerDegrees(m).map(tidy) as Vec3;
 }
 
-// Minecraft (and Blockbench) evaluate an element rotation {x, y, z} as Rz * Ry * Rx, Tessel as Rx * Ry * Rz.
+// Minecraft (and Blockbench) evaluate an element rotation {x, y, z} as Rz * Ry * Rx, Lowpo as Rx * Ry * Rz.
 // Rz(z) * Ry(y) * Rx(x) is the transpose of eulerMatrix(-x, -y, -z), which gives both directions. A rotation
 // about one axis is the same in both orders and stays as written (also beyond 90 degrees).
 const oneAxis = (deg: Readonly<Vec3>) => deg.filter((v) => v !== 0).length <= 1;
@@ -51,7 +51,7 @@ const negate = (deg: Readonly<Vec3>): Vec3 => [-deg[0], -deg[1], -deg[2]];
 const EXACT_LOCK = 1 - 1e-12;
 
 /**
- * Minecraft element rotation -> Tessel Euler XYZ with the same orientation. Kept to 1e-8 degrees, much finer
+ * Minecraft element rotation -> Lowpo Euler XYZ with the same orientation. Kept to 1e-8 degrees, much finer
  * than what is written to files: near gimbal lock, converting back magnifies the rounding.
  */
 export function fromMinecraftRotation(deg: Readonly<Vec3>): Vec3 {
@@ -59,7 +59,7 @@ export function fromMinecraftRotation(deg: Readonly<Vec3>): Vec3 {
   return eulerDegrees(transpose(eulerMatrix(negate(deg))), EXACT_LOCK).map((v) => Math.round(v * 1e8) / 1e8 + 0) as Vec3;
 }
 
-/** Tessel Euler XYZ -> Minecraft element rotation with the same orientation. */
+/** Lowpo Euler XYZ -> Minecraft element rotation with the same orientation. */
 export function toMinecraftRotation(deg: Readonly<Vec3>): Vec3 {
   if (oneAxis(deg)) return [deg[0], deg[1], deg[2]];
   return negate(eulerDegrees(transpose(eulerMatrix(deg)), EXACT_LOCK)).map(tidy) as Vec3;

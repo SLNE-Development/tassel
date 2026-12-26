@@ -436,7 +436,7 @@ describe('export', () => {
     expect(scene.objects[0].mesh.positions).toHaveLength(24);
     expect(scene.objects[0].mesh.faces.every((f) => f.length === 4)).toBe(true);
     // The material's real name comes back, and the stand-in for "no material" is not a material.
-    expect(kiste).toContain('# tessel:material Rot_lackiert Rot lackiert');
+    expect(kiste).toContain('# lowpo:material Rot_lackiert Rot lackiert');
     expect(scene.materials.map((m) => m.name)).toEqual(['Rot lackiert']);
     expect(scene.objects[0].material).toBe(0);
     expect(scene.objects[2].material).toBeNull();
@@ -1033,7 +1033,7 @@ describe('polygons survive the glTF round trip', () => {
     const exported = await run('export.file', { format: 'glb' });
     const { json } = glbJson(exported.base64);
     // Compact: six polygons with four corners each, nothing else.
-    expect(json.meshes[0].primitives[0].extras).toEqual({ tessel: { polygons: { runs: [4, 6] } } });
+    expect(json.meshes[0].primitives[0].extras).toEqual({ lowpo: { polygons: { runs: [4, 6] } } });
     expect(json.accessors[json.meshes[0].primitives[0].indices].count).toBe(36);
     const back = await imported({ format: 'glb', name: 'c.glb', base64: exported.base64 });
     expect(back.mesh.positions).toHaveLength(24);
@@ -1086,7 +1086,7 @@ describe('polygons survive the glTF round trip', () => {
   it('restores concave polygons through their noted loops, also under a mirroring parent', async () => {
     const glb = (await exporter.export(docWith(mixed), { format: 'glb' })).base64!;
     const { json } = glbJson(glb);
-    const noted = json.meshes[0].primitives[0].extras.tessel.polygons;
+    const noted = json.meshes[0].primitives[0].extras.lowpo.polygons;
     expect(noted.runs).toEqual([6, 1, 4, 1, 5, 1, 3, 1]);
     // Only the two concave faces need their loop spelled out.
     expect(noted.loops).toHaveLength(1 + 6 + 1 + 4);
@@ -1161,7 +1161,7 @@ describe('polygons survive the glTF round trip', () => {
     ];
     for (const polygons of broken) {
       await run('document.new', {});
-      const file = editGlb(glb, (json) => (json.meshes[0].primitives[0].extras = { tessel: { polygons } }));
+      const file = editGlb(glb, (json) => (json.meshes[0].primitives[0].extras = { lowpo: { polygons } }));
       const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
       const label = JSON.stringify(polygons);
       const mesh = state().objects[result.objects[0].id].mesh;
@@ -1173,11 +1173,11 @@ describe('polygons survive the glTF round trip', () => {
     }
     // The first face's real loop, spelled out, is accepted like the fan.
     await run('document.new', {});
-    const spelledOut = editGlb(glb, (json) => (json.meshes[0].primitives[0].extras = { tessel: { polygons: { runs: [4, 6], loops: [0, 0, 1, 2, 3] } } }));
+    const spelledOut = editGlb(glb, (json) => (json.meshes[0].primitives[0].extras = { lowpo: { polygons: { runs: [4, 6], loops: [0, 0, 1, 2, 3] } } }));
     const accepted = await run('import.file', { format: 'glb', name: 'c.glb', base64: spelledOut });
     expect(state().objects[accepted.objects[0].id].mesh.faces.map((f) => f.length)).toEqual([4, 4, 4, 4, 4, 4]);
     expect(accepted.warnings).toEqual([]);
-    for (const extras of [undefined, {}, { tessel: null }, { tessel: {} }, { tessel: { polygons: null } }, { tessel: { polygons: { runs: [3, 12] } } }]) {
+    for (const extras of [undefined, {}, { lowpo: null }, { lowpo: {} }, { lowpo: { polygons: null } }, { lowpo: { polygons: { runs: [3, 12] } } }]) {
       // No note (a foreign file), or one that says "all triangles": triangles, and nothing to warn about.
       await run('document.new', {});
       const file = editGlb(glb, (j) => {
@@ -1194,7 +1194,7 @@ describe('polygons survive the glTF round trip', () => {
     // Two corners of the quad share a position: as a polygon it is unusable, its one real triangle survives.
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0], faces: [[0, 1, 2, 3]], uvs: [[0, 0, 1, 0, 1, 1, 0.5, 1]] };
     const glb = (await exporter.export(docWith(mesh), { format: 'glb' })).base64!;
-    expect(glbJson(glb).json.meshes[0].primitives[0].extras.tessel.polygons).toEqual({ runs: [4, 1] });
+    expect(glbJson(glb).json.meshes[0].primitives[0].extras.lowpo.polygons).toEqual({ runs: [4, 1] });
     const scene = await importer.import({ format: 'glb', name: 'm.glb', base64: glb });
     expect(scene.objects[0].mesh.faces).toEqual([[0, 1, 2]]);
     expect(scene.warnings.join(' ')).toContain('1 polygon(s) are degenerate');
@@ -1221,12 +1221,12 @@ describe('seams and sharp edges survive the glTF round trip', () => {
   it('notes the edges in the primitive, in the written vertices, next to the polygons', async () => {
     const { glb, mesh } = await markedCube();
     const { json } = glbJson(glb);
-    const tessel = json.meshes[0].primitives[0].extras.tessel;
-    expect(tessel.polygons).toEqual({ runs: [4, 6] });
-    expect(tessel.edges.seams).toHaveLength(6);
-    expect(tessel.edges.sharp).toHaveLength(4);
+    const lowpo = json.meshes[0].primitives[0].extras.lowpo;
+    expect(lowpo.polygons).toEqual({ runs: [4, 6] });
+    expect(lowpo.edges.seams).toHaveLength(6);
+    expect(lowpo.edges.sharp).toHaveLength(4);
     const vertices = json.accessors[json.meshes[0].primitives[0].attributes.POSITION].count;
-    expect([...tessel.edges.seams, ...tessel.edges.sharp].every((v: number) => Number.isInteger(v) && v >= 0 && v < vertices)).toBe(true);
+    expect([...lowpo.edges.seams, ...lowpo.edges.sharp].every((v: number) => Number.isInteger(v) && v >= 0 && v < vertices)).toBe(true);
     expect(mesh.seams).toHaveLength(3);
   });
 
@@ -1262,7 +1262,7 @@ describe('seams and sharp edges survive the glTF round trip', () => {
       order: ['a'],
     };
     const glb = (await exporter.export(doc, { format: 'glb' })).base64!;
-    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ tessel: { edges: { seams: [expect.any(Number), expect.any(Number)], sharp: [expect.any(Number), expect.any(Number)] } } });
+    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ lowpo: { edges: { seams: [expect.any(Number), expect.any(Number)], sharp: [expect.any(Number), expect.any(Number)] } } });
     const back = (await importer.import({ format: 'glb', name: 't.glb', base64: glb })).objects[0].mesh;
     expect(marked(back, 'seams')).toEqual(marked(mesh, 'seams'));
     expect(marked(back, 'sharp')).toEqual(marked(mesh, 'sharp'));
@@ -1271,7 +1271,7 @@ describe('seams and sharp edges survive the glTF round trip', () => {
   it('writes no note for a mesh without marks, and none is read from a file that has none', async () => {
     const id = (await run('scene.add_primitive', { type: 'cube', name: 'Würfel' })).id;
     const glb = (await run('export.file', { format: 'glb' })).base64;
-    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ tessel: { polygons: { runs: [4, 6] } } });
+    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ lowpo: { polygons: { runs: [4, 6] } } });
     const back = await imported({ format: 'glb', name: 'c.glb', base64: glb });
     expect('seams' in back.mesh || 'sharp' in back.mesh).toBe(false);
     expect(state().objects[id].mesh.seams).toBeUndefined();
@@ -1279,7 +1279,7 @@ describe('seams and sharp edges survive the glTF round trip', () => {
 
   it('keeps them as triangle edges when the polygon note is broken', async () => {
     const { glb, mesh } = await markedCube();
-    const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.polygons = { runs: [4, 5] }));
+    const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.lowpo.polygons = { runs: [4, 5] }));
     await run('document.new', {});
     const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
     const back = state().objects[result.objects[0].id].mesh;
@@ -1311,7 +1311,7 @@ describe('seams and sharp edges survive the glTF round trip', () => {
     ];
     for (const edges of broken) {
       await run('document.new', {});
-      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.edges = edges));
+      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.lowpo.edges = edges));
       const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
       const label = JSON.stringify(edges);
       const mesh = state().objects[result.objects[0].id].mesh;
@@ -1323,7 +1323,7 @@ describe('seams and sharp edges survive the glTF round trip', () => {
     }
     for (const edges of ['nope', 7, [1, 2], null]) {
       await run('document.new', {});
-      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.edges = edges));
+      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.lowpo.edges = edges));
       const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
       expect(state().objects[result.objects[0].id].mesh.seams, JSON.stringify(edges)).toBeUndefined();
       expect(result.warnings).toEqual([]);
@@ -1435,7 +1435,7 @@ describe('material and texture reuse on import', () => {
     const glb = (await run('export.file', { format: 'glb' })).base64;
     expect(glbJson(glb).json.materials.map((m: { name: string; extras?: unknown }) => [m.name, m.extras])).toEqual([
       ['Default', undefined],
-      ['Default', { tessel: { noMaterial: true } }],
+      ['Default', { lowpo: { noMaterial: true } }],
     ]);
     await run('document.new', {});
     const result = await run('import.file', { format: 'glb', name: 's.glb', base64: glb });
@@ -1447,13 +1447,13 @@ describe('material and texture reuse on import', () => {
 });
 
 describe('importing a project file', () => {
-  it('merges a .tessel given as base64 (as the import dialog passes it) with placement', async () => {
+  it('merges a .lowpo given as base64 (as the import dialog passes it) with placement', async () => {
     const built = await buildScene();
     const text = serializeProject(activeDoc(app));
     const source = state();
     await run('document.new', {});
     const base64 = toBase64(new TextEncoder().encode(text));
-    const result = await run('import.file', { format: 'tessel', name: 'Maschine Größe 2.tessel', base64, position: [10, 0, 5], rotation: [0, 90, 0], groupName: 'Maschine' });
+    const result = await run('import.file', { format: 'lowpo', name: 'Maschine Größe 2.lowpo', base64, position: [10, 0, 5], rotation: [0, 90, 0], groupName: 'Maschine' });
     expect(result.objects.map((o: { name: string }) => o.name)).toEqual(['Kiste', 'Kugel', 'Ohne']);
     expect(result.groups.map((g: { name: string }) => g.name)).toEqual(['Maschine', 'Aussen', 'Innen']);
     const placement = matrixOf({ position: [10, 0, 5], rotation: [0, 90, 0], scale: [1, 1, 1] });

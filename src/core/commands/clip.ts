@@ -311,7 +311,7 @@ export const clipCommands: AnyCommand[] = [
     title: 'Root-Objekt setzen',
     description:
       'Set the ROOT OBJECT of the document, or clear it with `objectId: null`: the object whose horizontal movement counts as root motion, for clips with `rootMotion: "remove"` (clip.update). ' +
-      'In a glTF export such a clip takes the movement of this object in X and Z (world, since frame 0) out, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.tessel.rootMotion. ' +
+      'In a glTF export such a clip takes the movement of this object in X and Z (world, since frame 0) out, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.lowpo.rootMotion. ' +
       'Only for an object without a parent. It is stored in the file and cleared by itself when the object is deleted. Example: { objectId: "Body" }. Returns `root` (name or null). One undo step.',
     params: z.object({ objectId: z.string().min(1).nullable().describe('The object (id, exact name, or a glob that matches exactly one object), or null for none.') }),
     formats: FREE_ONLY,
@@ -334,7 +334,7 @@ export const clipCommands: AnyCommand[] = [
     title: 'Clip-Einstellungen ändern',
     description:
       'Change the settings of a clip. `loop` true = the clip plays in a loop (the timeline loop button writes this too), false = it plays once; a clip that was never given a setting (clip.list shows loop null) follows the loop button of the timeline. ' +
-      "`rootMotion`: 'keep' (default) writes the movement of the root as it is; 'remove' takes the horizontal movement (X and Z in world, since frame 0) of the ROOT OBJECT (scene.set_root) out of the glTF export, so the character stays in place; height and rotation stay, and the removed movement is written into the glTF animation as extras.tessel.rootMotion. Without a root object the export warns and writes the movement as animated. " +
+      "`rootMotion`: 'keep' (default) writes the movement of the root as it is; 'remove' takes the horizontal movement (X and Z in world, since frame 0) of the ROOT OBJECT (scene.set_root) out of the glTF export, so the character stays in place; height and rotation stay, and the removed movement is written into the glTF animation as extras.lowpo.rootMotion. Without a root object the export warns and writes the movement as animated. " +
       'Example: { clip: "Walk", loop: true, rootMotion: "remove" }. Give at least one of loop and rootMotion. Returns `name`, `loop`, `rootMotion`. One undo step.',
     params: z.object({
       clip: refParam('Default: the active clip.').optional(),

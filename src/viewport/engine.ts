@@ -478,7 +478,7 @@ export class ViewportEngine {
       // Lets the UI (and tests) see which backend is in use.
       this.container.dataset.backend = this.backend;
       // The stage (lights, background) of the dev tools: the render checks set up their own light.
-      if (import.meta.env.DEV) (window as unknown as { __tesselStage: unknown }).__tesselStage = this.stage;
+      if (import.meta.env.DEV) (window as unknown as { __lowpoStage: unknown }).__lowpoStage = this.stage;
       this.surfaces.init(this.renderer);
       // A camera call may have synced already, without the environment the renderer has only now.
       this.needsSync = true;
@@ -592,7 +592,7 @@ export class ViewportEngine {
   private studioRenderer(): StudioRenderer {
     if (!this.studio) {
       this.studio = new StudioRenderer(this.renderer);
-      if (import.meta.env.DEV) (window as unknown as { __tesselStudio: unknown }).__tesselStudio = this.studio;
+      if (import.meta.env.DEV) (window as unknown as { __lowpoStudio: unknown }).__lowpoStudio = this.studio;
     }
     return this.studio;
   }
@@ -1803,7 +1803,7 @@ export class ViewportEngine {
       }
       this.renderer.setPixelRatio(1);
       const studio = opts.studio ? (this.pictureStudio ??= new StudioRenderer(this.renderer)) : null;
-      if (import.meta.env.DEV && studio) (window as unknown as { __tesselPictureStudio: unknown }).__tesselPictureStudio = studio;
+      if (import.meta.env.DEV && studio) (window as unknown as { __lowpoPictureStudio: unknown }).__lowpoPictureStudio = studio;
       const accumulate = studio && opts.studio ? studio.accumulationOf(opts.studio.settings) : 1;
       views.forEach(({ name, view }, i) => {
         const rect = rects[i];

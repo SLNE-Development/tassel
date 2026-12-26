@@ -16,7 +16,7 @@ async function fullModel() {
   const top = await addTexture(t, 'gear_top');
   await t.run('minecraft.set_texture', { texture: side, namespace: 'mymod', folder: 'block/gears', key: 'side' });
   await t.run('minecraft.set_texture', { texture: top, key: 'top' });
-  await t.run('minecraft.set_settings', { particle: side, guiLight: 'side', credit: 'Tessel test', ambientOcclusion: false });
+  await t.run('minecraft.set_settings', { particle: side, guiLight: 'side', credit: 'Lowpo test', ambientOcclusion: false });
   const base = await t.run('cuboid.add', { name: 'base', from: [0, 0, 0], to: [16, 4, 16], texture: side });
   await t.run('cuboid.set_face', { ids: [base.id], faces: ['up'], texture: top, uv: [0, 0, 32, 16], rotation: 90 });
   await t.run('cuboid.set_face', { ids: [base.id], faces: ['north'], tintIndex: 1 });

@@ -8,7 +8,7 @@ export function writeStl(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
   const soups = items.map((item) => triangulate(worldMesh(item), false));
   const count = soups.reduce((sum, soup) => sum + soup.triToFace.length, 0);
   const out = new Uint8Array(84 + count * 50);
-  out.set(new TextEncoder().encode('Tessel binary STL, Y up, meters'));
+  out.set(new TextEncoder().encode('Lowpo binary STL, Y up, meters'));
   const view = new DataView(out.buffer);
   view.setUint32(80, count, true);
   let at = 84;
@@ -35,7 +35,7 @@ export function writePly(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
   const header = [
     'ply',
     'format binary_little_endian 1.0',
-    'comment Tessel PLY export, Y up, meters',
+    'comment Lowpo PLY export, Y up, meters',
     `element vertex ${vertexCount}`,
     'property float x',
     'property float y',

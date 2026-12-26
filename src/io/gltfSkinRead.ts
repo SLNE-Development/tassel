@@ -6,7 +6,7 @@
 //
 //   armature object   the node the root joints hang on (its world matrix F), times a scale that all IBMs have in common
 //                     (many files have 0.01 there); a file without such a node gets a new armature object
-//   rest(bone)        the inverse of its IBM without that scale; our own files note it exactly in `extras.tessel.bone`
+//   rest(bone)        the inverse of its IBM without that scale; our own files note it exactly in `extras.lowpo.bone`
 //   pose(bone)        rest^-1 * rest(parent) * matrix(parent)^-1 * matrix(bone), matrix(bone) = armature^-1 * world(node)
 //   skinned mesh      an object at F with the vertices as they are, parented to the armature object: the vertices of a
 //                     skinned mesh are in the space of the IBMs, which is the armature space
@@ -66,8 +66,8 @@ export interface Rig {
   notes: string[];
 }
 
-/** The note `extras.tessel` of a node. */
-const noteOf = (node: Json | undefined): Json => (typeof node?.extras?.tessel === 'object' && node.extras.tessel !== null ? node.extras.tessel : {});
+/** The note `extras.lowpo` of a node. */
+const noteOf = (node: Json | undefined): Json => (typeof node?.extras?.lowpo === 'object' && node.extras.lowpo !== null ? node.extras.lowpo : {});
 
 /** The 4x4 matrices of an accessor of type MAT4 and floats, or null. */
 function readMatrices(json: Json, viewBytes: (index: unknown) => Uint8Array | null, accessorIndex: unknown, count: number): Matrix4[] | null {

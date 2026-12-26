@@ -9,7 +9,7 @@ import { notifyError, notifyInfo } from '../ui/toast';
 
 const POLL_MS = 2500;
 
-/** Reads .tessel files through the backend (which also unpacks compressed ones and refuses network paths, as
+/** Reads .lowpo files through the backend (which also unpacks compressed ones and refuses network paths, as
  * asset paths are stored in documents). Null outside the desktop app. */
 export function createAssetFileService(): AssetFileService | null {
   if (!isTauri()) return null;

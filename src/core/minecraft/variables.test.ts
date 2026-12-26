@@ -271,7 +271,7 @@ describe('a face only changes when its variable or itself is changed', () => {
     const before = m.exported();
     const count = m.textures().length;
     // All placeholder images are equal, so reusing them would add nothing.
-    await m.t.run('import.file', { format: 'tessel', reuseMaterials: false, name: 'other.tessel', text: project.replace('"objects":[]', `"objects":${JSON.stringify(JSON.parse(serializeProject(activeDoc((await open()).t.app()))).objects)}`) });
+    await m.t.run('import.file', { format: 'lowpo', reuseMaterials: false, name: 'other.lowpo', text: project.replace('"objects":[]', `"objects":${JSON.stringify(JSON.parse(serializeProject(activeDoc((await open()).t.app()))).objects)}`) });
     expect(m.t.state().objects[m.id].cuboid!.faces).toEqual(faces);
     expect(m.exported().textures).toMatchObject(before.textures as Json);
     const names = m.textures().flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])]);

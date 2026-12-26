@@ -1,7 +1,7 @@
 // Skins in glTF files, writing: one skin per armature.
 //
 //   armature node                      the armature object, with its own transform
-//     bone nodes                       their transform is rest * pose relative to the parent bone (`bone` in extras.tessel
+//     bone nodes                       their transform is rest * pose relative to the parent bone (`bone` in extras.lowpo
 //                                      holds the exact rest pose); every bone is a node, deforming ones are joints
 //   mesh node of a skinned object      at the root of the scene, no transform, `skin` + JOINTS_0 / WEIGHTS_0
 //
@@ -11,7 +11,7 @@
 //   world = armatureNode * matrix(bone) * rest(bone)^-1 * vertex     (the same as core/rig/skinning.ts)
 //
 // Vertices that no deforming bone moves (or the missing share of their weights) use the armature node as one more joint
-// (`extras.tessel.armatureJoint` of the skin): its inverse bind matrix is the identity, so they stay where they are.
+// (`extras.lowpo.armatureJoint` of the skin): its inverse bind matrix is the identity, so they stay where they are.
 // glTF ignores the transform of a skinned mesh's node, so the node has none; what is below the object (its children) hangs
 // on the hierarchy node of the object, which `planNodes` writes where the object belongs.
 import { Matrix4, Quaternion, Vector3 } from 'three';
@@ -21,7 +21,7 @@ import { IDENTITY, boneIndex, invert, mul, poseMatrix, restMatrix } from '../cor
 import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
 import type { Animation, Armature, DocState, PolyMesh, Transform, Vec3 } from '../core/types';
-import type { ObjectNode, TesselNode } from './gltfNodes';
+import type { ObjectNode, LowpoNode } from './gltfNodes';
 import { bakeMesh, transformMatrix, type ExportItem, type SkinVertices } from './scene';
 
 type Json = Record<string, unknown>;
@@ -204,7 +204,7 @@ export function planSkins(source: DocState, state: DocState, items: readonly Exp
 /** What `addRigNodes` needs of the node plan. */
 interface RigHost {
   objects: ReadonlyMap<string, ObjectNode>;
-  add(name: string, node: Json, note?: TesselNode): number;
+  add(name: string, node: Json, note?: LowpoNode): number;
   attach(parent: number | null, child: number): void;
   /** Receives the node of every bone (by bone id) of every armature that has a node. */
   boneNodes: Map<string, ReadonlyMap<string, number>>;
@@ -231,7 +231,7 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
       const posed = mul(rest[i], offset);
       const node: Json = {};
       writeMatrix(node, above === undefined ? posed : mul(invert(rest[above]) ?? IDENTITY, posed));
-      const note: TesselNode = {
+      const note: LowpoNode = {
         bone: { position: [...bone.position], rotation: [...bone.rotation], length: bone.length, ...(bone.connected ? { connected: true as const } : {}), ...(bone.deform === false ? { deform: false as const } : {}) },
       };
       const at = host.add(bone.name, node, note);

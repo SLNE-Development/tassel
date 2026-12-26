@@ -1,4 +1,4 @@
-// The `tessel` API a JavaScript script sees, running the script's code with it, and taking network access away
+// The `lowpo` API a JavaScript script sees, running the script's code with it, and taking network access away
 // from the global object. Runs inside the script worker (scriptWorker.ts), which removes network access first;
 // kept free of worker specifics so that it can be tested directly.
 import type { ScriptRequest } from '../core/agent/service';
@@ -60,7 +60,7 @@ function format(value: unknown): string {
 }
 
 /**
- * Runs `code` as the body of an async function with `tessel`, `args` and `console`; `self`, `globalThis`,
+ * Runs `code` as the body of an async function with `lowpo`, `args` and `console`; `self`, `globalThis`,
  * `postMessage` and `onmessage` are shadowed. Resolves with what the code returns (as JSON data), after the
  * last queued meshes are added.
  */
@@ -75,7 +75,7 @@ export async function runSandboxed(code: string, args: unknown, request: Request
     }
     return ids;
   };
-  const tessel = Object.freeze({
+  const lowpo = Object.freeze({
     execute: async (command: string, params?: unknown) => {
       await flush();
       return request({ op: 'execute', command, params });
@@ -108,8 +108,8 @@ export async function runSandboxed(code: string, args: unknown, request: Request
     error: (...values: unknown[]) => log('error', line(values)),
   });
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...params: string[]) => (...args: unknown[]) => Promise<unknown>;
-  const body = new AsyncFunction('tessel', 'args', 'console', 'self', 'globalThis', 'postMessage', 'onmessage', `"use strict";\n${code}`);
-  const result = await body(tessel, args, consoleApi, undefined, undefined, undefined, undefined);
+  const body = new AsyncFunction('lowpo', 'args', 'console', 'self', 'globalThis', 'postMessage', 'onmessage', `"use strict";\n${code}`);
+  const result = await body(lowpo, args, consoleApi, undefined, undefined, undefined, undefined);
   await flush();
   return result === undefined ? null : JSON.parse(JSON.stringify(result) ?? 'null');
 }

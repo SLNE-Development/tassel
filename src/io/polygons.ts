@@ -1,5 +1,5 @@
 // glTF only has triangles. To get polygons back, the exporter notes each mesh's polygon structure in the
-// primitive's `extras.tessel.polygons`; other applications ignore `extras`, so the file stays a normal glTF.
+// primitive's `extras.lowpo.polygons`; other applications ignore `extras`, so the file stays a normal glTF.
 //
 //   runs:  [n, count, n, count, ...]  vertex count of the polygons in the order of their triangles, run-length
 //          encoded: `count` polygons with `n` corners each. A polygon with n corners owns the next n - 2 triangles.

@@ -12,9 +12,9 @@
 //
 // A document composes parents without a shear (core/hierarchy.ts), nodes multiply matrices. Both agree as long as
 // no hierarchy node with something below it has a scale that is not uniform. Such a scale goes to the mesh node (or,
-// without a mesh, to `extras.tessel.scale`), and what is below is written relative to the unscaled hierarchy node.
+// without a mesh, to `extras.lowpo.scale`), and what is below is written relative to the unscaled hierarchy node.
 //
-// What a node cannot say is noted in `extras.tessel` for our own import (gltfHierarchy.ts), see `TesselNode`.
+// What a node cannot say is noted in `extras.lowpo` for our own import (gltfHierarchy.ts), see `LowpoNode`.
 import { PropertyBinding } from 'three';
 import { hasZeroScale, inheritsScale, isUniformScale, localTransform, parentedIds, parentOf } from '../core/hierarchy';
 import { own } from '../core/state';
@@ -24,8 +24,8 @@ import { transformQuaternion, type ExportItem } from './scene';
 
 type Json = Record<string, unknown>;
 
-/** `extras.tessel` of a node. All fields are optional; other applications ignore them. */
-export interface TesselNode {
+/** `extras.lowpo` of a node. All fields are optional; other applications ignore them. */
+export interface LowpoNode {
   /** The name in the document, if it had to change to stay unique. The written one is this one with a number (`_1`), and `_mesh` before it on a mesh node. */
   name?: string;
   /** `group`: a group of the document. `mesh`: the geometry and scale of the object one node up. Absent: an object. */
@@ -115,7 +115,7 @@ export interface NodeOptions {
   own?: ReadonlySet<string>;
   /** Objects whose scale must be apart from their hierarchy node whatever it is (e.g. because it is animated). Implies `own`. */
   split?: ReadonlySet<string>;
-  /** Objects that are hidden in the document but written because an animation shows them: their mesh nodes get a scale of 0 (the real one goes to `extras.tessel.showScale`). */
+  /** Objects that are hidden in the document but written because an animation shows them: their mesh nodes get a scale of 0 (the real one goes to `extras.lowpo.showScale`). */
   hidden?: ReadonlySet<string>;
   /** Skinned objects and armatures (gltfSkin.ts `planSkins`). */
   skins?: SkinOptions;
@@ -189,8 +189,8 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   const objects: NodePlan['objects'] = new Map();
   /** Document name and extras by node index. */
   const names: string[] = [];
-  const notes: TesselNode[] = [];
-  const add = (name: string, node: Json, note: TesselNode = {}): number => {
+  const notes: LowpoNode[] = [];
+  const add = (name: string, node: Json, note: LowpoNode = {}): number => {
     names.push(name);
     notes.push(note);
     return nodes.push({ name, ...node }) - 1;
@@ -272,7 +272,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   // --- Objects -----------------------------------------------------------------------------------------------
   /** The transform a hierarchy node really has in the world: what is below is relative to it. */
   const frames = new Map<string, Transform>();
-  const addMesh = (name: string, parts: ExportItem[], transform: Transform, note?: TesselNode): number => {
+  const addMesh = (name: string, parts: ExportItem[], transform: Transform, note?: LowpoNode): number => {
     const node: Json = { mesh: -1 };
     writeTransform(node, transform);
     const index = add(name, node, note);
@@ -280,7 +280,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     return index;
   };
   /** A hidden object that an animation shows is written with a scale of 0, and the scale it has when shown is noted. */
-  const hiddenAs = (id: string, transform: Transform, note?: TesselNode): [Transform, TesselNode | undefined] =>
+  const hiddenAs = (id: string, transform: Transform, note?: LowpoNode): [Transform, LowpoNode | undefined] =>
     options.hidden?.has(id) ? [{ ...transform, scale: [0, 0, 0] }, { ...note, showScale: transform.scale }] : [transform, note];
   // Parents may come later in the outliner than their children.
   const place = (id: string): Transform | null => {
@@ -313,7 +313,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     const parent = parentOf(source, id);
     const local = parent ? localTransform(place(parent.id)!, frame) : frame;
     const split = frame !== obj.transform;
-    const note: TesselNode = {
+    const note: LowpoNode = {
       ...(obj.empty ? { empty: obj.empty } : {}),
       ...(obj.armature ? { armature: true as const } : {}),
       ...(split && !single ? { scale: obj.transform.scale } : {}),
@@ -377,7 +377,7 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
   order.forEach((i, n) => {
     const note = unique[n] === names[i] ? notes[i] : { name: names[i], ...notes[i] };
     nodes[i].name = unique[n];
-    if (Object.keys(note).length > 0) nodes[i].extras = { tessel: note };
+    if (Object.keys(note).length > 0) nodes[i].extras = { lowpo: note };
   });
   for (const mesh of meshes) mesh.name = mesh.node.name as string;
   return { nodes, roots, meshes, skins, boneNodes, objects, names: loader, hierarchy: hierarchy.size > 0 };

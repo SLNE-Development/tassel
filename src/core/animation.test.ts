@@ -198,7 +198,7 @@ describe('project files', () => {
     const absent = parseProject(entry((a) => delete a.version)).state;
     expect(absent.animation!.tracks.a.holdBefore).toBeUndefined();
     expect(animatedState(absent, 0).objects.a.visible).toBe(true);
-    for (const version of [1, 3]) expect(() => parseProject(entry((a) => (a.version = version)))).toThrow('Not a valid Tessel file');
+    for (const version of [1, 3]) expect(() => parseProject(entry((a) => (a.version = version)))).toThrow('Not a valid Lowpo file');
   });
 
   it('round-trip the camera keys and the write log', () => {
@@ -217,8 +217,8 @@ describe('project files', () => {
 
   it('refuse write ranges outside the frame range', () => {
     const write = (from: number, to: number) => ({ id: 'a', channel: 'scale' as const, from, to, by: 'anim.add_motion' });
-    expect(() => parseProject(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(-1, true)] } } }))).toThrow('Not a valid Tessel file');
-    for (const [from, to] of [[-12, 12], [8, 1_000_001], [0.5, 3]]) expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(from, to)] }))).toThrow('Not a valid Tessel file');
+    expect(() => parseProject(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(-1, true)] } } }))).toThrow('Not a valid Lowpo file');
+    for (const [from, to] of [[-12, 12], [8, 1_000_001], [0.5, 3]]) expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(from, to)] }))).toThrow('Not a valid Lowpo file');
     expect(parseProject(fileOf({ ...defaultAnimation(), writes: [write(0, 1_000_000)] })).state.animation!.writes).toEqual([write(0, 1_000_000)]);
   });
 });

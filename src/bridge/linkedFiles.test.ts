@@ -16,7 +16,7 @@ const lastCall = () => backend.invoke.mock.calls.at(-1);
 
 describe('reading files a document points to', () => {
   it('reads linked assets as linked files', async () => {
-    await assets.createAssetFileService()!.read('/a/chair.tessel');
-    expect(lastCall()).toEqual(['read_linked_text_file', { path: '/a/chair.tessel' }]);
+    await assets.createAssetFileService()!.read('/a/chair.lowpo');
+    expect(lastCall()).toEqual(['read_linked_text_file', { path: '/a/chair.lowpo' }]);
   });
 });

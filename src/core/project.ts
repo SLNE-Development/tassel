@@ -25,7 +25,7 @@ import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, P
 /** Most instances one instance set may hold. */
 export const MAX_INSTANCES = 1_000_000;
 
-// Project file format (.tessel): JSON, validated on load because files are untrusted input.
+// Project file format (.lowpo): JSON, validated on load because files are untrusted input.
 
 const textureLinkSchema = z
   .object({ namespace: z.string(), path: z.string() })
@@ -143,7 +143,7 @@ const areaSchema = z.object({
 });
 
 const projectSchema = z.object({
-  format: z.literal('tessel'),
+  format: z.literal('lowpo'),
   version: z.literal(1),
   name: z.string(),
   // The kind of document (core/formats.ts). Free models leave it out.
@@ -207,7 +207,7 @@ const projectSchema = z.object({
   areas: z.array(areaSchema).optional(),
 });
 
-export const PROJECT_EXTENSION = 'tessel';
+export const PROJECT_EXTENSION = 'lowpo';
 
 /** Whether a path names a project file; only such a file is ever written with project text. */
 export const isProjectPath = (path: string): boolean => path.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`);
@@ -232,7 +232,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     };
   });
   const project = {
-    format: 'tessel',
+    format: 'lowpo',
     version: 1,
     name: doc.name,
     // Free documents leave the key out (it defaults to free).
@@ -289,10 +289,10 @@ export function parseProject(json: string): { name: string; state: DocState } {
   try {
     raw = expandCompact(raw);
   } catch (error) {
-    throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Not a valid Lowpo file: ${error instanceof Error ? error.message : String(error)}`);
   }
   const parsed = projectSchema.safeParse(raw);
-  if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
+  if (!parsed.success) throw new Error(`Not a valid Lowpo file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
   const minecraft = isMinecraftFormat(format);
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
@@ -351,7 +351,7 @@ export function parseProject(json: string): { name: string; state: DocState } {
   try {
     animation = readClips(parsed.data.animation, parsed.data.clips, repaired.objects, minecraft);
   } catch (error) {
-    throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`Not a valid Lowpo file: ${error instanceof Error ? error.message : String(error)}`);
   }
   return {
     name: parsed.data.name,

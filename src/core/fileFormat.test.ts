@@ -58,17 +58,17 @@ describe('compact project encoding', () => {
     expect(fromCompact.objects.a.meta).toEqual({ kind: 'haus' });
     expect(fromCompact.objects.a.mesh.faces).toEqual(fromPlain.objects.a.mesh.faces);
     // A plain file (no assets, meta or compact data) opens unchanged.
-    const old = JSON.stringify({ format: 'tessel', version: 1, name: 'Alt', objects: [{ id: 'x', name: 'X', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: createPrimitive('cube', {}) }] });
+    const old = JSON.stringify({ format: 'lowpo', version: 1, name: 'Alt', objects: [{ id: 'x', name: 'X', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: createPrimitive('cube', {}) }] });
     const loaded = parseProject(old).state;
     expect(loaded.objects.x.mesh.faces).toHaveLength(6);
     expect(loaded.assets).toBeUndefined();
     // Broken compact data is a clear error.
     const broken = JSON.parse(compact);
     broken.objects[0].mesh.p = '***';
-    expect(() => parseProject(JSON.stringify(broken))).toThrow(/Not a valid Tessel file: compact data is not valid base64/);
+    expect(() => parseProject(JSON.stringify(broken))).toThrow(/Not a valid Lowpo file: compact data is not valid base64/);
     broken.objects[0].mesh.p = encodeMesh(oddMesh(2)).p;
     broken.objects[0].mesh.n = [3, 3];
-    expect(() => parseProject(JSON.stringify(broken))).toThrow(/Not a valid Tessel file/);
+    expect(() => parseProject(JSON.stringify(broken))).toThrow(/Not a valid Lowpo file/);
   });
 
   /**
@@ -107,7 +107,7 @@ describe('compact project encoding', () => {
     const before = createDoc('Stadt', { ...emptyDocState, objects, order });
 
     // After: the window is an asset placed 4,800 times, the trees one instance set.
-    const windowAsset: AssetDef = buildAsset({ id: 'fenster', name: 'Fenster', path: 'C:/assets/fenster.tessel' }, [{ name: 'Fenster', mesh: windowMesh, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, materialId: null, smooth: false }]);
+    const windowAsset: AssetDef = buildAsset({ id: 'fenster', name: 'Fenster', path: 'C:/assets/fenster.lowpo' }, [{ name: 'Fenster', mesh: windowMesh, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, materialId: null, smooth: false }]);
     const treeAsset: AssetDef = buildAsset({ id: 'baum', name: 'Baum', path: null }, [{ name: 'Baum', mesh: tree, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, materialId: null, smooth: false }]);
     const after: Record<string, SceneObject> = {};
     const afterOrder: string[] = [];

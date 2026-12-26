@@ -37,7 +37,7 @@ describe('documents without transparency', () => {
     await t.run('material.update', { id: material, maps: { baseColor: texture, normal: texture } });
     await t.run('scene.add_primitive', { type: 'cube', name: 'Plain', position: [0, 0, -4] });
     // The material has a normal map and the cube UVs, so glb and gltf got a TANGENT attribute (#165); obj and mtl did not change.
-    expect(await hashes(t.state())).toEqual({ glb: 'b92ac1d38ece303b', gltf: 'c256a6aaf22d2ab0', obj: 'd682e08e26faa185', mtl: '1482e267ff24e270', files: ['doc_leaf.png'] });
+    expect(await hashes(t.state())).toEqual({ glb: '6b17bc75ac43b982', gltf: '687c9197c69e92bf', obj: '64ec5546ab3a4e96', mtl: '354bfb13b39f8e37', files: ['doc_leaf.png'] });
   });
 
   it('writes a document without a normal map as before the TANGENT attribute (hashes of commit 83354f8)', async () => {
@@ -50,7 +50,7 @@ describe('documents without transparency', () => {
     const mirrored = (await t.run('scene.add_primitive', { type: 'cube', name: 'Spiegel', position: [0, 0, -4] })).id;
     await t.run('scene.set_transform', { items: [{ id: mirrored, scale: [-1, 1, 1] }] });
     await t.run('uv.unwrap', { objectId: mirrored, method: 'box' });
-    expect(await hashes(t.state())).toEqual({ glb: '735d1813792b630f', gltf: 'cb2d1456167485b2', obj: '35c189642aa7e967', mtl: '3b206c637b677890', files: ['doc_leaf.png'] });
+    expect(await hashes(t.state())).toEqual({ glb: '2305467ae5bdca33', gltf: 'fd23210db82ba620', obj: '8221e1e077fb818e', mtl: '5ae5983d7ff9a523', files: ['doc_leaf.png'] });
   });
 
   it('writes Minecraft element faces as before', async () => {
@@ -59,6 +59,6 @@ describe('documents without transparency', () => {
     const { id } = await t.run('cuboid.add', { texture: side });
     await t.run('cuboid.set_face', { ids: [id], faces: ['south'], texture: null });
     await t.run('cuboid.set_face', { ids: [id], faces: ['east', 'west', 'up', 'down'], enabled: false });
-    expect(await hashes(t.state())).toEqual({ glb: '17b1863ac694afa5', gltf: '73ce179a16112073', obj: 'f1237eca3719a6a5', mtl: 'b48370cf7881cda5', files: ['doc_side.png'] });
+    expect(await hashes(t.state())).toEqual({ glb: 'b66040fd5df7c4d0', gltf: '5646b883f535308e', obj: '56c9044e33c8fce1', mtl: 'dc807e148aee0693', files: ['doc_side.png'] });
   });
 });

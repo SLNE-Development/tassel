@@ -54,7 +54,7 @@ const surfaceNormalNode = Fn((builder: NodeBuilder) => {
     return normalMap(texture, scale);
   }
 
-  // As three's NormalMapNode: in flat shading the scale (not the frame) turns on the back side. Tessel never sets
+  // As three's NormalMapNode: in flat shading the scale (not the frame) turns on the back side. Lowpo never sets
   // `flatShading` (flat objects get flat normals in their geometry), so this only keeps the node honest.
   const flat = (builder as unknown as { isFlatShading(): boolean }).isFlatShading();
   const map = texture.mul(2).sub(1);

@@ -113,7 +113,7 @@ describe('keeping linked textures in step', () => {
       const textures = { ...doc.state.textures, [id]: { ...doc.state.textures[id], data: PAINTED }, [stone]: { ...doc.state.textures[stone], data: PAINTED } };
       return { ...app, docs: { ...app.docs, [doc.id]: { ...doc, state: { ...doc.state, textures } } } };
     });
-    const saved = await t.run('document.mark_saved', { filePath: 'C:/x.tessel' });
+    const saved = await t.run('document.mark_saved', { filePath: 'C:/x.lowpo' });
     expect(saved.library.written).toEqual([{ textureId: id, location: 'surf_textures:block/rock', file: 'assets/surf_textures/textures/block/rock.png' }]);
     expect(saved.library.failed[0]).toMatchObject({ textureId: stone, error: expect.stringMatching(/read-only/) });
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(PAINTED);
@@ -310,9 +310,9 @@ describe('keeping linked textures in step', () => {
       lib[broken] = async () => {
         throw new Error('access denied');
       };
-      const saved = await t.run('document.mark_saved', { filePath: 'C:/x.tessel' });
+      const saved = await t.run('document.mark_saved', { filePath: 'C:/x.lowpo' });
       expect(saved.library.failed).toEqual([{ textureId: id, location: 'surf_textures:block/rock', error: 'access denied' }]);
-      expect(t.app().docs[docId]).toMatchObject({ dirty: false, filePath: 'C:/x.tessel' });
+      expect(t.app().docs[docId]).toMatchObject({ dirty: false, filePath: 'C:/x.lowpo' });
     }
   });
 
@@ -376,7 +376,7 @@ describe('free documents and the project file', () => {
     expect(t.state().textures[added.id].java).toBeUndefined();
   });
 
-  it('keeps links through .tessel save and load; files without links still load', async () => {
+  it('keeps links through .lowpo save and load; files without links still load', async () => {
     const t = await mcApp();
     const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
     const { json } = await t.run('document.serialize', {});
@@ -685,7 +685,7 @@ describe('linked textures with paint layers', () => {
       expect([...report.unsaved, ...report.updated.filter((u: { textureId: string; documentId: string }) => u.documentId === docId)]).toEqual([]);
       expect((await t.run('library.save_textures', {})).written).toEqual([]);
       // Changed on purpose: the save names the texture it did not write (it used to leave outdated ones out silently).
-      expect((await t.run('document.mark_saved', { filePath: 'C:/x.tessel' })).library.skipped).toHaveLength(1);
+      expect((await t.run('document.mark_saved', { filePath: 'C:/x.lowpo' })).library.skipped).toHaveLength(1);
       expect(file()).toBe(next);
     }
   });
@@ -786,7 +786,7 @@ describe('painted textures and images older than their file', () => {
     return t.state().textures[id];
   }
 
-  /** Opens the texture again, as from a saved .tessel: a new document without any history. */
+  /** Opens the texture again, as from a saved .lowpo: a new document without any history. */
   async function reopen(t: TestApp, texture: Texture): Promise<string> {
     await t.run('document.new', { name: 'Reopened', format: 'minecraft_java' });
     const doc = activeDoc(t);
@@ -1434,7 +1434,7 @@ describe.each([
     await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });
     const text = serializeProject(t.app().docs[source], { compact: true });
     await t.run('document.close', { id: source, force: true });
-    await t.run('import.file', { format: 'tessel', name: 'a.tessel', text });
+    await t.run('import.file', { format: 'lowpo', name: 'a.lowpo', text });
     const imported = Object.values(t.state().textures).filter((x) => x.link);
     expect(imported.length).toBeGreaterThan(0);
     lib.put(location, png(20000, 16, 4));
@@ -1602,8 +1602,8 @@ describe('saving textures that have nothing to write', () => {
     await t.run('document.new', { name: 'Other', format: 'minecraft_java' });
     await t.run('texture.add_from_library', { location });
     const opened = serializeProject(t.app().docs[first], { compact: true });
-    await t.run('document.load', { json: opened, filePath: 'C:/a.tessel' });
-    const saved = await t.run('document.mark_saved', { filePath: 'C:/a.tessel' });
+    await t.run('document.load', { json: opened, filePath: 'C:/a.lowpo' });
+    const saved = await t.run('document.mark_saved', { filePath: 'C:/a.lowpo' });
     expect(saved.library.skipped).toHaveLength(1);
     expect(saved.unsavedChanges).toBeUndefined();
     expect(activeDoc(t).dirty).toBe(false);

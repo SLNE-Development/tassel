@@ -207,7 +207,7 @@ describe('transaction rollback and edits made meanwhile', () => {
 });
 
 // Writes a document the way the file_save tool does: serialize, write the file, mark it saved.
-async function save(id: string, filePath = 'a.tessel'): Promise<void> {
+async function save(id: string, filePath = 'a.lowpo'): Promise<void> {
   const { revision } = await agent('document.serialize', { id });
   await agent('document.mark_saved', { id, filePath, revision });
 }
@@ -236,7 +236,7 @@ describe('a rolled-back document is only saved if its file holds it (#123)', () 
     await save(doc().id);
     await agent('history.rollback_transaction', { label: 'tx' });
     expect(doc().state.order).toHaveLength(0);
-    expect(doc().filePath).toBe('a.tessel');
+    expect(doc().filePath).toBe('a.lowpo');
     expect(doc().dirty).toBe(true);
   });
 

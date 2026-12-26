@@ -86,14 +86,14 @@ describe('converting folders', () => {
     'C:\\pack\\broken.json': '{ not json',
   };
 
-  it('writes .tessel projects with the folder structure and a summary', async () => {
+  it('writes .lowpo projects with the folder structure and a summary', async () => {
     const { service, written } = folderService(files);
     const t = testApp({ modelFiles: service });
     const result = await t.run('document.convert_models', { folder: 'C:\\pack', output: 'C:\\out' });
-    expect(result.converted.map((c: { output: string }) => c.output).sort()).toEqual(['C:\\out\\critter.tessel', 'C:\\out\\lamp.tessel', 'C:\\out\\models\\block\\stone.tessel']);
+    expect(result.converted.map((c: { output: string }) => c.output).sort()).toEqual(['C:\\out\\critter.lowpo', 'C:\\out\\lamp.lowpo', 'C:\\out\\models\\block\\stone.lowpo']);
     expect(result.skipped.map((s: { source: string }) => s.source).sort()).toEqual(['C:\\pack\\blockstates\\stone.json', 'C:\\pack\\broken.json']);
     expect(result.failed).toEqual([]);
-    expect(parseProject(written['C:\\out\\lamp.tessel']).state.format).toBe('minecraft_java');
+    expect(parseProject(written['C:\\out\\lamp.lowpo']).state.format).toBe('minecraft_java');
     expect(result.converted.find((c: { source: string }) => c.source.endsWith('lamp.bbmodel')).warnings.join(' ')).toMatch(/locator/);
     // A second run does not replace what is there.
     const again = await t.run('document.convert_models', { folder: 'C:\\pack', output: 'C:\\out' });
@@ -121,10 +121,10 @@ describe('two sources with the same output', () => {
       const t = testApp({ modelFiles: service });
       const result = await t.run('document.convert_models', { folder: '/p', output: '/out', overwrite });
       expect(result.converted.map((c: { source: string }) => c.source)).toEqual(['/p/rock.bbmodel']);
-      expect(result.skipped).toEqual([{ source: '/p/rock.json', reason: collision('/p/rock.bbmodel', '/out/rock.tessel') }]);
-      expect(Object.keys(written)).toEqual(['/out/rock.tessel']);
+      expect(result.skipped).toEqual([{ source: '/p/rock.json', reason: collision('/p/rock.bbmodel', '/out/rock.lowpo') }]);
+      expect(Object.keys(written)).toEqual(['/out/rock.lowpo']);
       // The Blockbench project kept its texture: the Java model did not replace it.
-      expect(Object.values(parseProject(written['/out/rock.tessel']).state.textures)).toHaveLength(1);
+      expect(Object.values(parseProject(written['/out/rock.lowpo']).state.textures)).toHaveLength(1);
     });
   }
 
@@ -135,8 +135,8 @@ describe('two sources with the same output', () => {
     const { service, written } = folderService({ 'C:\\p\\A\\Rock.json': model(2), 'C:\\p\\a\\rock.json': model(4) });
     const t = testApp({ modelFiles: service });
     const result = await t.run('document.convert_models', { folder: 'C:\\p', output: 'C:\\out', overwrite: true });
-    expect(Object.keys(written)).toEqual(['C:\\out\\A\\Rock.tessel']);
-    expect(result.skipped).toEqual([{ source: 'C:\\p\\a\\rock.json', reason: collision('C:\\p\\A\\Rock.json', 'C:\\out\\A\\Rock.tessel') }]);
+    expect(Object.keys(written)).toEqual(['C:\\out\\A\\Rock.lowpo']);
+    expect(result.skipped).toEqual([{ source: 'C:\\p\\a\\rock.json', reason: collision('C:\\p\\A\\Rock.json', 'C:\\out\\A\\Rock.lowpo') }]);
   });
 
   it('takes the sources in path order, however they are listed', async () => {
@@ -151,7 +151,7 @@ describe('two sources with the same output', () => {
     const t = testApp({ modelFiles: service });
     const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
     expect(result.skipped).toEqual([]);
-    expect(Object.keys(written).sort()).toEqual(['/out/a/rock.tessel', '/out/b/rock.tessel']);
+    expect(Object.keys(written).sort()).toEqual(['/out/a/rock.lowpo', '/out/b/rock.lowpo']);
   });
 
   it('lets the second be converted when the first one was not', async () => {
@@ -203,7 +203,7 @@ describe('helpers', () => {
     expect(splitPath('C:\\a\\b.bbmodel')).toMatchObject({ dir: 'C:\\a', stem: 'b', ext: 'bbmodel' });
     expect(relativePath('C:\\A', 'c:\\a\\x\\y.json')).toBe('x/y.json');
     expect(relativePath('/a', '/ab/c.json')).toBeNull();
-    expect(joinPath('/out/', 'x/y.tessel')).toBe('/out/x/y.tessel');
+    expect(joinPath('/out/', 'x/y.lowpo')).toBe('/out/x/y.lowpo');
   });
 
   it('compares paths without ".", ".." and repeated separators, keeping drive and share', () => {
@@ -236,7 +236,7 @@ describe('item definitions', () => {
   // Item models as the game ships them: the files a definition points to.
   const generated = JSON.stringify({ parent: 'minecraft:item/generated', textures: { layer0: 'mymod:item/gear' } });
   const handheld = JSON.stringify({ parent: 'item/handheld', textures: { layer0: 'item/stick' }, display: { gui: { rotation: [0, 0, 0], scale: [1, 1, 1] } } });
-  const reason = 'a Minecraft item definition, which Tessel does not support';
+  const reason = 'a Minecraft item definition, which Lowpo does not support';
   const hint = 'Open the model it names (in assets/<namespace>/models) instead.';
 
   it('are recognised, with or without a BOM, and item models are not taken for one', () => {
@@ -263,7 +263,7 @@ describe('item definitions', () => {
     const result = await t.run('document.convert_models', { folder: '/p', output: '/out' });
     expect(result.failed).toEqual([]);
     expect(result.skipped).toEqual([{ source: '/p/items/gear.json', reason }]);
-    expect(Object.keys(written).sort()).toEqual(['/out/models/item/gear.tessel', '/out/models/item/stick.tessel']);
+    expect(Object.keys(written).sort()).toEqual(['/out/models/item/gear.lowpo', '/out/models/item/stick.lowpo']);
   });
 });
 

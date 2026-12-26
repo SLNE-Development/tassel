@@ -5,9 +5,9 @@ import { parsePreferences, type Preferences } from '../core/preferences';
 import { findTheme, resolveTheme, type ResolvedTheme } from '../core/themes';
 import { useApp } from './store';
 
-const STORAGE_KEY = 'tessel.preferences.v2';
+const STORAGE_KEY = 'lowpo.preferences.v2';
 /** What index.html paints the blank window with before the app has loaded. */
-const FIRST_PAINT_KEY = 'tessel.first_paint';
+const FIRST_PAINT_KEY = 'lowpo.first_paint';
 
 /** What the preferences resolve to on screen; the viewport draws with the same colours as the UI. */
 export type Appearance = ResolvedTheme;

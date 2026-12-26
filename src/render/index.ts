@@ -180,7 +180,7 @@ export function createRenderer(): RenderService {
   };
 }
 
-// For leak checks and tests in development (see `__tessel` in main.tsx).
+// For leak checks and tests in development (see `__lowpo` in main.tsx).
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  (window as unknown as { __tesselRender: unknown }).__tesselRender = { cancelRender, stopRender, rendererStats, useRenderStatus };
+  (window as unknown as { __lowpoRender: unknown }).__lowpoRender = { cancelRender, stopRender, rendererStats, useRenderStatus };
 }

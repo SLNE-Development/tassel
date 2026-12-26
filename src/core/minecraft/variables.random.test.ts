@@ -141,7 +141,7 @@ describe('random edits of texture variables', () => {
           command = 'import.file';
           // The file needs an object; the current elements serve.
           const current = JSON.parse(serializeProject(activeDoc(t.app())));
-          params = { format: 'tessel', reuseMaterials: false, name: 'other.tessel', text: JSON.stringify({ ...JSON.parse(project), objects: current.objects.slice(0, 1) }) };
+          params = { format: 'lowpo', reuseMaterials: false, name: 'other.lowpo', text: JSON.stringify({ ...JSON.parse(project), objects: current.objects.slice(0, 1) }) };
         } else if (op === 'duplicate') {
           if (objects.length > 2) continue;
           command = 'scene.duplicate_objects';

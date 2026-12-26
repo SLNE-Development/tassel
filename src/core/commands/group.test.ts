@@ -734,7 +734,7 @@ describe('project files', () => {
     ...overrides,
   });
   const project = (objects: unknown[], groups?: unknown) =>
-    JSON.stringify({ format: 'tessel', version: 1, name: 'Test', objects, ...(groups === undefined ? {} : { groups }) });
+    JSON.stringify({ format: 'lowpo', version: 1, name: 'Test', objects, ...(groups === undefined ? {} : { groups }) });
 
   it('round trips groups, their order and membership', async () => {
     const [a, b, c] = [await add(), await add(), await add()];
@@ -843,7 +843,7 @@ describe('project files', () => {
   });
 
   it('still rejects malformed group data', () => {
-    const invalid = /^Not a valid Tessel file: /;
+    const invalid = /^Not a valid Lowpo file: /;
     expect(() => parseProject(project([], {}))).toThrow(invalid);
     expect(() => parseProject(project([], [{ id: '', name: 'G' }]))).toThrow(invalid);
     expect(() => parseProject(project([], [{ id: 'g' }]))).toThrow(invalid);

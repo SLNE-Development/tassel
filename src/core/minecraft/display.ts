@@ -11,7 +11,7 @@ import type { JavaModelSettings, Vec3 } from '../types';
 import { tidy } from './space';
 import { inRange, type Ranged } from './versions';
 
-/** Every display slot Tessel knows, in the order Minecraft's own models write them. */
+/** Every display slot Lowpo knows, in the order Minecraft's own models write them. */
 export const displaySlots = [
   'thirdperson_righthand',
   'thirdperson_lefthand',
@@ -252,7 +252,7 @@ const t = (rotation: Vec3, translation: Vec3, s: number): DisplayTransform => ({
 
 /**
  * The display transforms of the game's own parent models (item/generated, block/block, item/handheld,
- * item/handheld_rod), so that a model without such a parent can look the same, plus one of Tessel's own.
+ * item/handheld_rod), so that a model without such a parent can look the same, plus one of Lowpo's own.
  */
 export const builtInPresets: readonly DisplayPreset[] = [
   {

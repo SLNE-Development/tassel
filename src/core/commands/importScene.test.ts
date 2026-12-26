@@ -87,7 +87,7 @@ describe('import.file with a project file', () => {
     const before = state();
     const pastBefore = doc().past.length;
 
-    const result = await run('import.file', { format: 'tessel', name: 'machine.tessel', text });
+    const result = await run('import.file', { format: 'lowpo', name: 'machine.lowpo', text });
     const s = state();
     expect(doc().past).toHaveLength(pastBefore + 1);
 
@@ -146,8 +146,8 @@ describe('import.file with a project file', () => {
     const source = state();
     const text = serializeProject(doc());
     await run('document.new', {});
-    const first = await run('import.file', { format: 'tessel', name: 'machine.tessel', text, groupName: 'Machine A' });
-    const second = await run('import.file', { format: 'tessel', name: 'machine.tessel', text, groupName: 'Machine A', position: [10, 0, 5], rotation: [0, 90, 0] });
+    const first = await run('import.file', { format: 'lowpo', name: 'machine.lowpo', text, groupName: 'Machine A' });
+    const second = await run('import.file', { format: 'lowpo', name: 'machine.lowpo', text, groupName: 'Machine A', position: [10, 0, 5], rotation: [0, 90, 0] });
     const s = state();
     expect(second.reused).toEqual({ materials: 3, textures: 2 });
     expect(second.materials.every((m: { reused: boolean }) => m.reused)).toBe(true);
@@ -192,7 +192,7 @@ describe('import.file with a project file', () => {
     const project = JSON.parse(serializeProject(doc()));
     project.objects[0].modifiers.push({ id: 'b1', enabled: true, type: 'boolean', operation: 'union', targetId: 'somewhere-else' });
     await run('document.new', {});
-    const result = await run('import.file', { format: 'tessel', name: 'x.tessel', text: JSON.stringify(project), scale: [1, 2, 3] });
+    const result = await run('import.file', { format: 'lowpo', name: 'x.lowpo', text: JSON.stringify(project), scale: [1, 2, 3] });
     const body = state().objects[result.objects[0].id];
     expect(body.modifiers.map((m) => (m.type === 'boolean' ? m.targetId : m.type))).toEqual(['mirror', null]);
     // A per-axis scale on a rotated object is a shear: baked, with a warning because of the modifiers.
@@ -215,16 +215,16 @@ describe('import.file with a project file', () => {
     };
     const failing: [string, string][] = [
       ['{ not json', 'not valid JSON'],
-      ['[]', 'Not a valid Tessel file'],
-      ['{"format":"tessel","version":2,"name":"x","objects":[]}', 'Not a valid Tessel file'],
+      ['[]', 'Not a valid Lowpo file'],
+      ['{"format":"lowpo","version":2,"name":"x","objects":[]}', 'Not a valid Lowpo file'],
       [text((p) => (p.objects = [])), 'contains no objects'],
       [text((p) => (p.objects[0].mesh.faces = [[0, 1, 99]])), 'face references a vertex that does not exist'],
-      [text((p) => (p.objects[0].transform.position = [0, '1', 0])), 'Not a valid Tessel file'],
-      [text((p) => (p.objects[0].modifiers[0].operation = 'explode')), 'Not a valid Tessel file'],
+      [text((p) => (p.objects[0].transform.position = [0, '1', 0])), 'Not a valid Lowpo file'],
+      [text((p) => (p.objects[0].modifiers[0].operation = 'explode')), 'Not a valid Lowpo file'],
     ];
-    for (const [file, message] of failing) await expect(run('import.file', { format: 'tessel', name: 'x.tessel', text: file }), message).rejects.toThrow(message);
-    await expect(run('import.file', { format: 'tessel', name: 'x.tessel', base64: '!!!' })).rejects.toThrow('not valid base64');
-    await expect(run('import.file', { format: 'tessel', name: 'x.tessel' })).rejects.toThrow('either as base64 or as text');
+    for (const [file, message] of failing) await expect(run('import.file', { format: 'lowpo', name: 'x.lowpo', text: file }), message).rejects.toThrow(message);
+    await expect(run('import.file', { format: 'lowpo', name: 'x.lowpo', base64: '!!!' })).rejects.toThrow('not valid base64');
+    await expect(run('import.file', { format: 'lowpo', name: 'x.lowpo' })).rejects.toThrow('either as base64 or as text');
     expect(app).toBe(before);
 
     // Ids that are Object.prototype keys, duplicates and dangling references are harmless.
@@ -242,7 +242,7 @@ describe('import.file with a project file', () => {
       p.materials[0].maps = { roughness: 'constructor', normal: '__proto__' };
       p.textures[0].id = 'constructor';
     });
-    const result = await run('import.file', { format: 'tessel', name: 'x.tessel', text: hostile });
+    const result = await run('import.file', { format: 'lowpo', name: 'x.lowpo', text: hostile });
     const s = state();
     expect(result.objects.length).toBeGreaterThanOrEqual(2);
     for (const { id } of [...result.objects, ...result.groups, ...result.materials, ...result.textures]) expect(id).toMatch(/^[0-9a-f]{12}$/);
@@ -324,10 +324,10 @@ describe('material.import', () => {
     await expect(run('material.import', { json, names: ['Steal'] })).rejects.toThrow('No material named "Steal" in the project. It has: "Steel", "Paint red", "Paint blue"');
     await expect(run('material.import', { json, names: ['Steel', 'X*'] })).rejects.toThrow('No material named "X*"');
     await expect(run('material.import', { json: '{' })).rejects.toThrow('not valid JSON');
-    await expect(run('material.import', { json: '{"format":"tessel"}' })).rejects.toThrow('Not a valid Tessel file');
+    await expect(run('material.import', { json: '{"format":"lowpo"}' })).rejects.toThrow('Not a valid Lowpo file');
     await expect(run('material.import', { json: '' })).rejects.toThrow();
     await expect(run('material.import', { json, names: 'Steel' })).rejects.toThrow();
-    await expect(run('material.import', { json: JSON.stringify({ format: 'tessel', version: 1, name: 'x', objects: [] }) })).rejects.toThrow('contains no materials');
+    await expect(run('material.import', { json: JSON.stringify({ format: 'lowpo', version: 1, name: 'x', objects: [] }) })).rejects.toThrow('contains no materials');
     // A name that is an Object.prototype key is just a name that does not exist.
     await expect(run('material.import', { json, names: ['constructor'] })).rejects.toThrow('No material named "constructor"');
     expect(app).toBe(before);
@@ -473,10 +473,10 @@ describe('transparency of imported materials', () => {
 
     await run('document.new', {});
     await run('material.create', { name: 'Leaf' });
-    const first = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    const first = await run('import.file', { format: 'lowpo', name: 'x.lowpo', text });
     expect(first.reused.materials).toBe(0);
     expect(state().materials[first.materials[0].id]).toMatchObject(leaf);
-    const second = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    const second = await run('import.file', { format: 'lowpo', name: 'x.lowpo', text });
     expect(second.reused.materials).toBe(1);
   });
 });

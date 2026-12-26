@@ -40,7 +40,7 @@ export function matrixFromBlockbench(rot: Readonly<Vec3>): Mat3 {
   return mul(rotZ(rot[2]), mul(rotY(rot[1]), rotX(rot[0])));
 }
 
-/** Tessel's Euler XYZ in degrees (matrix = Rx * Ry * Rz) of a rotation matrix. */
+/** Lowpo's Euler XYZ in degrees (matrix = Rx * Ry * Rz) of a rotation matrix. */
 export function eulerXyz(m: Mat3): Vec3 {
   const y = Math.asin(Math.max(-1, Math.min(1, m[2])));
   let x: number;

@@ -167,7 +167,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     };
     const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: true };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
-    if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
+    if (material === fallbackMaterial) out.extras = { lowpo: { noMaterial: true } };
     const baseColor = map('baseColor');
     if (baseColor) pbr.baseColorTexture = { index: plain(baseColor, pixelated ? PIXEL_SAMPLER : SMOOTH_SAMPLER) };
     writeTransparency(out, pbr, material, pixelated, oneSided);
@@ -211,7 +211,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     if (known !== undefined) return known;
     const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints));
     const name = plan.names.mesh(nodeName, primitives.length);
-    const index = meshes.push({ name, primitives, ...(name === nodeName ? {} : { extras: { tessel: { name: nodeName } } }) }) - 1;
+    const index = meshes.push({ name, primitives, ...(name === nodeName ? {} : { extras: { lowpo: { name: nodeName } } }) }) - 1;
     meshIndex.set(key, index);
     return index;
   }
@@ -254,7 +254,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const { autoSmooth, weightedNormals } = item.shading;
     const shading = autoSmooth !== undefined || weightedNormals ? { ...(autoSmooth !== undefined ? { autoSmooth } : {}), ...(weightedNormals ? { weightedNormals: true } : {}) } : null;
     if (polygons || edges || shading) {
-      primitive.extras = { tessel: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}), ...(shading ? { shading } : {}) } };
+      primitive.extras = { lowpo: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}), ...(shading ? { shading } : {}) } };
     }
     return primitive;
   }
@@ -270,7 +270,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     inverseBindMatrices: buffer.accessor(skin.inverse, 'MAT4', 0),
     joints: skin.joints,
     skeleton: skin.node,
-    ...(skin.extra >= 0 ? { extras: { tessel: { armatureJoint: skin.extra } } } : {}),
+    ...(skin.extra >= 0 ? { extras: { lowpo: { armatureJoint: skin.extra } } } : {}),
   }));
   // The animation of the document (gltfAnimation.ts), after the nodes it moves.
   // One glTF animation per clip, named after it; with several clips every warning says which clip it is about.
@@ -297,7 +297,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   });
 
   const json: Json = {
-    asset: { version: '2.0', generator: 'Tessel', ...(plan.hierarchy ? { extras: { tessel: { hierarchy: true } } } : {}) },
+    asset: { version: '2.0', generator: 'Lowpo', ...(plan.hierarchy ? { extras: { lowpo: { hierarchy: true } } } : {}) },
     scene: 0,
     scenes: [{ name: SCENE_NAME, nodes: plan.roots }],
     nodes: plan.nodes,

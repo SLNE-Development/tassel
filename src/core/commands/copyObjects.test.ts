@@ -217,7 +217,7 @@ describe('project import keeps everything an object has', () => {
     const city = await buildCity();
     return { city, source: state(), text: serializeProject(doc()) };
   }
-  const load = (text: string, extra: object = {}) => run('import.file', { format: 'tessel', name: 'city.tessel', text, ...extra });
+  const load = (text: string, extra: object = {}) => run('import.file', { format: 'lowpo', name: 'city.lowpo', text, ...extra });
   const inOrder = (result: { objects: { id: string; name: string }[] }) => ['Forest', 'Lone', 'Wall', 'Cutter'].map((n) => result.objects.find((o) => o.name.startsWith(n))!);
 
   it('into a new document', async () => {
@@ -244,7 +244,7 @@ describe('project import keeps everything an object has', () => {
   it('reuses the asset of the same linked file', async () => {
     const { text } = await exportCity();
     const project = JSON.parse(text);
-    project.assets[0].path = 'D:/assets/tree.tessel';
+    project.assets[0].path = 'D:/assets/tree.lowpo';
     await run('document.new', {});
     await load(JSON.stringify(project));
     project.assets[0].mesh.positions[0] += 1;

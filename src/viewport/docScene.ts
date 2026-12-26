@@ -127,7 +127,7 @@ export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, me
  *
  * Cost (measured, one thread): MikkTSpace adds about 1 microsecond per triangle to `triangulate` (5k triangles +3 ms, 20k +12 ms,
  * 90k +83 ms; a smooth triangulation without it takes 0.5 ms per 1k). A skinned mesh with a normal map pays it for every pose
- * change, because its geometry is rebuilt from `posedMesh` (the CPU deformation): negligible for the low-poly characters Tessel
+ * change, because its geometry is rebuilt from `posedMesh` (the CPU deformation): negligible for the low-poly characters Lowpo
  * is made for, a visible share of a 33 ms frame above about 10k triangles. If that ever matters: compute the tangents of the
  * rest mesh once and turn them per vertex with the skin matrices (as a GPU skinning does) instead of recomputing them.
  */

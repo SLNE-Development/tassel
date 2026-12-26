@@ -54,15 +54,15 @@ describe('glTF', () => {
     expect([...floats(primitive.attributes.NORMAL)]).toEqual([...tris.normals]);
     expect([...floats(primitive.attributes.POSITION)]).toEqual([...tris.positions]);
     // The polygon note still fits: every face maps to its own vertices.
-    expect(primitive.extras.tessel.polygons).toBeDefined();
-    expect(primitive.extras.tessel.shading).toEqual({ autoSmooth: 30 });
+    expect(primitive.extras.lowpo.polygons).toBeDefined();
+    expect(primitive.extras.lowpo.shading).toEqual({ autoSmooth: 30 });
   });
 
   it('writes no shading note, and no change, for objects without the fields', async () => {
     const t = app();
     await cylinder(t);
     const { json } = glb(await exportGlb(t));
-    expect(json.meshes[0].primitives[0].extras.tessel).not.toHaveProperty('shading');
+    expect(json.meshes[0].primitives[0].extras.lowpo).not.toHaveProperty('shading');
     expect(JSON.stringify(json)).not.toContain('autoSmooth');
   });
 
@@ -73,7 +73,7 @@ describe('glTF', () => {
     // A ring of sharp edges around the bottom rim.
     await t.run('mesh.mark_sharp', { objectId: id, edges: Array.from({ length: 16 }, (_, i) => [i, (i + 1) % 16]) });
     const exported = await exportGlb(t);
-    expect(glb(exported).json.meshes[0].primitives[0].extras.tessel.shading).toEqual({ autoSmooth: 30, weightedNormals: true });
+    expect(glb(exported).json.meshes[0].primitives[0].extras.lowpo.shading).toEqual({ autoSmooth: 30, weightedNormals: true });
     await t.run('document.new', {});
     const result = await t.run('import.file', { format: 'glb', name: 'c.glb', base64: exported });
     const back = t.state().objects[result.objects[0].id] as SceneObject;
@@ -93,7 +93,7 @@ describe('glTF', () => {
       const bytes = fromBase64(base64);
       const text = new TextDecoder().decode(bytes.subarray(20, 20 + new DataView(bytes.buffer).getUint32(12, true)));
       const json = JSON.parse(text);
-      json.meshes[0].primitives[0].extras.tessel.shading = note;
+      json.meshes[0].primitives[0].extras.lowpo.shading = note;
       const padded = new TextEncoder().encode(JSON.stringify(json).padEnd(Math.ceil(JSON.stringify(json).length / 4) * 4, ' '));
       const rest = bytes.subarray(20 + new DataView(bytes.buffer).getUint32(12, true));
       const out = new Uint8Array(20 + padded.length + rest.length);
@@ -123,7 +123,7 @@ describe('glTF', () => {
     await t.run('scene.set_smooth', { ids: [copy], autoSmooth: 60 });
     const { json } = glb(await exportGlb(t));
     expect(json.meshes).toHaveLength(2);
-    expect(json.meshes.map((m: { primitives: { extras: { tessel: { shading: unknown } } }[] }) => m.primitives[0].extras.tessel.shading)).toEqual([{ autoSmooth: 30 }, { autoSmooth: 60 }]);
+    expect(json.meshes.map((m: { primitives: { extras: { lowpo: { shading: unknown } } }[] }) => m.primitives[0].extras.lowpo.shading)).toEqual([{ autoSmooth: 30 }, { autoSmooth: 60 }]);
     // A stale angle on a flat object is the same as none.
     await t.run('scene.set_smooth', { ids: [copy], smooth: false });
     const flat = glb(await exportGlb(t)).json;

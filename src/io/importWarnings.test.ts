@@ -80,7 +80,7 @@ describe('glTF import warnings for ignored features', () => {
     expect(await warningsOf({ materials })).toEqual(['Ignored the texture offset, rotation and scale (KHR_texture_transform) of 7 material(s): m0, m1, m2, m3, m4']);
   });
 
-  it("says nothing about Tessel's own exports", async () => {
+  it("says nothing about Lowpo's own exports", async () => {
     let app = createAppState();
     const exporter = createExporter(ops);
     const ctx: CommandContext = { get: () => app, set: (update) => (app = update(app)), services: { viewport: null, exporter, importer } };

@@ -44,7 +44,7 @@ const { agentBeforeSave, answerDiskChange, registerDiskDialog, usePendingDiskCha
 let unregister = registerDiskDialog();
 const { changedOnDisk } = await import('./fileTimes');
 
-const FILE = 'C:/models/house.tessel';
+const FILE = 'C:/models/house.lowpo';
 const docs = () => Object.values(useApp.getState().docs);
 const active = () => selectActiveDoc(useApp.getState());
 
@@ -75,7 +75,7 @@ describe('opening a file that is open already', () => {
     const first = active().id;
     await execute('document.new', {});
     expect(docs()).toHaveLength(3);
-    picked = 'c:\\Models\\House.tessel';
+    picked = 'c:\\Models\\House.lowpo';
     await openProject();
     expect(docs()).toHaveLength(3);
     expect(active().id).toBe(first);
@@ -95,7 +95,7 @@ describe('opening a file that is open already', () => {
     const opened = await agentOpenProject({ json: disk.get(FILE)!.text, path: FILE, name: 'house' });
     expect(opened.activated).toBeUndefined();
     await execute('document.new', {});
-    const again = await agentOpenProject({ json: disk.get(FILE)!.text, path: 'C:\\models\\HOUSE.tessel', name: 'house' });
+    const again = await agentOpenProject({ json: disk.get(FILE)!.text, path: 'C:\\models\\HOUSE.lowpo', name: 'house' });
     expect(again).toMatchObject({ id: opened.id, activated: true, active: true });
     expect(active().id).toBe(opened.id);
     expect(docs().filter((doc) => doc.filePath !== null)).toHaveLength(1);
@@ -115,7 +115,7 @@ describe('the other ways to open a project file', () => {
     await openFiles([FILE]);
     const first = active().id;
     await execute('document.new', {});
-    await openModelPaths(['c:\\Models\\house.TESSEL']);
+    await openModelPaths(['c:\\Models\\house.LOWPO']);
     expect(active().id).toBe(first);
     expect(docs().filter((doc) => doc.filePath !== null)).toHaveLength(1);
   });
@@ -175,7 +175,7 @@ describe('without a dialog to ask in', () => {
     expect(writes).toEqual([]);
     chosenSavePath = 'C:/models/copy';
     await expect(saveProject()).resolves.toBe(true);
-    expect(writes).toEqual(['C:/models/copy.tessel']);
+    expect(writes).toEqual(['C:/models/copy.lowpo']);
     unregister = registerDiskDialog();
   });
 
@@ -238,8 +238,8 @@ describe('saving over a file that changed on disk', () => {
     await waitForQuestion();
     answerDiskChange('saveAs');
     await expect(saving).resolves.toBe(true);
-    expect(writes).toEqual(['C:/models/copy.tessel']);
-    expect(active().filePath).toBe('C:/models/copy.tessel');
+    expect(writes).toEqual(['C:/models/copy.lowpo']);
+    expect(active().filePath).toBe('C:/models/copy.lowpo');
   });
 
   it('does not count a time that is unknown as a change, before or after', async () => {
@@ -268,6 +268,6 @@ describe('saving over a file that changed on disk', () => {
     disk.get(FILE)!.time = 900;
     await expect(agentBeforeSave({ id, path: FILE })).rejects.toThrow(/changed on disk.*overwrite: true/);
     // Another file of the document is nothing to refuse.
-    await expect(agentBeforeSave({ id, path: 'C:/models/other.tessel' })).resolves.toEqual({});
+    await expect(agentBeforeSave({ id, path: 'C:/models/other.lowpo' })).resolves.toEqual({});
   });
 });

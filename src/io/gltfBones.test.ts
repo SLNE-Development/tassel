@@ -322,7 +322,7 @@ describe('bone keys in glTF', () => {
       expect(p.z).toBeCloseTo(0, 5);
       expect(p.y).toBeCloseTo(Math.min(frame, 20) / 20, 5);
     }
-    const motion = file.json.animations[0].extras.tessel.rootMotion;
+    const motion = file.json.animations[0].extras.lowpo.rootMotion;
     expect(motion).toMatchObject({ object: 'Skelett', bone: 'Root', axes: 'xz' });
     expect(motion.offsets[motion.offsets.length - 1]).toEqual([2, 3]);
     // The other bones are as animated.

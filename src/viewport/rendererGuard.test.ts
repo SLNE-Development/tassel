@@ -14,14 +14,14 @@ describe('unavailableNotice', () => {
 
   it('reports a failed start in the user language, with a restart hint', () => {
     const failed: Unavailable = { reason: 'init-failed', detail: 'no adapter', message: '' };
-    expect(unavailableNotice(failed, 'none', 3, de.viewportNotices)).toBe('Die 3D-Ansicht konnte nicht gestartet werden: no adapter Starte Tessel neu.');
-    expect(unavailableNotice(failed, 'none', 3, en.viewportNotices)).toBe('The 3D viewport could not be started: no adapter Restart Tessel.');
+    expect(unavailableNotice(failed, 'none', 3, de.viewportNotices)).toBe('Die 3D-Ansicht konnte nicht gestartet werden: no adapter Starte Lowpo neu.');
+    expect(unavailableNotice(failed, 'none', 3, en.viewportNotices)).toBe('The 3D viewport could not be started: no adapter Restart Lowpo.');
   });
 
   it('says that a failed start after a rebuild is retried, or that the viewport stays off', () => {
     const failed: Unavailable = { reason: 'init-failed', detail: 'no adapter', message: '' };
     expect(unavailableNotice(failed, 'rebuilding', 3, en.viewportNotices)).toBe('The 3D viewport could not be started: no adapter The 3D viewport is being rebuilt.');
-    expect(unavailableNotice(failed, 'given-up', 3, en.viewportNotices)).toMatch(/rebuilt 3 times and stays off now\. Restart Tessel\.$/);
+    expect(unavailableNotice(failed, 'given-up', 3, en.viewportNotices)).toMatch(/rebuilt 3 times and stays off now\. Restart Lowpo\.$/);
   });
 });
 

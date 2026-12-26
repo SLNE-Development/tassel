@@ -12,7 +12,7 @@ import { notifyInfo } from '../ui/toast';
 import { startJob, useJobs } from './jobs';
 import { useApp } from './store';
 
-const SETTINGS_KEY = 'tessel.updates';
+const SETTINGS_KEY = 'lowpo.updates';
 /** Wait this long after startup before checking, so the check never slows the start down. */
 const STARTUP_DELAY = 4000;
 /** A version that came up and ran this long counts as working (no rollback offered any more). */
@@ -94,7 +94,7 @@ export function busyWork(): { jobs: { id: string; name: string }[]; locked: { id
   };
 }
 
-/** What a dialog Tessel opens by itself may show: the unanswered rollback question is never replaced. */
+/** What a dialog Lowpo opens by itself may show: the unanswered rollback question is never replaced. */
 function onItsOwn(dialog: UpdaterUi['dialog']): UpdaterUi['dialog'] {
   return useUpdater.getState().dialog === 'rollback' ? 'rollback' : dialog;
 }
@@ -196,7 +196,7 @@ export async function downloadUpdate(): Promise<void> {
   const available = useUpdater.getState().available;
   if (!available || useUpdater.getState().phase === 'downloading') return;
   useUpdater.setState({ phase: 'downloading', progress: 0, dialog: onItsOwn(null) });
-  const job = startJob({ kind: 'update', title: `Tessel ${available.version}`, total: null });
+  const job = startJob({ kind: 'update', title: `Lowpo ${available.version}`, total: null });
   const off = await listen<{ downloaded: number; total: number | null }>('update://progress', ({ payload }) => {
     if (payload.total) useUpdater.setState({ progress: payload.downloaded / payload.total });
     job.progress(Math.round(payload.downloaded / 1024), payload.total ? Math.round(payload.total / 1024) : null, 'KB');
@@ -228,7 +228,7 @@ function assertIdle(): void {
 let closing = false;
 
 /**
- * Runs `close`, which ends Tessel without asking: only while nothing runs, and only after `save` stored the
+ * Runs `close`, which ends Lowpo without asking: only while nothing runs, and only after `save` stored the
  * unsaved documents. Looked up right before closing and again after saving. Does nothing when saving is
  * cancelled.
  */

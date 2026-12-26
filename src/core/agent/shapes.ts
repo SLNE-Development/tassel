@@ -1,4 +1,4 @@
-// Quick geometry for scripts (`tessel.box`, `tessel.prism`). DOM-free.
+// Quick geometry for scripts (`lowpo.box`, `lowpo.prism`). DOM-free.
 
 /** { positions, faces } of a box of w x h x d centred on the origin in X/Z, standing on y = 0. */
 export function box(w: number, h: number, d: number) {

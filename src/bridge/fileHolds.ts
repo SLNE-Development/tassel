@@ -4,7 +4,7 @@ import { parseProject, serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 
 /** The start of a project file up to its name (serializeProject writes these keys first). */
-const NAMED = /^(\{"format":"tessel","version":1,"name":)"(?:[^"\\]|\\.)*"/;
+const NAMED = /^(\{"format":"lowpo","version":1,"name":)"(?:[^"\\]|\\.)*"/;
 
 /**
  * Whether the document's file is known to have its content now: false also if there is no file or it cannot be

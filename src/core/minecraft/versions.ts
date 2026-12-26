@@ -1,4 +1,4 @@
-// Minecraft Java versions that Tessel can target, and what each one supports.
+// Minecraft Java versions that Lowpo can target, and what each one supports.
 //
 // Versions are listed oldest first. Everything version-dependent is a "ranged" entry: it applies from
 // `since` up to, but not including, `until`. To support a new version, append it to `javaVersions` and add

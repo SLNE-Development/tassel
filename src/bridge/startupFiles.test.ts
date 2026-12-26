@@ -36,24 +36,24 @@ beforeEach(async () => {
 
 describe('the start behaviour at launch', () => {
   it('opens nothing for "empty"', async () => {
-    local.setLocal({ recentFiles: ['D:/a.tessel'] });
+    local.setLocal({ recentFiles: ['D:/a.lowpo'] });
     await startStartupFiles();
     expect(opened).toEqual([]);
     expect(ui.useUi.getState().newDocOpen).toBe(false);
   });
 
   it('opens the last documents', async () => {
-    local.setLocal({ startup: 'recent', recentFiles: ['D:/b.tessel', 'D:/a.tessel'] });
+    local.setLocal({ startup: 'recent', recentFiles: ['D:/b.lowpo', 'D:/a.lowpo'] });
     await startStartupFiles();
-    expect(opened).toContain('D:/a.tessel');
-    expect(opened).toContain('D:/b.tessel');
+    expect(opened).toContain('D:/a.lowpo');
+    expect(opened).toContain('D:/b.lowpo');
   });
 
   it('lets a file handed over by the system suppress the start behaviour', async () => {
-    local.setLocal({ startup: 'recent', recentFiles: ['D:/b.tessel'] });
-    state.startupFiles = ['D:/handed.tessel'];
+    local.setLocal({ startup: 'recent', recentFiles: ['D:/b.lowpo'] });
+    state.startupFiles = ['D:/handed.lowpo'];
     await startStartupFiles();
-    expect(opened).toEqual(['D:/handed.tessel']);
+    expect(opened).toEqual(['D:/handed.lowpo']);
     local.setLocal({ startup: 'newModel' });
     await startStartupFiles();
     expect(ui.useUi.getState().newDocOpen).toBe(false);
@@ -67,7 +67,7 @@ describe('the start behaviour at launch', () => {
 
   it('knows no files in a browser: "last documents" is an empty start there, the dialog still works', async () => {
     state.tauri = false;
-    local.setLocal({ startup: 'recent', recentFiles: ['D:/a.tessel'] });
+    local.setLocal({ startup: 'recent', recentFiles: ['D:/a.lowpo'] });
     await startStartupFiles();
     expect(opened).toEqual([]);
     expect(ui.useUi.getState().newDocOpen).toBe(false);
