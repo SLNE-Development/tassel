@@ -83,7 +83,7 @@ export const preferencesSchema = z.object({
   navigationPreset: z
     .enum(navigationPresets)
     .default('lowpo')
-    .describe('Mouse navigation of the 3D view and the display view: "lowpo" (middle or right button orbits, with Shift or Ctrl it pans), "blender" (middle button orbits, Shift pans, Ctrl zooms) or "own" (navigationOwn). The wheel always zooms; the left button stays with selection.'),
+    .describe('Mouse navigation of the 3D view and the display view: "lowpo" (3D view: middle or right button orbits, with Shift or Ctrl it pans; the display view keeps its own buttons: left orbits, middle zooms, right pans), "blender" (middle button orbits, Shift pans, Ctrl zooms) or "own" (navigationOwn). The wheel always zooms; in the 3D view the left button stays with selection.'),
   navigationOwn: navigationOwnSchema
     .default(defaultNavigationOwn)
     .describe('The mapping used by navigationPreset "own": for orbit, pan and zoom a drag button (middle or right) and a modifier (none, shift, ctrl, alt). preferences_set merges: only the movements and parts given change.'),
