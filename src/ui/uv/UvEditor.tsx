@@ -6,6 +6,7 @@ import { useT } from '../../i18n';
 import { getAction, runAction, shortcutLabel } from '../actions';
 import { itemClass, MenuPopup } from '../menu';
 import { Tip } from '../Tip';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { uvGeometry } from './geometry';
 import { UnwrapItems, uvIcons, uvTools } from './UvMenu';
 import { useUvUi, uvBackgrounds, uvObject } from './uvStore';
@@ -22,6 +23,7 @@ const Divider = () => <div aria-hidden className="mx-1 hidden h-4 w-px shrink-0 
 function ToolButton({ id, disabled }: { id: string; disabled: boolean }) {
   const { title } = getAction(id);
   const Icon = uvIcons[id];
+  useKeymapChanges();
   return (
     <Tip label={title} shortcut={shortcutLabel(id)}>
       <button aria-label={title} disabled={disabled} className={iconButton} onClick={() => void runAction(id)}>
@@ -62,6 +64,7 @@ function BackgroundMenu() {
 
 function Toolbar({ hasObject, hasUvs }: { hasObject: boolean; hasUvs: boolean }) {
   const t = useT();
+  useKeymapChanges();
   return (
     <div role="toolbar" aria-label={t.uv.tools} className="@container flex shrink-0 flex-wrap items-center gap-y-1 border-b border-line bg-panel px-1.5 py-1">
       <Menu.Root>

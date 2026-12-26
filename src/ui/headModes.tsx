@@ -4,6 +4,7 @@ import { selectDocState, useApp } from '../app/store';
 import { elementModes, type ElementMode } from '../core/types';
 import type { Dictionary } from '../i18n';
 import { runAction, shortcutLabel } from './actions';
+import { useKeymapChanges } from './useShortcutLabel';
 
 // The modes of the viewport head's mode switch, as a list: a mode that other work adds (a rig or pose mode
 // that excludes edit mode, say) is one entry in `headModes`, with the state it needs added to `HeadModeContext`.
@@ -85,6 +86,8 @@ export const headModes: readonly HeadMode[] = [
 export function useHeadModeContext(): HeadModeContext {
   const mode = useApp((s) => selectDocState(s).edit?.elementMode);
   const hasActive = useApp((s) => selectDocState(s).activeId !== null);
+  // The tooltips of the modes name their keys.
+  useKeymapChanges();
   return { elementMode: mode, hasActive };
 }
 

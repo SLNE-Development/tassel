@@ -5,6 +5,7 @@ import { execute, selectDocState, useApp } from '../app/store';
 import { serializeProject } from '../core/project';
 import type { Doc } from '../core/types';
 import { getT } from '../i18n';
+import { shortcutLabel } from './actions';
 import { notifyInfo } from './toast';
 
 /** Tabs that can be reopened, the most recently closed last. */
@@ -61,10 +62,10 @@ export function copySelection(): void {
 
 /** Ctrl+V: copies what Ctrl+C remembered into the active document (also another one). */
 export async function pasteClipboard(): Promise<unknown> {
-  if (!clipboard) return notifyInfo(getT().shell.clipboardEmpty);
+  if (!clipboard) return notifyInfo(getT().shell.clipboardEmpty(shortcutLabel('edit.copy')));
   if (!useApp.getState().docs[clipboard.documentId]) {
     clipboard = null;
-    return notifyInfo(getT().shell.clipboardEmpty);
+    return notifyInfo(getT().shell.clipboardEmpty(shortcutLabel('edit.copy')));
   }
   return execute('scene.paste_from', { fromDocumentId: clipboard.documentId, ids: clipboard.ids });
 }
