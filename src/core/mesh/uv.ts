@@ -221,8 +221,10 @@ function withoutOverlaps(
  * sit along the diagonal of its rectangle. The points are projected once per vertex, and the order they were
  * sorted in is kept from chart to chart: the next chart is often what was left of this one, seen from almost the
  * same direction, and sorting points that are nearly in order takes little time.
+ *
+ * Exported for tests.
  */
-function chartTurner(mesh: PolyMesh): (chart: readonly number[], n: Vec3) => { flat: Float64Array; bounds: number[] } {
+export function chartTurner(mesh: PolyMesh): (chart: readonly number[], n: Vec3) => { flat: Float64Array; bounds: number[] } {
   const p = mesh.positions;
   const count = p.length / 3;
   const flat = new Float64Array(count * 2);

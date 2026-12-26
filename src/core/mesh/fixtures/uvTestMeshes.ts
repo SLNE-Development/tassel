@@ -1,5 +1,5 @@
 // Meshes for tests of the smart unwrap, and a hash of its output. Test code only.
-import type { PolyMesh } from '../types';
+import type { PolyMesh } from '../../types';
 
 /** A repeatable stream of numbers in [0, 1). */
 export function seeded(seed: number): () => number {

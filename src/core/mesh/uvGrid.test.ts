@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PolyMesh } from '../types';
-import { hullWork, trianglesOverlap, unwrap } from './uv';
+import { chartTurner, hullWork, trianglesOverlap, unwrap } from './uv';
 import { triangleTree } from './uvGrid';
-import { hashUvs, multiChart, ramp, seeded } from './uvTestMeshes';
+import { bump, hashUvs, multiChart, ramp, seeded, soup } from './fixtures/uvTestMeshes';
 
 /** The work done in the trees made so far: cells reached, triangles found to compare with, faces triangulated. */
 const work = vi.hoisted(() => ({ reached: 0, found: 0, triangulated: 0 }));
@@ -309,3 +309,39 @@ describe('smart unwrap of a fan around one vertex', () => {
     expect(work.reached).toBeLessThan(count * 4);
   });
 });
+
+describe('chartTurner keeps nothing of an earlier chart', () => {
+  const meshes: Record<string, PolyMesh> = { ramp: ramp(12), bump: bump(24), soup: soup(2, 400, 200, false) };
+  const normals: [number, number, number][] = [
+    [0.6, 0.8, 0],
+    [0, 0, 1],
+    [0.36, -0.48, 0.8],
+    [-0.8, 0.1, 0.5909314],
+  ];
+
+  for (const [name, mesh] of Object.entries(meshes)) {
+    it(`projects a chart as a fresh turner does after another chart: ${name}`, () => {
+      const all = mesh.faces.map((_, f) => f);
+      const half = Math.floor(all.length / 2);
+      const charts = [all.slice(0, half), all.slice(half), all.filter((f) => f % 3 === 0), all.slice(Math.floor(half / 2), half + Math.floor(half / 2))];
+      for (const n of normals) {
+        for (const chart of charts) {
+          // After one chart, and after two (all faces, then every third face, then the chart).
+          for (const before of [[all], [all, charts[2]]]) {
+            const turn = chartTurner(mesh);
+            for (const earlier of before) turn(earlier, [0.6, 0.8, 0]);
+            const got = turn(chart, n);
+            const want = chartTurner(mesh)(chart, n);
+            // `toBe` compares with Object.is: the numbers must be bit-identical.
+            expect(got.bounds).toEqual(want.bounds);
+            for (const v of new Set(chart.flatMap((f) => mesh.faces[f]))) {
+              expect(got.flat[v * 2]).toBe(want.flat[v * 2]);
+              expect(got.flat[v * 2 + 1]).toBe(want.flat[v * 2 + 1]);
+            }
+          }
+        }
+      }
+    });
+  }
+});
+
