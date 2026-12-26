@@ -3,7 +3,9 @@
 // `extras.tessel` which nodes are groups, which only carry the mesh of the node above, and what else a node cannot hold.
 import { Euler, Matrix4, Quaternion, Vector3, type Mesh, type Object3D } from 'three';
 import { emptyDisplays, type EmptyDisplay, type ImportHierarchy, type ImportedScene, type Transform, type Vec3 } from '../core/types';
-import { roundedTransform, type TreeWalk } from './threeImport';
+import type { Rig, RigArmature } from './gltfSkinRead';
+import { decomposeMatrix, roundedTransform, type TreeWalk } from './threeImport';
+import { transformMatrix } from './scene';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -18,7 +20,7 @@ export function readsObjects(json: Json, hierarchy: ImportHierarchy = 'auto'): b
   // Other programs may drop what is noted on the file, but keep the notes on nodes. Changed names say nothing about parents.
   return list(json.nodes).some((node) => {
     const note = node?.extras?.tessel;
-    return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'showScale', 'inheritScale', 'group'].some((key) => key in note);
+    return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'showScale', 'inheritScale', 'group', 'armature', 'bone', 'skinMesh'].some((key) => key in note);
   });
 }
 
@@ -54,7 +56,7 @@ export function signedTransform(matrix: Matrix4, signs: Vec3): Transform | null 
 }
 
 /** The closest transform of a matrix that has none. */
-function closestTransform(matrix: Matrix4): Transform {
+export function closestTransform(matrix: Matrix4): Transform {
   const [position, quaternion, scale] = [new Vector3(), new Quaternion(), new Vector3()];
   matrix.decompose(position, quaternion, scale);
   const closest = roundedTransform(position, new Euler().setFromQuaternion(quaternion, 'XYZ'), scale);
@@ -63,7 +65,7 @@ function closestTransform(matrix: Matrix4): Transform {
 }
 
 /** Walks the tree of a glTF file (see `convertTree`) and adds an object for every node, linked by `key` and `parentKey`. */
-export function walkObjects(json: Json, indexOf: (node: Object3D) => number | undefined) {
+export function walkObjects(json: Json, indexOf: (node: Object3D) => number | undefined, rig: Rig | null = null) {
   const nodes = list(json.nodes);
   const joints = new Set(list(json.skins).flatMap((skin) => list(skin?.joints) as unknown as number[]));
   const defOf = (node: Object3D): Json => nodes[indexOf(node) ?? -1] ?? {};
@@ -82,8 +84,8 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
     const skip = (node: Object3D): boolean => {
       const children = below(node).map(skip);
       const def = defOf(node);
-      const unread = joints.has(indexOf(node)!) || def.camera !== undefined || def.extensions?.KHR_lights_punctual !== undefined;
-      const result = !isMesh(node) && primitives(node).length === 0 && !noteOf(node).empty && (unread || children.length > 0) && children.every(Boolean);
+      const unread = joints.has(indexOf(node)!) || rig?.boneNodes.has(node) || def.camera !== undefined || def.extensions?.KHR_lights_punctual !== undefined;
+      const result = !isMesh(node) && primitives(node).length === 0 && !noteOf(node).empty && !rig?.armatureAt.has(node) && (unread || children.length > 0) && children.every(Boolean);
       skipped.set(node, result);
       return result;
     };
@@ -141,31 +143,81 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
 
     let keys = 0;
     const link = (object: ImportedObject, parent: ImportedObject | null) => {
-      object.key = String(keys++);
+      object.key ??= String(keys++);
       if (parent) object.parentKey = parent.key;
       return object;
     };
+
+    // --- Armatures and skinned meshes (gltfSkinRead.ts) -------------------------------------------------------------
+    const armatureObjects = new Map<RigArmature, ImportedObject>();
+    const makeArmature = (arm: RigArmature, name: string, group: number | null, parent: ImportedObject | null): ImportedObject => {
+      const object = link({ name, mesh: { positions: [], faces: [] }, transform: arm.transform, smooth: false, material: null, group, key: arm.key, armature: arm.armature }, parent);
+      objects.push(object);
+      armatureObjects.set(arm, object);
+      return object;
+    };
+    // An armature without a node of its own stands at the top.
+    for (const arm of rig?.armatures ?? []) if (!arm.frame) makeArmature(arm, arm.name, null, null);
+    /** Mesh nodes that the hierarchy node of a skinned object with children names: they are read together with it. */
+    const consumed = new Set<Object3D>();
+    for (const node of rig?.nodeByIndex.values() ?? []) {
+      const target = Number.isInteger(noteOf(node).skinMesh) ? rig!.nodeByIndex.get(noteOf(node).skinMesh) : undefined;
+      if (target && nodes[noteOf(node).skinMesh]?.skin !== undefined) consumed.add(target);
+    }
+    /** The armature that deforms a mesh node, if the file binds it to one. */
+    const armatureOf = (source: Object3D): RigArmature | undefined => (typeof defOf(source).skin === 'number' ? rig?.skins.get(defOf(source).skin)?.armature : undefined);
+    /**
+     * The place of a skinned mesh: the vertices are in the space of the inverse bind matrices, which is that of the
+     * armature, so the object stands where the armature node does (or at the node above the mesh, which our own files
+     * keep for objects with children), and the difference to that transform is baked into the vertices.
+     */
+    const skinPlace = (arm: RigArmature, base: Matrix4) => {
+      // glTF does not turn the faces of a skinned mesh inside out under a mirrored frame, the editor does for a mirrored object.
+      if (base.determinant() < 0 && !rig!.notes.some((n) => n.startsWith('A skeleton is mirrored'))) {
+        rig!.notes.push('A skeleton is mirrored (negative scale): its skinned meshes may show their faces inside out');
+      }
+      const transform = decomposeMatrix(base) ?? closestTransform(base);
+      const bake = transformMatrix(transform).invert().multiply(arm.frameMatrix);
+      return { transform, bake: bake.elements.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-9) ? null : bake };
+    };
+
     const visit = (node: Object3D, parent: ImportedObject | null, parentGroup: number | null, parentSigns: Vec3) => {
-      if (skipped.get(node)) return;
+      if (skipped.get(node) || consumed.has(node)) return;
       const signs = times(parentSigns, sign(scaleOf(node)));
       const group = parent ? undefined : groupOfNode.get(node);
       if (group !== undefined) {
         for (const child of below(node)) visit(child, null, group, signs);
         return;
       }
+      // A bone is no object: what hangs on it hangs on its armature and stays where it is.
+      const boneOf = rig?.boneNodes.get(node);
+      if (boneOf && !isMesh(node) && primitives(node).length === 0) {
+        rig!.attached.push(nameOf(node));
+        for (const child of below(node)) visit(child, armatureObjects.get(boneOf) ?? null, parentGroup, signs);
+        return;
+      }
       const note = noteOf(node);
-      const named = parent ? notedGroup(note.group) : undefined;
+      const named = parent || Array.isArray(note.group) ? notedGroup(note.group) : undefined;
       const ownGroup = named === undefined ? parentGroup : named;
-      const parts = primitives(node);
-      const inner = isMesh(node) || parts.length > 0 ? undefined : below(node).find((child) => noteOf(child).kind === 'mesh' && isMesh(child) && below(child).length === 0);
-      const mesh = isMesh(node) ? node : inner;
+      const host = Number.isInteger(note.skinMesh) ? rig?.nodeByIndex.get(note.skinMesh) : undefined;
+      const source = host && consumed.has(host) ? host : node;
+      const parts = primitives(source);
+      const inner = isMesh(source) || parts.length > 0 ? undefined : below(source).find((child) => noteOf(child).kind === 'mesh' && isMesh(child) && below(child).length === 0);
+      const mesh = isMesh(source) ? source : inner;
+      const skinArmature = mesh || parts.length > 0 ? armatureOf(source) : undefined;
+      const skinPlaced = skinArmature ? skinPlace(skinArmature, source === node ? skinArmature.frameMatrix : node.matrixWorld) : undefined;
+      const meshParent = skinArmature ? (armatureObjects.get(skinArmature) ?? parent) : parent;
 
       let object: ImportedObject | undefined;
       if (mesh) {
-        const added = addMesh(mesh as Mesh, ownGroup, placeOf(mesh, inner ? times(signs, sign(scaleOf(inner))) : signs));
-        added.forEach((one, i) => link(one, i === 0 ? parent : added[0]));
+        const added = addMesh(mesh as Mesh, ownGroup, skinPlaced ?? placeOf(mesh, inner ? times(signs, sign(scaleOf(inner))) : signs));
+        added.forEach((one, i) => link(one, i === 0 ? meshParent : added[0]));
         object = added[0];
         if (object) object.name = nameOf(node);
+      }
+      if (!object) {
+        const arm = rig?.armatureAt.get(node);
+        if (arm) object = makeArmature(arm, nameOf(node), ownGroup, parent);
       }
       if (!object) {
         const transform = signedTransform(node.matrixWorld, signs) ?? closestTransform(node.matrixWorld);
@@ -187,7 +239,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
         objects.push(object);
       }
       if (parent && note.inheritScale === false) object.inheritScale = false;
-      for (const part of parts) for (const one of addMesh(part, ownGroup, placeOf(part, signs))) link(one, object);
+      for (const part of parts) for (const one of addMesh(part, ownGroup, skinPlaced ?? placeOf(part, signs))) link(one, object);
       for (const child of below(node)) if (child !== inner) visit(child, object, ownGroup, signs);
     };
     for (const node of below(root)) visit(node, null, null, [1, 1, 1]);

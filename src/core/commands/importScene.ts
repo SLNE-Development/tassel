@@ -186,10 +186,10 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   if (parentId !== null && !own(state.groups, parentId)) throw new Error(`Group "${parentId}" does not exist`);
   const assets = addAssets(state, scene, fallbackName, options.reuseMaterials ?? true, warnings);
 
-  // Minecraft models have neither empties nor parents.
+  // Minecraft models have neither empties, armatures nor parents.
   const minecraft = isMinecraft(state);
-  const usable = minecraft ? scene.objects.filter((o) => !o.empty) : scene.objects;
-  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty);
+  const usable = minecraft ? scene.objects.filter((o) => !o.empty && !o.armature) : scene.objects;
+  const sources = scene.keepEmptyGroups ? usable : usable.filter((o) => o.mesh.faces.length > 0 || o.empty || o.armature);
   if (sources.length === 0) throw new Error('The file contains no meshes, so there is nothing to import');
 
   // Groups: all of them for a merged project, otherwise only those that end up with objects inside.
@@ -227,7 +227,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
   const idOfKey = new Map<string, string>();
   const newObjects: SceneObject[] = sources.map((source) => {
     // An empty has no vertices to bake into: where a placement would shear it, it gets the closest transform.
-    const placed = placement && source.empty
+    const placed = placement && (source.empty || source.armature)
       ? { transform: tidyTransform(composeTransform(placementTransform(options), source.transform)), mesh: source.mesh, baked: false }
       : placement ? placeObject(source.transform, source.mesh, placement, isLinked(source) ? placementTransform(options).scale : undefined) : { transform: source.transform, mesh: source.mesh, baked: false };
     const object: SceneObject = {
@@ -246,6 +246,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
       groupId: (source.group !== null && groupIds.get(source.group)) || top,
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
       ...(source.empty ? { empty: source.empty } : {}),
+      ...(source.armature ? { armature: source.armature } : {}),
     };
     if (placed.baked && object.modifiers.length > 0) {
       warnings.push(
@@ -257,11 +258,21 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     return object;
   });
   const detached: string[] = [];
+  const armatureIds = new Set(newObjects.filter((o) => o.armature).map((o) => o.id));
   newObjects.forEach((unlinked, index) => {
     const { parentKey, inheritScale } = minecraft ? {} : sources[index];
     const parent = parentKey === undefined ? undefined : idOfKey.get(parentKey);
     if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
-    const object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
+    let object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
+    // Bound to an armature of the same scene; without it (or in a Minecraft model) the weights are dropped.
+    const skinKey = sources[index].skinKey;
+    const armatureId = skinKey === undefined || minecraft ? undefined : idOfKey.get(skinKey);
+    if (armatureId !== undefined && armatureIds.has(armatureId)) object = { ...object, skin: { armatureId } };
+    else if (skinKey !== undefined && object.mesh.weights) {
+      const { weights: _weights, ...mesh } = object.mesh;
+      object = { ...object, mesh };
+      if (!minecraft) warnings.push(`"${object.name}": the armature it is bound to was not imported, so its weights were dropped`);
+    }
     // Boolean modifiers point at objects of the file: rewired to the new ids, or cleared.
     const modifiers = object.modifiers.map((m): Modifier => (m.type === 'boolean' && m.targetId !== null ? { ...m, targetId: idOfKey.get(m.targetId) ?? null } : m));
     objects[object.id] = object.modifiers.length > 0 ? { ...object, modifiers } : object;
@@ -346,6 +357,8 @@ export function projectToScene(state: DocState): ImportedScene {
       ...(object.parentId !== undefined ? { parentKey: object.parentId } : {}),
       ...(object.inheritScale === false ? { inheritScale: false as const } : {}),
       ...(object.empty ? { empty: object.empty } : {}),
+      ...(object.armature ? { armature: object.armature } : {}),
+      ...(object.skin ? { skinKey: object.skin.armatureId } : {}),
     });
   }
   return { objects, groups, keepEmptyGroups: true, materials, textures, warnings: [] };

@@ -6,6 +6,7 @@ import { defaultMaterial } from '../core/materials';
 import type { ImportHierarchy, ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, dataUriBytes, toBase64 } from './bytes';
 import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
+import { readRig, readWeights } from './gltfSkinRead';
 import { packGlb } from './gltfWrite';
 import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
@@ -78,7 +79,7 @@ const hasTextureTransform = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && Object.entries(value).some(([key, child]) => key === 'KHR_texture_transform' || (key !== 'extras' && hasTextureTransform(child)));
 
 /** One warning per feature of the file that the import leaves out, naming (the first few of) what it affects. */
-function ignoredFeatures(json: Json, fallbackName: string): string[] {
+function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean): string[] {
   const warnings: string[] = [];
   const warn = (names: string[], message: (count: number) => string) => {
     if (names.length > 0) warnings.push(`${message(names.length)}: ${names.slice(0, 5).join(', ')}`);
@@ -97,7 +98,7 @@ function ignoredFeatures(json: Json, fallbackName: string): string[] {
   warn(names(json.animations), (n) => `Skipped ${n} animation(s), which cannot be imported`);
   const skinned = list(json.nodes).flatMap((node, i) => (node?.skin === undefined ? [] : [nameOf(node, i)]));
   const skins = list(json.skins).length;
-  if (skins > 0) warn(skinned.length > 0 ? skinned : names(json.skins), () => `Skipped ${skins} skin(s): bones and weights cannot be imported, so meshes stay in their bind pose`);
+  if (skins > 0 && !readsSkins) warn(skinned.length > 0 ? skinned : names(json.skins), () => `Skipped ${skins} skin(s): bones and weights cannot be imported, so meshes stay in their bind pose`);
   warn(
     meshesWith((primitive) => list(primitive?.targets).length > 0),
     (n) => `Skipped the morph targets (shape keys) of ${n} mesh(es)`,
@@ -133,7 +134,9 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     if (UNSUPPORTED[extension]) throw new FileError(`This glTF file uses ${UNSUPPORTED[extension]} (${extension}), which is not supported. Re-export it without compression.`);
   }
 
-  warnings.push(...ignoredFeatures(json, fallbackName));
+  // Skins become armatures where the nodes become objects (hierarchy 'auto' or 'objects'), see gltfSkinRead.ts.
+  const objectsRead = readsObjects(json, hierarchy);
+  warnings.push(...ignoredFeatures(json, fallbackName, objectsRead));
 
   // --- Buffers: the GLB chunk and data URIs. External files cannot be reached from a single-file import. ---
   const missingBuffers: string[] = [];
@@ -305,8 +308,17 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     const found = node && gltf.parser.associations.get(node);
     return (found && (notedName(nodes[found.nodes]) || text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
   };
-  const walk = readsObjects(json, hierarchy) ? walkObjects(json, (node) => gltf.parser.associations.get(node)?.nodes) : undefined;
+  const nodeIndex = (node: Object3D): number | undefined => gltf.parser.associations.get(node)?.nodes;
+  root.updateMatrixWorld(true);
+  const rig = objectsRead ? readRig(json, root, nodeIndex, viewBytes, warnings) : null;
+  const walk = objectsRead ? walkObjects(json, nodeIndex, rig) : undefined;
   const options: TreeOptions = {
+    skin: (node) => {
+      if (!rig) return undefined;
+      const index = nodeIndex(node) ?? (node.parent ? nodeIndex(node.parent) : undefined);
+      const skin = index === undefined ? undefined : nodes[index]?.skin;
+      return typeof skin === 'number' ? readWeights(rig, skin, node.geometry, warnings, jsonName(node) || fallbackName) : undefined;
+    },
     flipV: true,
     fallbackName,
     material: (material: ThreeMaterial) => {
@@ -321,6 +333,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   };
   const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);
+  if (rig) warnings.push(...rig.notes);
+  if (rig && rig.attached.length > 0) warnings.push(`What hangs on a bone (${rig.attached.slice(0, 5).join(', ')}) now hangs on its armature: objects cannot be attached to a bone of an imported skeleton`);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };
 }

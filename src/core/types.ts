@@ -833,6 +833,10 @@ export interface ImportedScene {
     inheritScale?: false;
     /** An empty: kept although it has no faces. */
     empty?: EmptyDisplay;
+    /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */
+    armature?: Armature;
+    /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
+    skinKey?: string;
   }[];
   /** Parents come before their children. */
   groups: { name: string; parent: number | null }[];
