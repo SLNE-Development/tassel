@@ -307,8 +307,9 @@ describe('smart unwrap', () => {
 
   it('handles faces without area and empty meshes', () => {
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0, 1], faces: [[0, 1, 2], [0, 1, 3]] };
-    for (const method of ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const) expectAligned(unwrap(mesh, { method }).mesh);
+    for (const method of ['smart', 'box', 'planar', 'cylinder', 'sphere', 'lscm'] as const) expectAligned(unwrap(mesh, { method }).mesh);
     expect(unwrap({ positions: [], faces: [] }, { method: 'smart' })).toMatchObject({ charts: 0, coverage: 0, mesh: { uvs: [] } });
+    expect(unwrap({ positions: [], faces: [] }, { method: 'lscm' })).toMatchObject({ charts: 0, parts: 0, coverage: 0, mesh: { uvs: [] } });
   });
 });
 
@@ -376,6 +377,11 @@ describe('packing many charts', () => {
     }
     expect(unwrap(createPrimitive('plane'), { method: 'smart', margin: 0.25 }).margin).toBe(0.25);
     expect('margin' in unwrap(cube, { method: 'planar' })).toBe(false);
+    // The fields of the conformal unwrap are not there for the other methods.
+    for (const method of ['smart', 'box', 'planar'] as const) {
+      const result = unwrap(cube, { method });
+      for (const field of ['parts', 'cutEdges', 'degenerate', 'flipped', 'overlapping', 'notes']) expect(field in result).toBe(false);
+    }
   });
 });
 

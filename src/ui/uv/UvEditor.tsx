@@ -173,6 +173,7 @@ export function UvEditor() {
               {t.uv.unwrap}
             </button>
             <p className="mt-2 text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.uv.unwrapHint}</p>
+            <p className="mt-1 text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.uv.lscmNeedsSeams}</p>
           </Empty>
         )}
       </div>

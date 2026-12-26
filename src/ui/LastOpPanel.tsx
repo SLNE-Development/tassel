@@ -45,7 +45,7 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
   'uv.seams_from_islands': () => ['replace'],
   // `toward` only says which neighbour a single vertex slides to; the factor is the tweak.
   'mesh.slide': () => ['factor'],
-  'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
+  'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'], lscm: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],
 };
