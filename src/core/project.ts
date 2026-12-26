@@ -18,6 +18,7 @@ import { repairParents } from './hierarchy';
 import { metaSchema } from './meta';
 import { newId, reserveIds } from './state';
 import { tryTextureLocation } from './textureLibrary';
+import { MIN_SCALE } from './transformMath';
 import { blendModes, docFormats, emptyDisplays, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
@@ -255,12 +256,21 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
 /**
  * JSON.stringify replacer: transforms and animation key values are plain JSON numbers, and commands can push
  * them past the double range (1e308 + 1e308). JSON would write null for that and the loader refuses null, so
- * no file may ever carry a non-finite number: infinities clamp to the largest finite double, NaN becomes 0.
+ * no file may ever carry a non-finite number: infinities clamp to the largest finite double, NaN becomes 0 -
+ * except on an axis of a scale key (`scale: [{ frame, value, interpolation }]`), which the loader refuses as 0:
+ * there NaN becomes MIN_SCALE.
  */
-function finiteNumbers(_key: string, value: unknown): unknown {
+function finiteNumbers(key: string, value: unknown): unknown {
+  if (key === 'scale' && Array.isArray(value)) return value.map(scaleKeyWithoutNaN);
   if (typeof value !== 'number' || Number.isFinite(value)) return value;
   if (Number.isNaN(value)) return 0;
   return value > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE;
+}
+
+/** A scale key with its NaN axes set to MIN_SCALE; anything else (a static scale's number) is returned as it is. */
+function scaleKeyWithoutNaN(entry: unknown): unknown {
+  if (typeof entry !== 'object' || entry === null || !('frame' in entry) || !('value' in entry) || !Array.isArray(entry.value)) return entry;
+  return { ...entry, value: entry.value.map((s: unknown) => (Number.isNaN(s) ? MIN_SCALE : s)) };
 }
 
 /**

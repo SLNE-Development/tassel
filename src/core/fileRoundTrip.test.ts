@@ -6,6 +6,7 @@ import { MAX_KEY_FRAME } from './animation';
 import { importJavaModel } from './minecraft/javaImport';
 import { parseProject, serializeProject } from './project';
 import { activeDoc, createAppState, createDoc } from './state';
+import { MIN_SCALE } from './transformMath';
 import type { AppState, DocState, Vec3 } from './types';
 
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
@@ -152,6 +153,35 @@ describe('limits of commands and file schema (#145)', () => {
       await run('anim.add_motion', { ids: [id], fromFrame: 0, toFrame: 10, scale: 1e200 });
       const loaded = savesStably();
       expect(finiteVecs(loaded.animation!.tracks[id].scale!.map((k) => k.value))).toBe(true);
+    });
+
+    it('a NaN axis of a scale key is saved as MIN_SCALE, other NaN as 0', async () => {
+      const id = await cube();
+      await run('anim.set_key', { ids: [id], frame: 0, position: [1, 2, 3], scale: [2, 2, 2] });
+      const asset = await cube();
+      const set = (await run('instances.add', { asset, items: [{ position: [0, 0, 0] }] })).id as string;
+      await run('instances.add_motion', { set, fromFrame: 0, toFrame: 10, scale: 2 });
+      // What arithmetic such as Infinity * 0 would leave behind.
+      const doc = activeDoc(app);
+      const s = doc.state;
+      const track = s.animation!.tracks[id];
+      const inst = s.objects[set].instances!;
+      const tracks = Object.fromEntries(Object.entries(inst.tracks!).map(([k, t]) => [k, { ...t, scale: t.scale!.map((key) => ({ ...key, value: [NaN, key.value[1], NaN] as Vec3 })) }]));
+      const state: DocState = {
+        ...s,
+        animation: { ...s.animation!, tracks: { ...s.animation!.tracks, [id]: { ...track, position: [{ ...track.position![0], value: [NaN, 2, 3] }], scale: [{ ...track.scale![0], value: [NaN, 2, NaN] }] } } },
+        objects: { ...s.objects, [set]: { ...s.objects[set], instances: { ...inst, tracks } } },
+      };
+      app = { ...app, docs: { ...app.docs, [app.activeDocId]: { ...doc, state } } };
+      // save -> load succeeds; from the second save on the text no longer changes (the state was built by hand,
+      // so the first save may order fields differently).
+      const loaded = parseProject(save()).state;
+      const second = serializeProject(createDoc('x', loaded), { compact: true });
+      const again = parseProject(second);
+      expect(serializeProject(createDoc('x', again.state), { compact: true })).toBe(second);
+      expect(loaded.animation!.tracks[id].scale![0].value).toEqual([MIN_SCALE, 2, MIN_SCALE]);
+      expect(loaded.animation!.tracks[id].position![0].value).toEqual([0, 2, 3]);
+      for (const t of Object.values(loaded.objects[set].instances!.tracks!)) for (const key of t.scale!) expect([key.value[0], key.value[2]]).toEqual([MIN_SCALE, MIN_SCALE]);
     });
   });
 
