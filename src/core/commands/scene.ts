@@ -3,7 +3,6 @@ import { animationWarning, duplicateTracks } from '../animation';
 import { mapClips } from '../clips';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
-import { posedMesh } from '../rig/skinning';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';

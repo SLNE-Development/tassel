@@ -875,6 +875,8 @@ export interface ImportedScene {
     /** `key` of the object it is attached to; `transform` is in world space all the same. */
     parentKey?: string;
     inheritScale?: false;
+    /** Id of the bone of the parent armature it is attached to (kept when that armature is part of the scene). */
+    parentBone?: string;
     /** An empty: kept although it has no faces. */
     empty?: EmptyDisplay;
     /** An armature: kept although it has no faces. Its bones have the ids that `mesh.weights` of the objects bound to it use. */

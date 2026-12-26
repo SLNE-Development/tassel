@@ -21,6 +21,7 @@ import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
+import { allClips } from '../clips';
 import { composeTransform, tidyTransform } from '../hierarchy';
 import { decompose, multiply, placeObject, placementMatrix, placementTransform, type Mat, type Placement } from '../placement';
 import { globMatcher } from '../refs';
@@ -574,6 +575,13 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     const parent = parentKey === undefined ? undefined : idOfKey.get(parentKey);
     if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
     let object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
+    // Attached to a bone of its parent: kept when that parent was copied as an armature that has the bone.
+    const parentBone = minecraft ? undefined : sources[index].parentBone;
+    if (parentBone !== undefined && parent !== undefined) {
+      const bones = newObjects.find((o) => o.id === parent)?.armature?.bones;
+      if (bones?.some((b) => b.id === parentBone)) object = { ...object, parentBone };
+      else warnings.push(`"${object.name}": its parent is no armature with the bone it was attached to, so it is attached to the parent itself`);
+    }
     // Bound to an armature of the same scene; without it (or in a Minecraft model) the weights are dropped.
     const skinKey = sources[index].skinKey;
     const armatureId = skinKey === undefined || minecraft ? undefined : idOfKey.get(skinKey);
@@ -724,6 +732,7 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
       group: object.groupId === null ? null : (groupIndex.get(object.groupId) ?? null),
       ...(object.parentId !== undefined ? { parentKey: object.parentId } : {}),
       ...(object.inheritScale === false ? { inheritScale: false as const } : {}),
+      ...(object.parentId !== undefined && object.parentBone !== undefined ? { parentBone: object.parentBone } : {}),
       ...(object.empty ? { empty: object.empty } : {}),
       ...(object.armature ? { armature: object.armature } : {}),
       ...(object.skin ? { skinKey: object.skin.armatureId } : {}),
@@ -742,9 +751,15 @@ export function projectToScene(state: DocState, only?: ReadonlySet<string>): Imp
     const areas = Object.keys(state.areas ?? {}).length;
     if (areas > 0) warnings.push(`${areas} named area(s) of the project were not imported`);
   }
-  // Only the keys of objects come along (those of the active clip); the pose keys of bones do not.
-  const bonesKeyed = chosen.filter((o) => o.armature && state.animation?.bones && own(state.animation.bones, o.id));
+  if (!only && state.rootObject !== undefined) warnings.push('The root object of the project was not imported');
+  // Only the keys of objects in the active clip come along; the pose keys of bones and the other clips do not.
+  const clips = allClips(state);
+  const bonesKeyed = chosen.filter((o) => o.armature && clips.some((clip) => clip.bones && own(clip.bones, o.id)));
   if (bonesKeyed.length > 0) warnings.push(`The animation keys of the bones of ${bonesKeyed.map((o) => JSON.stringify(o.name)).join(', ')} were not copied`);
+  const others = clips.slice(1).filter((clip) => chosen.some((o) => (clip.tracks && own(clip.tracks, o.id)) !== undefined));
+  if (state.animation && others.length > 0) {
+    warnings.push(`Only the keys of the active clip${state.animation.clip ? ` ${JSON.stringify(state.animation.clip.name)}` : ''} were copied; the keys of ${others.length} other clip(s) were left out`);
+  }
   return {
     objects,
     groups,
