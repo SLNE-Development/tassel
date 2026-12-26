@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { partMaterial, syncInstance } from '../assets/model';
+import { materialsOf, partMaterial, shownMaterials, syncInstance } from '../assets/model';
 import { alphaFields, defaultMaterial, materialAlpha, materialFields, withoutAlphaDefaults } from '../materials';
 import { REFS_HINT, resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
@@ -28,12 +28,6 @@ type Overrides = Readonly<Record<string, string>>;
 
 function placedAsset(state: DocState, obj: SceneObject): AssetDef | undefined {
   return obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
-}
-
-/** The material of every part of a placed asset, else the object's one material. */
-export function shownMaterials(state: DocState, obj: SceneObject): (string | null)[] {
-  const asset = placedAsset(state, obj);
-  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : [obj.materialId];
 }
 
 /** The placed asset with these overrides (the key stays away when there are none). */
@@ -202,7 +196,11 @@ export const materialCommands = [
     run(ctx, p) {
       const state = docState(ctx);
       p.id = requireMaterial(state, p.id).id;
-      const users = state.order.filter((id) => shownMaterials(state, state.objects[id]).includes(p.id));
+      // Also objects whose overrides name it (even shadowed ones): removeMaterial changes those too.
+      const users = state.order.filter((id) => {
+        const obj = state.objects[id];
+        return materialsOf(state, obj).has(p.id) || Object.values(obj.asset?.overrides ?? {}).includes(p.id);
+      });
       updateDocState(ctx, (s) => removeMaterial(s, p.id));
       return { deleted: p.id, unassigned: users };
     },
@@ -285,7 +283,7 @@ export const materialCommands = [
       return {
         materials: Object.values(state.materials).map((material) => ({
           ...answered(material),
-          objectIds: state.order.filter((id) => shownMaterials(state, state.objects[id]).includes(material.id)),
+          objectIds: state.order.filter((id) => materialsOf(state, state.objects[id]).has(material.id)),
         })),
       };
     },

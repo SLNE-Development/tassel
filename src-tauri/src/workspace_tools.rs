@@ -2,10 +2,11 @@
 //! used for pull and push but never appears in arguments or results.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Frontend;
+use crate::bridge::{Frontend, NO_ANSWER};
 use crate::tools::{self, NativeTool, short};
 use crate::workspace::{self, Workspace, to_json};
 
@@ -24,6 +25,19 @@ pub const NAMES: [&str; 10] = [
 
 pub fn is_workspace_tool(tool: &str) -> bool {
   NAMES.contains(&tool)
+}
+
+/// A pull or branch switch in the editor: fetching a large repository takes a while. The editor finishes
+/// and looks after the open documents also when this runs out.
+const GIT_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn unsaved_schema() -> Value {
+  json!({
+    "type": "boolean",
+    "default": false,
+    "description": "Go on although open documents of the project have unsaved changes. None of them are lost: one whose \
+      file changes is detached from it and stays open with its changes. Ask the user before using it."
+  })
 }
 
 fn project_schema() -> Value {
@@ -65,6 +79,7 @@ pub fn tools() -> Vec<NativeTool> {
       name: "project_open",
       description: "Open a .tessel document of a project in a new editor tab (like file_open, but the path is relative \
         to the project and cannot leave it). Saving it later with file_save writes it back to the same place. \
+        A file that is open in a tab already is not loaded again: that tab is shown (activated: true). \
         Returns what file_open returns, plus project.",
       input_schema: only_project(json!({
         "path": { "type": "string", "description": "Path of the .tessel file, relative to the project (or absolute inside it)." },
@@ -74,11 +89,14 @@ pub fn tools() -> Vec<NativeTool> {
     NativeTool {
       name: "project_save",
       description: "Save a document into a project as a .tessel file (missing folders are created, an existing file is \
-        overwritten); the document then belongs to that file, so file_save without a path writes there again. The path \
-        is relative to the project and cannot leave it. Commit and push it with git_commit and git_push. Returns what \
-        file_save returns, plus project.",
+        overwritten); the document then belongs to that file, so file_save without a path writes there again. Other \
+        open tabs of that file are detached from it, keeping their content as unsaved (listed in detached), and the \
+        user is told. The path is relative to the project and cannot leave it. Commit and push it with git_commit and \
+        git_push. Refused while git_pull or git_switch_branch is rewriting the project. Returns what file_save returns, \
+        plus project.",
       input_schema: only_project(json!({
         "path": { "type": "string", "description": "Path relative to the project, ending in .tessel, e.g. models/chair.tessel." },
+        "overwrite": { "type": "boolean", "description": "true: write even if the document's own file changed on disk since it was opened or last saved (refused otherwise, see file_save)." },
         "documentId": { "type": "string", "description": "Id of an open document (see document_list) instead of the active one." }
       })),
     },
@@ -99,14 +117,19 @@ pub fn tools() -> Vec<NativeTool> {
     NativeTool {
       name: "git_switch_branch",
       description: "Check out another branch of a project (a remote branch gets a local branch that tracks it). Refused \
-        when uncommitted changes would be overwritten. Open documents from the project are not reloaded. Returns \
-        { branch }.",
-      input_schema: only_project(json!({ "branch": { "type": "string" } })),
+        when uncommitted changes would be overwritten, and when open documents of the project have unsaved changes \
+        (the error names them; save them first or pass continueWithUnsaved). Open documents follow the files as in \
+        the Projects panel, and the user sees the same notices: saved .tessel documents are opened again under a NEW \
+        id (documents.reloaded: [{ previousId, id, name }]); unsaved documents whose file changed or is gone, and \
+        other documents whose changed file cannot be opened again, are detached from it and stay open \
+        (documents.detached: [{ id, name }]). Returns \
+        { branch, documents }.",
+      input_schema: only_project(json!({ "branch": { "type": "string" }, "continueWithUnsaved": unsaved_schema() })),
     },
     NativeTool {
       name: "git_commit",
       description: "Commit changes of a project: the listed files (relative paths; deleted files are committed as \
-        deletions) or, without files, every change. Save open documents first (file_save / project_save). Returns \
+        deletions) or, without files, every change. Write paths as git_status lists them. Save open documents first (file_save / project_save). Returns \
         { commit (sha), branch, files (number of files in the commit) }.",
       input_schema: only_project(json!({
         "message": { "type": "string", "description": "Commit message." },
@@ -117,9 +140,14 @@ pub fn tools() -> Vec<NativeTool> {
       name: "git_pull",
       description: "Get the changes of the team: fetch the current branch from origin and fast-forward, or merge when \
         both sides have new commits. If both sides changed the same files, or uncommitted changes would be overwritten, \
-        nothing changes and the error names the files. Returns { result (up-to-date | fast-forward | merged), branch, \
-        commit }.",
-      input_schema: only_project(json!({})),
+        nothing changes and the error names the files. Also refused when open documents of the project have unsaved \
+        changes (the error names them; save them first or pass continueWithUnsaved). Open documents follow the files \
+        as in the Projects panel, and the user sees the same notices: after new commits, saved .tessel documents are \
+        opened again under a NEW id (documents.reloaded: [{ previousId, id, name }]); unsaved documents whose file \
+        changed or is gone, and other documents whose changed file cannot be opened again, are detached from it and \
+        stay open (documents.detached: [{ id, name }]). \
+        Returns { result (up-to-date | fast-forward | merged), branch, commit, documents }.",
+      input_schema: only_project(json!({ "continueWithUnsaved": unsaved_schema() })),
     },
     NativeTool {
       name: "git_push",
@@ -161,9 +189,10 @@ pub fn check(tool: &str, args: &Value) -> Result<(), String> {
     "project_list" => (&[], &[]),
     "project_files" => (&["project", "dir", "recursive"], &["project"]),
     "project_open" => (&["project", "path", "activate"], &["project", "path"]),
-    "project_save" => (&["project", "path", "documentId"], &["project", "path"]),
+    "project_save" => (&["project", "path", "overwrite", "documentId"], &["project", "path"]),
     "git_branches" => (&["project", "fetch"], &["project"]),
-    "git_switch_branch" => (&["project", "branch"], &["project", "branch"]),
+    "git_pull" => (&["project", "continueWithUnsaved"], &["project"]),
+    "git_switch_branch" => (&["project", "branch", "continueWithUnsaved"], &["project", "branch"]),
     "git_commit" => (&["project", "message", "files"], &["project", "message"]),
     _ => (&["project"], &["project"]),
   };
@@ -176,7 +205,7 @@ pub fn check(tool: &str, args: &Value) -> Result<(), String> {
       text(map, key, false)?;
     }
   }
-  for key in ["recursive", "activate", "fetch"] {
+  for key in ["recursive", "activate", "fetch", "continueWithUnsaved", "overwrite"] {
     if allowed.contains(&key) {
       flag(map, key)?;
     }
@@ -249,20 +278,44 @@ pub async fn call_with<F: Frontend>(ws: &Workspace, frontend: &F, tool: &str, ar
     }
     "git_status" => Ok(with_project(to_json(&ws.git_status(&project.id).await?))),
     "git_branches" => Ok(with_project(to_json(&ws.git_branches(&project.id, flag(&map, "fetch")?.unwrap_or(false)).await?))),
-    "git_switch_branch" => {
-      let branch = ws.git_switch_branch(&project.id, text(&map, "branch", true)?.unwrap_or_default()).await?;
-      Ok(with_project(json!({ "branch": branch })))
+    // Both rewrite files under open documents, so the editor runs them, like for its Projects panel.
+    "git_pull" | "git_switch_branch" => {
+      let pull = tool == "git_pull";
+      let params = json!({
+        "project": { "id": project.id, "name": project.name, "path": project.path },
+        "action": if pull { "pull" } else { "branch" },
+        "branch": text(&map, "branch", false)?,
+        "continueWithUnsaved": flag(&map, "continueWithUnsaved")?.unwrap_or(false),
+      });
+      let mut reply = frontend.call("projects.agent_git", params, GIT_TIMEOUT).await.map_err(|error| {
+        if !error.contains(NO_ANSWER) {
+          return error;
+        }
+        format!(
+          "{tool} did not finish within {} minutes. It may still finish: the editor keeps working on it and then \
+           updates the open documents. Check with git_status before trying again. A remote that stops answering keeps \
+           Tessel busy with it until the app is restarted.",
+          GIT_TIMEOUT.as_secs() / 60
+        )
+      })?;
+      let mut result = if pull { reply["result"].take() } else { json!({ "branch": reply["result"].take() }) };
+      result["documents"] = reply["documents"].take();
+      Ok(with_project(result))
     }
     "git_commit" => {
+      // A path git lists is taken as written: normalising trims spaces and the slash of a nested repository.
+      let listed = ws.git_status(&project.id).await.map(|status| status.files).unwrap_or_default();
       let files = map.get("files").and_then(Value::as_array).map(|items| {
         items.iter().filter_map(Value::as_str).map(|path| {
+          if listed.iter().any(|file| file.path == path) {
+            return path.to_string();
+          }
           crate::projects::to_relative(Path::new(&project.path), path).unwrap_or_else(|_| path.to_string())
         }).collect::<Vec<_>>()
       });
       let message = text(&map, "message", true)?.unwrap_or_default();
       Ok(with_project(to_json(&ws.git_commit(&project.id, message, files).await?)))
     }
-    "git_pull" => Ok(with_project(to_json(&ws.git_pull(&project.id).await?))),
     "git_push" => {
       let branch = ws.git_push(&project.id).await?;
       Ok(with_project(json!({ "pushed": true, "branch": branch })))
@@ -318,8 +371,8 @@ mod tests {
 
     let opened = block_on(call_with(&ws, &mock, "project_open", json!({ "project": "Survival", "path": "models/chair.tessel" }))).unwrap();
     assert_eq!(opened["opened"], true);
-    let load = &mock.calls_of("document.load")[0];
-    assert!(load["filePath"].as_str().unwrap().ends_with("chair.tessel"));
+    let load = &mock.calls_of("files.open_project")[0];
+    assert!(load["path"].as_str().unwrap().ends_with("chair.tessel"));
 
     assert!(block_on(call_with(&ws, &mock, "git_status", json!({ "project": "Nope" }))).unwrap_err().contains("Survival"));
     let status = block_on(call_with(&ws, &mock, "git_status", json!({ "project": "Survival" }))).unwrap();
@@ -329,7 +382,9 @@ mod tests {
   #[test]
   fn git_tools_commit_and_push_without_exposing_anything() {
     let (_config, project, ws) = setup("ws-git");
-    let mock = Mock::new();
+    let mock = Mock::with(|command, _| {
+      (command == "projects.agent_git").then(|| Ok(json!({ "result": { "result": "up-to-date" }, "documents": {} })))
+    });
     let remote = project.0.join("..").join(format!("tessel-test-{}-ws-git-remote.git", std::process::id()));
     git2::Repository::init_bare(&remote).unwrap();
     let repo = git2::Repository::init(&project.0).unwrap();
@@ -348,5 +403,162 @@ mod tests {
     let pulled = block_on(call_with(&ws, &mock, "git_pull", json!({ "project": "Survival" }))).unwrap();
     assert_eq!(pulled["result"], "up-to-date");
     let _ = std::fs::remove_dir_all(&remote);
+  }
+
+  /// A project with `chair.tessel` committed on `main` and a branch `other` with another version of it.
+  fn two_branches(name: &str) -> (TempDir, TempDir, Workspace) {
+    let (config, project, ws) = setup(name);
+    let repo = git2::Repository::init(&project.0).unwrap();
+    let mut settings = repo.config().unwrap();
+    settings.set_str("user.name", "Tester").unwrap();
+    settings.set_str("user.email", "tester@example.com").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    std::fs::write(project.0.join("chair.tessel"), "main").unwrap();
+    block_on(ws.git_commit("Survival", "Chair", None)).unwrap();
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("other", &head, false).unwrap();
+    block_on(ws.git_switch_branch("Survival", "other")).unwrap();
+    std::fs::write(project.0.join("chair.tessel"), "other").unwrap();
+    block_on(ws.git_commit("Survival", "Other chair", None)).unwrap();
+    block_on(ws.git_switch_branch("Survival", "main")).unwrap();
+    (config, project, ws)
+  }
+
+  #[test]
+  fn rewriting_git_tools_leave_the_files_to_the_editor() {
+    let (_config, project, ws) = two_branches("ws-editor");
+    let mock = Mock::with(|command, _| (command == "projects.agent_git").then(|| Err("Unsaved changes: chair".into())));
+    for (tool, args) in [
+      ("git_pull", json!({ "project": "Survival" })),
+      ("git_switch_branch", json!({ "project": "Survival", "branch": "other" })),
+    ] {
+      assert_eq!(block_on(call_with(&ws, &mock, tool, args)).unwrap_err(), "Unsaved changes: chair", "{tool}");
+    }
+    assert_eq!(std::fs::read_to_string(project.0.join("chair.tessel")).unwrap(), "main");
+
+    let calls = mock.calls_of("projects.agent_git");
+    let stored = ws.project("Survival").unwrap();
+    assert_eq!(calls[0]["project"], json!({ "id": stored.id, "name": stored.name, "path": stored.path }));
+    assert_eq!((&calls[0]["action"], &calls[0]["continueWithUnsaved"]), (&json!("pull"), &json!(false)));
+    assert_eq!((&calls[1]["action"], &calls[1]["branch"]), (&json!("branch"), &json!("other")));
+  }
+
+  #[test]
+  fn rewriting_git_tools_report_the_open_documents() {
+    let (_config, _project, ws) = setup("ws-report");
+    let mock = Mock::with(|command, params| {
+      let result = if params["action"] == "pull" { json!({ "result": "fast-forward", "branch": "main", "commit": "abc" }) } else { json!("other") };
+      let documents = json!({ "reloaded": [], "detached": [{ "id": "d1", "name": "chair" }] });
+      (command == "projects.agent_git").then(|| Ok(json!({ "result": result, "documents": documents })))
+    });
+    let pulled = block_on(call_with(&ws, &mock, "git_pull", json!({ "project": "Survival", "continueWithUnsaved": true }))).unwrap();
+    assert_eq!(pulled["result"], "fast-forward");
+    assert_eq!(pulled["documents"]["detached"][0]["name"], "chair");
+    assert_eq!(pulled["project"]["name"], "Survival");
+    assert_eq!(mock.calls_of("projects.agent_git")[0]["continueWithUnsaved"], true);
+    let switched = block_on(call_with(&ws, &mock, "git_switch_branch", json!({ "project": "Survival", "branch": "other" }))).unwrap();
+    assert_eq!(switched["branch"], "other");
+    assert_eq!(switched["documents"]["detached"][0]["id"], "d1");
+  }
+
+  fn committed_files(root: &Path) -> Vec<String> {
+    let repo = git2::Repository::open(root).unwrap();
+    let tree = repo.head().unwrap().peel_to_tree().unwrap();
+    tree.iter().map(|entry| entry.name().unwrap().to_string()).collect()
+  }
+
+  #[test]
+  fn commit_takes_listed_paths_exactly_as_git_writes_them() {
+    let (_config, project, ws) = setup("ws-commit-paths");
+    let mock = Mock::new();
+    let repo = git2::Repository::init(&project.0).unwrap();
+    let mut settings = repo.config().unwrap();
+    settings.set_str("user.name", "Tester").unwrap();
+    settings.set_str("user.email", "tester@example.com").unwrap();
+    let commit = |files: &[&str]| block_on(call_with(&ws, &mock, "git_commit", json!({ "project": "Survival", "message": "m", "files": files })));
+    std::fs::write(project.0.join(" lead.txt"), "a").unwrap();
+    std::fs::write(project.0.join("lead.txt"), "b").unwrap();
+    assert_eq!(commit(&[" lead.txt"]).unwrap()["files"], 1);
+    assert_eq!(committed_files(&project.0), [" lead.txt"]);
+
+    let nested = git2::Repository::init(project.0.join("nested")).unwrap();
+    std::fs::write(project.0.join("nested/a.txt"), "a").unwrap();
+    crate::git::commit(&project.0.join("nested"), "Inside", None, Some(&("Tester".into(), "tester@example.com".into()))).unwrap();
+    drop(nested);
+    assert_eq!(commit(&["nested/"]).unwrap()["files"], 1);
+    assert!(committed_files(&project.0).contains(&"nested".to_string()));
+
+    // Other spellings are still normalised, and nothing outside the project can be named.
+    assert_eq!(commit(&["./lead.txt"]).unwrap()["files"], 1);
+    let outside = project.0.join("..").join("evil.txt").to_string_lossy().into_owned();
+    for path in ["../evil.txt", " ../evil.txt", outside.as_str()] {
+      assert!(commit(&[path]).unwrap_err().contains("not among the changes"), "{path}");
+    }
+  }
+
+  #[test]
+  fn a_git_call_without_an_answer_says_it_may_still_finish() {
+    let (_config, _project, ws) = setup("ws-timeout");
+    let mock = Mock::with(|command, _| {
+      (command == "projects.agent_git").then(|| Err(format!("The editor {} \"projects.agent_git\" within 600 seconds.", NO_ANSWER)))
+    });
+    let error = block_on(call_with(&ws, &mock, "git_pull", json!({ "project": "Survival" }))).unwrap_err();
+    assert!(error.contains("may still finish") && error.contains("git_status"), "{error}");
+    assert!(!error.contains("agent_git"), "{error}");
+  }
+
+  #[test]
+  fn a_write_without_an_answer_from_the_editor_does_not_name_internal_calls() {
+    let (_config, _project, ws) = setup("ws-silent");
+    for silent in ["projects.before_write", "projects.files_replaced"] {
+      let mock = Mock::with(move |command, _| {
+        (command == silent).then(|| Err(format!("The editor {NO_ANSWER} \"{command}\" within 30 seconds.")))
+      });
+      let saved = block_on(call_with(&ws, &mock, "project_save", json!({ "project": "Survival", "path": "lamp.tessel" })));
+      let message = match saved {
+        Ok(value) => value["warning"].as_str().unwrap().to_string(),
+        Err(error) => error,
+      };
+      assert!(message.contains("did not respond") && !message.contains("projects."), "{message}");
+    }
+  }
+
+  #[test]
+  fn writing_tools_ask_before_they_write() {
+    let (_config, project, ws) = setup("ws-busy");
+    let mock = Mock::with(|command, _| (command == "projects.before_write").then(|| Err("A pull is running".into())));
+    let saved = block_on(call_with(&ws, &mock, "project_save", json!({ "project": "Survival", "path": "lamp.tessel" })));
+    assert_eq!(saved.unwrap_err(), "A pull is running");
+    let path = project.0.join("item.json").to_string_lossy().into_owned();
+    assert_eq!(block_on(tools::call_single(&mock, "file_export", json!({ "path": path }))).unwrap_err(), "A pull is running");
+    assert!(!project.0.join("lamp.tessel").exists() && !project.0.join("item.json").exists());
+  }
+
+  #[test]
+  fn an_export_without_document_id_names_the_document_it_started_with() {
+    let (_config, project, _ws) = setup("ws-writer");
+    let mock = Mock::new();
+    let path = project.0.join("item.json").to_string_lossy().into_owned();
+    block_on(tools::call_single(&mock, "file_export", json!({ "path": path }))).unwrap();
+    assert_eq!(mock.calls_of("export.file")[0]["documentId"], "doc1");
+    assert_eq!(mock.calls_of("projects.files_replaced")[0]["writerId"], "doc1");
+  }
+
+  #[test]
+  fn writing_tools_detach_other_tabs_of_the_file() {
+    let (_config, project, ws) = setup("ws-write");
+    let mock = Mock::with(|command, _| {
+      (command == "projects.files_replaced").then(|| Ok(json!({ "detached": [{ "id": "d2", "name": "lamp" }] })))
+    });
+    let saved = block_on(call_with(&ws, &mock, "project_save", json!({ "project": "Survival", "path": "lamp.tessel" }))).unwrap();
+    assert_eq!(saved["detached"][0]["id"], "d2");
+    let told = &mock.calls_of("projects.files_replaced")[0];
+    assert_eq!(told["writerId"], "doc1");
+    assert!(told["paths"][0].as_str().unwrap().ends_with("lamp.tessel"));
+
+    let path = project.0.join("item.json").to_string_lossy().into_owned();
+    let exported = block_on(tools::call_single(&mock, "file_export", json!({ "path": path, "documentId": "doc2" }))).unwrap();
+    assert_eq!(exported["detached"][0]["id"], "d2");
+    assert_eq!(mock.calls_of("projects.files_replaced")[1], json!({ "paths": [path], "writerId": "doc2" }));
   }
 }

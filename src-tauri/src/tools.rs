@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::batch;
-use crate::bridge::{CALL_TIMEOUT, Frontend};
+use crate::bridge::{CALL_TIMEOUT, Frontend, NO_ANSWER};
 use crate::files;
 use crate::workspace_tools;
 
@@ -69,13 +69,29 @@ pub fn native_tools() -> Vec<NativeTool> {
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
-        (its previous name).",
+        (its previous name). unsavedChanges: true means the file is written but the document still has changes it \
+        does not hold. Without unsavedTextures these were made while saving: save again. unsavedTextures \
+        [{ textureId, location }] lists linked textures whose painting was skipped (see library): saving again does not \
+        help, every later save keeps the document unsaved too, and the library file would replace the painting the \
+        next time the file is opened; write it with library_save_texture or take the library version. \
+        library { written, failed, skipped } lists the linked textures \
+        written to their texture library files; skipped ones were not written because that file has newer pixels. \
+        Other open tabs of the written file are detached from it, keeping their content as unsaved \
+        (listed in detached), and the user is told. \
+        Refused while git_pull or git_switch_branch is rewriting the project the file is in. Also refused when \
+        the document's own file was changed on disk (by a pull, another program or another window) since the \
+        document was opened or last saved, because saving would replace that newer version: look at what \
+        changed, then pass overwrite: true to replace it anyway.",
       input_schema: json!({
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
             "description": "Absolute path of the project file, ending in .tessel. Optional if the document already has a file path."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "true: write even if the file changed on disk since the document was opened or last saved. Default false: refused then."
           },
           "documentId": document_id_schema()
         },
@@ -85,7 +101,11 @@ pub fn native_tools() -> Vec<NativeTool> {
     NativeTool {
       name: "file_open",
       description: "Open a Tessel project file (.tessel), a Minecraft Java block/item model (.json) or a Blockbench \
-        project (.bbmodel) from disk in a new document tab. A .json model becomes a Minecraft Java document; its \
+        project (.bbmodel) from disk in a new document tab. A .tessel project that is open in a tab already is \
+        not loaded a second time: that tab is shown (unless activate is false) and the result says \
+        activated: true, opened: false and gives its id; its content is what the tab holds (the user may have \
+        unsaved changes), and changedOnDisk: true says that the file on disk was changed since the tab read or \
+        wrote it. Such a tab is not locked by locked: true (the result says lockSkipped: true). A .json model becomes a Minecraft Java document; its \
         textures are read from the resource pack it is in (assets/<namespace>/textures/...), from next to the file, \
         the active project or the vanilla assets, and textures that are not found get a placeholder (listed in \
         warnings). Its parent model chain is found the same way and shown read-only (see minecraft_get_parent, \
@@ -95,7 +115,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         listed in warnings; saving the document then removes it from the file for good. Item model definitions (assets/<namespace>/items/<id>.json) and factory sidecars \
         (<name>.factory.json) are not supported; to open a model that has a sidecar next to it, pass the model \
         itself. Returns \
-        { opened, path, id, name, active }: id is the new document's id, to be passed as documentId to other \
+        { opened, path, id, name, active } (plus activated: true for a project that was open already): id is the \
+        document's id, to be passed as documentId to other \
         tools. By default the visible tab switches to it; with activate: false it opens in the background and \
         the user keeps looking at their current tab, while you can still work in it and take screenshots of it \
         through its documentId. Other open documents are not affected. To add the content of a project to the \
@@ -110,9 +131,9 @@ pub fn native_tools() -> Vec<NativeTool> {
           },
           "locked": {
             "type": "boolean",
-            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }."
+            "description": "true: lock the document for you while you work in it (tab shows a lock; closing it in the editor asks the user first). Unlock with document_lock { locked: false }. Not applied to a project that was open in a tab already (lockSkipped: true): lock it with document_lock if you want that."
           },
-          "documentId": { "type": "string", "description": "Accepted for uniformity; opening always creates a new document." }
+          "documentId": { "type": "string", "description": "Accepted for uniformity and ignored: opening never works in an existing document." }
         },
         "required": ["path"],
         "additionalProperties": false
@@ -133,7 +154,9 @@ pub fn native_tools() -> Vec<NativeTool> {
         written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
         created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
         files lists the absolute path of every file written (the main file first). This does not save the project \
-        - use file_save for that.",
+        - use file_save for that. Writing a .json over a file another open document belongs to detaches that \
+        document from it (listed in detached), and the user is told. Writing a .json is refused while git_pull or \
+        git_switch_branch is rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -252,7 +275,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         64 MB per file (1 GB unpacked) and 200000 commands. \"files\": [...] runs several files in order as ONE \
         batch (labels work across them). Alternatively pass the commands inline. \
         transaction: true = all or nothing: if any command fails (or the batch is cancelled) every change of the \
-        batch is undone, and on success the whole batch is ONE undo step. \
+        batch is undone, and on success the whole batch is ONE undo step. The result's \"transaction\" says rolledBack, \
+        committed or \"not rolled back: reason\"; transactionNotRestored lists documents the batch changed or closed that are closed now, closed by the batch itself or by somebody else (closedBy: batch or other); they are not brought back. \
         RESUME: a file batch writes a checkpoint (<file>.checkpoint.json) as it goes; when it stops at command n \
         the result has resumeFrom: n - fix the cause and run it again with \"resumeFrom\": n; earlier results for \
         $label references are taken from the checkpoint. Commands the checkpoint says succeeded are never run \
@@ -627,18 +651,20 @@ fn merged(mut base: Value, extra: &Value) -> Value {
 
 struct SaveArgs<'a> {
   path: Option<&'a str>,
+  /// Write although the file changed on disk since the document last read or wrote it.
+  overwrite: bool,
   document_id: Option<&'a str>,
 }
 
 impl<'a> SaveArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_save", &["path", "documentId"])?;
+    let map = object(args, "file_save", &["path", "overwrite", "documentId"])?;
     let path = opt_str(map, "path")?;
     // Validate an explicit path before bothering the frontend.
     if let Some(path) = path {
       require_tessel(path)?;
     }
-    Ok(Self { path, document_id: opt_str(map, "documentId")? })
+    Ok(Self { path, overwrite: opt_bool(map, "overwrite")?.unwrap_or(false), document_id: opt_str(map, "documentId")? })
   }
 }
 
@@ -848,19 +874,34 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
 
   let json = field(&doc, "json", "document.serialize")?;
   let bytes = files::encode_project(json);
+  let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
+  before_write(frontend, &path).await?;
+  if !args.overwrite {
+    before_save(frontend, &path, id).await?;
+  }
   files::write_bytes(&path, &bytes).await?;
 
+  let replaced = files_replaced(frontend, &path, id).await;
   let name = file_stem(&path);
-  let id = doc.get("id").and_then(Value::as_str).or(args.document_id);
   let mut mark = Map::new();
   if let Some(id) = id {
     mark.insert("id".into(), json!(id));
   }
   mark.insert("filePath".into(), json!(path));
   mark.insert("name".into(), json!(name));
-  frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
+  // Which state was written: what changed in the meantime stays unsaved.
+  if let Some(revision) = doc.get("revision") {
+    mark.insert("revision".into(), revision.clone());
+  }
+  let marked = frontend.call("document.mark_saved", Value::Object(mark), CALL_TIMEOUT).await?;
 
   let mut result = json!({ "saved": true, "path": path, "name": name, "bytes": bytes.len() });
+  // What the editor says about the save: still unsaved changes, texture library files.
+  for key in ["unsavedChanges", "unsavedTextures", "library"] {
+    if let Some(value) = marked.get(key) {
+      result[key] = value.clone();
+    }
+  }
   if bytes.len() != json.len() {
     // Written gzip-compressed: say how large the JSON was.
     result["uncompressedBytes"] = json!(json.len());
@@ -875,7 +916,67 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
   if let Some(info) = document_info(frontend, id).await {
     result["objectCount"] = info.object_count;
   }
+  add_replaced(&mut result, replaced);
+  // The editor notes the time of the file it now holds; if that fails, the next save may be refused for nothing.
+  let mut noted = json!({ "path": path });
+  if let Some(id) = id {
+    noted["id"] = json!(id);
+  }
+  if let Err(e) = frontend.call("files.saved", noted, CALL_TIMEOUT).await {
+    let reason = if e.contains(NO_ANSWER) { EDITOR_BUSY.to_string() } else { e };
+    let note = format!(
+      "The editor could not note the time of the written file ({reason}); the next file_save of this document may be refused as changed on disk. Pass overwrite: true then."
+    );
+    result["warning"] = match result["warning"].as_str() {
+      Some(warning) => json!(format!("{warning} {note}")),
+      None => json!(note),
+    };
+  }
   Ok(result)
+}
+
+const EDITOR_BUSY: &str = "the editor did not respond in time. Try again in a moment.";
+
+/// Refused by the editor while a pull or branch switch is rewriting the project `path` is in.
+async fn before_write<F: Frontend>(frontend: &F, path: &str) -> Result<(), String> {
+  let reply = frontend.call("projects.before_write", json!({ "paths": [path] }), CALL_TIMEOUT).await;
+  reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
+}
+
+/// Refused by the editor if the document's own file `path` was changed on disk since the document read or wrote it.
+async fn before_save<F: Frontend>(frontend: &F, path: &str, document: Option<&str>) -> Result<(), String> {
+  let mut params = json!({ "path": path });
+  if let Some(id) = document {
+    params["id"] = json!(id);
+  }
+  let reply = frontend.call("files.before_save", params, CALL_TIMEOUT).await;
+  reply.map(drop).map_err(|e| if e.contains(NO_ANSWER) { format!("Nothing was written: {EDITOR_BUSY}") } else { e })
+}
+
+/// Tells the editor that `path` was just written: other open tabs of that file are detached from it, as
+/// after a save in the Projects panel. `writer` is the document that was written (None: the active one).
+async fn files_replaced<F: Frontend>(frontend: &F, path: &str, writer: Option<&str>) -> Result<Value, String> {
+  let mut params = json!({ "paths": [path] });
+  if let Some(writer) = writer {
+    params["writerId"] = json!(writer);
+  }
+  frontend.call("projects.files_replaced", params, CALL_TIMEOUT).await
+}
+
+/// Puts the documents `files_replaced` detached into a tool result. The file is written in any case, so a
+/// failure is a warning and not an error.
+fn add_replaced(result: &mut Value, replaced: Result<Value, String>) {
+  match replaced {
+    Ok(mut reply) => {
+      if reply["detached"].as_array().is_some_and(|detached| !detached.is_empty()) {
+        result["detached"] = reply["detached"].take();
+      }
+    }
+    Err(e) => {
+      let reason = if e.contains(NO_ANSWER) { EDITOR_BUSY.to_string() } else { e };
+      result["warning"] = json!(format!("The file was written, but open tabs of it could not be checked: {reason}"));
+    }
+  }
 }
 
 pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
@@ -904,18 +1005,24 @@ pub(crate) async fn file_open<F: Frontend>(frontend: &F, args: &Value) -> Result
     return finish_open(frontend, path, args.locked, opened).await;
   }
   let json = files::read_text(path).await?;
-  let mut params = json!({ "json": json, "filePath": path, "name": file_stem(path) });
+  // The editor shows the tab of this file if it is open already, and loads the text otherwise.
+  let mut params = json!({ "json": json, "path": path, "name": file_stem(path) });
   if let Some(activate) = args.activate {
     params["activate"] = json!(activate);
   }
-  let opened = frontend.call("document.load", with_document(params, args.document_id), CALL_TIMEOUT).await?;
+  let opened = frontend.call("files.open_project", params, CALL_TIMEOUT).await?;
   finish_open(frontend, path, args.locked, opened).await
 }
 
 /// The answer of file_open; with `locked: true` the opened document is locked for the agent first.
 async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>, opened: Value) -> Result<Value, String> {
-  let mut result = merged(json!({ "opened": true, "path": path }), &opened);
-  if locked == Some(true)
+  // A project that was open already is shown, not loaded again: nothing was opened.
+  let activated = opened.get("activated").and_then(Value::as_bool) == Some(true);
+  let mut result = merged(json!({ "opened": !activated, "path": path }), &opened);
+  if locked == Some(true) && activated {
+    // The tab was somebody's before: it is not locked for the agent behind the user's back.
+    result["lockSkipped"] = json!(true);
+  } else if locked == Some(true)
     && let Some(id) = opened.get("id").and_then(Value::as_str)
   {
     frontend.call("document.lock", json!({ "id": id, "locked": true }), CALL_TIMEOUT).await?;
@@ -927,8 +1034,17 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
   let ExportArgs { path, format, selection_only, document_id } = ExportArgs::parse(args)?;
 
+  // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
+  let active = match document_id {
+    None if format == "json" => document_info(frontend, None).await.and_then(|info| info.id.as_str().map(str::to_string)),
+    _ => None,
+  };
+  let document_id = document_id.or(active.as_deref());
   let params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
+  if format == "json" {
+    before_write(frontend, path).await?;
+  }
 
   let mut written = vec![path.to_string()];
   let bytes = if format == "obj" {
@@ -959,14 +1075,18 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     bytes.len()
   };
 
-  Ok(json!({
+  let mut result = json!({
     "exported": true,
     "path": path,
     "format": format,
     "bytes": bytes,
     "files": written,
     "selectionOnly": selection_only
-  }))
+  });
+  if format == "json" {
+    add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
+  }
+  Ok(result)
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {

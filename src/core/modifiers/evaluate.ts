@@ -156,6 +156,31 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
   return entry.result;
 }
 
+/** The mesh `evaluateObject` last computed for exactly this object and still holds for it, if any. */
+export function cachedEvaluation(object: SceneObject): PolyMesh | undefined {
+  return byObject.get(object)?.result.mesh;
+}
+
+/**
+ * The evaluated mesh held for `object` that `newer`, its next version, does not share. `newer` need not have
+ * been evaluated yet: then this says whether evaluating it would take over the result (a change of a boolean's
+ * target is left aside, as it does not give the object a new version).
+ */
+export function unsharedEvaluation(object: SceneObject, newer: SceneObject | undefined): PolyMesh | undefined {
+  const entry = byObject.get(object);
+  if (!entry) return undefined;
+  const { mesh } = entry.result;
+  if (!newer) return mesh;
+  const next = byObject.get(newer);
+  if (next) return next.result.mesh === mesh ? undefined : mesh;
+  const takenOver =
+    newer.mesh === entry.mesh &&
+    newer.modifiers === object.modifiers &&
+    !(entry.worldArray && !sameOrientation(entry.transform, newer.transform)) &&
+    (entry.targets.length === 0 || (newer.id === entry.objectId && newer.transform === entry.transform));
+  return takenOver ? undefined : mesh;
+}
+
 /** Loads what boolean modifiers need (WASM). Resolves immediately once loaded. */
 export function initModifiers(): Promise<void> {
   return initManifold();

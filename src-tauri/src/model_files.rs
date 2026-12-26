@@ -62,7 +62,7 @@ pub async fn read_java_asset(anchor: &str, kind: &str, location: &str) -> Result
         let Ok(bytes) = files::read_bytes_capped(&candidate.to_string_lossy(), MAX_JAVA_MODEL_BYTES, "open").await else {
           continue;
         };
-        if let Ok(text) = files::decode_text(&bytes) {
+        if let Ok(text) = files::decode_text_capped(&bytes, MAX_JAVA_MODEL_BYTES) {
           return Ok(Value::String(text));
         }
       }
@@ -98,7 +98,7 @@ pub fn bbmodel_texture_candidates(dir: &Path, texture: &Value, shares: &Shares) 
 /// `relative_path` (next to the project) or `path`. Returns `{ text, images: { "<index>": { data, width, height } } }`.
 pub async fn read_bbmodel(path: &str) -> Result<Value, String> {
   let bytes = files::read_bytes_capped(path, MAX_BBMODEL_BYTES, "open").await?;
-  let text = files::decode_text(&bytes).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
+  let text = files::decode_text_capped(&bytes, MAX_BBMODEL_BYTES).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
   let mut images = serde_json::Map::new();
   if let Ok(project) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
     && let Some(textures) = project.get("textures").and_then(Value::as_array)

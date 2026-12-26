@@ -4,6 +4,7 @@
 // key is read without touching older versions. Unknown root keys are kept (JavaModelSettings.extra) and
 // written back on export. "parent" is kept as text; resolving the parent chain is parents.ts' job, which can
 // hand the variables and textures the parents provide in through the options.
+import { MISSING_TEXTURE_PNG, imageDimensions } from '../materials';
 import { emptyDocState, newId, uniqueName } from '../state';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSettings, SceneObject, Texture, Vec3 } from '../types';
@@ -15,9 +16,7 @@ import { followVariable, setVariable, textureEntry, type TextureEntry } from './
 import { fromMinecraftRotation } from './transforms';
 import { DEFAULT_VERSION, inRange, isJavaVersion, type Ranged } from './versions';
 
-/** A 16 x 16 magenta and black checker PNG, for textures whose image is not available. */
-export const MISSING_TEXTURE_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAI0lEQVR42mP4wfDjPz7MwMCAH48aMCwMIKSACAtGDRj6BgAA9VT3EP8L2v4AAAAASUVORK5CYII=';
+export { MISSING_TEXTURE_PNG };
 
 /** Root keys the importer understands; everything else goes into `extra`. */
 const KNOWN_ROOT_KEYS = new Set(['credit', 'parent', 'ambientocclusion', 'texture_size', 'textures', 'elements', 'gui_light', 'display', 'groups']);
@@ -278,8 +277,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
         name: parsed.name,
         mimeType: 'image/png',
         data: image?.data ?? MISSING_TEXTURE_PNG,
-        width: image?.width ?? 16,
-        height: image?.height ?? 16,
+        ...(image ? imageDimensions(image.data, image.width, image.height) : { width: 16, height: 16 }),
         java: { namespace: parsed.namespace, folder: parsed.folder, key, ...(extra ? { extra } : {}) },
       };
       byLocation.set(signature, id);

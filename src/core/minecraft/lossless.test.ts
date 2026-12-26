@@ -304,7 +304,7 @@ describe('textures written as objects (#156)', () => {
   it('finds the images and reads them through a parent chain, warning about what a merge loses', async () => {
     const source = {
       model: async () => ({ textures: { a: glass, b: 7 }, elements: [faces] }),
-      texture: async (id: string) => (id === 'minecraft:block/glass' ? { data: 'AAAA', width: 8, height: 8 } : null),
+      texture: async (id: string) => (id === 'minecraft:block/glass' ? { data: 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAAA=', width: 8, height: 8 } : null),
     };
     const { state, warnings } = await openJavaModelWithParents(JSON.stringify({ parent: 'block/pane' }), { parent: 'merge' }, source);
     expect(Object.values(state.textures).map((t) => [t.name, t.width])).toEqual([['glass', 8]]);

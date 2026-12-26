@@ -77,9 +77,21 @@ export function setUpdateSettings(changes: Partial<UpdateSettings>): void {
 
 /** Why the update cannot be offered right now, or null: running renders or batches, or documents an agent locked. */
 export function busyReason(): 'jobs' | 'locked' | null {
-  if (useJobs.getState().jobs.some((job) => job.kind !== 'update' && !isFinished(job.status))) return 'jobs';
-  if (Object.values(useApp.getState().docs).some((doc) => doc.locked)) return 'locked';
-  return null;
+  const { jobs, locked } = busyWork();
+  return jobs.length > 0 ? 'jobs' : locked.length > 0 ? 'locked' : null;
+}
+
+/** What `busyReason` stands for, to name it: the running jobs and the locked documents. */
+export function busyWork(): { jobs: { id: string; name: string }[]; locked: { id: string; name: string }[] } {
+  return {
+    jobs: useJobs
+      .getState()
+      .jobs.filter((job) => job.kind !== 'update' && !isFinished(job.status))
+      .map((job) => ({ id: job.id, name: job.title })),
+    locked: Object.values(useApp.getState().docs)
+      .filter((doc) => doc.locked)
+      .map((doc) => ({ id: doc.id, name: documentName(doc) })),
+  };
 }
 
 /** What a dialog Tessel opens by itself may show: the unanswered rollback question is never replaced. */
