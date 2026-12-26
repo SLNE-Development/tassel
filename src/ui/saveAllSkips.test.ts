@@ -61,7 +61,7 @@ describe('saveAllDocuments with a skipped library painting', () => {
     const result = await saveAllDocuments();
     expect(writes).toBe(1);
     expect(useApp.getState().docs[id].dirty).toBe(true);
-    expect(result).toMatchObject({ status: 'incomplete', failed: [], unsaved: ['b'], textures: [], keptUnsaved: [{ name: 'b', textures: [expect.stringContaining('rock')] }] });
+    expect(result).toMatchObject({ status: 'incomplete', failed: [], unsaved: ['b'], textures: [], keptUnsaved: [{ name: 'b', textures: [{ name: expect.stringContaining('rock'), code: 'differs' }] }] });
     expect(mayQuitAfterSave(result, [], [])).toBe(false);
     const { en } = await import('../i18n/en');
     const { de } = await import('../i18n/de');
@@ -102,6 +102,46 @@ describe('saveAllDocuments with a skipped library painting', () => {
     await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved' });
     expect(writes).toBe(2);
     expect(useApp.getState().docs[id].dirty).toBe(false);
+  });
+});
+
+describe('the texts for painting that stays unsaved, by reason', () => {
+  const kept = (code: 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable') => [{ name: 'Rock', code }];
+
+  it('tell the reason of each code, and only offer "Write to the library file" where it helps', async () => {
+    const { en } = await import('../i18n/en');
+    const { de } = await import('../i18n/de');
+    const cases = [
+      { code: 'differs', en: 'other pixels', de: 'andere Pixel', write: true },
+      { code: 'sourceUnavailable', en: 'source of Rock is not available', de: 'quelle von Rock ist nicht verfügbar', write: false },
+      { code: 'refused', en: 'damaged or not a PNG', de: 'beschädigt oder kein PNG', write: true },
+      { code: 'sameFile', en: 'Another texture of this document was written to the same library file', de: 'Eine andere Textur dieses Dokuments wurde in dieselbe Bibliotheksdatei geschrieben', write: true },
+    ] as const;
+    for (const c of cases) {
+      for (const [texts, key, label] of [[en, 'en', 'Write to the library file'], [de, 'de', 'In die Bibliotheksdatei schreiben']] as const) {
+        const close = texts.dialogs.keptText('Doc', kept(c.code));
+        const all = texts.crash.texturesKeptUnsaved([{ name: 'Doc', textures: kept(c.code) }]);
+        for (const text of [close, all]) {
+          expect(text).toContain(c[key]);
+          expect(text).toContain('Rock');
+          expect(text.includes(`"${label}"`) || text.includes(`„${label}“`)).toBe(c.write);
+        }
+        // The other reasons' wording is not in it.
+        for (const other of cases.filter((o) => o.code !== c.code)) expect(close).not.toContain(other[key]);
+      }
+    }
+  });
+
+  it('group mixed reasons in one text', async () => {
+    const { en } = await import('../i18n/en');
+    const text = en.dialogs.keptText('Doc', [
+      { name: 'Rock', code: 'sourceUnavailable' },
+      { name: 'Dirt', code: 'differs' },
+      { name: 'Sand', code: 'differs' },
+    ]);
+    expect(text).toContain('source of Rock is not available');
+    expect(text).toContain('Dirt, Sand');
+    expect(text).toContain('other pixels');
   });
 });
 

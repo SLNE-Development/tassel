@@ -17,10 +17,16 @@ export async function saveAndCloseDoc(id: string): Promise<KeptTexture[]> {
   return [];
 }
 
-/** "Write to the library file" for the textures `saveAndCloseDoc` named, then saves and closes again. */
+/**
+ * The kept textures "Write to the library file" may write. Not those whose library source is unavailable: that would put
+ * the image into the project instead; they need the source reconnected and a new save.
+ */
+export const writableKept = (textures: readonly KeptTexture[]): KeptTexture[] => textures.filter((texture) => texture.code !== 'sourceUnavailable');
+
+/** "Write to the library file" for the textures `saveAndCloseDoc` named (the writable ones), then saves and closes again. */
 export async function writeKeptAndClose(id: string, textures: readonly KeptTexture[]): Promise<KeptTexture[]> {
   await execute('document.switch', { id });
   // By id: names may repeat and may change while the question is open.
-  for (const { textureId } of textures) await execute('library.save_texture', { id: textureId });
+  for (const { textureId } of writableKept(textures)) await execute('library.save_texture', { id: textureId });
   return saveAndCloseDoc(id);
 }
