@@ -2,8 +2,12 @@ import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { clipsEn } from './clips.en';
+import { parentingEn } from './parenting.en';
+import { rigEn } from './rig.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { viewportNoticesEn } from './viewportNotices.en';
+import { weightPaintEn } from './weightPaint.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1837,6 +1841,10 @@ export const en: Dictionary = {
   },
   agentTools: agentToolsEn,
   studio: studioEn,
+  parenting: parentingEn,
+  rig: rigEn,
+  weightPaint: weightPaintEn,
+  clips: clipsEn,
   prefabs: {
     menu: 'Assets & Instances',
     browser: 'Assets',
@@ -2084,6 +2092,30 @@ export const commandTitles: Record<string, string> = {
   'scene.get_bounds': 'Get Bounds',
   'scene.check_overlaps': 'Check Overlaps',
   'scene.select_by': 'Select by Property',
+  'scene.set_parent': 'Set Parent',
+  'scene.add_empty': 'Add Empty',
+  'scene.select_hierarchy': 'Select Hierarchy',
+  'armature.create': 'Create Armature',
+  'armature.get': 'Get Armature',
+  'armature.add_bones': 'Add Bones',
+  'armature.update_bones': 'Change Bones',
+  'armature.rename_bone': 'Rename Bone',
+  'armature.delete_bones': 'Delete Bones',
+  'armature.set_root_bone': 'Set Root Bone',
+  'armature.enter': 'Enter Armature Mode',
+  'armature.exit': 'Leave Armature Mode',
+  'armature.select_bones': 'Select Bones',
+  'pose.set': 'Set Pose',
+  'pose.get': 'Get Pose',
+  'pose.reset': 'Reset Pose',
+  'skin.bind': 'Bind to Armature',
+  'skin.unbind': 'Unbind from Armature',
+  'skin.get_weights': 'Get Weights',
+  'skin.set_weights': 'Set Weights',
+  'skin.normalize': 'Normalize Weights',
+  'skin.paint_stroke': 'Weight Brush Stroke',
+  'skin.auto_weights': 'Automatic Weights',
+  'skin.apply_auto_weights': 'Apply Automatic Weights',
   'material.replace': 'Replace Material',
   'app.validate_commands': 'Validate Commands',
 
@@ -2108,6 +2140,18 @@ export const commandTitles: Record<string, string> = {
   'anim.timeline': 'Timeline Overview',
   'anim.check': 'Check Animation',
   'anim.clear_warnings': 'Acknowledge Animation Warnings',
+
+  'clip.list': 'List Clips',
+  'clip.create': 'Create Clip',
+  'clip.duplicate': 'Duplicate Clip',
+  'clip.rename': 'Rename Clip',
+  'clip.delete': 'Delete Clip',
+  'clip.reorder': 'Move Clip',
+  'clip.activate': 'Activate Clip',
+  'clip.update': 'Change Clip Settings',
+  'clip.preview_blend': 'Preview Clip Blend',
+  'clip.stop_preview': 'Stop Clip Blend Preview',
+  'scene.set_root': 'Set Root Object',
 
   'group.create': 'Group',
   'group.ungroup': 'Ungroup',

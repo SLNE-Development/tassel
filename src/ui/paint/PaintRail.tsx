@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { Tip } from '../Tip';
 import { paintTools, usePaint, type PaintTool } from './paintStore';
+import { useWeightPaint, useWeightTarget } from './weightStore';
 
 const toolIcons: Record<PaintTool, LucideIcon> = { brush: Brush, eraser: Eraser, picker: Pipette };
 
@@ -13,6 +14,10 @@ const buttonClass = (active: boolean) =>
 export function PaintRail() {
   const tool = usePaint((s) => s.tool);
   const t = useT();
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
+  // The texture brush has nothing to do while weights are painted.
+  if (weights) return null;
   return (
     <>
       <div role="radiogroup" aria-label={t.paint.tools} className="rail-group flex flex-col">

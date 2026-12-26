@@ -23,7 +23,11 @@ const segment = (active: boolean) =>
 export function ModeSwitch() {
   const elementMode = useApp((s) => selectDocState(s).edit?.elementMode);
   const hasActive = useApp((s) => selectDocState(s).activeId !== null);
-  const editing = elementMode !== undefined;
+  // Armature: bone editing shows as Edit; in pose mode neither is checked (Object leaves it).
+  const rigMode = useApp((s) => selectDocState(s).rig?.mode);
+  const kind = useApp((s) => { const o = selectDocState(s).objects[selectDocState(s).activeId ?? '']; return o?.armature ? 'armature' : o?.empty ? 'empty' : 'mesh'; });
+  const onArmature = kind === 'armature';
+  const editing = elementMode !== undefined || rigMode === 'edit';
   const canEdit = editing || hasActive;
   const toggle = shortcutLabel('mode.toggle');
   const t = useT();
@@ -31,11 +35,11 @@ export function ModeSwitch() {
     <div className="absolute top-3 left-3 flex items-center gap-2">
       <div role="radiogroup" aria-label={t.modeSwitch.mode} className={group}>
         <Tip label={t.modeSwitch.objectTip} shortcut={editing ? toggle : undefined}>
-          <button role="radio" aria-checked={!editing} className={`${segment(!editing)} px-2.5`} onClick={() => editing && void runAction('mode.object')}>
+          <button role="radio" aria-checked={!editing && rigMode !== 'pose'} className={`${segment(!editing && rigMode !== 'pose')} px-2.5`} onClick={() => (editing || rigMode) && void runAction('mode.object')}>
             {t.modeSwitch.object}
           </button>
         </Tip>
-        <Tip label={canEdit ? t.modeSwitch.editTip : t.modeSwitch.selectFirst} shortcut={!editing && canEdit ? toggle : undefined}>
+        <Tip label={canEdit ? (onArmature || rigMode ? t.rig.editSwitchTip : kind === 'empty' ? t.rig.toasts.emptyNoEdit : t.modeSwitch.editTip) : t.modeSwitch.selectFirst} shortcut={!editing && canEdit ? toggle : undefined}>
           <button
             role="radio"
             aria-checked={editing}

@@ -24,9 +24,13 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { shadingKey, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { evaluateObject } from '../core/modifiers/evaluate';
-import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import { isMarker } from '../core/rig/model';
+import { posedMesh } from '../core/rig/skinning';
+import type { AppState, Armature, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import { armatureMarker } from './bones';
 import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
+import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
 import { GroundGrid } from './grid';
@@ -88,6 +92,12 @@ export function applyTransform(group: Group, t: Transform): void {
   group.scale.set(...t.scale);
 }
 
+/** The transform a group has now (rotation in degrees), the inverse of `applyTransform`. */
+export function transformOf(group: Group): Transform {
+  const { position: p, rotation: r, scale: s } = group;
+  return { position: [p.x, p.y, p.z], rotation: [MathUtils.radToDeg(r.x), MathUtils.radToDeg(r.y), MathUtils.radToDeg(r.z)], scale: [s.x, s.y, s.z] };
+}
+
 /**
  * Tells the renderer that `root` and everything below it will not be drawn again. three keeps a render
  * object with GPU uniform buffers for every object it has drawn and frees it only when the object (or
@@ -124,6 +134,13 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
   }
   return box.isEmpty() ? null : box;
 }
+
+/** What is drawn for an armature without bones, so that it can still be seen and picked. */
+const NO_BONES = { display: 'axes', size: 0.1 } as const;
+
+/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty or an armature. */
+const shownMesh = (state: DocState, obj: SceneObject): PolyMesh =>
+  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : posedMesh(state, obj.id);
 
 /**
  * Draws blended surfaces far to near, by the centre of each mesh's world box (three would go by the origin of
@@ -210,10 +227,11 @@ export class DocScene {
       }
 
       this.disposeEdit(entry);
-      const mesh = evaluateObject(state, id).mesh;
+      const mesh = shownMesh(state, obj);
       if (geometryIsStale(entry.geometry, mesh, obj)) this.swapGeometry(entry, mesh, shadingOf(obj));
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
-      const highlight: Highlight = app.workspace === 'paint' ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
+      // The armature in pose mode or bone editing shows the selection per bone (boneOverlay.ts), not as a whole.
+      const highlight: Highlight = app.workspace === 'paint' || state.rig?.objectId === id ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
       // Cuboid elements show their faces' own textures: one material per face (see `addFaceGroups`).
       const faces = obj.cuboid ? looks.surfaces.cuboidMaterials(app, state, obj) : null;
       if (faces) addFaceGroups(entry.geometry);
@@ -227,27 +245,71 @@ export class DocScene {
     this.version++;
   }
 
+  /**
+   * Shows an armature in another pose while a drag runs, before the document has it: the armature's marker and the meshes
+   * bound to it take their shape from `armature`. `state` is what is displayed, and the scene is not synchronised during a drag.
+   */
+  previewArmature(state: DocState, id: string, armature: Armature): void {
+    const object = state.objects[id];
+    if (!object?.armature) return;
+    const next: DocState = { ...state, objects: { ...state.objects, [id]: { ...object, armature } } };
+    for (const other of state.order) {
+      if (other !== id && state.objects[other].skin?.armatureId !== id) continue;
+      const entry = this.entries.get(other);
+      if (entry && !entry.edit) this.reshape(entry, shownMesh(next, next.objects[other]));
+    }
+  }
+
+  /** Gives an entry another mesh and keeps its wire and outline (which `swapGeometry` takes away); the crease lines of x-ray pictures come back with the next sync. */
+  private reshape(entry: Entry, mesh: PolyMesh): void {
+    const [wire, outline] = [entry.wire, entry.outline];
+    this.swapGeometry(entry, mesh, shadingOf(entry.obj));
+    if (wire) {
+      entry.wire = new LineSegments(entry.geometry.wire, wire.material);
+      entry.wire.visible = wire.visible;
+      entry.group.add(entry.wire);
+    }
+    const lines = outline ? entry.geometry.outline : null;
+    if (outline && lines) {
+      entry.outline = new LineSegments2(lines, outline.material);
+      entry.outline.visible = outline.visible;
+      entry.group.add(entry.outline);
+    }
+  }
+
   /** Bumped by every sync; the cached world box belongs to one version. */
   private version = 0;
-  private boxCache: { version: number; box: Box3 | null } | null = null;
+  private readonly boxCache: { version: number; box: Box3 | null }[] = [];
 
   /**
    * World-space box of the objects that are visible in the document (also those a picture leaves out,
    * so that it is safe for clip planes), or null if there are none. Cached until the next sync.
    */
   worldBox(): Box3 | null {
-    if (this.boxCache?.version === this.version) return this.boxCache.box;
+    return this.boxAround(true);
+  }
+
+  /**
+   * The same without empties, which no rendering shows: what the studio places its ground and lights by.
+   */
+  renderedBox(): Box3 | null {
+    return this.boxAround(false);
+  }
+
+  private boxAround(empties: boolean): Box3 | null {
+    const cached = this.boxCache[Number(empties)];
+    if (cached?.version === this.version) return cached.box;
     // Instance sets: the box around all instances, not one copy at the origin.
     const result = worldBoxOf(
       Array.from(this.entries.values(), (entry) => ({
-        visible: entry.obj.visible,
+        visible: entry.obj.visible && (empties || !isMarker(entry.obj)),
         group: entry.group,
         solid: entry.solid,
         geometry: entry.solid.geometry,
         editBox: entry.edit ? entry.edit.box : undefined,
       })),
     );
-    this.boxCache = { version: this.version, box: result };
+    this.boxCache[Number(empties)] = { version: this.version, box: result };
     return result;
   }
 
@@ -290,7 +352,7 @@ export class DocScene {
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 
   private createEntry(state: DocState, obj: SceneObject): Entry {
-    const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, shadingOf(obj));
+    const geometry = this.looks.geometries.acquire(shownMesh(state, obj), shadingOf(obj));
     const group = new Group();
     applyTransform(group, obj.transform);
     const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
@@ -344,7 +406,8 @@ export class DocScene {
     const { looks } = this;
     // Instance sets have no edge overlays (they would show one copy only); they stay solid in wireframe shading.
     const instanced = entry.solid instanceof InstancedMesh;
-    const wireframe = shading === 'wireframe' && !instanced;
+    // Empties are always drawn as lines, in the colours of the wireframe; their faces only catch clicks.
+    const wireframe = (shading === 'wireframe' || isMarker(entry.obj)) && !instanced;
     if (dim) highlight = 0;
     entry.solid.visible = !wireframe;
     // `surface`: the object's PBR material or the UV checker instead of the clay (see surfaces.ts).
@@ -369,7 +432,7 @@ export class DocScene {
     }
 
     // Wide lines along borders and creases of selected objects.
-    const outlineGeometry = highlight > 0 ? entry.geometry.outline : null;
+    const outlineGeometry = highlight > 0 && !isMarker(entry.obj) ? entry.geometry.outline : null;
     if (outlineGeometry) {
       const material = looks.outlineMaterials[highlight - 1];
       if (!entry.outline) {
