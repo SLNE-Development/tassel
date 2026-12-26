@@ -1001,6 +1001,10 @@ export const de = {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
     unsavedText: (name: string) => `„${name}“ hat ungespeicherte Änderungen. Wenn du sie verwirfst, sind sie weg.`,
+    keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
+    keptText: (name: string, textures: readonly string[]) =>
+      `„${name}“ wurde gespeichert, aber die Bibliotheksdatei hat andere Pixel als die Bemalung von ${textures.join(', ')} und wurde nicht überschrieben; das Dokument bleibt ungespeichert. Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird. Schreibe die Bemalung in die Bibliotheksdatei oder schließe trotzdem.`,
+    closeAnyway: 'Trotzdem schließen',
     discard: 'Verwerfen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
@@ -1048,6 +1052,8 @@ export const de = {
     reloadCancel: 'Abbrechen',
     stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Nicht in die Texturbibliothek geschrieben: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
+      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} bleibt ungespeichert: Die Bibliotheksdatei dieser Texturen hat andere Pixel und wurde nicht überschrieben. Schreibe die Textur mit „In die Bibliotheksdatei schreiben“ oder übernimm die Bibliotheksversion; erneutes Speichern hilft nicht, und die Bibliotheksdatei würde das Gemälde beim nächsten Öffnen ersetzen.`,
     closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
     busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
     busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',

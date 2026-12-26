@@ -56,6 +56,43 @@ describe('document.mark_saved with a skipped library painting', () => {
     expect(lib.files.get(location)!.data).toBe(NEW);
   });
 
+  it('keeps the document unsaved on every later save, until the painting is written or changed', async () => {
+    const { t, id } = await paintedOverNewerFile();
+    await save(t);
+    for (const again of [await save(t), await save(t)]) {
+      expect(again.unsavedChanges).toBe(true);
+      expect(again.unsavedTextures).toEqual([{ textureId: id, location }]);
+    }
+    expect(t.app().docs[t.app().activeDocId].dirty).toBe(true);
+    expect(lib.files.get(location)!.data).toBe(NEW);
+
+    // "Write to the library file": clean again.
+    await t.run('library.save_texture', { id });
+    const written = await save(t);
+    expect(written.unsavedChanges).toBeUndefined();
+    expect(written.unsavedTextures).toBeUndefined();
+    expect(t.app().docs[t.app().activeDocId].dirty).toBe(false);
+  });
+
+  it('is clean again after the pixels change (the normal rules apply)', async () => {
+    const { t, id } = await paintedOverNewerFile();
+    await save(t);
+    await paint(t, id, NEW); // the library version taken
+    const marked = await save(t);
+    expect(marked.unsavedChanges).toBeUndefined();
+    expect(marked.unsavedTextures).toBeUndefined();
+  });
+
+  it('saves a document clean whose image only differs from the library and was never painted here', async () => {
+    const t = await minecraftApp({}, { textureLibrary: lib });
+    const id = (await t.run('texture.add_from_library', { location })).id as string;
+    await save(t);
+    lib.put(location, NEW);
+    const marked = await save(t);
+    expect(marked.unsavedChanges).toBeUndefined();
+    expect(id).toBeTruthy();
+  });
+
   it('names nothing when the document is unsaved for another reason only', async () => {
     const t = await minecraftApp({}, { textureLibrary: lib });
     await t.run('cuboid.add', { from: [0, 0, 0], to: [16, 16, 16] });

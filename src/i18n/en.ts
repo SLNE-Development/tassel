@@ -918,6 +918,10 @@ export const en: Dictionary = {
     unsavedTitle: 'Save changes?',
     unsavedText: (name) => `“${name}” has unsaved changes. They will be lost if you discard them.`,
     discard: 'Discard',
+    keptTitle: 'Painting not written to the library',
+    keptText: (name, textures) =>
+      `“${name}” was saved, but its library file has other pixels than the painting of ${textures.join(', ')}, so it was not overwritten and the document stays unsaved. If you close it now, the library file replaces the painting the next time the file is opened. Write the painting to the library file, or close anyway.`,
+    closeAnyway: 'Close Anyway',
     save: 'Save',
     quitTitle: 'Quit Tessel?',
     quitText: (names) =>
@@ -964,6 +968,8 @@ export const en: Dictionary = {
     reloadCancel: 'Cancel',
     stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Not written to the texture library: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
+      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} stays unsaved: the library file of these textures has other pixels and was not overwritten. Write the texture with "Write to the library file" or take the library version; saving again does not help, and the library file would replace the painting the next time the file is opened.`,
     closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
     busyReloadConfirm: 'Reload anyway and stop the running work?',
     busyQuitConfirm: 'Quit anyway and stop the running work?',

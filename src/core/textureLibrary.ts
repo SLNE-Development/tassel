@@ -331,8 +331,27 @@ export class LibraryMemory {
     this.onChange();
   }
 
+  /** Painting a save skipped, by document and texture: it keeps the document unsaved for as long as the texture shows it. */
+  private readonly keptPaint = new Map<string, { location: string; data: string }>();
+
+  /** The document's own painting of this texture was not written to its library file. */
+  keep(documentId: string, textureId: string, location: string, data: string): void {
+    this.keptPaint.set(this.key(documentId, textureId), { location, data });
+  }
+
+  /** Whether this image of the texture is painting that a save skipped and that is still not written. */
+  isKept(documentId: string, textureId: string, data: string): boolean {
+    return this.keptPaint.get(this.key(documentId, textureId))?.data === data;
+  }
+
+  /** The painting of the texture is written, replaced or gone: it no longer keeps the document unsaved. */
+  unkeep(documentId: string, textureId: string): void {
+    this.keptPaint.delete(this.key(documentId, textureId));
+  }
+
   /** The document wrote this content to the file itself. */
   wrote(documentId: string, location: string, data: string): void {
+    for (const [key, kept] of [...this.keptPaint]) if (key.startsWith(`${documentId}\n`) && kept.location === location) this.keptPaint.delete(key);
     this.learn(documentId, location, data);
     this.items.get(this.key(documentId, location))!.written = data;
     this.seen.set(location, data);
@@ -377,6 +396,7 @@ export class LibraryMemory {
     }
     const prefix = `${documentId}\n`;
     for (const key of [...this.items.keys()]) if (key.startsWith(prefix)) this.items.delete(key);
+    for (const key of [...this.keptPaint.keys()]) if (key.startsWith(prefix)) this.keptPaint.delete(key);
   }
 
   /** The file moved: every document keeps what it knew of it. */

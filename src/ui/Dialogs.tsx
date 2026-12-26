@@ -6,7 +6,8 @@ import { useJobs } from '../app/jobs';
 import { busyWork } from '../app/updater';
 import { isFinished } from '../core/jobs';
 import { answerDiskChange, registerDiskDialog, usePendingDiskChange } from '../bridge/saveGuard';
-import { requestCloseDoc, saveActiveDoc } from './actions';
+import { requestCloseDoc } from './actions';
+import { saveAndCloseDoc, writeKeptAndClose } from './closeSave';
 import { dirtyDocNames, mayQuitAfterSave, quitNow } from './closeGuard';
 import { describeError } from './ErrorBoundary';
 import { DialogErrorBoundary } from './ErrorFallbacks';
@@ -55,21 +56,28 @@ function CloseDocDialog() {
   const id = useUi((s) => s.closeDocId);
   const t = useT();
   const name = useApp((s) => (id && s.docs[id] ? documentName(s.docs[id], t) : undefined));
-  const close = () => useUi.setState({ closeDocId: null });
+  // The linked textures whose skipped painting keeps the document unsaved after "Save and close": a variant of the question.
+  const [kept, setKept] = useState<string[]>([]);
+  const close = () => {
+    setKept([]);
+    useUi.setState({ closeDocId: null });
+  };
 
   const discard = () => {
     close();
     if (id) execute('document.close', { id }).catch(notifyError);
   };
 
-  const saveAndClose = async () => {
+  /** The tab stays open with the question about the painting if the save left some. */
+  const run = async (work: (id: string) => Promise<string[]>) => {
     close();
     if (!id) return;
     try {
-      // Saving works on the active document, so bring this one to the front first.
-      await execute('document.switch', { id });
-      // Asks again if something changed while the file was written.
-      if (await saveActiveDoc()) await requestCloseDoc(id, true);
+      const names = await work(id);
+      if (names.length > 0) {
+        setKept(names);
+        useUi.setState({ closeDocId: id });
+      }
     } catch (error) {
       notifyError(error);
     }
@@ -79,19 +87,30 @@ function CloseDocDialog() {
     <Confirm
       open={id !== null && name !== undefined}
       onClose={close}
-      title={t.dialogs.unsavedTitle}
+      title={kept.length > 0 ? t.dialogs.keptTitle : t.dialogs.unsavedTitle}
       actions={
-        <>
-          <button className={dangerButton} onClick={discard}>
-            {t.dialogs.discard}
-          </button>
-          <button className={primaryButton} onClick={() => void saveAndClose()}>
-            {t.dialogs.save}
-          </button>
-        </>
+        kept.length > 0 ? (
+          <>
+            <button className={dangerButton} onClick={discard}>
+              {t.dialogs.closeAnyway}
+            </button>
+            <button className={primaryButton} onClick={() => void run((docId) => writeKeptAndClose(docId, kept))}>
+              {t.library.saveToLibrary}
+            </button>
+          </>
+        ) : (
+          <>
+            <button className={dangerButton} onClick={discard}>
+              {t.dialogs.discard}
+            </button>
+            <button className={primaryButton} onClick={() => void run(saveAndCloseDoc)}>
+              {t.dialogs.save}
+            </button>
+          </>
+        )
       }
     >
-      {t.dialogs.unsavedText(name ?? '')}
+      {kept.length > 0 ? t.dialogs.keptText(name ?? '', kept) : t.dialogs.unsavedText(name ?? '')}
     </Confirm>
   );
 }

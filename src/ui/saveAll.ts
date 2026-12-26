@@ -17,8 +17,10 @@ export type SaveAllResult =
       failed: { name: string; message: string }[];
       /** The other documents that are still unsaved. */
       unsaved: string[];
-      /** Linked textures whose library file was not written: failed writes (their documents count as saved all the same) and painting that was skipped (its document stays unsaved). */
+      /** Linked textures whose library file could not be written (their documents count as saved all the same). */
       textures: string[];
+      /** Documents that stay unsaved because painting of a linked texture was skipped (also listed in `unsaved`); saving again does not help. Only present if there are any. */
+      keptUnsaved?: { name: string; textures: string[] }[];
       copies?: string[];
     };
 
@@ -45,7 +47,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   const failed = new Map<string, { name: string; message: string }>();
   const notWritten = new Map<string, string[]>();
   /** Linked textures whose skipped painting keeps a document unsaved, by document id. */
-  const kept = new Map<string, string[]>();
+  const kept = new Map<string, { name: string; textures: string[] }>();
   /** By document id (names may repeat): "name (file name)" of each copy a changed file was saved as. */
   const copies = new Map<string, string>();
   let cancelled = false;
@@ -67,7 +69,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
             false,
             (textures) => notWritten.set(id, textures),
             (path) => copies.set(id, `${name} (${path.split(/[\\/]/).pop() ?? path})`),
-            (textures) => kept.set(id, textures),
+            (textures) => kept.set(id, { name, textures }),
           ));
         }
       } catch (error) {
@@ -82,13 +84,14 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   }
   const unsaved = useApp
     .getState()
-    .docOrder.filter((id) => isDirty(id) && !failed.has(id) && !kept.has(id))
+    .docOrder.filter((id) => isDirty(id) && !failed.has(id))
     .map(nameOf);
-  const textures = [...notWritten.values(), ...kept.values()].flat();
+  const textures = [...notWritten.values()].flat();
+  const keptUnsaved = [...kept].filter(([id]) => isDirty(id)).map(([id, item]) => ({ name: nameOf(id), textures: item.textures }));
   const copied = [...copies.values()];
   const withCopies = copied.length > 0 ? { copies: copied } : {};
   if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved', ...withCopies };
-  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures, ...withCopies };
+  return { status: cancelled ? 'cancelled' : 'incomplete', failed: [...failed.values()], unsaved, textures, ...(keptUnsaved.length > 0 ? { keptUnsaved } : {}), ...withCopies };
 }
 
 /** What happened, for the places that show it themselves (crash screen, Quit and update dialog). */
@@ -100,6 +103,7 @@ export function describeSaveResult(result: SaveAllResult, t: typeof en.crash): s
     result.failed.length > 0 ? t.saveError(result.failed.map(({ name, message }) => `${name} (${message})`).join(', ')) : '',
     result.unsaved.length > 0 ? t.stillUnsaved(result.unsaved) : '',
     result.textures.length > 0 ? t.texturesNotWritten(result.textures) : '',
+    result.keptUnsaved?.length ? t.texturesKeptUnsaved(result.keptUnsaved) : '',
     copies,
   ]
     .filter(Boolean)

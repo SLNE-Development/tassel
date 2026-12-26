@@ -6,11 +6,16 @@ import { activeDoc, createAppState } from '../core/state';
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
 
 let writes = 0;
+/** Runs while the project file is written. */
+let duringWrite: () => Promise<void> = async () => {};
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (command: string, args: { paths?: string[] }) => {
     if (command === 'project_file_times') return args.paths ? args.paths.map(() => null) : [null];
-    if (command === 'write_text_file') writes++;
+    if (command === 'write_text_file') {
+      writes++;
+      await duringWrite();
+    }
   },
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => 'C:/a/b.tessel' }));
@@ -29,7 +34,8 @@ let lib: FakeLibrary;
 
 beforeEach(() => {
   writes = 0;
-  lib = new FakeLibrary();
+  duringWrite = async () => {};
+  lib =new FakeLibrary();
   lib.put(location, ROCK);
   services.textureLibrary = lib;
   useApp.setState(createAppState(), true);
@@ -55,18 +61,47 @@ describe('saveAllDocuments with a skipped library painting', () => {
     const result = await saveAllDocuments();
     expect(writes).toBe(1);
     expect(useApp.getState().docs[id].dirty).toBe(true);
-    expect(result).toMatchObject({ status: 'incomplete', failed: [], textures: [expect.stringContaining('rock')] });
+    expect(result).toMatchObject({ status: 'incomplete', failed: [], unsaved: ['b'], textures: [], keptUnsaved: [{ name: 'b', textures: [expect.stringContaining('rock')] }] });
     expect(mayQuitAfterSave(result, [], [])).toBe(false);
+    const { en } = await import('../i18n/en');
+    const { de } = await import('../i18n/de');
+    for (const [texts, label] of [[en.crash, 'Write to the library file'], [de.crash, 'In die Bibliotheksdatei schreiben']] as const) {
+      const message = describeSaveResult(result, texts);
+      expect(message).toContain('rock');
+      expect(message).toContain(label);
+    }
     expect(describeSaveResult(result, getT().crash)).toContain('rock');
     expect(lib.files.get(location)!.data).toBe(NEW);
+  });
+
+  it('stays unsaved and incomplete on a second Save All (a second click), until the painting is written', async () => {
+    const id = await paintedOverNewerFile();
+    await saveAllDocuments();
+    for (let click = 0; click < 2; click++) {
+      const again = await saveAllDocuments();
+      expect(again).toMatchObject({ status: 'incomplete', unsaved: ['b'], keptUnsaved: [{ name: 'b' }] });
+      expect(useApp.getState().docs[id].dirty).toBe(true);
+    }
+    await execute('library.save_texture', { id: Object.keys(useApp.getState().docs[id].state.textures)[0] });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved' });
+    expect(useApp.getState().docs[id].dirty).toBe(false);
   });
 
   it('saves a document that changed while saving once more, as before', async () => {
     await execute('scene.add_primitive', { type: 'cube' });
     const id = activeDoc(useApp.getState()).id;
-    useApp.setState((app) => ({ docs: { ...app.docs, [id]: { ...app.docs[id], dirty: true } } }));
+    await execute('document.mark_saved', { id, filePath: 'C:/a/b.tessel' });
+    await execute('scene.add_primitive', { type: 'cube' });
+    expect(useApp.getState().docs[id].dirty).toBe(true);
+    let changed = false;
+    duringWrite = async () => {
+      if (changed) return;
+      changed = true;
+      await execute('scene.add_primitive', { type: 'cube' });
+    };
     await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved' });
-    expect(writes).toBe(1);
+    expect(writes).toBe(2);
+    expect(useApp.getState().docs[id].dirty).toBe(false);
   });
 });
 

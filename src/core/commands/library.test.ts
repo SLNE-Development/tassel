@@ -277,7 +277,7 @@ describe('keeping linked textures in step', () => {
   // Changed on purpose: a file that changed outside is not overwritten by the next save either; library.save_texture writes it. The
   // document stays unsaved for the save that skipped painting it made since it was last saved, but not for a later one (its project
   // file holds the image by then; the library file is left alone and the texture keeps showing as differing).
-  it('stays unsaved after a skipped texture until it was saved once more, and library.save_texture writes it', async () => {
+  it('stays unsaved after a skipped texture on every save, until library.save_texture writes it', async () => {
     const t = await mcApp();
     const docId = t.app().activeDocId;
     const id = (await t.run('texture.add_from_library', { location: 'surf_textures:block/rock' })).id;
@@ -288,8 +288,10 @@ describe('keeping linked textures in step', () => {
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
     expect(t.app().docs[docId].dirty).toBe(true);
     const again = await t.run('document.mark_saved', {});
-    expect(again.unsavedChanges).toBeUndefined();
+    expect(again.unsavedChanges).toBe(true);
+    expect(again.unsavedTextures).toEqual([{ textureId: id, location: 'surf_textures:block/rock' }]);
     expect(again.library.skipped).toHaveLength(1);
+    expect(t.app().docs[docId].dirty).toBe(true);
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(ROCK_V2);
     await t.run('library.save_texture', { id });
     expect(lib.files.get('surf_textures:block/rock')!.data).toBe(PAINTED);

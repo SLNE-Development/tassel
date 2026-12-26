@@ -1,0 +1,25 @@
+import { execute } from '../app/store';
+import { requestCloseDoc, saveActiveDoc } from './actions';
+
+/**
+ * "Save and close" of a tab. Resolves the names of the linked textures whose skipped painting keeps the document
+ * unsaved: the tab then stays open, because closing it would lose the painting to the library file on the next open
+ * and the generic "unsaved changes" question would only lead into the same save again. Otherwise the tab is closed
+ * once it is saved (it asks again if something changed while the file was written).
+ */
+export async function saveAndCloseDoc(id: string): Promise<string[]> {
+  let kept: string[] = [];
+  // Saving works on the active document, so bring this one to the front first.
+  await execute('document.switch', { id });
+  const saved = await saveActiveDoc(false, undefined, undefined, (textures) => (kept = textures));
+  if (kept.length > 0) return kept;
+  if (saved) await requestCloseDoc(id, true);
+  return [];
+}
+
+/** "Write to the library file" for the textures `saveAndCloseDoc` named, then saves and closes again. */
+export async function writeKeptAndClose(id: string, textures: readonly string[]): Promise<string[]> {
+  await execute('document.switch', { id });
+  for (const texture of textures) await execute('library.save_texture', { id: texture });
+  return saveAndCloseDoc(id);
+}
