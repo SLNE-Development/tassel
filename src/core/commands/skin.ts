@@ -5,6 +5,8 @@ import { transformMatrix } from '../modifiers/boolean';
 import { REFS_HINT, resolveObjectId, resolveObjectIds } from '../refs';
 import { invert, transformPoint } from '../rig/pose';
 import { findBone, requireArmature, requireBone, tidy } from '../rig/model';
+import { mirrorBoneMap } from '../rig/mirrorNames';
+import { applyStroke, MAX_STROKE_POINTS, maxStrokePoints, meshDiagonal, strokeModes } from '../rig/weightPaint';
 import { envelopeWeights, influencesOf, noWeights, normalizeWeights, packInfluences, remapWeights } from '../rig/weights';
 import type { AutoWeightsReport } from '../rig/autoWeights';
 import { baseWeights, peekAutoWeights, prepareAutoWeights, reportNotes, takeAutoWeights, type AutoWeightsRequest } from '../rig/autoWeightsJob';
@@ -330,6 +332,46 @@ export const skinCommands = [
         updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...Object.fromEntries(todo.map((r) => [r.id, withWeights(s.objects[r.id], r.weights)])) } }));
       }
       return { meshes: result.map((r) => ({ id: r.id, name: state.objects[r.id].name, changed: r.changed })) };
+    },
+  }),
+  defineCommand({
+    id: 'skin.paint_stroke',
+    title: 'Gewichtspinsel',
+    description:
+      'One brush stroke of weight painting on a bound mesh, as ONE undo step. `points` are positions on the mesh\'s REST surface in its local space (meters, x y z; the same numbers as the mesh\'s positions), in stroke order: the stroke does not depend on the pose, the same call gives the same weights in any pose. ' +
+      'Every point stamps a round brush of `radius` meters (smooth falloff, full at the centre, 0 at the rim) on the vertices around it, changing them by `strength` x falloff: "add" raises the weight of `bone`, "subtract" lowers it, "replace" moves it towards the value `strength` (1 = full, 0 = none), "smooth" blends every bone\'s weight towards the average of the vertex and its neighbours (`bone` is not used). ' +
+      'The other bones are scaled so that each vertex still adds up to 1 (at most 4 bones per vertex, the strongest are kept): weights are always normalised or empty, so a bone that is alone on a vertex has all of it (the first stroke on an unweighted vertex gives the bone weight 1 there, whatever the strength; "subtract" leaves a lone bone at 1 unless another unlocked bone can take the share). Bones in `locked` (names or ids of this armature, unknown ones are an error) are never changed. `bone` must deform. `radius` is cut to the mesh\'s bounding-box diagonal; a stroke with too many points for the mesh size (points x vertices, more with mirror or smooth) is refused: split it, and so is a stroke whose brush reaches too many vertices in all (use a smaller radius). With `mirror` every stamp is repeated across the local X plane (x -> -x) for the bone\'s counterpart (Arm.L <-> Arm.R); a bone without one (on the centre line) is painted on both sides. ' +
+      'Space the points about 0.3 x radius apart or closer (the app does this for you). Example: { meshId: "Arm", bone: "Forearm", points: [[0.3, 0, 0], [0.4, 0, 0]], radius: 0.1, strength: 0.5, mode: "add" }. Returns the number of vertices changed.',
+    params: z.object({
+      meshId: meshRef,
+      bone: z.string().optional().describe('The bone painted with: its name or id. Needed for add, subtract and replace; "smooth" ignores it.'),
+      points: z.array(z.tuple([z.number().finite(), z.number().finite(), z.number().finite()])).min(1).max(MAX_STROKE_POINTS),
+      radius: z.number().positive().finite().describe('Brush radius in meters of the mesh\'s local space.'),
+      strength: z.number().min(0).max(1).default(0.5),
+      mode: z.enum(strokeModes).default('add'),
+      mirror: z.boolean().default(false),
+      locked: z.array(z.string()).optional().describe('Bones (names or ids) whose weights stay as they are.'),
+    }),
+    run(ctx, p) {
+      const state = docState(ctx);
+      const { obj, armature, weights } = boundMesh(state, p.meshId);
+      if (p.mode !== 'smooth' && p.bone === undefined) throw new Error('`bone` is needed for the modes add, subtract and replace');
+      const bone = p.bone === undefined ? undefined : requireBone(armature, p.bone);
+      if (bone?.deform === false) throw new Error(`"${bone.name}" does not deform (a control bone), so painting weights for it moves nothing. Paint with a deforming bone`);
+      const counterpart = p.mirror && bone ? mirrorBoneMap(armature).get(bone.id) : undefined;
+      // A name that is no bone of the armature is an error, not a bone that stays unlocked unnoticed.
+      const locked = new Set((p.locked ?? []).map((ref) => requireBone(armature, ref).id));
+      const count = obj.mesh.positions.length / 3;
+      const most = maxStrokePoints(count, p.mode, p.mirror);
+      if (p.points.length > most) throw new Error(`A stroke of ${p.points.length} points is too much for a mesh of ${count} vertices in mode ${p.mode}${p.mirror ? ' with mirror' : ''} (at most ${most}); split it into several strokes`);
+      // A brush larger than the mesh reaches the same vertices as one that just covers it.
+      const radius = Math.min(p.radius, meshDiagonal(obj.mesh.positions));
+      const { weights: next, changed } = applyStroke(
+        { positions: obj.mesh.positions, faces: obj.mesh.faces, weights, bone: bone?.id, mirrorBone: counterpart, radius, strength: p.strength, mode: p.mode, mirror: p.mirror, locked },
+        p.points,
+      );
+      if (changed.length > 0) updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [obj.id]: withWeights(s.objects[obj.id], next) } }));
+      return { id: obj.id, ...(bone ? { bone: bone.name } : {}), changed: changed.length, ...(counterpart ? { mirroredBone: armature.bones.find((b) => b.id === counterpart)?.name } : {}) };
     },
   }),
 ].map((c): AnyCommand => ({ ...c, formats: FREE_ONLY }));

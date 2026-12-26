@@ -8,6 +8,7 @@ import { parentingDe } from './parenting.de';
 import { rigDe } from './rig.de';
 import { studioDe } from './studio.de';
 import { viewportNoticesDe } from './viewportNotices.de';
+import { weightPaintDe } from './weightPaint.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1857,6 +1858,8 @@ export const de = {
   parenting: parentingDe,
   /** Armatur: Pose-Modus und Knochen bearbeiten (rig.de.ts). */
   rig: rigDe,
+  /** Gewichte malen im Malen-Arbeitsbereich (weightPaint.de.ts). */
+  weightPaint: weightPaintDe,
   /** Clip-Leiste der Timeline (clips.de.ts). */
   clips: clipsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */

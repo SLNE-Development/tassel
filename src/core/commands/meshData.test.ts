@@ -328,7 +328,7 @@ const others = ids(`
   armature.create armature.get armature.add_bones armature.update_bones armature.rename_bone armature.delete_bones armature.set_root_bone
   armature.enter armature.exit armature.select_bones
   pose.set pose.get pose.reset
-  skin.bind skin.unbind skin.get_weights skin.set_weights skin.normalize skin.auto_weights skin.apply_auto_weights
+  skin.bind skin.unbind skin.get_weights skin.set_weights skin.normalize skin.paint_stroke skin.auto_weights skin.apply_auto_weights
   anim.set_range anim.set_key anim.delete_key anim.clear anim.shift_keys anim.add_motion anim.follow_path
   anim.set_camera_key anim.delete_camera_key anim.camera_orbit anim.get anim.evaluate anim.set_pose
   anim.move_key anim.show anim.hide anim.set_hold_before anim.preset anim.timeline anim.check anim.clear_warnings

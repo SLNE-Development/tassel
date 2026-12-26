@@ -67,7 +67,7 @@ class Known {
 
 /** Parameter keys that hold references, per kind; `list` keys hold arrays of references. */
 const OBJECT_LISTS = ['ids', 'objectIds', 'onlyIds', 'hideIds', 'sourceIds', 'includeIds', 'highlight'];
-const OBJECT_SINGLE = ['objectId', 'targetId', 'parentObjectId', 'armatureId'];
+const OBJECT_SINGLE = ['objectId', 'targetId', 'parentObjectId', 'armatureId', 'meshId'];
 const GROUP_SINGLE = ['groupId', 'targetGroupId', 'parentId'];
 const GROUP_LISTS = ['groupIds'];
 const MATERIAL_SINGLE = ['materialId'];
