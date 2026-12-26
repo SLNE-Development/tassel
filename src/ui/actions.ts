@@ -11,6 +11,8 @@ import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
 import { activeFormat } from './format';
 import { runOp } from './live';
+import { cancelKnife, confirmKnife, removeLastKnifePoint, startKnife } from './knifeTool';
+import { cancelSlide, confirmSlide, slideActive, startSlide } from './slideTool';
 import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
 import { paintActions } from './paint/paintActions';
@@ -117,6 +119,24 @@ const meshOp = (id: string, title: Text, command: string, keys?: readonly string
     command,
     run: () => runOp(command, params, panelTitle),
   });
+
+const toolActive = () => useUi.getState().knife !== null || useUi.getState().slide !== null;
+
+/**
+ * Starts the knife or the slide. One that runs is ended first: the slide is kept (it is a finished change), the knife
+ * dropped (nothing was cut yet). A button that still has the focus from a click would take Enter for itself.
+ */
+async function runTool(start: () => void): Promise<void> {
+  if (slideActive()) await confirmSlide();
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+  start();
+}
+
+/** Enter: the knife cuts, the slide stays. */
+const confirmTool = () => (slideActive() ? confirmSlide() : confirmKnife());
+
+/** Escape: the knife is dropped, the slide taken back. */
+const cancelTool = () => (slideActive() ? cancelSlide() : cancelKnife());
 
 /** "Verschmelzen: Mitte" is just "Verschmelzen" in the panel, which shows the rest as a field. */
 const mergeOp = (id: string, title: Text, command: string, params?: Record<string, unknown>): Action =>
@@ -256,6 +276,16 @@ export const actions: readonly Action[] = [
   mergeOp('mesh.merge_first', (t) => t.actions.mergeFirst, 'mesh.merge', { at: 'first' }),
   mergeOp('mesh.merge_last', (t) => t.actions.mergeLast, 'mesh.merge', { at: 'last' }),
   mergeOp('mesh.merge_by_distance', (t) => t.actions.mergeByDistance, 'mesh.merge_by_distance'),
+  meshOp('mesh.dissolve', (t) => t.actions.dissolve, 'mesh.dissolve', ['Ctrl+X']),
+  meshOp('mesh.connect', (t) => t.actions.connect, 'mesh.connect', ['J']),
+  meshOp('mesh.bridge', (t) => t.actions.bridge, 'mesh.bridge'),
+  meshOp('mesh.rip', (t) => t.actions.rip, 'mesh.rip', ['V']),
+  // The interactive tools: they start here, the viewport (viewport/editTools.ts) feeds them with clicks.
+  action({ id: 'mesh.knife', title: (t) => t.actions.knife, group: 'mesh', keys: ['K'], when: 'edit', command: 'mesh.knife', run: () => runTool(startKnife) }),
+  action({ id: 'mesh.slide', title: (t) => t.actions.slide, group: 'mesh', when: 'edit', command: 'mesh.slide', run: () => runTool(startSlide) }),
+  action({ id: 'mesh.tool_confirm', title: (t) => t.actions.toolConfirm, group: 'mesh', keys: ['Enter'], when: 'edit', hidden: true, available: toolActive, run: confirmTool }),
+  action({ id: 'mesh.tool_cancel', title: (t) => t.actions.toolCancel, group: 'mesh', keys: ['Escape'], when: 'edit', hidden: true, available: toolActive, run: cancelTool }),
+  action({ id: 'mesh.tool_back', title: (t) => t.actions.toolBack, group: 'mesh', keys: ['Backspace'], when: 'edit', hidden: true, available: () => useUi.getState().knife !== null, run: removeLastKnifePoint }),
   meshOp('mesh.fill', (t) => t.actions.fill, 'mesh.fill', ['F']),
   meshOp('mesh.flip_normals', (t) => t.actions.flipNormals, 'mesh.flip_normals'),
   meshOp('mesh.delete', (t) => t.actions.delete, 'mesh.delete', ['X', 'Delete']),
