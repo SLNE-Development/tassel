@@ -4,6 +4,7 @@ vi.mock('../../imaging', async () => {
   const { createImagingService } = await import('../../imaging/service');
   return { imaging: createImagingService() };
 });
+vi.mock('../toast', async (importOriginal) => ({ ...(await importOriginal<typeof import('../toast')>()), notifyInfo: vi.fn() }));
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
 
 import { execute, selectDocState, services, useApp } from '../../app/store';
@@ -12,6 +13,9 @@ import { imaging } from '../../imaging';
 import { decodePng, encodePng } from '../../imaging/png';
 import { fromBase64, toBase64 } from '../../io/bytes';
 import { commitAdjust, openAdjustPreview } from './adjustPreview';
+import { de } from '../../i18n/de';
+import { en } from '../../i18n/en';
+import { notifyInfo } from '../toast';
 import { pixelSession } from './pixelSession';
 import { usePixel } from './pixelStore';
 
@@ -45,6 +49,7 @@ async function open() {
 }
 
 beforeEach(async () => {
+  vi.mocked(notifyInfo).mockClear();
   pixelSession.show(null);
   services.imaging = imaging;
   useApp.setState(createAppState(), true);
@@ -97,6 +102,37 @@ describe('an adjustment dialog while the texture changes', () => {
     const textures = state().textures;
     await preview.commit();
     expect(state().textures).toBe(textures);
+  });
+});
+
+describe('the notice when the dialog closes itself', () => {
+  const told = () => vi.mocked(notifyInfo).mock.calls.map(([title]) => title);
+
+  it.each([
+    ['a layer is added on top', async (a: string) => void (await execute('paint.add_layer', { textureId: a, name: 'one' }))],
+    ['the texture changes its size', async (a: string) => void (await execute('paint.transform', { textureId: a, transform: { op: 'resize', width: 16, height: 16, mode: 'canvas' } }))],
+  ])('is shown once when %s from outside', async (_name, change) => {
+    const { a, gone } = await open();
+    await change(a);
+    expect(gone).toHaveBeenCalledOnce();
+    expect(told()).toHaveLength(1);
+    expect([en.pixel.panel.adjustClosed, de.pixel.panel.adjustClosed]).toContain(told()[0]);
+  });
+
+  it('is not shown when the user chooses another texture', async () => {
+    const { gone } = await open();
+    usePixel.setState({ textureId: await addTexture('b') });
+    expect(gone).toHaveBeenCalledOnce();
+    expect(told()).toEqual([]);
+  });
+
+  it('is not shown after OK or Cancel', async () => {
+    const ok = await open();
+    await ok.preview.commit();
+    expect(told()).toEqual([]);
+    const cancel = await open();
+    cancel.preview.close();
+    expect(told()).toEqual([]);
   });
 });
 
