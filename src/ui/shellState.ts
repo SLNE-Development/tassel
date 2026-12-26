@@ -13,7 +13,6 @@ import { withDoc } from '../core/state';
 import { sameFileContent } from '../core/savedState';
 import type { Doc, DocState, Texture } from '../core/types';
 import { getT } from '../i18n';
-import { shortcutLabel } from './actions';
 import { notifyInfo } from './toast';
 
 /** Tabs that can be reopened, the most recently closed last. */
@@ -113,7 +112,11 @@ export function copySelection(): void {
 
 /** Ctrl+V: adds what Ctrl+C took to the active document (also another one). */
 export async function pasteClipboard(): Promise<unknown> {
-  if (!objectClipboard()) return notifyInfo(getT().shell.clipboardEmpty(shortcutLabel('edit.copy')));
+  if (!objectClipboard()) {
+    // Loaded here, not at the top: the action list pulls in the whole UI, which this module must not need.
+    const { shortcutLabel } = await import('./actions');
+    return notifyInfo(getT().shell.clipboardEmpty(shortcutLabel('edit.copy')));
+  }
   const result = (await execute('scene.paste_from', {})) as { warnings?: string[] } | undefined;
   // What could not be carried over; the texts come from the command, like error messages.
   if (result?.warnings?.length) notifyInfo(getT().shell.pasteNotes(result.warnings.length), result.warnings.join(' '));
