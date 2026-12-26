@@ -468,49 +468,6 @@ fn file_import_and_open_forward_the_document() {
 }
 
 #[test]
-fn file_open_and_export_leave_factory_sidecars_alone() {
-  let dir = TempDir::new("factory");
-  let model = dir.file("crusher.json", r#"{"elements":[]}"#);
-  let sidecar = dir.file("crusher.factory.json", r#"{"schema_version":1}"#);
-
-  // A model with a sidecar next to it opens as a plain Java model.
-  let mock = Mock::new();
-  let output = call(&mock, "file_open", json!({ "path": model }));
-  assert!(!output.is_error, "{}", output.value);
-  let params = params_of(&mock, "document.import_java");
-  assert_eq!(params["json"], r#"{"elements":[]}"#);
-  assert_eq!(params["name"], "crusher");
-  assert!(params.get("sidecar").is_none(), "{params}");
-
-  // The sidecar itself is refused before anything reaches the editor, with or without its model.
-  let lonely = dir.file("lonely.Factory.JSON", "{}");
-  for (path, name) in [(&sidecar, "crusher.json"), (&lonely, "lonely.json")] {
-    let mock = Mock::new();
-    let message = error_of(&call(&mock, "file_open", json!({ "path": path })));
-    assert!(message.contains("no longer supports") && message.contains(&format!("Open the model \"{name}\"")), "{message}");
-    assert!(mock.calls().is_empty());
-  }
-
-  // Exporting over a model writes the model only; a sidecar in the editor's answer is ignored.
-  dir.file("crusher.json", "{}");
-  let mock = Mock::with(|command, _| {
-    (command == "export.file").then(|| Ok(json!({ "format": "json", "text": "{\"elements\":[]}", "sidecar": { "text": "{\"schema_version\":2}" } })))
-  });
-  let output = call(&mock, "file_export", json!({ "path": model }));
-  assert!(!output.is_error, "{}", output.value);
-  assert_eq!(output.value["files"], json!([model]));
-  assert_eq!(std::fs::read_to_string(&model).unwrap(), r#"{"elements":[]}"#);
-  assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), r#"{"schema_version":1}"#);
-
-  // A sidecar name is no export target.
-  let mock = Mock::new();
-  let message = error_of(&call(&mock, "file_export", json!({ "path": sidecar })));
-  assert!(message.contains("Export to \"crusher.json\""), "{message}");
-  assert!(mock.calls().is_empty());
-  assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), r#"{"schema_version":1}"#);
-}
-
-#[test]
 fn unknown_tools_and_frontend_tools() {
   let mock = Mock::new();
   assert!(error_of(&call(&mock, "scene_nope", json!({}))).contains("Unknown tool \"scene_nope\". Use tools/list"));
@@ -558,18 +515,6 @@ fn text_files_are_decoded() {
   assert!(files::decode_text(&[0xff, 0xfe, 0x00, 0xd8]).is_err());
   assert!(files::decode_text(&[0xc3, 0x28]).is_err());
   assert_eq!(files::decode_text(b"").unwrap(), "");
-}
-
-#[test]
-fn file_open_passes_on_what_the_project_file_loses() {
-  let dir = TempDir::new("open-warnings");
-  let file = dir.file("old.tessel", "{}");
-  let mock = Mock::with(|command, _| {
-    (command == "files.open_project").then(|| Ok(json!({ "id": "doc9", "name": "old", "warnings": ["The zoom chain was dropped."] })))
-  });
-  let output = call(&mock, "file_open", json!({ "path": file }));
-  assert!(!output.is_error, "{}", output.value);
-  assert_eq!(output.value["warnings"], json!(["The zoom chain was dropped."]));
 }
 
 #[test]

@@ -113,10 +113,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         warnings). Its parent model chain is found the same way and shown read-only (see minecraft_get_parent, \
         minecraft_merge_parent, minecraft_hide_parent). A .bbmodel becomes a Minecraft Java document (Java \
         Block/Item projects) or a free document; what could not be imported (animations, locators, ...) is listed \
-        in dropped. Data of features Tessel no longer supports is dropped when a .tessel file is opened and \
-        listed in warnings; saving the document then removes it from the file for good. Item model definitions (assets/<namespace>/items/<id>.json) and factory sidecars \
-        (<name>.factory.json) are not supported; to open a model that has a sidecar next to it, pass the model \
-        itself. Returns \
+        in dropped. Item model definitions (assets/<namespace>/items/<id>.json) are not supported. Returns \
         { opened, path, id, name, active } (plus activated: true for a project that was open already): id is the \
         document's id, to be passed as documentId to other \
         tools. By default the visible tab switches to it; with activate: false it opens in the background and \
@@ -152,8 +149,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         greyscale alpha images <name>_<texture>_alpha.png), .stl (binary, triangles only, for 3D \
         printing), .ply (binary, triangles with normals and UVs), .usdz (USD archive for AR viewers) or .json (a \
         Minecraft Java block/item model; only from Minecraft Java documents, written for their target version with \
-        every element whose export flag is on; texture images are not written; names ending in .factory.json are \
-        refused). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
+        every element whose export flag is on; texture images are not written). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
         written in world space. Set selectionOnly to export just the selected objects. .glb and .gltf contain the \
         keyframe animation of the document as one glTF animation per clip, named after the clip (position, rotation, \
         scale and visibility of objects, the duration of a clip is frameCount / fps); clips limits them to the given \
@@ -759,11 +755,6 @@ impl<'a> ExportArgs<'a> {
     }
     if !files::EXPORT_EXTENSIONS.contains(&format.as_str()) {
       return Err(format!("Cannot export to .{format}. Supported export formats: {EXPORT_FORMATS}."));
-    }
-    if let Some(model) = files::factory_model_name(path) {
-      return Err(format!(
-        "Cannot export to \"{path}\": .factory.json files hold the machine data of factory models, which Tessel no longer supports and does not overwrite. Export to \"{model}\" instead."
-      ));
     }
     Ok(Self {
       path,
