@@ -104,7 +104,7 @@ describe('uv.unwrap', () => {
 
   it('lscm: a closed cube is refused (nothing changes), along the seams of a box unwrap it works, as one undo step', async () => {
     const steps = doc().past.length;
-    await expect(run('uv.unwrap', { method: 'lscm' })).rejects.toThrow(/1 of 1 parts are closed \(no boundary\), e\.g\. the part with face 0\. Mark seams/);
+    await expect(run('uv.unwrap', { method: 'lscm' })).rejects.toThrow(/1 of 1 part is closed \(no boundary\), e\.g\. the part with face 0\. Mark seams/);
     expect(doc().past.length).toBe(steps);
     expect(meshOf(cube).uvs).toBeUndefined();
 

@@ -486,6 +486,8 @@ export function flattenPart(part: LscmPart, options: LscmOptions = {}): LscmFlat
   const ys = new Float64Array(3);
   let degenerate = 0;
   let used = 0;
+  /** Classes that belong to a skipped triangle. */
+  const touched = new Uint8Array(C);
   for (let t = 0; t < T * 3; t += 3) {
     if ((t & 0x3ff) === 0) shouldCancel?.();
     const [a, b, c] = [triangles[t], triangles[t + 1], triangles[t + 2]];
@@ -495,6 +497,7 @@ export function flattenPart(part: LscmPart, options: LscmOptions = {}): LscmFlat
     const area2 = sqrt3(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
     if (!(area2 > MIN_AREA2) || !(l1 > 0)) {
       degenerate++;
+      touched[a] = touched[b] = touched[c] = 1;
       continue;
     }
     used++;
@@ -522,7 +525,8 @@ export function flattenPart(part: LscmPart, options: LscmOptions = {}): LscmFlat
   }
   if (used === 0) return nothing(degenerate);
 
-  // A little umbrella Laplacian keeps the matrix positive definite where corners only touch degenerate triangles.
+  // Only where triangles were skipped: a little umbrella Laplacian on the edges that touch a class of a skipped triangle keeps
+  // the matrix positive definite there. Everywhere else the energy is exact (a regulariser everywhere bends large meshes).
   let sum = 0;
   for (let i = 0; i < m; i++) sum += diagonal[i];
   const eps = (REGULARISER * sum) / m;
@@ -535,6 +539,7 @@ export function flattenPart(part: LscmPart, options: LscmOptions = {}): LscmFlat
       continue;
     }
     for (let k = adjStart[c]; k < adjStart[c + 1]; k++) {
+      if (!touched[c] && !touched[adj[k]]) continue;
       diagonal[2 * fi] += eps;
       diagonal[2 * fi + 1] += eps;
       add(c, 0, adj[k], 0, -eps);

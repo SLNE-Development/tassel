@@ -891,7 +891,8 @@ function flipsAndOverlaps(part: LscmPart, flat: Float64Array): { flipped: number
     if (area2 < -1e-12 * extent * extent) flipped++;
     if (overlaps) continue;
     // Triangles thinner than the tolerance cover nothing.
-    const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
+    const sides = [t[2] - t[0], t[3] - t[1], t[4] - t[2], t[5] - t[3], t[0] - t[4], t[1] - t[5]];
+    const longest = Math.sqrt(Math.max(sides[0] * sides[0] + sides[1] * sides[1], sides[2] * sides[2] + sides[3] * sides[3], sides[4] * sides[4] + sides[5] * sides[5]));
     if (Math.abs(area2) <= eps * longest) continue;
     t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0);
     lookup++;
@@ -927,21 +928,23 @@ function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly 
   const refusals: string[] = [];
   if (problems.closed.length > 0) {
     refusals.push(
-      `${problems.closed.length} of ${parts.length} parts are closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
+      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part is' : 'parts are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
         'Mark seams (mesh.mark_seam, or uv.seams_from_islands after a box or smart unwrap) so that every part can be laid flat.',
     );
   }
   if (problems.handles.length > 0) {
     const [first] = problems.handles;
     refusals.push(
-      `${problems.handles.length} of ${parts.length} parts have handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
+      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part has' : 'parts have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
     );
   }
   if (refusals.length > 0) throw new Error(`The conformal unwrap needs seams. ${refusals.join(' ')}`);
 
   const stats: LscmStats = { parts: parts.length, cutEdges, degenerate: 0, flipped: 0, overlapping: 0, notes: [] };
   for (const hole of problems.holes.slice(0, MAX_NOTES)) {
-    stats.notes.push(`The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`}; add a lengthwise seam to unroll it.`);
+    stats.notes.push(
+      `The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`} (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).`,
+    );
   }
   if (problems.holes.length > MAX_NOTES) stats.notes.push(`${problems.holes.length - MAX_NOTES} more parts have holes.`);
 
@@ -957,7 +960,7 @@ function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly 
         const n = newell(mesh.positions, mesh.faces[f]);
         sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
       }
-      const length = Math.hypot(sum[0], sum[1], sum[2]);
+      const length = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
       const { flat } = turn(part.faces, length > 0 ? [sum[0] / length, sum[1] / length, sum[2] / length] : [0, 1, 0]);
       for (const f of part.faces) uvs[f] = mesh.faces[f].flatMap((v) => [flat[v * 2], flat[v * 2 + 1]]);
       stats.notes.push(`The part with face ${part.faces[0]} has no area and was projected flat.`);

@@ -249,7 +249,7 @@ describe('disc check', () => {
     const { problems, parts } = lscmParts(sphere, sphere.faces.map((_, f) => f));
     expect(parts).toHaveLength(1);
     expect(problems.closed).toEqual([{ part: 0, face: 0 }]);
-    expect(() => unwrap(sphere, { method: 'lscm' })).toThrow(/1 of 1 parts are closed \(no boundary\), e\.g\. the part with face 0\. Mark seams \(mesh\.mark_seam/);
+    expect(() => unwrap(sphere, { method: 'lscm' })).toThrow(/1 of 1 part is closed \(no boundary\), e\.g\. the part with face 0\. Mark seams \(mesh\.mark_seam/);
   });
 
   it('a sphere cut along a spanning tree of its vertices is one disc', () => {
@@ -271,7 +271,7 @@ describe('disc check', () => {
     const slit = withSeamEdges(torus, around.slice(0, 5));
     const { problems } = lscmParts(slit, slit.faces.map((_, f) => f));
     expect(problems.handles).toEqual([{ part: 0, face: 0, count: 1 }]);
-    expect(() => unwrap(slit, { method: 'lscm' })).toThrow(/1 of 1 parts have handles, e\.g\. the part with face 0 has 1 handle: add a seam across each handle/);
+    expect(() => unwrap(slit, { method: 'lscm' })).toThrow(/1 of 1 part has handles, e\.g\. the part with face 0 has 1 handle: add a seam across each handle/);
   });
 
   it('a torus cut around the tube is a ring (allowed, with a note), cut around and along it a disc', () => {
@@ -280,7 +280,7 @@ describe('disc check', () => {
     expect(found.parts[0].loops).toBe(2);
     expect(found.problems.holes).toEqual([{ part: 0, face: 0, count: 1 }]);
     const result = unwrap(ring, { method: 'lscm' });
-    expect(result.notes).toEqual(['The part with face 0 has a hole; add a lengthwise seam to unroll it.']);
+    expect(result.notes).toEqual(['The part with face 0 has a hole (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).']);
 
     const disc = withSeamEdges(torus, [...around, ...along]);
     const cutTwice = lscmParts(disc, disc.faces.map((_, f) => f));
@@ -288,6 +288,34 @@ describe('disc check', () => {
     expect(cutTwice.parts[0].loops).toBe(1);
     expect(cutTwice.parts[0].handles).toBe(0);
     expect(unwrap(disc, { method: 'lscm' }).notes).toBeUndefined();
+  });
+
+  it('counts the holes of a torus with two holes as a handle plus holes: refused; a disc with two holes is allowed and says two', () => {
+    const torus = createPrimitive('torus', { segments: 12, minorSegments: 6 });
+    // Faces 0 and 30 removed: two holes in a torus. Loops 2, genus 1.
+    const holed: PolyMesh = { positions: torus.positions, faces: torus.faces.filter((_, f) => f !== 0 && f !== 30) };
+    const found = lscmParts(holed, holed.faces.map((_, f) => f));
+    expect(found.parts[0].loops).toBe(2);
+    expect(found.parts[0].handles).toBe(1);
+    expect(found.problems.handles).toHaveLength(1);
+    expect(() => unwrap(holed, { method: 'lscm' })).toThrow(/has 1 handle: add a seam/);
+
+    // A planar grid with two quads taken out: loops 3, two holes.
+    const size = 8;
+    const grid = planarGrid(size, 0, false);
+    const keep = grid.faces.map((_, f) => f).filter((f) => ![2 * (2 * (size - 1) + 2), 2 * (2 * (size - 1) + 2) + 1, 2 * (5 * (size - 1) + 4), 2 * (5 * (size - 1) + 4) + 1].includes(f));
+    const disc: PolyMesh = { positions: grid.positions, faces: keep.map((f) => grid.faces[f]) };
+    const two = lscmParts(disc, disc.faces.map((_, f) => f));
+    expect(two.parts[0].loops).toBe(3);
+    expect(two.parts[0].handles).toBe(0);
+    expect(two.problems.holes).toEqual([{ part: 0, face: 0, count: 2 }]);
+    expect(unwrap(disc, { method: 'lscm' }).notes).toEqual(['The part with face 0 has 2 holes (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).']);
+  });
+
+  it('a flat grid of thousands of triangles maps to a similarity within 1e-8 (no regulariser where nothing is degenerate)', () => {
+    const mesh = planarGrid(40, 0.5, false); // 3,042 triangles
+    const { uvs } = flattenAll(mesh);
+    expect(lengthRatioSpread(mesh, uvs)).toBeLessThan(1e-8);
   });
 
   it('names how many parts are closed and has the whole call fail, leaving nothing half done', () => {
@@ -361,7 +389,7 @@ describe('flattening', () => {
     const tube = createTube(points, { radius: 1, segments: 32, caps: false });
     const result = unwrap(tube, { method: 'lscm' });
     expect(result.parts).toBe(1);
-    expect(result.notes).toEqual(['The part with face 0 has a hole; add a lengthwise seam to unroll it.']);
+    expect(result.notes).toEqual(['The part with face 0 has a hole (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).']);
     expect(result.flipped).toBe(0);
     expect(result.overlapping).toBe(0);
   });
