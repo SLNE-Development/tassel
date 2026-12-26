@@ -1,5 +1,5 @@
 import { useT } from '../../i18n';
-import { formatCombo, getAction } from '../actions';
+import { shortcutLabel } from '../actions';
 import { ColorField, UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
@@ -70,7 +70,7 @@ export function PaintOptions() {
   const t = useT().paint;
   const weightTarget = useWeightTarget();
   const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
-  const keys = [getAction('paint.size_down'), getAction('paint.size_up')].map((a) => formatCombo(a.keys![0])).join(' ');
+  const keys = [shortcutLabel('paint.size_down'), shortcutLabel('paint.size_up')].filter(Boolean).join(' ');
   // Painting weights: the options of the weight brush instead.
   if (weights) return <WeightOptions />;
   return (
