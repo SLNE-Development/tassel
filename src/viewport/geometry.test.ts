@@ -129,7 +129,20 @@ describe('wantsTangents', () => {
     const afterOther = reads;
     expect(wantsTangents({ ...shared, textures: {} } as DocState, textured)).toBe(false);
     expect(reads).toBeGreaterThan(afterOther);
+    const beforeNew = reads;
     expect(wantsTangents({ ...shared, materials: counted(base.materials) } as DocState, textured)).toBe(true);
+    expect(reads).toBeGreaterThan(beforeNew);
+  });
+
+  it('asks again when only the assets change (a placed asset gets a second part with a normal map)', () => {
+    const placed = object({ asset: { id: 'a' } } as unknown as Partial<SceneObject>);
+    const base = state({ normal: 't' });
+    const withParts = (parts: { name: string; materialId: string }[]) => ({ ...base, assets: { a: { id: 'a', name: 'A', parts } } }) as unknown as DocState;
+    expect(wantsTangents(withParts([{ name: 'p1', materialId: 'other' }]), placed)).toBe(false);
+    // Same materials and textures objects as before, only `assets` is new.
+    const changed = withParts([{ name: 'p1', materialId: 'other' }, { name: 'p2', materialId: 'm' }]);
+    expect(changed.materials).toBe(base.materials);
+    expect(wantsTangents(changed, placed)).toBe(true);
   });
 
   it('is on whatever the URL says, except for the dev flag that switches it off', () => {

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { commandsById } from '../core/commands';
 import type { CommandContext } from '../core/commands/registry';
 import { runCommandOn } from '../core/commands/targeting';
-import { hasOpenTransaction, startEntry } from '../core/commands/transaction';
+import { hasOpenUntrackedTransaction, startEntry } from '../core/commands/transaction';
 import { activeDoc, createAppState } from '../core/state';
 import type { AppState, Doc, DocState, Services } from '../core/types';
 
@@ -23,9 +23,12 @@ function withoutJobs(base: CommandContext): CommandContext {
   return { ...base, services: { ...base.services, uvUnwrap: null, synchronousJobs: true } };
 }
 
-/** A batch transaction, or any transaction open by hand (history.begin_transaction): later steps need the result and a rollback must take it back, so no background jobs. */
+/**
+ * A batch transaction, or an agent command while a transaction begun by hand (history.begin_transaction) is open: later steps
+ * need the result and a rollback must take it back, so no background jobs. The user's own commands keep their jobs.
+ */
 function contextFor(options: ExecuteOptions | undefined): CommandContext {
-  return options?.transaction || hasOpenTransaction() ? withoutJobs(ctx) : ctx;
+  return options?.transaction || (options?.origin === 'agent' && hasOpenUntrackedTransaction()) ? withoutJobs(ctx) : ctx;
 }
 
 /** The command currently running or queued last; null when idle. */

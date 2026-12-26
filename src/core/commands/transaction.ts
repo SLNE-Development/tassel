@@ -52,9 +52,10 @@ const open = new Map<string, Open>();
 /** The queue entry that is running now (null when idle): the begin call reads its label to switch tracking on. */
 let running: { tag: string | undefined; command: string | undefined } | null = null;
 
-/** True while any transaction is open (a batch's, or one begun by hand): its later steps may be rolled back, so no command may start a background job. */
-export function hasOpenTransaction(): boolean {
-  return open.size > 0;
+/** True while a transaction begun by hand (not labelled by a batch) is open: its later steps may be rolled back, so the agent's commands start no background job. */
+export function hasOpenUntrackedTransaction(): boolean {
+  for (const tx of open.values()) if (!tx.tracker.tracking) return true;
+  return false;
 }
 
 /** Tags and labels live in separate key spaces: a label can never be mistaken for a tag. */

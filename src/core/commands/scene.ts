@@ -413,17 +413,18 @@ export const sceneCommands = [
       const state = docState(ctx);
       // A placed asset takes its shading from the asset (syncInstance overwrites it), so a change here would be lost:
       // such objects are left out with a warning, and the call only fails when there is nothing else to change.
-      const skipped: string[] = [];
+      const refusals: string[] = [];
       const ids = targetIds(state, p.ids).filter((id) => {
         try {
           assertNotPlaced(state, state.objects[id], 'open the asset to change it', ', which decides its shading');
           return true;
         } catch (error) {
-          skipped.push(`${error instanceof Error ? error.message : String(error)} (left unchanged)`);
+          refusals.push(error instanceof Error ? error.message : String(error));
           return false;
         }
       });
-      if (ids.length === 0) throw new Error(skipped[0].replace(/ \(left unchanged\)$/, ''));
+      if (ids.length === 0) throw new Error(refusals[0]);
+      const skipped = refusals.map((message) => `${message} (left unchanged)`);
       updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
         for (const id of ids) {
