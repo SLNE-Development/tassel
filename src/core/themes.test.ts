@@ -25,7 +25,7 @@ const before = {
     viewport: {
       viewport: '#14181a', gridMinor: '#20262a', gridMajor: '#2e363a', clay: '#b9b5ae', wire: '#8e9896',
     },
-    derived: { axisLineX: '#a8474f', axisLineZ: '#3f6db3', clayDim: '#4b4e4d', wireDim: '#3d4443', editEdge: '#2c3336', editVertex: '#0d1011', editVertexRim: '#e6eaeb', caption: '#dfe4e5', highlight: '#ffb84d' },
+    derived: { axisLineX: '#a8474f', axisLineZ: '#3f6db3', clayDim: '#4b4e4d', wireDim: '#3d4443', editEdge: '#2c3336', editVertex: '#0d1011', editVertexRim: '#e6eaeb', editSeam: '#f0504a', editSharp: '#35d0e0', caption: '#dfe4e5', highlight: '#ffb84d' },
   },
   light: {
     ui: {
@@ -37,7 +37,7 @@ const before = {
     viewport: {
       viewport: '#cdccc3', gridMinor: '#c1c0b6', gridMajor: '#adaca1', clay: '#dcd8cf', wire: '#4f5859',
     },
-    derived: { axisLineX: '#c9544a', axisLineZ: '#3d76c4', clayDim: '#bab9b0', wireDim: '#a9a89e', editEdge: '#3a4245', editVertex: '#14181a', editVertexRim: '#fbfaf6', caption: '#1f2628', highlight: '#ffb84d' },
+    derived: { axisLineX: '#c9544a', axisLineZ: '#3d76c4', clayDim: '#bab9b0', wireDim: '#a9a89e', editEdge: '#3a4245', editVertex: '#14181a', editVertexRim: '#fbfaf6', editSeam: '#d12a2a', editSharp: '#0a8fa3', caption: '#1f2628', highlight: '#ffb84d' },
   },
 };
 

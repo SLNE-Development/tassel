@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { animationWarning, duplicateTracks } from '../animation';
 import { mapClips } from '../clips';
+import { shadingFields, withoutShadingFields } from '../mesh/normals';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
@@ -12,6 +13,7 @@ import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
 import { materialsOf } from '../assets/model';
+import { assertNotPlaced } from '../assets/refs';
 import { nameAllocator, newId, uniqueName } from '../state';
 import type { DocState, SceneObject, Transform, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, vec3, withWarnings, type CommandContext } from './registry';
@@ -165,7 +167,7 @@ export const sceneCommands = [
     id: 'scene.get_object',
     title: 'Objekt abfragen',
     description:
-      'Get one object: transform (WORLD space; with a parent also parentId and localTransform in the space of the parent), groupId (its group or null), materialId (its material or null; for a placed asset the first part\'s, with "materials" listing those of all parts), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
+      'Get one object: transform (WORLD space; with a parent also parentId and localTransform in the space of the parent), groupId (its group or null), materialId (its material or null; for a placed asset the first part\'s, with "materials" listing those of all parts), base mesh statistics and local bounding box, its modifiers, smooth shading flag (with autoSmooth and weightedNormals when set), and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
     params: z.object({ id: objectRef, includeMesh: z.boolean().default(false) }),
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
@@ -178,6 +180,7 @@ export const sceneCommands = [
         ...summary(state, obj),
         boundingBox: boundingBox(obj.mesh),
         smooth: obj.smooth,
+        ...shadingFields(obj),
         modifiers: obj.modifiers,
         evaluated: meshStats(evaluated.mesh),
         errors: evaluated.errors,
@@ -396,15 +399,46 @@ export const sceneCommands = [
     id: 'scene.set_smooth',
     title: 'Glatt schattieren',
     description:
-      'Switch objects (defaults to the current selection) between smooth shading (averaged vertex normals) and flat shading. Only the shading changes, not the geometry.',
-    params: z.object({ ids: idsParam, smooth: z.boolean() }),
+      'Switch objects (default: the selection) between smooth shading (averaged vertex normals) and flat shading, and set how smooth normals are averaged: autoSmooth (degrees, 0-180) keeps faces that meet at a sharper angle apart, as do edges marked with mesh.mark_sharp; null removes the angle. weightedNormals weights each face by area times corner angle instead of area only, which keeps large flat faces flat next to bevels. Both only act while smooth is on. Give at least one of smooth, autoSmooth, weightedNormals. Only the shading changes, not the geometry. Objects that place an asset (and instance sets) are skipped with a warning in the result (the asset decides their shading: open it with asset.open, or for a single placed object make it independent first with asset.unlink; instance sets cannot be unlinked); the call fails only when every target is such an object. Returns { changed: ids of the objects that were changed, warnings? }.',
+    params: z.object({
+      ids: idsParam,
+      smooth: z.boolean().optional().describe('Smooth (true) or flat (false) shading.'),
+      autoSmooth: z.number().finite().min(0).max(180).nullable().optional().describe('Crease angle in degrees: faces meeting at a sharper angle keep their own normals. null removes it.'),
+      weightedNormals: z.boolean().optional().describe('Weight faces by area times corner angle (true), or by area (false).'),
+    }),
     run(ctx, p) {
-      const ids = targetIds(docState(ctx), p.ids);
+      if (p.smooth === undefined && p.autoSmooth === undefined && p.weightedNormals === undefined) {
+        throw new Error('Give at least one of smooth, autoSmooth and weightedNormals');
+      }
+      const state = docState(ctx);
+      // A placed asset takes its shading from the asset (syncInstance overwrites it), so a change here would be lost:
+      // such objects are left out with a warning, and the call only fails when there is nothing else to change.
+      const refusals: string[] = [];
+      const ids = targetIds(state, p.ids).filter((id) => {
+        try {
+          assertNotPlaced(state, state.objects[id], 'open the asset to change it', ', which decides its shading');
+          return true;
+        } catch (error) {
+          refusals.push(error instanceof Error ? error.message : String(error));
+          return false;
+        }
+      });
+      if (ids.length === 0) throw new Error(refusals[0]);
+      const skipped = refusals.map((message) => `${message} (left unchanged)`);
       updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
-        for (const id of ids) objects[id] = { ...objects[id], smooth: p.smooth };
+        for (const id of ids) {
+          const obj = objects[id];
+          // The fields are written only when set: null and false delete them.
+          const fields = {
+            ...(p.autoSmooth === undefined ? shadingFields({ autoSmooth: obj.autoSmooth }) : p.autoSmooth === null ? {} : { autoSmooth: p.autoSmooth }),
+            ...((p.weightedNormals === undefined ? obj.weightedNormals : p.weightedNormals) ? { weightedNormals: true as const } : {}),
+          };
+          objects[id] = { ...withoutShadingFields(obj), ...(p.smooth === undefined ? {} : { smooth: p.smooth }), ...fields };
+        }
         return { ...s, objects };
       });
+      return { changed: ids, ...withWarnings(skipped) };
     },
   }),
 

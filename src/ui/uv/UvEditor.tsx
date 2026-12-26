@@ -80,6 +80,7 @@ function Toolbar({ hasObject, hasUvs }: { hasObject: boolean; hasUvs: boolean })
         </MenuPopup>
       </Menu.Root>
       <ToolButton id="uv.pack" disabled={!hasUvs} />
+      <ToolButton id="uv.seams_from_islands" disabled={!hasUvs} />
       <Divider />
       {uvTools.slice(1).map((id) => (
         <ToolButton key={id} id={id} disabled={!hasUvs} />
@@ -176,6 +177,7 @@ export function UvEditor() {
               {t.uv.unwrap}
             </button>
             <p className="mt-2 text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.uv.unwrapHint}</p>
+            <p className="mt-1 text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.uv.lscmNeedsSeams}</p>
           </Empty>
         )}
       </div>

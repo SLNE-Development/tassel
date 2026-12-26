@@ -344,6 +344,14 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       const found = gltf.parser.associations.get(node);
       return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.polygons;
     },
+    edgeMarks: (node) => {
+      const found = gltf.parser.associations.get(node);
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.edges;
+    },
+    shading: (node) => {
+      const found = gltf.parser.associations.get(node);
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.shading;
+    },
   };
   const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);

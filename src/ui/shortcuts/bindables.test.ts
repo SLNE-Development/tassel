@@ -103,6 +103,8 @@ describe('the list of bindables', () => {
       'mesh.connect = mesh.connect',
       'mesh.bridge = mesh.bridge',
       'mesh.rip = mesh.rip',
+      'mesh.mark_seam = mesh.mark_seam',
+      'mesh.mark_sharp = mesh.mark_sharp',
       'mesh.fill = mesh.fill',
       'mesh.flip_normals = mesh.flip_normals',
       'mesh.delete = mesh.delete',
@@ -113,6 +115,7 @@ describe('the list of bindables', () => {
       'mesh.select_more = mesh.select_more',
       'mesh.select_less = mesh.select_less',
       'uv.pack = uv.pack',
+      'uv.seams_from_islands = uv.seams_from_islands',
       'uv.clear = uv.clear',
       'add.cuboid = cuboid.add',
       'mc.center_block = cuboid.center',
@@ -125,6 +128,16 @@ describe('the list of bindables', () => {
       'view.frame = view.frame',
     ]);
     for (const a of kit.actions.filter((x) => x.covers)) expect(kit.params.needsParams(a.command!), a.id).toBe(false);
+  });
+
+  it('lists the marking and unwrapping actions of the mesh tools, each once and none doubled by its command', () => {
+    const ids = kit.bindables().map((b) => b.id);
+    for (const id of [
+      'mesh.mark_seam', 'mesh.clear_seam', 'mesh.mark_sharp', 'mesh.clear_sharp',
+      'uv.seams_from_islands', 'uv.unwrap_smart', 'uv.unwrap_lscm',
+    ]) expect(ids.filter((x) => x === id), id).toHaveLength(1);
+    // The commands behind them have no second entry: the parameter-less ones are covered, the clearing ones are the same command with `clear`.
+    for (const command of ['mesh.mark_seam', 'mesh.mark_sharp', 'uv.seams_from_islands']) expect(ids, command).not.toContain(`cmd:${command}`);
   });
 
   it('can bind every action, and the key runs it', async () => {

@@ -76,6 +76,8 @@ function apply(preferences: Preferences): void {
     '--danger-ink': next.dangerInk,
     '--selection-ink': next.selectionInk,
     '--highlight': next.highlight,
+    '--seam': next.editSeam,
+    '--sharp': next.editSharp,
     '--pad-scale': String(sizes.densityPadding / 6),
     '--panel-gap': `${sizes.panelGap}px`,
     '--row-height': `${sizes.rowHeight}px`,

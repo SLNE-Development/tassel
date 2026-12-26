@@ -8,6 +8,7 @@ import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
 import { forgetRevisions, rememberRevision, revisionOf, sameFileContent } from '../savedState';
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
+import { clearLscmCache } from '../mesh/lscmCache';
 import { docFormats } from '../types';
 import type { AppState, Doc, DocState } from '../types';
 import { defineCommand, type CommandContext } from './registry';
@@ -164,6 +165,8 @@ export const documentCommands = [
         return { ...app, docs, docOrder, activeDocId };
       });
       forgetRevisions(doc.id);
+      // The kept conformal flattening may be that of this document's mesh: do not hold on to it.
+      clearLscmCache();
       return { closed: doc.id, activeDocId: ctx.get().activeDocId };
     },
   }),

@@ -8,6 +8,7 @@ import { lostMotionWarning } from '../followParents';
 import { convertTrack, movesObject } from '../parentKeys';
 import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
+import { shadingFields } from '../mesh/normals';
 import { boundingBox } from '../mesh/polymesh';
 import { isOutwardSolid } from '../modifiers/boolean';
 import { initModifiers } from '../modifiers/evaluate';
@@ -34,6 +35,28 @@ const overridesParam = z
   .describe(
     'Material overrides per asset part: { "<part name>": "<material id or name>" | "#rrggbb" } ("*" = every part). Part names are the asset\'s material names (asset.list shows them). A colour makes (or reuses) a material of that colour based on the part\'s own.',
   );
+
+/** The single placed assets among the given objects (default: the selection): what `asset.unlink` works on. */
+function unlinkable(state: DocState, refs: readonly string[] | undefined): string[] {
+  return (refs ? resolveObjectIds(state, refs) : [...state.selection]).filter((id) => state.objects[id].asset && !state.objects[id].instances);
+}
+
+/** An asset with several parts is unlinked into one object per part. */
+const isSplit = (asset: AssetDef): boolean => asset.parts.length >= 2;
+
+/** True if a boolean other than an intersect uses one of the objects that unlinking would split. */
+function needsSolidCheck(state: DocState, refs: readonly string[] | undefined): boolean {
+  const split = new Set(
+    unlinkable(state, refs).filter((id) => {
+      const asset = own(state.assets ?? {}, state.objects[id].asset!.id);
+      return asset && isSplit(asset);
+    }),
+  );
+  // The same objects as the loop in the command looks at: those in the order, the ones that are unlinked included.
+  return state.order.some((id) =>
+    state.objects[id].modifiers.some((m) => m.type === 'boolean' && m.operation !== 'intersect' && m.targetId !== null && split.has(m.targetId)),
+  );
+}
 
 /** Asset summary for results. */
 export function assetSummary(state: DocState, asset: AssetDef) {
@@ -411,10 +434,11 @@ export const assetCommands = [
       'Returns `unlinked` (the given objects) and `objects` (the ids of all resulting objects). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
     params: z.object({ ids: z.array(z.string()).optional() }),
     async run(ctx, p) {
-      // To tell whether the parts of a cutter are solids.
-      await initModifiers();
+      // To tell whether the parts of a cutter are solids. Loaded only for that, so that unlinking works
+      // without it otherwise; what was read before the wait is read again below.
+      if (needsSolidCheck(docState(ctx), p.ids)) await initModifiers();
       const state = docState(ctx);
-      const ids = (p.ids ? resolveObjectIds(state, p.ids) : [...state.selection]).filter((id) => state.objects[id].asset && !state.objects[id].instances);
+      const ids = unlinkable(state, p.ids);
       if (ids.length === 0) throw new Error('None of the objects is a single placed asset');
       const objects: Record<string, SceneObject> = {};
       const groups: Record<string, Group> = {};
@@ -425,7 +449,7 @@ export const assetCommands = [
       for (const id of ids) {
         const { asset: ref, ...rest } = state.objects[id];
         const asset = own(state.assets ?? {}, ref!.id);
-        if (!asset || asset.parts.length < 2) {
+        if (!asset || !isSplit(asset)) {
           // A copy of the mesh, so that editing it never touches the asset.
           objects[id] = { ...rest, mesh: { ...rest.mesh } };
           continue;
@@ -566,7 +590,7 @@ export const assetCommands = [
           const id = newId();
           const material = part.materialId ? own(state.materials, part.materialId) : undefined;
           if (material) materials[material.id] = material;
-          objects[id] = { id, name: part.name, visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: subMesh(asset.mesh, part.faceStart, part.faceCount), modifiers: [], smooth: asset.smooth, groupId: null, materialId: material ? material.id : null };
+          objects[id] = { id, name: part.name, visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: subMesh(asset.mesh, part.faceStart, part.faceCount), modifiers: [], smooth: asset.smooth, ...shadingFields(asset), groupId: null, materialId: material ? material.id : null };
           order.push(id);
         }
         const textureIds = new Set(Object.values(materials).flatMap((m) => Object.values(m.maps)));

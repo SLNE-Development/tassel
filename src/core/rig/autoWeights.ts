@@ -8,7 +8,7 @@
 import { Bvh } from '../../bake/bvh';
 import { MAX_INFLUENCES } from '../mesh/attributes';
 import type { MeshWeights, Vec3 } from '../types';
-import { dissectionOrder, Ldl } from './sparseLdl';
+import { dissectionOrder, FactorTooBigError, Ldl, NotPositiveDefiniteError } from '../linalg/sparseLdl';
 import { packInfluences } from './weights';
 
 /** What the computation accepts: about 5 s and 5M factor entries at the limits (a closed blob), and memory is the real bound. */
@@ -393,7 +393,16 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
   }
   progress(0.2, 'factorisation');
   const matrix = { rowStart: lap.rowStart, column: lap.column, value: lap.weight.map((w) => -w), diagonal: solver };
-  const factor = Ldl.factor(matrix, dissectionOrder(matrix, point, cancelled), cancelled, (share) => progress(0.2 + 0.3 * share, 'factorisation'));
+  let factor: Ldl;
+  try {
+    factor = Ldl.factor(matrix, dissectionOrder(matrix, point, cancelled), cancelled, (share) => progress(0.2 + 0.3 * share, 'factorisation'));
+  } catch (error) {
+    if (error instanceof FactorTooBigError) {
+      throw new Error(`The mesh is too tangled for automatic weights (the factorisation would need ${error.entries} entries). Use skin.bind with "envelope" or a simpler mesh.`);
+    }
+    if (error instanceof NotPositiveDefiniteError) throw new Error('The weights system is not positive definite (a degenerate mesh?)');
+    throw error;
+  }
   progress(0.5, 'diffusion');
 
   // The vertices of every bone.

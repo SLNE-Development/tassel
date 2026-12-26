@@ -1,11 +1,13 @@
 // UV unwrapping, packing and editing. Deterministic and DOM-free.
 // UVs are stored per face corner (`PolyMesh.uvs`), v pointing up, rounded to 6 decimals.
 import type { PolyMesh, Vec3 } from '../types';
+import { flattenPart, lscmParts, type LscmPart, type LscmPlan, type LscmSolved } from './lscm';
+import { lookupLscm, rememberLscm } from './lscmCache';
 import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
-import { triangleGrid } from './uvGrid';
+import { triangleTree } from './uvGrid';
 
-export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
+export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere', 'lscm'] as const;
 export type UnwrapMethod = (typeof unwrapMethods)[number];
 export type UvAxis = 'x' | 'y' | 'z';
 
@@ -13,12 +15,14 @@ export interface UnwrapOptions {
   method: UnwrapMethod;
   /** smart: largest angle in degrees (below 90) between a face normal and the normal of the face its chart started from. */
   angle?: number;
-  /** smart / box: gap between charts and to the border, as a fraction of the 0..1 square. */
+  /** smart / box / lscm: gap between charts and to the border, as a fraction of the 0..1 square. */
   margin?: number;
   /** planar: projection direction; cylinder / sphere: the axis to wrap around. */
   axis?: UvAxis;
   /** Limit the unwrap to these faces; the others keep their UVs (or get 0,0 if the mesh had none). */
   faces?: readonly number[] | null;
+  /** lscm: the faces already cut and checked by `planLscm(mesh, faces)` with the very same faces (saves doing it twice). */
+  plan?: LscmPlan;
 }
 
 export interface UvResult {
@@ -29,6 +33,18 @@ export interface UvResult {
   coverage: number;
   /** Where charts were packed: the margin really used, which is smaller than the requested one for many charts. */
   margin?: number;
+  /** lscm only: parts the faces were cut into at seams and open edges (= `charts`). */
+  parts?: number;
+  /** lscm only: edges cut because they have three or more faces or run the same way in both of theirs. */
+  cutEdges?: number;
+  /** lscm only: triangles without an area, left out of the flattening. */
+  degenerate?: number;
+  /** lscm only: triangles that came out turned the other way round than their part. */
+  flipped?: number;
+  /** lscm only: parts in which triangles cover each other. */
+  overlapping?: number;
+  /** lscm only: hints, e.g. parts with holes. */
+  notes?: string[];
 }
 
 export interface UvTransform {
@@ -123,7 +139,7 @@ function neighbours(mesh: PolyMesh, faces: readonly number[]): Map<number, numbe
  * True if two triangles (flat [u0, v0, u1, v1, u2, v2, then their bounds minU, maxU, minV, maxV, ...]) reach into
  * each other by more than `eps`; a common edge or corner does not count.
  */
-function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
+export function trianglesOverlap(a: readonly number[], b: readonly number[], eps: number): boolean {
   // Most pairs are apart already by their bounding rectangles.
   if (a[7] <= b[6] + eps || b[7] <= a[6] + eps || a[9] <= b[8] + eps || b[9] <= a[8] + eps) return false;
   // Separating axis test: they are apart if their projections onto the normal of some side do not overlap.
@@ -150,66 +166,28 @@ function trianglesOverlap(a: readonly number[], b: readonly number[], eps: numbe
 }
 
 /**
- * The faces of a projected chart that can stay in it without covering each other: starting at the first
- * face and growing over edge neighbours, a face is kept if it does not overlap a face kept before it.
+ * The faces of a chart that can stay in it without covering each other: starting at the first face and growing
+ * over edge neighbours, a face is kept if it does not overlap a face kept before it. `flat` holds u and v of each
+ * vertex of the chart, projected and turned by `chartTurner`; `bounds` are those of these points.
  */
 function withoutOverlaps(
   mesh: PolyMesh,
-  uvs: readonly (readonly number[])[],
+  flat: Float64Array,
+  [minU, maxU, minV, maxV]: readonly number[],
   chart: readonly number[],
   adjacent: ReadonlyMap<number, number[]>,
 ): number[] {
-  // The search runs on the chart turned to its smallest bounding rectangle (the UVs stay as they are): a long
-  // surface that lies at an angle would otherwise sit in the few cells along the diagonal of its rectangle.
-  const points: number[] = [];
-  for (const f of chart) points.push(...uvs[f]);
-  const angle = bestRotation(points);
-  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-
-  let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
-  let triangleCount = 0;
-  let [totalWidth, totalHeight] = [0, 0]; // of the bounding rectangles of the triangles
-  // Per face its turned triangles: [u0, v0, u1, v1, u2, v2, minU, maxU, minV, maxV, the latest lookup that compared it].
-  const faceTriangles = new Map<number, number[][]>();
-  const corners: number[] = [];
-  for (const f of chart) {
-    const uv = uvs[f];
-    corners.length = 0;
-    triangulateFaceCorners(mesh, mesh.faces[f], corners);
-    const list: number[][] = [];
-    for (let k = 0; k < corners.length; k += 3) {
-      const t: number[] = [];
-      for (let n = k; n < k + 3; n++) {
-        const [u, v] = [uv[corners[n] * 2], uv[corners[n] * 2 + 1]];
-        t.push(u * cos - v * sin, u * sin + v * cos);
-      }
-      const [left, right] = [Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4])];
-      const [bottom, top] = [Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5])];
-      t.push(left, right, bottom, top, 0);
-      list.push(t);
-      totalWidth += right - left;
-      totalHeight += top - bottom;
-      minU = Math.min(minU, left);
-      maxU = Math.max(maxU, right);
-      minV = Math.min(minV, bottom);
-      maxV = Math.max(maxV, top);
-    }
-    triangleCount += list.length;
-    faceTriangles.set(f, list);
-  }
   const extent = Math.max(maxU - minU, maxV - minV);
   if (!(extent > 0)) return [...chart]; // nothing has an area
 
   const eps = extent * 1e-6;
-  const grid = triangleGrid(minU, maxU, minV, maxV, triangleCount, totalWidth / triangleCount, totalHeight / triangleCount);
+  const tree = triangleTree(minU, maxU, minV, maxV, eps);
 
-  // Numbers the triangles that are looked up, so that a kept one found in several cells is compared once.
+  // Numbers the triangles that are looked up, so that a kept one found in several leaves is compared once.
   let lookup = 0;
-  const covers = ({ t, keys }: { t: number[]; keys: number[] }): boolean => {
+  const covers = (t: number[]): boolean => {
     lookup++;
-    for (const key of keys) {
-      const list = grid.at(key);
-      if (!list) continue;
+    for (const list of tree.near(t)) {
       for (const other of list) {
         if (other[10] === lookup) continue;
         other[10] = lookup;
@@ -223,17 +201,26 @@ function withoutOverlaps(
   const kept: number[] = [];
   const queue = [chart[0]];
   free.delete(chart[0]);
+  const corners: number[] = [];
+  // Only the faces that are reached are triangulated: a chart that winds over itself keeps few of its faces.
   for (let i = 0; i < queue.length; i++) {
     const f = queue[i];
-    const triangles: { t: number[]; keys: number[] }[] = [];
-    for (const t of faceTriangles.get(f)!) {
+    const face = mesh.faces[f];
+    corners.length = 0;
+    triangulateFaceCorners(mesh, face, corners);
+    // Turned triangles: [u0, v0, u1, v1, u2, v2, minU, maxU, minV, maxV, the latest lookup that compared it].
+    const triangles: number[][] = [];
+    for (let k = 0; k < corners.length; k += 3) {
+      const [a, b, c] = [face[corners[k]] * 2, face[corners[k + 1]] * 2, face[corners[k + 2]] * 2];
+      const t = [flat[a], flat[a + 1], flat[b], flat[b + 1], flat[c], flat[c + 1]];
       // Triangles thinner than the tolerance cover nothing.
       const longest = Math.max(Math.hypot(t[2] - t[0], t[3] - t[1]), Math.hypot(t[4] - t[2], t[5] - t[3]), Math.hypot(t[0] - t[4], t[1] - t[5]));
-      if (Math.abs(uvArea(t.slice(0, 6))) * 2 <= eps * longest) continue;
-      triangles.push({ t, keys: grid.cells(t) });
+      if (Math.abs(uvArea(t)) * 2 <= eps * longest) continue;
+      t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0);
+      triangles.push(t);
     }
     if (triangles.some(covers)) continue;
-    for (const { t, keys } of triangles) grid.add(t, keys);
+    for (const t of triangles) tree.add(t);
     kept.push(f);
     for (const other of adjacent.get(f)!) {
       if (!free.has(other)) continue;
@@ -245,6 +232,61 @@ function withoutOverlaps(
 }
 
 /**
+ * Projects the vertices of charts onto a plane and turns each chart to its smallest bounding rectangle: the
+ * overlap search runs on that (the UVs stay as they are), as a long surface that lies at an angle would otherwise
+ * sit along the diagonal of its rectangle. The points are projected once per vertex, and the order they were
+ * sorted in is kept from chart to chart: the next chart is often what was left of this one, seen from almost the
+ * same direction, and sorting points that are nearly in order takes little time.
+ *
+ * Exported for tests.
+ */
+export function chartTurner(mesh: PolyMesh): (chart: readonly number[], n: Vec3) => { flat: Float64Array; bounds: number[] } {
+  const p = mesh.positions;
+  const count = p.length / 3;
+  const flat = new Float64Array(count * 2);
+  const seen = new Int32Array(count);
+  let stamp = 0;
+  let last: number[] = []; // the vertices of the latest chart, in the order they were sorted in
+  return (chart, n) => {
+    // Vertices of this chart get `stamp - 1`, and `stamp` once they are listed.
+    stamp += 2;
+    for (const f of chart) for (const v of mesh.faces[f]) seen[v] = stamp - 1;
+    const vertices: number[] = [];
+    const list = (v: number) => {
+      if (seen[v] !== stamp - 1) return;
+      seen[v] = stamp;
+      vertices.push(v);
+    };
+    for (const v of last) list(v);
+    for (const f of chart) for (const v of mesh.faces[f]) list(v);
+
+    const [right, up] = basis(n);
+    const points: number[] = [];
+    for (const v of vertices) {
+      const [x, y, z] = [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
+      points.push(x * right[0] + y * right[1] + z * right[2], x * up[0] + y * up[1] + z * up[2]);
+    }
+    const order = vertices.map((_, i) => i);
+    const angle = bestRotation(points, order);
+    last = order.map((i) => vertices[i]);
+
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const bounds = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < vertices.length; i++) {
+      const [u, v] = [points[i * 2], points[i * 2 + 1]];
+      const [x, y] = [u * cos - v * sin, u * sin + v * cos];
+      flat[vertices[i] * 2] = x;
+      flat[vertices[i] * 2 + 1] = y;
+      bounds[0] = Math.min(bounds[0], x);
+      bounds[1] = Math.max(bounds[1], x);
+      bounds[2] = Math.min(bounds[2], y);
+      bounds[3] = Math.max(bounds[3], y);
+    }
+    return { flat, bounds };
+  };
+}
+
+/**
  * Smart charts: starting from the largest face not yet in a chart, a chart grows over edge-adjacent
  * faces whose normal is within `angle` degrees of that first face's normal. Each chart is projected
  * onto the plane of its area-weighted average normal. Faces that would cover others in that plane
@@ -252,32 +294,36 @@ function withoutOverlaps(
  */
 function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly number[], angle: number): number[][] {
   const p = mesh.positions;
-  const vectors = new Map<number, Vec3>(faces.map((f) => [f, newell(p, mesh.faces[f])]));
+  const vectors: Vec3[] = []; // by face index
+  for (const f of faces) vectors[f] = newell(p, mesh.faces[f]);
   const length = (v: Vec3) => Math.hypot(v[0], v[1], v[2]);
   let largest = 0;
-  for (const v of vectors.values()) largest = Math.max(largest, length(v));
+  // Kept per face: a surface that winds over itself asks for them again with every chart.
+  const lengths: number[] = [];
+  for (const f of faces) largest = Math.max(largest, (lengths[f] = length(vectors[f])));
   // Areas are compared in coarse steps so that rounding noise between equal faces does not decide the order.
-  const rank = new Map<number, number>(faces.map((f) => [f, largest > 0 ? Math.round((length(vectors.get(f)!) / largest) * 1e6) : 0]));
+  const rank = new Map<number, number>(faces.map((f) => [f, largest > 0 ? Math.round((lengths[f] / largest) * 1e6) : 0]));
   const seeds = [...faces].sort((a, b) => rank.get(b)! - rank.get(a)! || a - b);
   const adjacent = neighbours(mesh, faces);
   const limit = Math.cos((Math.min(Math.max(angle, 0), 89) * Math.PI) / 180) - 1e-9;
 
+  const turn = chartTurner(mesh);
   const charts: number[][] = [];
-  const done = new Set<number>();
+  const done = new Uint8Array(mesh.faces.length);
   for (const seed of seeds) {
-    if (done.has(seed)) continue;
-    const s = vectors.get(seed)!;
+    if (done[seed]) continue;
+    const s = vectors[seed];
     const sl = length(s);
     const chart = [seed];
-    done.add(seed);
+    done[seed] = 1;
     for (let i = 0; i < chart.length; i++) {
       for (const other of adjacent.get(chart[i])!) {
-        if (done.has(other)) continue;
-        const o = vectors.get(other)!;
-        const ol = length(o);
+        if (done[other]) continue;
+        const o = vectors[other];
+        const ol = lengths[other];
         // Faces without area have no direction and go along with any chart.
         if (ol > 0 && sl > 0 && (o[0] * s[0] + o[1] * s[1] + o[2] * s[2]) / (ol * sl) < limit) continue;
-        done.add(other);
+        done[other] = 1;
         chart.push(other);
       }
     }
@@ -285,26 +331,28 @@ function smartCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly
     // Project onto the average plane; if a face would be seen edge-on or from behind there, onto the seed's plane.
     let sum: Vec3 = [0, 0, 0];
     for (const f of chart) {
-      const v = vectors.get(f)!;
+      const v = vectors[f];
       sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
     }
     const sumLength = length(sum);
     const facesIt = chart.every((f) => {
-      const v = vectors.get(f)!;
-      return v[0] * sum[0] + v[1] * sum[1] + v[2] * sum[2] >= 0.05 * length(v) * sumLength;
+      const v = vectors[f];
+      return v[0] * sum[0] + v[1] * sum[1] + v[2] * sum[2] >= 0.05 * lengths[f] * sumLength;
     });
     let n: Vec3 = [0, 1, 0];
     if (sumLength > 0 && facesIt) n = [sum[0] / sumLength, sum[1] / sumLength, sum[2] / sumLength];
     else if (sl > 0) n = [s[0] / sl, s[1] / sl, s[2] / sl];
-    for (const f of chart) projectFace(mesh, uvs, f, n);
 
     // Faces left out go back into the pool. None of them was free when its turn as a seed came, so
     // they are all still ahead in `seeds`. The seed itself is always kept, so this comes to an end.
-    const kept = withoutOverlaps(mesh, uvs, chart, adjacent);
+    const { flat, bounds } = turn(chart, n);
+    const kept = withoutOverlaps(mesh, flat, bounds, chart, adjacent);
     if (kept.length < chart.length) {
-      for (const f of chart) done.delete(f);
-      for (const f of kept) done.add(f);
+      for (const f of chart) done[f] = 0;
+      for (const f of kept) done[f] = 1;
     }
+    // A face left out gets its UVs with the chart that keeps it.
+    for (const f of kept) projectFace(mesh, uvs, f, n);
     charts.push(kept.sort((a, b) => a - b));
   }
   return charts;
@@ -351,6 +399,35 @@ function boxCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly n
 export function uvCharts(mesh: PolyMesh, faces?: readonly number[] | null): number[][] {
   if (!mesh.uvs) return [];
   return islands(mesh, mesh.uvs, checkedFaces(mesh, faces));
+}
+
+/**
+ * The edges where UV islands meet: interior edges (two faces or more) at which two of the faces have different
+ * UVs at one of the ends, by the same tolerance `uvCharts` uses. Edges on the outline of the mesh are not
+ * included, nor are edges whose faces agree. Sorted, [low, high].
+ */
+export function uvSeamEdges(mesh: PolyMesh): [number, number][] {
+  const uvs = mesh.uvs;
+  if (!uvs) return [];
+  const byEdge = new Map<string, [number, number, number, number][]>();
+  mesh.faces.forEach((face, f) => {
+    for (let i = 0; i < face.length; i++) {
+      const j = (i + 1) % face.length;
+      if (face[i] === face[j]) continue;
+      const [lo, hi] = face[i] < face[j] ? [i, j] : [j, i];
+      const key = edgeKey(face[i], face[j]);
+      const entry: [number, number, number, number] = [uvs[f][lo * 2], uvs[f][lo * 2 + 1], uvs[f][hi * 2], uvs[f][hi * 2 + 1]];
+      const list = byEdge.get(key);
+      if (list) list.push(entry);
+      else byEdge.set(key, [entry]);
+    }
+  });
+  const seams: [number, number][] = [];
+  for (const [key, list] of byEdge) {
+    const differs = list.some((a, i) => list.slice(i + 1).some((b) => !a.every((x, k) => Math.abs(x - b[k]) <= SAME_UV)));
+    if (differs) seams.push(key.split(':').map(Number) as [number, number]);
+  }
+  return seams.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
 function islands(mesh: PolyMesh, uvs: readonly (readonly number[])[], faces: readonly number[]): number[][] {
@@ -402,11 +479,9 @@ function islands(mesh: PolyMesh, uvs: readonly (readonly number[])[], faces: rea
 
 // ---- Packing -----------------------------------------------------------------------------------
 
-/** Convex hull (counter-clockwise, no duplicates) of flat 2D points. */
-function convexHull(points: readonly number[]): number[] {
-  const order = Array.from({ length: points.length / 2 }, (_, i) => i).sort(
-    (a, b) => points[a * 2] - points[b * 2] || points[a * 2 + 1] - points[b * 2 + 1],
-  );
+/** Convex hull (counter-clockwise, no duplicates) of flat 2D points. Sorts `order`, the indices of the points, by x and y. */
+function convexHull(points: readonly number[], order = Array.from({ length: points.length / 2 }, (_, i) => i)): number[] {
+  order.sort((a, b) => points[a * 2] - points[b * 2] || points[a * 2 + 1] - points[b * 2 + 1]);
   const cross = (o: number, a: number, b: number) =>
     (points[a * 2] - points[o * 2]) * (points[b * 2 + 1] - points[o * 2 + 1]) -
     (points[a * 2 + 1] - points[o * 2 + 1]) * (points[b * 2] - points[o * 2]);
@@ -419,28 +494,88 @@ function convexHull(points: readonly number[]): number[] {
     out.pop();
     return out;
   };
-  const hull = [...half(order), ...half(order.reverse())];
+  const hull = [...half(order), ...half([...order].reverse())];
   return hull.flatMap((i) => [points[i * 2], points[i * 2 + 1]]);
+}
+
+/** Below this many hull points, going through all of them is quicker than the tree. */
+const LINEAR_HULL = 48;
+const HULL_LEAF = 8;
+
+/** For tests: how many hull points `supportOf` has looked at so far. */
+export const hullWork = { looked: 0 };
+
+/**
+ * For points that follow each other along a convex hull: the largest `x * a + y * b` among them, with exactly the
+ * result of trying every point. Runs of points are kept in a binary tree with their bounding rectangles. No point
+ * of a run can exceed the value at the matching corner of its rectangle, also not by rounding (rounding keeps the
+ * order of numbers), so runs whose corner is not larger than the best value so far are skipped.
+ */
+function supportOf(hull: readonly number[]): (a: number, b: number) => number {
+  const count = hull.length / 2;
+  let best = -Infinity;
+  if (count <= LINEAR_HULL || !hull.every(Number.isFinite)) {
+    return (a, b) => {
+      best = -Infinity;
+      hullWork.looked += count;
+      for (let i = 0; i < hull.length; i += 2) best = Math.max(best, hull[i] * a + hull[i + 1] * b);
+      return best;
+    };
+  }
+  let leaves = 1;
+  while (leaves * HULL_LEAF < count) leaves *= 2;
+  // Node k has the children 2k and 2k + 1; the leaf with the points from i * HULL_LEAF is node leaves + i.
+  const boxes = new Float64Array(leaves * 8);
+  for (let k = 2 * leaves - 1; k > 0; k--) {
+    let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
+    if (k >= leaves) {
+      for (let i = (k - leaves) * HULL_LEAF; i < Math.min(count, (k - leaves + 1) * HULL_LEAF); i++) {
+        minX = Math.min(minX, hull[i * 2]);
+        maxX = Math.max(maxX, hull[i * 2]);
+        minY = Math.min(minY, hull[i * 2 + 1]);
+        maxY = Math.max(maxY, hull[i * 2 + 1]);
+      }
+    } else {
+      minX = Math.min(boxes[k * 8], boxes[k * 8 + 4]);
+      maxX = Math.max(boxes[k * 8 + 1], boxes[k * 8 + 5]);
+      minY = Math.min(boxes[k * 8 + 2], boxes[k * 8 + 6]);
+      maxY = Math.max(boxes[k * 8 + 3], boxes[k * 8 + 7]);
+    }
+    boxes.set([minX, maxX, minY, maxY], k * 4);
+  }
+  // An empty rectangle has no bound.
+  const bound = (k: number, a: number, b: number): number =>
+    boxes[k * 4] > boxes[k * 4 + 1] ? -Infinity : boxes[k * 4 + (a < 0 ? 0 : 1)] * a + boxes[k * 4 + (b < 0 ? 2 : 3)] * b;
+  const search = (k: number, a: number, b: number): void => {
+    if (k >= leaves) {
+      const end = Math.min(count, (k - leaves + 1) * HULL_LEAF);
+      hullWork.looked += end - (k - leaves) * HULL_LEAF;
+      for (let i = (k - leaves) * HULL_LEAF; i < end; i++) best = Math.max(best, hull[i * 2] * a + hull[i * 2 + 1] * b);
+      return;
+    }
+    const [left, right] = [bound(2 * k, a, b), bound(2 * k + 1, a, b)];
+    const first = left >= right ? 2 * k : 2 * k + 1;
+    if (Math.max(left, right) > best) search(first, a, b);
+    if (Math.min(left, right) > best) search(first ^ 1, a, b);
+  };
+  return (a, b) => {
+    best = -Infinity;
+    search(1, a, b);
+    return best;
+  };
 }
 
 /**
  * The rotation (radians, between -45 and 45 degrees) that makes the bounding rectangle of the points
- * smallest, or 0 if the upright rectangle is already as good as the best one.
+ * smallest, or 0 if the upright rectangle is already as good as the best one. `order` as for `convexHull`.
  */
-function bestRotation(points: readonly number[]): number {
-  const hull = convexHull(points);
+function bestRotation(points: readonly number[], order?: number[]): number {
+  const hull = convexHull(points, order);
+  const support = supportOf(hull);
   const extent = (angle: number): number => {
     const [c, s] = [Math.cos(angle), Math.sin(angle)];
-    let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (let i = 0; i < hull.length; i += 2) {
-      const x = hull[i] * c - hull[i + 1] * s;
-      const y = hull[i] * s + hull[i + 1] * c;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-    return (maxX - minX) * (maxY - minY);
+    // Width and height: the smallest value is the negated largest one the other way round.
+    return (support(c, -s) + support(-c, s)) * (support(s, c) + support(-s, -c));
   };
   const upright = extent(0);
   let best = 0;
@@ -735,13 +870,203 @@ function coverage(uvs: readonly (readonly number[])[], faces: readonly number[])
   return round(Math.min(1, sum));
 }
 
+/** The triangles of a flattened part that came out turned the wrong way, and whether any two of them cover each other. */
+function flipsAndOverlaps(part: LscmPart, flat: Float64Array): { flipped: number; overlaps: boolean } {
+  const tri = part.triangles;
+  let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let c = 0; c < part.classCount; c++) {
+    minU = Math.min(minU, flat[c * 2]);
+    maxU = Math.max(maxU, flat[c * 2]);
+    minV = Math.min(minV, flat[c * 2 + 1]);
+    maxV = Math.max(maxV, flat[c * 2 + 1]);
+  }
+  const extent = Math.max(maxU - minU, maxV - minV);
+  if (!(extent > 0) || !Number.isFinite(extent)) return { flipped: 0, overlaps: false };
+  const eps = extent * 1e-6;
+  const tree = triangleTree(minU, maxU, minV, maxV, eps);
+  let flipped = 0;
+  let overlaps = false;
+  let lookup = 0;
+  for (let i = 0; i < tri.length; i += 3) {
+    const [a, b, c] = [tri[i] * 2, tri[i + 1] * 2, tri[i + 2] * 2];
+    const t = [flat[a], flat[a + 1], flat[b], flat[b + 1], flat[c], flat[c + 1]];
+    const area2 = (t[2] - t[0]) * (t[5] - t[1]) - (t[4] - t[0]) * (t[3] - t[1]);
+    if (area2 < -1e-12 * extent * extent) flipped++;
+    if (overlaps) continue;
+    // Triangles thinner than the tolerance cover nothing.
+    const sides = [t[2] - t[0], t[3] - t[1], t[4] - t[2], t[5] - t[3], t[0] - t[4], t[1] - t[5]];
+    const longest = Math.sqrt(Math.max(sides[0] * sides[0] + sides[1] * sides[1], sides[2] * sides[2] + sides[3] * sides[3], sides[4] * sides[4] + sides[5] * sides[5]));
+    if (Math.abs(area2) <= eps * longest) continue;
+    t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0);
+    lookup++;
+    for (const list of tree.near(t)) {
+      for (const other of list) {
+        if (other[10] === lookup) continue;
+        other[10] = lookup;
+        if (trianglesOverlap(t, other, eps)) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) break;
+    }
+    if (!overlaps) tree.add(t);
+  }
+  return { flipped, overlaps };
+}
+
+/** The longest list of notes about parts with holes. */
+const MAX_NOTES = 3;
+
+/**
+ * The first of three steps of a conformal unwrap (`planLscm`, `solveLscm`, `layoutLscm`; `unwrap` runs them one after the
+ * other): the faces (all if null) are cut into parts at seams and at open, non-manifold and inconsistently oriented edges
+ * (see lscm.ts) and the parts are checked. A part without a boundary or with handles cannot be laid flat: the whole call
+ * then fails and names them. Quick compared with the next step.
+ */
+export function planLscm(mesh: PolyMesh, selection?: readonly number[] | null): LscmPlan {
+  const faces = checkedFaces(mesh, selection);
+  const { parts, problems, cutEdges } = lscmParts(mesh, faces);
+  const refusals: string[] = [];
+  if (problems.closed.length > 0) {
+    refusals.push(
+      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.closed.length === 1 ? 'is' : 'are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
+        'Mark seams (mesh.mark_seam, or uv.seams_from_islands after a box or smart unwrap) so that every part can be laid flat.',
+    );
+  }
+  if (problems.handles.length > 0) {
+    const [first] = problems.handles;
+    refusals.push(
+      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.handles.length === 1 ? 'has' : 'have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
+    );
+  }
+  if (refusals.length > 0) throw new Error(`The conformal unwrap needs seams. ${refusals.join(' ')}`);
+
+  const notes: string[] = [];
+  for (const hole of problems.holes.slice(0, MAX_NOTES)) {
+    notes.push(
+      `The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`} (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).`,
+    );
+  }
+  if (problems.holes.length > MAX_NOTES) {
+    const more = problems.holes.length - MAX_NOTES;
+    notes.push(`${more} more ${more === 1 ? 'part has' : 'parts have'} holes.`);
+  }
+  return { faces, parts, cutEdges, notes };
+}
+
+/** True if the flattening of this mesh and these faces (all if null) is kept, so that an unwrap only has to pack (lscmCache.ts). */
+export function isLscmKept(mesh: PolyMesh, selection?: readonly number[] | null): boolean {
+  return lookupLscm(mesh, checkedFaces(mesh, selection)) !== undefined;
+}
+
+/** What `solveLscm` can be asked for. */
+export interface LscmSolveOptions {
+  /** Called with the share (0..1) of the whole flattening that is done, now and then. */
+  onProgress?: (share: number) => void;
+  /** Called now and then; throw from it to stop. */
+  shouldCancel?: () => unknown;
+}
+
+/**
+ * The second step: every part is flattened with LSCM (the linear systems; this is where the time goes), and the result is
+ * looked at for triangles that came out turned over and for parts that cover themselves. Depends on the geometry and the
+ * seams only, so it can be kept while the margin changes (lscmCache.ts) and can run in a worker (lscmJob.ts).
+ */
+export function solveLscm(plan: LscmPlan, options: LscmSolveOptions = {}): LscmSolved {
+  const { onProgress, shouldCancel } = options;
+  const weight = plan.parts.map((part) => part.triangles.length / 3 + 1);
+  const total = weight.reduce((a, b) => a + b, 0);
+  const flats: (Float64Array | null)[] = [];
+  let [degenerate, flipped, overlapping] = [0, 0, 0];
+  let before = 0;
+  plan.parts.forEach((part, i) => {
+    const share = weight[i] / total;
+    const result = flattenPart(part, { shouldCancel, onProgress: onProgress && ((s) => onProgress(before + s * share)) });
+    degenerate += result.degenerate;
+    before += share;
+    if (result.flat) {
+      flats.push(null);
+      return;
+    }
+    flats.push(result.uv);
+    const found = flipsAndOverlaps(part, result.uv);
+    flipped += found.flipped;
+    if (found.overlaps) overlapping++;
+  });
+  return { flats, degenerate, flipped, overlapping };
+}
+
+/** The third step's result. */
+export interface LscmLayout {
+  /** The new UVs of the unwrapped faces, by mesh face (the other entries are empty). */
+  uvs: (readonly number[])[];
+  charts: number;
+  /** The margin really used. */
+  margin: number;
+  coverage: number;
+  /** The notes of the plan and of the layout. */
+  notes: string[];
+}
+
+/**
+ * The third step: the flattened parts are given to the faces' corners and packed into 0..1 like the charts of smart (see
+ * `packCharts`). Quick compared with `solveLscm`, so a new margin only needs this.
+ */
+export function layoutLscm(mesh: PolyMesh, plan: LscmPlan, solved: LscmSolved, margin: number): LscmLayout {
+  const uvs = new Array<readonly number[]>(mesh.faces.length);
+  const notes = [...plan.notes];
+  let turn: ReturnType<typeof chartTurner> | undefined;
+  plan.parts.forEach((part, i) => {
+    const flat = solved.flats[i];
+    if (!flat) {
+      // No triangle has an area: project the part flat onto the plane of its faces.
+      turn ??= chartTurner(mesh);
+      let sum: Vec3 = [0, 0, 0];
+      for (const f of part.faces) {
+        const n = newell(mesh.positions, mesh.faces[f]);
+        sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+      }
+      const length = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+      const projected = turn(part.faces, length > 0 ? [sum[0] / length, sum[1] / length, sum[2] / length] : [0, 1, 0]).flat;
+      for (const f of part.faces) uvs[f] = mesh.faces[f].flatMap((v) => [projected[v * 2], projected[v * 2 + 1]]);
+      notes.push(`The part with face ${part.faces[0]} has no area and was projected flat.`);
+      return;
+    }
+    part.faces.forEach((f, k) => {
+      const out = new Array<number>(mesh.faces[f].length * 2);
+      for (let c = 0; c < mesh.faces[f].length; c++) {
+        const cls = part.cornerClass[part.faceStart[k] + c];
+        out[c * 2] = flat[cls * 2];
+        out[c * 2 + 1] = flat[cls * 2 + 1];
+      }
+      uvs[f] = out;
+    });
+  });
+  const charts = plan.parts.map((part) => [...part.faces]);
+  const used = packCharts(mesh, uvs, charts, margin);
+  return { uvs, charts: charts.length, margin: used, coverage: coverage(uvs, plan.faces), notes };
+}
+
 /** Creates UVs for the mesh (or for some of its faces) with the given method. */
 export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
   const faces = checkedFaces(mesh, options.faces);
   const uvs = editableUvs(mesh);
   let charts: number;
   let margin: number | undefined;
-  if (options.method === 'smart' || options.method === 'box') {
+  let stats: (Required<Pick<UvResult, 'parts' | 'cutEdges' | 'degenerate' | 'flipped' | 'overlapping'>> & { notes: string[] }) | undefined;
+  if (options.method === 'lscm') {
+    // Where the flattening of this very mesh and these faces is kept, only the packing is done again.
+    const kept = lookupLscm(mesh, faces);
+    const plan = kept?.plan ?? options.plan ?? planLscm(mesh, faces);
+    const solved = kept?.solved ?? solveLscm(plan);
+    if (!kept) rememberLscm(mesh, plan, solved);
+    const laid = layoutLscm(mesh, plan, solved, options.margin ?? 0.02);
+    for (const f of faces) uvs[f] = laid.uvs[f];
+    stats = { parts: plan.parts.length, cutEdges: plan.cutEdges, degenerate: solved.degenerate, flipped: solved.flipped, overlapping: solved.overlapping, notes: laid.notes };
+    margin = laid.margin;
+    charts = laid.charts;
+  } else if (options.method === 'smart' || options.method === 'box') {
     const list = options.method === 'smart' ? smartCharts(mesh, uvs, faces, options.angle ?? 66) : boxCharts(mesh, uvs, faces);
     margin = packCharts(mesh, uvs, list, options.margin ?? 0.02);
     charts = list.length;
@@ -749,7 +1074,15 @@ export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
     project(mesh, uvs, faces, options.method, options.axis ?? 'y');
     charts = islands(mesh, uvs, faces).length;
   }
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces), ...(margin !== undefined && { margin }) };
+  const { notes, ...counts } = stats ?? { notes: [] };
+  return {
+    mesh: { positions: mesh.positions, faces: mesh.faces, uvs },
+    charts,
+    coverage: coverage(uvs, faces),
+    ...(margin !== undefined && { margin }),
+    ...counts,
+    ...(notes.length > 0 && { notes }),
+  };
 }
 
 /** Re-packs the existing charts (connected UV islands) of the mesh, or of some of its faces, into 0..1. */

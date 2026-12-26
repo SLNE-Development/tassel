@@ -5,6 +5,7 @@
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
 import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
+import { shadingFields, shadingKey, shadingOf, withoutShadingFields } from '../mesh/normals';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { own } from '../state';
@@ -21,6 +22,8 @@ export interface AssetSource {
   readonly transform: Transform;
   readonly materialId: string | null;
   readonly smooth: boolean;
+  readonly autoSmooth?: number;
+  readonly weightedNormals?: true;
   /** The object of the document the geometry came from (set by `documentSources`). */
   readonly sourceId?: string;
 }
@@ -97,13 +100,19 @@ export function buildAsset(
   }
   // An asset mesh is shared by its placed objects, which have no skin: it carries no weights.
   const { weights: _weights, ...mesh } = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
+  const smooth = sources.length > 0 && sources.every((s) => s.smooth);
+  // One angle and weighting for the whole mesh: kept if every source has the same ones, else left out (the
+  // sharp edges they carry still apply).
+  const first = sources[0] ? shadingFields(sources[0]) : {};
+  const agree = smooth && sources.every((s) => shadingKey(shadingOf(s)) === shadingKey(shadingOf(sources[0])));
   return {
     id: base.id,
     name: base.name,
     path: base.path,
     tags: base.tags ?? [],
     mesh,
-    smooth: sources.length > 0 && sources.every((s) => s.smooth),
+    smooth,
+    ...(agree ? first : {}),
     parts,
     revision: base.revision ?? 1,
   };
@@ -127,7 +136,7 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, sourceId: origin });
+    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, ...shadingFields(obj), sourceId: origin });
   }
   return sources;
 }
@@ -181,11 +190,12 @@ export function materialsOf(state: DocState, obj: SceneObject): Set<string> {
   return new Set(shownMaterials(state, obj).filter((id): id is string => id !== null));
 }
 
-/** The object as an instance of `asset`: its mesh, smooth flag and (first part's) material follow the asset. */
+/** The object as an instance of `asset`: its mesh, shading (smooth, angle, weighting) and (first part's) material follow the asset. */
 export function syncInstance(obj: SceneObject, asset: AssetDef): SceneObject {
   const materialId = asset.parts.length > 0 ? partMaterial(asset.parts[0], obj.asset?.overrides) : null;
-  if (obj.mesh === asset.mesh && obj.smooth === asset.smooth && obj.materialId === materialId) return obj;
-  return { ...obj, mesh: asset.mesh, smooth: asset.smooth, materialId };
+  const fields = shadingFields(asset);
+  if (obj.mesh === asset.mesh && obj.smooth === asset.smooth && obj.autoSmooth === fields.autoSmooth && obj.weightedNormals === fields.weightedNormals && obj.materialId === materialId) return obj;
+  return { ...withoutShadingFields(obj), mesh: asset.mesh, smooth: asset.smooth, ...fields, materialId };
 }
 
 /** A new object that places `asset`. */
@@ -201,6 +211,7 @@ export function assetInstance(
     mesh: asset.mesh,
     modifiers: [],
     smooth: asset.smooth,
+    ...shadingFields(asset),
     groupId: fields.groupId ?? null,
     materialId: null,
     asset: { id: asset.id, ...(fields.overrides && Object.keys(fields.overrides).length > 0 ? { overrides: fields.overrides } : {}) },

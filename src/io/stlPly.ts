@@ -28,7 +28,7 @@ export function writeStl(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> 
  * (properties s and t, v up; objects without UVs get 0 0). Vertices are split where normals or UVs differ.
  */
 export function writePly(items: readonly ExportItem[]): Uint8Array<ArrayBuffer> {
-  const meshes = items.map((item) => indexedTriangles(worldMesh(item), item.smooth));
+  const meshes = items.map((item) => indexedTriangles(worldMesh(item), item.shading));
   const withUvs = meshes.some((m) => m.uvs);
   const vertexCount = meshes.reduce((sum, m) => sum + m.positions.length / 3, 0);
   const faceCount = meshes.reduce((sum, m) => sum + m.indices.length / 3, 0);

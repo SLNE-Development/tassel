@@ -1,6 +1,6 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Menu } from '@base-ui/react/menu';
-import { Eraser, FlipHorizontal2, FlipVertical2, LayoutGrid, RotateCcw, RotateCw, type LucideIcon } from 'lucide-react';
+import { Eraser, FlipHorizontal2, FlipVertical2, LayoutGrid, RotateCcw, RotateCw, ScissorsLineDashed, type LucideIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { unwrapMethods } from '../../core/mesh/uv';
@@ -17,6 +17,7 @@ export const uvIcons: Record<string, LucideIcon> = {
   'uv.flip_horizontal': FlipHorizontal2,
   'uv.flip_vertical': FlipVertical2,
   'uv.clear': Eraser,
+  'uv.seams_from_islands': ScissorsLineDashed,
 };
 
 export const uvTools = ['uv.pack', 'uv.rotate_left', 'uv.rotate_right', 'uv.flip_horizontal', 'uv.flip_vertical'] as const;
@@ -48,6 +49,7 @@ export function UvMenuItems() {
         <ActionItem id="uv.unwrap_menu" disabled />
       )}
       <ActionItem id="uv.pack" icon={uvIcons['uv.pack']} disabled={!hasUvs} />
+      <ActionItem id="uv.seams_from_islands" icon={uvIcons['uv.seams_from_islands']} disabled={!hasUvs} />
       <MenuSeparator />
       {uvTools.slice(1).map((id) => (
         <ActionItem key={id} id={id} icon={uvIcons[id]} disabled={!hasUvs} />

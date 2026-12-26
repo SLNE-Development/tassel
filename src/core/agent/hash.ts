@@ -60,6 +60,9 @@ export interface ObjectContent {
   groupId: string | null;
   materialId: string | null;
   smooth: boolean;
+  /** Auto smooth angle and weighting; hashed only when set, so that objects without them keep their hash. */
+  autoSmooth?: number;
+  weightedNormals?: boolean;
   visible: boolean;
   meta?: Readonly<Record<string, string | number | boolean>>;
 }
@@ -104,6 +107,8 @@ export function contentHash(c: ObjectContent): string {
       h.str(key).str(typeof value).str(String(value));
     }
   }
+  if (c.autoSmooth !== undefined) h.sep(10).num(c.autoSmooth);
+  if (c.weightedNormals) h.sep(11).int(1);
   return h.hex();
 }
 
@@ -126,6 +131,8 @@ export function objectHash(obj: SceneObject): string {
       groupId: obj.groupId,
       materialId: obj.materialId,
       smooth: obj.smooth,
+      autoSmooth: obj.autoSmooth,
+      weightedNormals: obj.weightedNormals,
       visible: obj.visible,
       meta: obj.meta,
     });

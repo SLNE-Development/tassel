@@ -16,6 +16,7 @@ import { packGlb } from './gltfWrite';
 import { createExporter, createImporter } from './index';
 import { fileStem, sanitizeFileName, uniqueFileName } from './names';
 import { parseObj } from './obj';
+import { edgeMarksExtra, restoreEdgeMarks } from './edgeMarks';
 import { polygonExtra, polygonLoops } from './polygons';
 import { bakeMesh, indexedTriangles } from './scene';
 import { looksSmooth, soupToPolyMesh } from './soup';
@@ -312,7 +313,9 @@ describe('export', () => {
 
     expect(json.meshes).toHaveLength(3);
     const cubePrimitive = json.meshes[kiste.mesh].primitives[0];
-    expect(Object.keys(cubePrimitive.attributes).sort()).toEqual(['NORMAL', 'POSITION', 'TEXCOORD_0']);
+    // The cube has a normal map: its tangents are written (#165).
+    expect(Object.keys(cubePrimitive.attributes).sort()).toEqual(['NORMAL', 'POSITION', 'TANGENT', 'TEXCOORD_0']);
+    expect(json.accessors[cubePrimitive.attributes.TANGENT]).toMatchObject({ type: 'VEC4', componentType: 5126, count: 24 });
     expect(json.accessors[cubePrimitive.attributes.POSITION].count).toBe(24);
     expect(json.accessors[cubePrimitive.attributes.POSITION].min).toEqual([-1, -1, -1]);
     expect(json.accessors[cubePrimitive.indices].count).toBe(36);
@@ -1195,6 +1198,154 @@ describe('polygons survive the glTF round trip', () => {
     const scene = await importer.import({ format: 'glb', name: 'm.glb', base64: glb });
     expect(scene.objects[0].mesh.faces).toEqual([[0, 1, 2]]);
     expect(scene.warnings.join(' ')).toContain('1 polygon(s) are degenerate');
+  });
+});
+
+describe('seams and sharp edges survive the glTF round trip', () => {
+  /** Every marked edge as the two positions it joins, to compare meshes whose vertices are numbered differently. */
+  const marked = (mesh: PolyMesh, name: 'seams' | 'sharp') =>
+    (mesh[name] ?? [])
+      .map(([a, b]) => [a, b].map((v) => [0, 1, 2].map((k) => Math.round(mesh.positions[v * 3 + k] * 1e4) / 1e4 || 0).join(',')).sort().join(' - '))
+      .sort();
+
+  /** A cube with box UVs (so the written vertices are split along the texture seams), seams on three edges, sharp edges on two. */
+  async function markedCube(): Promise<{ id: string; mesh: PolyMesh; glb: string }> {
+    const id = (await run('scene.add_primitive', { type: 'cube', name: 'Würfel' })).id;
+    await run('uv.unwrap', { objectId: id, method: 'box' });
+    await run('mesh.mark_seam', { objectId: id, edges: [[6, 7], [2, 6], [0, 1]] });
+    await run('mesh.mark_sharp', { objectId: id, edges: [[4, 5], [3, 7]] });
+    const glb = (await run('export.file', { format: 'glb' })).base64;
+    return { id, mesh: state().objects[id].mesh, glb };
+  }
+
+  it('notes the edges in the primitive, in the written vertices, next to the polygons', async () => {
+    const { glb, mesh } = await markedCube();
+    const { json } = glbJson(glb);
+    const tessel = json.meshes[0].primitives[0].extras.tessel;
+    expect(tessel.polygons).toEqual({ runs: [4, 6] });
+    expect(tessel.edges.seams).toHaveLength(6);
+    expect(tessel.edges.sharp).toHaveLength(4);
+    const vertices = json.accessors[json.meshes[0].primitives[0].attributes.POSITION].count;
+    expect([...tessel.edges.seams, ...tessel.edges.sharp].every((v: number) => Number.isInteger(v) && v >= 0 && v < vertices)).toBe(true);
+    expect(mesh.seams).toHaveLength(3);
+  });
+
+  it('brings them back on the same edges', async () => {
+    const { mesh, glb } = await markedCube();
+    const back = await imported({ format: 'glb', name: 'c.glb', base64: glb });
+    expect(back.mesh.faces.map((f) => f.length)).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(marked(back.mesh, 'seams')).toEqual(marked(mesh, 'seams'));
+    expect(marked(back.mesh, 'sharp')).toEqual(marked(mesh, 'sharp'));
+    expect(back.mesh.seams).toHaveLength(3);
+    expect(back.mesh.sharp).toHaveLength(2);
+  });
+
+  it('also under a mirroring parent, which reverses the faces', async () => {
+    const { mesh, glb } = await markedCube();
+    const mirroredGlb = editGlb(glb, (j) => {
+      j.nodes.push({ name: 'Spiegel', scale: [-1, 1, 1], children: [0] });
+      j.scenes[0].nodes = [j.nodes.length - 1];
+    });
+    const back = (await importer.import({ format: 'glb', name: 'c.glb', base64: mirroredGlb })).objects[0].mesh;
+    const flip = (list: string[]) => list.map((edge) => edge.split(' - ').map((p) => p.split(',').map((x, k) => (k === 0 ? String(-Number(x) || 0) : x)).join(',')).sort().join(' - ')).sort();
+    expect(marked(back, 'seams')).toEqual(flip(marked(mesh, 'seams')));
+    expect(marked(back, 'sharp')).toEqual(flip(marked(mesh, 'sharp')));
+  });
+
+  it('works for triangle meshes, which have no polygon note', async () => {
+    const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], faces: [[0, 1, 2], [1, 3, 2]], seams: [[1, 2]], sharp: [[0, 1]] };
+    const doc: DocState = {
+      ...emptyDocState,
+      objects: {
+        a: { id: 'a', name: 'Mesh', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh, modifiers: [], smooth: false, groupId: null, materialId: null },
+      },
+      order: ['a'],
+    };
+    const glb = (await exporter.export(doc, { format: 'glb' })).base64!;
+    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ tessel: { edges: { seams: [expect.any(Number), expect.any(Number)], sharp: [expect.any(Number), expect.any(Number)] } } });
+    const back = (await importer.import({ format: 'glb', name: 't.glb', base64: glb })).objects[0].mesh;
+    expect(marked(back, 'seams')).toEqual(marked(mesh, 'seams'));
+    expect(marked(back, 'sharp')).toEqual(marked(mesh, 'sharp'));
+  });
+
+  it('writes no note for a mesh without marks, and none is read from a file that has none', async () => {
+    const id = (await run('scene.add_primitive', { type: 'cube', name: 'Würfel' })).id;
+    const glb = (await run('export.file', { format: 'glb' })).base64;
+    expect(glbJson(glb).json.meshes[0].primitives[0].extras).toEqual({ tessel: { polygons: { runs: [4, 6] } } });
+    const back = await imported({ format: 'glb', name: 'c.glb', base64: glb });
+    expect('seams' in back.mesh || 'sharp' in back.mesh).toBe(false);
+    expect(state().objects[id].mesh.seams).toBeUndefined();
+  });
+
+  it('keeps them as triangle edges when the polygon note is broken', async () => {
+    const { glb, mesh } = await markedCube();
+    const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.polygons = { runs: [4, 5] }));
+    await run('document.new', {});
+    const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
+    const back = state().objects[result.objects[0].id].mesh;
+    expect(back.faces).toHaveLength(12);
+    expect(marked(back, 'seams')).toEqual(marked(mesh, 'seams'));
+    expect(marked(back, 'sharp')).toEqual(marked(mesh, 'sharp'));
+    expect(result.warnings).toHaveLength(1);
+  });
+
+  it('drops what does not fit, with a warning, and ignores a note that is not an object', async () => {
+    const { glb, mesh } = await markedCube();
+    // Two valid vertices that are opposite corners of the cube: a pair, but no edge of the mesh.
+    const written = indexedTriangles(mesh, false).positions;
+    const at = (i: number) => [...written.subarray(i * 3, i * 3 + 3)];
+    const opposite = Array.from({ length: written.length / 3 }, (_, j) => j).find((j) => at(j).every((x, k) => x === -at(0)[k]))!;
+    expect(opposite).toBeGreaterThan(0);
+    const broken: unknown[] = [
+      { seams: [0, opposite] },
+      { sharp: [0, opposite] },
+      { seams: [0] },
+      { seams: 'x' },
+      { seams: [0, 0] },
+      { seams: [0, 99999] },
+      { seams: [-1, 2] },
+      { seams: [0.5, 1] },
+      { seams: ['a', 'b'] },
+      { seams: [null, 1] },
+      { sharp: { length: 2 } },
+    ];
+    for (const edges of broken) {
+      await run('document.new', {});
+      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.edges = edges));
+      const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
+      const label = JSON.stringify(edges);
+      const mesh = state().objects[result.objects[0].id].mesh;
+      expect(mesh.faces.map((f) => f.length), label).toEqual([4, 4, 4, 4, 4, 4]);
+      expect(mesh.seams, label).toBeUndefined();
+      expect(mesh.sharp, label).toBeUndefined();
+      expect(result.warnings, label).toHaveLength(1);
+      expect(result.warnings[0], label).toContain('marked edge(s) stored in the file do not fit its mesh');
+    }
+    for (const edges of ['nope', 7, [1, 2], null]) {
+      await run('document.new', {});
+      const file = editGlb(glb, (j) => (j.meshes[0].primitives[0].extras.tessel.edges = edges));
+      const result = await run('import.file', { format: 'glb', name: 'c.glb', base64: file });
+      expect(state().objects[result.objects[0].id].mesh.seams, JSON.stringify(edges)).toBeUndefined();
+      expect(result.warnings).toEqual([]);
+    }
+  });
+
+  it('is described and read back consistently by edgeMarksExtra and restoreEdgeMarks', async () => {
+    const { mesh } = await markedCube();
+    const tris = indexedTriangles(mesh, false);
+    const note = edgeMarksExtra(mesh, tris.indices)!;
+    // A vertex of the primitive stands for the mesh vertex with its position.
+    const sourceVertices = Array.from({ length: tris.positions.length / 3 }, (_, i) => {
+      const at = [...tris.positions.subarray(i * 3, i * 3 + 3)].join();
+      return mesh.positions.findIndex((_, k) => k % 3 === 0 && [...mesh.positions.slice(k, k + 3)].join() === at) / 3;
+    });
+    const { mesh: restored, dropped } = restoreEdgeMarks({ ...mesh, seams: undefined, sharp: undefined }, note, sourceVertices);
+    expect(dropped).toBe(0);
+    expect(restored.seams).toEqual(mesh.seams);
+    expect(restored.sharp).toEqual(mesh.sharp);
+    expect(edgeMarksExtra({ ...mesh, seams: undefined, sharp: undefined }, tris.indices)).toBeNull();
+    // Indices that do not belong to the faces give no note.
+    expect(edgeMarksExtra(mesh, tris.indices.subarray(3))).toBeNull();
   });
 });
 
