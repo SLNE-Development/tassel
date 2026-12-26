@@ -866,6 +866,8 @@ export const en: Dictionary = {
       allFrames: 'All frames',
       nothingSelected: 'Nothing selected',
       nothingSelectedHint: 'Select an area of the texture first.',
+      adjustClosed: 'Adjustment closed',
+      adjustClosedHint: 'The image changed, so the adjustment no longer fits.',
       noTexture: 'No texture',
       textures: 'Textures',
       noTextures: 'This model has no texture yet',
