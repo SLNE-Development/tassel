@@ -1,4 +1,4 @@
-# Lowpo v2 – Neuerungen (Umsetzung von `lowpo_v2_anforderungen.md`)
+# Lowpo v2 – Neuerungen (Umsetzung der v2-Anforderungen)
 
 Zum Weitergeben an eine Session, die Lowpo über MCP steuert. Konventionen wie bisher (Y oben, Meter, Euler XYZ
 in Grad, `documentId` an jedem Tool). Jede Funktion hat auch eine UI; die Panels lassen sich über **Ansicht › Panels**

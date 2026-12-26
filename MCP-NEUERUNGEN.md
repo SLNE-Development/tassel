@@ -1,6 +1,6 @@
 # Lowpo 0.2.1 – Neuerungen am MCP-Server
 
-Antwort auf `Lowpo-MCP-Feedback.md`. Zum Weitergeben an eine Session, die über MCP mit Lowpo arbeitet.
+Antwort auf das MCP-Feedback. Zum Weitergeben an eine Session, die über MCP mit Lowpo arbeitet.
 Konventionen wie bisher: Y ist oben, Meter, Euler XYZ in Grad. Der Server bietet jetzt 150+ Tools.
 
 ## Das Wichtigste zuerst: so baut man jetzt schnell
