@@ -371,7 +371,7 @@ function Transparency({ material, live }: { material: Material; live: ReturnType
       {/* The mode's name ("Durchscheinend") is long: where label and menu do not share a line, the menu takes the next one. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="w-[calc(4.5rem*var(--font-scale))] shrink-0 truncate text-[calc(12px*var(--font-scale))] text-dim">{t.transparency}</span>
-        <div className="min-w-[calc(9.5rem*var(--font-scale))] flex-1">
+        <div className="min-w-[min(100%,calc(9.5rem*var(--font-scale)))] flex-1">
           <PickMenu
             label={t.transparency}
             value={mode}

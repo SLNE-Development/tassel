@@ -277,7 +277,7 @@ export function ResetButton({ label, onClick }: { label: string; onClick(): void
 
 /** The room a choice of names wants (names whole, at the text size, with the reset button); when the label's line has less, the control takes the next line. */
 function controlRoom(control: Exclude<Control, { type: 'page' }>, t: ReturnType<typeof useT>): CSSProperties | undefined {
-  if (control.type !== 'segmented') return undefined;
+  if (control.type !== 'segmented' || !control.wrap) return undefined;
   const rem = segmentedWidth(control.options.map((option) => option.title(t))) + (control.readout ? 3.5 : 0) + 2.25;
   return { minWidth: `min(100%, max(15rem, calc(${rem}rem * var(--font-scale))))` };
 }

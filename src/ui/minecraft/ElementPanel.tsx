@@ -52,7 +52,7 @@ function ToggleRow({ title, checked, onChange }: { title: string; checked: boole
   );
 }
 
-/** A tool button; `text` is what it shows when the full title ("Spiegeln X") does not fit three to a row (the title stays its name and tooltip). */
+/** A tool button; `text`, if given, is shown instead of the title (a short form where the full "Spiegeln X" does not fit three to a row). The title stays its name and tooltip. */
 function ToolButton({ action, icon, title, text }: { action: string; icon?: ReactNode; title: string; text?: string }) {
   return (
     // A long title wraps to a second line instead of being cut off.
@@ -172,14 +172,14 @@ export function ElementPanel({ id }: { id: string }) {
         <ToggleRow title={t.element.locked} checked={c.locked} onChange={(locked) => update({ locked })} />
         <ToggleRow title={t.element.export} checked={c.export} onChange={(next) => update({ export: next })} />
         <FieldRow title={t.element.color}>
-          <div role="radiogroup" aria-label={t.element.color} className="flex flex-wrap gap-1">
+          <div role="radiogroup" aria-label={t.element.color} className="flex flex-wrap gap-0.5">
             {markerColors.map((color, i) => (
               <button
                 key={color}
                 role="radio"
                 aria-checked={c.color === i}
                 aria-label={`${t.element.color} ${i + 1}`}
-                className={`size-3.5 rounded-full ring-offset-1 ring-offset-panel ${c.color === i ? 'ring-2 ring-text' : 'hover:ring-1 hover:ring-faint'}`}
+                className={`size-4 rounded-full ring-offset-1 ring-offset-panel ${c.color === i ? 'ring-2 ring-text' : 'hover:ring-1 hover:ring-faint'}`}
                 style={{ background: color }}
                 onClick={() => update({ color: i })}
               />

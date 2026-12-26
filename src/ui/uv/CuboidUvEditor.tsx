@@ -209,7 +209,7 @@ function WideRow({ title, children }: { title: string; children: React.ReactNode
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="w-[calc(4.5rem*var(--font-scale))] shrink-0 truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
-      <div className="min-w-[calc(8.5rem*var(--font-scale))] flex-1">{children}</div>
+      <div className="min-w-[min(100%,calc(8.5rem*var(--font-scale)))] flex-1">{children}</div>
     </div>
   );
 }
