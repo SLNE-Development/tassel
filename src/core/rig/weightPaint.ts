@@ -260,11 +260,11 @@ export class WeightStroke {
       for (const b of new Set([...own.keys(), ...mean.keys()])) {
         out.set(b, this.lockedIndex.has(b) ? (own.get(b) ?? 0) : (own.get(b) ?? 0) * (1 - a) + (mean.get(b) ?? 0) * a);
       }
-      // Never more than the locked bones leave.
+      // The free bones add up to what the locked bones leave (neighbours without weights pulled the sum down).
       const cap = Math.max(0, 1 - this.lockedTotal(out));
       let free = 0;
       for (const [b, w] of out) if (!this.lockedIndex.has(b)) free += w;
-      if (free > cap + EPS) for (const [b, w] of out) if (!this.lockedIndex.has(b)) out.set(b, (w * cap) / free);
+      if (free > EPS) for (const [b, w] of out) if (!this.lockedIndex.has(b)) out.set(b, (w * cap) / free);
       return [v, out];
     });
     for (const [v, vector] of next) this.work.set(v, vector);
@@ -289,10 +289,18 @@ export class WeightStroke {
     return [...touched];
   }
 
-  /** The weight of vertex `v` for bone `id` as the stroke has it now (0 for a bone it does not know). */
+  /**
+   * The weight of vertex `v` for bone `id` as the stroke would commit it now: the packed list (4 strongest, summing to 1),
+   * so the preview shows what `result()` gives (0 for a bone it does not know).
+   */
   weightOf(v: number, id: string): number {
     const i = this.bones.indexOf(id);
-    return i < 0 ? 0 : (this.read(v).get(i) ?? 0);
+    if (i < 0) return 0;
+    const w = this.work.get(v);
+    if (!w) return this.read(v).get(i) ?? 0;
+    const list = this.pack(w);
+    for (let k = 0; k + 1 < list.length; k += 2) if (list[k] === i) return list[k + 1];
+    return 0;
   }
 
   /**

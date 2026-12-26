@@ -276,6 +276,35 @@ describe('stroke as a whole', () => {
     }
   });
 
+  it('weightOf equals the result for every vertex and bone, in all modes (the preview is what is committed)', () => {
+    const { positions, faces } = strip();
+    const count = positions.length / 3;
+    const bones = ['A', 'B', 'C', 'D', 'E'];
+    const setups: Record<string, MeshWeights> = {
+      full: base().weights,
+      // The left half has no weights: smoothing and painting next to unweighted vertices.
+      unweighted: { bones: ['A', 'B'], vertices: Array.from({ length: count }, (_, v) => (v % COLUMNS < 10 ? [] : [0, 1])) },
+      // Four bones per vertex: a fifth one makes a transient 5-bone vertex.
+      four: { bones, vertices: Array.from({ length: count }, () => [0, 0.4, 1, 0.3, 2, 0.2, 3, 0.1]) },
+    };
+    for (const [name, weights] of Object.entries(setups)) {
+      for (const mode of strokeModes) {
+        for (const locked of [undefined, new Set(['A'])]) {
+          const params: StrokeParams = { positions, faces, weights, bone: 'E', mirrorBone: 'B', radius: 4, strength: 0.3, mode, mirror: true, locked };
+          const stroke = new WeightStroke(params);
+          stroke.stamp([[-3, 0, 0], [0, 0.5, 0], [2, 0, 0]]);
+          const result = stroke.result().weights;
+          for (let v = 0; v < count; v++) {
+            for (const [index, id] of result.bones.entries()) {
+              const listed = pairsOf(result.vertices[v] ?? []).find(([b]) => b === index)?.[1] ?? 0;
+              expect(stroke.weightOf(v, id), `${name} ${mode} vertex ${v} bone ${id}`).toBeCloseTo(listed, 9);
+            }
+          }
+        }
+      }
+    }
+  });
+
   it('reports the working weight of the bone while the stroke runs', () => {
     const stroke = new WeightStroke(base());
     expect(stroke.weightOf(10, 'B')).toBe(0);
