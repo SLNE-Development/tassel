@@ -38,10 +38,23 @@ export function treeFor(object: Object3D, raycaster: Raycaster): MeshBVH | null 
   return tree.bvh;
 }
 
-/** The nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`. */
-export function nearestHit(raycaster: Raycaster, objects: Object3D[]): Intersection | null {
+/**
+ * The first hit that is the painted `target` (always shown: the weight overlay covers its cut-out texels too) or that
+ * `firstShown` accepts. Only what lies in front of the target is cast through.
+ */
+export function firstShownBeforeTarget<T extends Intersection>(hits: readonly T[], target: Object3D, firstShown: (hits: readonly T[]) => T | undefined): T | undefined {
+  return hits.find((hit) => hit.object === target || firstShown([hit]) !== undefined);
+}
+
+/**
+ * Without `firstShown`, the nearest hit of the ray over all objects, the same as `intersectObjects(objects, false)[0]`.
+ * With it (the viewport's alpha-cutout-aware pick) it is the first hit, front to back, that it accepts, so cut-out points are cast through.
+ * That collects and sorts every hit of every object, which is fine for a few solids.
+ */
+export function nearestHit(raycaster: Raycaster, objects: Object3D[], firstShown?: <T extends Intersection>(hits: readonly T[]) => T | undefined): Intersection | null {
   let nearest: Intersection | null = null;
   const hits: Intersection[] = [];
+  const all: Intersection[] = [];
   for (const object of objects) {
     if (!object.layers.test(raycaster.layers)) continue;
     hits.length = 0;
@@ -53,8 +66,10 @@ export function nearestHit(raycaster: Raycaster, objects: Object3D[]): Intersect
     } else {
       object.raycast(raycaster, hits);
     }
-    for (const hit of hits) if (!nearest || hit.distance < nearest.distance) nearest = hit;
+    if (firstShown) all.push(...hits);
+    else for (const hit of hits) if (!nearest || hit.distance < nearest.distance) nearest = hit;
   }
+  if (firstShown) return firstShown(all.sort((a, b) => a.distance - b.distance)) ?? null;
   return nearest;
 }
 

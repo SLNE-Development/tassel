@@ -95,7 +95,8 @@ export function buildAsset(
     faceStart += mesh.faces.length;
     meshes.push(mesh);
   }
-  const mesh = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
+  // An asset mesh is shared by its placed objects, which have no skin: it carries no weights.
+  const { weights: _weights, ...mesh } = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
   return {
     id: base.id,
     name: base.name,

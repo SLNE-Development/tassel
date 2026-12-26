@@ -2,7 +2,7 @@
 import { Bvh } from '../bake/bvh';
 import { triangulateFaceCorners } from './mesh/polymesh';
 import { transformMatrix } from './modifiers/boolean';
-import { evaluateObject } from './modifiers/evaluate';
+import { posedMesh } from './rig/skinning';
 import { instanceWorldTransform } from './instances/model';
 import { applyMat, determinant } from './transformMath';
 import type { DocState, PolyMesh, SceneObject, Transform, Vec3 } from './types';
@@ -87,7 +87,7 @@ export function raycast(state: DocState, ids: readonly string[], origin: Vec3, d
   let best: RayHit | null = null;
   let limit = Math.min(maxDistance, 1e300);
   for (const id of ids) {
-    const { mesh } = evaluateObject(state, id);
+    const mesh = posedMesh(state, id);
     if (mesh.faces.length === 0) continue;
     const object = state.objects[id];
     // Instance sets: the ray against every visible instance (core/instances).

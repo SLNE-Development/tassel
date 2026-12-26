@@ -5,6 +5,7 @@ import { RailContent, RailGroup, railButtonClass, RailSeparator, useRailLook } f
 import { Tip } from '../Tip';
 import { useKeymapChanges } from '../useShortcutLabel';
 import { paintTools, usePaint, type PaintTool } from './paintStore';
+import { useWeightPaint, useWeightTarget } from './weightStore';
 
 const toolIcons: Record<PaintTool, LucideIcon> = { brush: Brush, eraser: Eraser, picker: Pipette };
 
@@ -14,6 +15,10 @@ export function PaintRail() {
   const look = useRailLook();
   const t = useT();
   useKeymapChanges();
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
+  // The texture brush has nothing to do while weights are painted.
+  if (weights) return null;
   return (
     <>
       <RailGroup role="radiogroup" label={t.paint.tools}>

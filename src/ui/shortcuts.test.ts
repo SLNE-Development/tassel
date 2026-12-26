@@ -66,6 +66,46 @@ describe('the shortcuts of the requirements', () => {
     expect(matchShortcut(key(event))?.id).toBe(id);
   });
 
+  it('gives the keys of pose mode and bone editing to the armature actions while their mode runs, and back afterwards', async () => {
+    const { execute } = await import('../app/store');
+    await execute('document.new', {});
+    const { id } = (await execute('armature.create', { bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })) as { id: string };
+    // An armature in object mode: Tab enters bone editing; pose mode has no default key (Ctrl+Alt+Tab is the OS's); A and X still mean the object actions.
+    expect(matchShortcut(key({ key: 'Tab', code: 'Tab' }))?.id).toBe('rig.edit_bones');
+    expect(matchShortcut(key({ key: 'Tab', code: 'Tab', ctrlKey: true, altKey: true }))).toBeUndefined();
+    expect(matchShortcut(key({ key: 'a', code: 'KeyA' }))?.id).toBe('edit.select_all');
+    expect(matchShortcut(key({ key: 'e', code: 'KeyE' }))).toBeUndefined();
+
+    await execute('armature.enter', { id, mode: 'pose', bones: ['Root'] });
+    const pose = (init: Partial<KeyboardEvent>) => matchShortcut(key(init))?.id;
+    expect(pose({ key: 'g', code: 'KeyG', altKey: true })).toBe('rig.reset_position');
+    expect(pose({ key: 'r', code: 'KeyR', altKey: true })).toBe('rig.reset_rotation');
+    expect(pose({ key: 's', code: 'KeyS', altKey: true })).toBe('rig.reset_scale');
+    expect(pose({ key: 'i', code: 'KeyI' })).toBe('rig.key_bones');
+    // K keys the selected bones (timeline.set_key does that in pose mode).
+    expect(pose({ key: 'k', code: 'KeyK' })).toBe('timeline.set_key');
+    expect(pose({ key: 'a', code: 'KeyA' })).toBe('rig.select_all');
+    expect(pose({ key: 'a', code: 'KeyA', altKey: true })).toBe('rig.select_none');
+    // Delete, X and duplicating never take the armature in a rig mode (in pose mode they only say where bones are deleted); E is for bone editing only.
+    expect(pose({ key: 'Delete', code: 'Delete' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'x', code: 'KeyX' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'D', code: 'KeyD', shiftKey: true })).toBe('rig.duplicate');
+    expect(pose({ key: 'd', code: 'KeyD', ctrlKey: true })).toBe('rig.duplicate');
+    expect(pose({ key: 'e', code: 'KeyE' })).toBeUndefined();
+
+    await execute('armature.enter', { id, mode: 'edit' });
+    expect(pose({ key: 'e', code: 'KeyE' })).toBe('rig.extrude');
+    expect(pose({ key: 'Delete', code: 'Delete' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'x', code: 'KeyX' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'p', code: 'KeyP', ctrlKey: true })).toBe('rig.parent_bones');
+    expect(pose({ key: 'g', code: 'KeyG', altKey: true })).toBeUndefined();
+    expect(pose({ key: 'i', code: 'KeyI' })).toBeUndefined();
+
+    await execute('armature.exit');
+    expect(pose({ key: 'Delete', code: 'Delete' })).toBe('edit.delete');
+    expect(pose({ key: 'e', code: 'KeyE' })).toBeUndefined();
+  });
+
   it('lets a key of the current mode win over one for every mode (Ctrl+R: loop cut in edit mode, render otherwise)', async () => {
     const { execute } = await import('../app/store');
     await execute('document.new', {});

@@ -13,7 +13,11 @@ import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Modifiers } from './Modifiers';
 import { PanelHeader } from './layout/PanelHeader';
 import { Tip } from './Tip';
+import { BoneSection } from './rig/BoneSection';
 import { ObjectExtras } from './scene/ObjectExtras';
+import { ParentSection, TransformSpaceSwitch } from './scene/ParentSection';
+import { transformIn } from './scene/parentLogic';
+import { useSpaceOf } from './scene/parentUi';
 import { elementCounts } from './StatusBar';
 import { XyzRow } from './XyzRow';
 
@@ -52,17 +56,20 @@ function NameField({ id, name }: { id: string; name: string }) {
 }
 
 function TransformRows({ id }: { id: string }) {
-  const transform = useApp((s) => selectDocState(s).objects[id]?.transform);
+  // A child shows (and edits) its values relative to its parent unless World is chosen.
+  const { space, parented } = useSpaceOf(id);
+  const transform = useApp((s) => transformIn(selectDocState(s), id, space));
   const live = useLiveEdit();
   const t = useT();
   if (!transform) return null;
   const params = (key: keyof Transform, i: number, value: number) => {
     const next = [...transform[key]] as Vec3;
     next[i] = value;
-    return { items: [{ id, [key]: next }] };
+    return { items: [{ id, [key]: next }], ...(space === 'local' ? { space } : {}) };
   };
   return (
     <div className="flex flex-col gap-1.5">
+      {parented && <TransformSpaceSwitch id={id} />}
       {rows.map(({ key, unit, step, length }) => (
         <XyzRow
           key={key}
@@ -152,13 +159,20 @@ function ObjectProperties({ id }: { id: string }) {
   const mesh = useApp((s) => selectDocState(s).objects[id]?.mesh);
   const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
   const editing = useApp((s) => selectDocState(s).edit !== null);
+  const armature = useApp((s) => selectDocState(s).objects[id]?.armature !== undefined);
+  // An empty has no mesh surface or modifiers either (what is drawn for it is a marker).
+  const empty = useApp((s) => selectDocState(s).objects[id]?.empty !== undefined);
   const t = useT();
   return (
     <div className="flex flex-col gap-4 px-3 pb-4">
       <NameField id={id} name={name} />
       {/* The transform belongs to object mode; edit mode shows what is selected in the mesh instead. */}
       {editing ? mesh && <ElementSelection mesh={mesh} /> : <TransformRows id={id} />}
-      {mesh && (
+      {/* Parent object, scale inheritance (ui/scene). */}
+      {!editing && <ParentSection id={id} />}
+      {/* The mode and the active bone of an armature (ui/rig); it has no mesh, materials or modifiers to show. */}
+      {armature && <BoneSection id={id} />}
+      {mesh && !armature && !empty && (
         <div>
           <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.surface}</h3>
           <div className="flex items-center justify-between">
@@ -167,7 +181,7 @@ function ObjectProperties({ id }: { id: string }) {
           </div>
         </div>
       )}
-      <Modifiers id={id} />
+      {!armature && !empty && <Modifiers id={id} />}
       {/* Asset, instance set and metadata (ui/scene). */}
       {!editing && <ObjectExtras id={id} />}
     </div>
@@ -179,7 +193,9 @@ export function MeshPanel() {
   const activeId = useApp((s) => selectDocState(s).activeId);
   const mesh = useApp((s) => {
     const state = selectDocState(s);
-    return state.activeId ? state.objects[state.activeId]?.mesh : undefined;
+    const object = state.activeId ? state.objects[state.activeId] : undefined;
+    // An armature or an empty has no mesh of its own (what is drawn for it is a marker).
+    return object && !object.armature && !object.empty ? object.mesh : undefined;
   });
   const t = useT();
   return (

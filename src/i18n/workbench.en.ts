@@ -46,6 +46,7 @@ export const workbenchEn: typeof workbenchDe = {
     materials: 'Materials',
     surface: 'Surface',
     noMesh: 'The active object has no mesh.',
+    noMaterial: 'An armature has no material.',
     materialHint: 'Select an object to see its material, or a material in the Materials list.',
     notAssigned: (name: string) => `“${name}”: not assigned`,
   },

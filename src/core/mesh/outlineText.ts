@@ -82,7 +82,7 @@ function buildGlyph(contours: readonly FontContour[], scale: number): GlyphMesh 
   const polygons = (Array.isArray(contours) ? contours : []).map((contour) => flattenContour(contour, scale)).filter((polygon) => polygon !== null);
   if (polygons.length === 0) return mesh;
   const m = manifoldModule();
-  const outline = new m.CrossSection(polygons, 'NonZero');
+  const outline = m.CrossSection.nonZero(polygons);
   try {
     if (outline.isEmpty()) return mesh;
     const solid = outline.extrude(1);

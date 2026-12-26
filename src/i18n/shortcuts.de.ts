@@ -25,6 +25,9 @@ export const shortcutsDe = {
     contexts: {
       object: 'Objektmodus',
       edit: 'Bearbeitungsmodus',
+      bone_edit: 'Knochen bearbeiten',
+      pose: 'Pose-Modus',
+      weights: 'Gewichte malen',
       mesh_tool: 'Messer und Gleiten',
       scene_tool: 'Szenenwerkzeug',
       pixel: 'Pixelbild',
@@ -36,8 +39,11 @@ export const shortcutsDe = {
       own: 'Eigene Befehle',
     },
     contextHints: {
-      object: 'gilt, solange kein Netz bearbeitet wird',
+      object: 'gilt, solange weder Netz noch Knochen bearbeitet werden und kein Pose-Modus läuft',
       edit: 'gilt im Bearbeitungsmodus',
+      bone_edit: 'gilt, solange die Knochen einer Armatur bearbeitet werden',
+      pose: 'gilt im Pose-Modus einer Armatur',
+      weights: 'gilt im Bereich Malen, solange Gewichte gemalt werden',
       mesh_tool: 'gilt, solange das Messer oder Gleiten läuft',
       scene_tool: 'gilt, solange ein Szenenwerkzeug läuft',
       pixel: 'gilt im Malen-Bereich eines Minecraft-Modells',
@@ -51,6 +57,9 @@ export const shortcutsDe = {
     chips: {
       object: 'Objekt',
       edit: 'Bearbeiten',
+      bone_edit: 'Knochen',
+      pose: 'Pose',
+      weights: 'Gewichte',
       mesh_tool: 'Netzwerkzeug',
       scene_tool: 'Szenenwerkzeug',
       pixel: 'Pixel',

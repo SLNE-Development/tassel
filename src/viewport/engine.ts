@@ -3,6 +3,7 @@ import {
   Box3,
   Color,
   DoubleSide,
+  Euler,
   Line2NodeMaterial,
   LineBasicMaterial,
   MathUtils,
@@ -21,13 +22,21 @@ import {
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { frameOf, pause, usePlayback } from '../app/playback';
+import { blendPreviewState, frameOf, pause, stopBlendPreview, usePlayback } from '../app/playback';
 import { getT } from '../i18n';
 import { getAppearance, onAppearanceChange } from '../app/preferences';
 import { execute, selectDocState, useApp } from '../app/store';
 import { renderSettingsOf } from '../core/render';
 import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
+import { followingPlaces, movedDescendants, parentedIds } from '../core/hierarchy';
+import { isAnimated } from '../core/parentKeys';
+import { isMarker } from '../core/rig/model';
+import { MAT, poseMatrices } from '../core/rig/pose';
+import { restPoseState, showsStaticPose } from '../core/rig/rigMode';
+import { spaceOf, updateBones } from '../core/rig/edit';
+import { draggedPose, poseSetParams, restEdit, withBonePose, type GizmoKind, type PoseChannel } from '../core/rig/poseEdit';
+import { useRigView } from '../app/rigView';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import { showsScene } from '../core/workspace';
@@ -36,6 +45,9 @@ import { mappingOf, tableFor, type ButtonTable } from '../core/navigation';
 import { selectionColors } from '../core/themes';
 import type {
   AppState,
+  Armature,
+  BonePose,
+  RigMode,
   CameraPose,
   DocState,
   ScreenshotOptions,
@@ -49,7 +61,7 @@ import type {
   ViewportService,
   ViewPreset,
 } from '../core/types';
-import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
+import { applyTransform, transformOf, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
 import { gizmoSnap, sameSnap, type GizmoSnap } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
@@ -60,12 +72,16 @@ import { GeometryStore } from './geometry';
 import { clipPlanesOf, gridLayoutOf } from './viewSettings';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
+import { WeightPaintView } from './weightPaintView';
 import { PreviewController } from './preview/controller';
 import { isUnmoved, rotateAbout, scaleAbout } from './groupTransform';
 import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
 import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
+import { doubleClickPlan } from '../ui/rig/rigLogic';
+import { BoneOverlay } from './boneOverlay';
+import { boneAtFace } from './bones';
 import { SurfaceMaterials } from './surfaces';
 import { setSelectionTint } from './instancing';
 import { paletteOf, type ViewportPalette } from './theme';
@@ -89,7 +105,14 @@ type Drag =
   /** Several objects rotated or scaled as a unit about `pivot` (world space); `start` are their transforms before. */
   | { kind: 'group'; docId: string | null; start: Map<string, Transform>; entries: Map<string, Entry>; pivot: Vector3 }
   /** `view` shows the preview. */
-  | { kind: 'edit'; view: EditView; start: EditDragStart };
+  | { kind: 'edit'; view: EditView; start: EditDragStart }
+  /**
+   * The active bone of an armature in pose mode or bone editing. `shown` is the armature as displayed when the drag began;
+   * `latest` what the gizmo has made of it since (a pose in pose mode, the item of armature.update_bones in bone editing).
+   */
+  | { kind: 'bone'; docId: string | null; armatureId: string; boneId: string; rigMode: RigMode; gizmo: GizmoKind; shown: Armature; latest: BoneDragResult | null };
+
+type BoneDragResult = { pose: BonePose } | { items: NonNullable<ReturnType<typeof restEdit>> };
 
 const gizmoModes: Record<Exclude<Tool, 'select'>, 'translate' | 'rotate' | 'scale'> = {
   move: 'translate',
@@ -193,13 +216,21 @@ export class ViewportEngine {
   });
   /** The gizmo attaches to this in edit mode; a child of the edited object's group. */
   private readonly pivot = new Object3D();
+  /** The gizmo attaches to this in pose mode and bone editing: the active bone, a child of the armature's group. */
+  private readonly bonePivot = new Object3D();
+  /** The selected bones of the armature that is worked on. */
+  private readonly boneOverlay: BoneOverlay;
+  private readonly unsubscribeRigView: () => void;
   /** The rotate / scale gizmo attaches to this when several objects are selected: the centre of their bounding box. */
   private readonly groupPivot = new Object3D();
   /** The objects the group pivot was placed for: what a group drag moves, whatever the selection is by the time of the press. */
   private groupPivotIds: readonly string[] = [];
+  /** The armature and bone the bone pivot was placed for at the last sync. */
+  private bonePivotFor: { armatureId: string; boneId: string; mode: RigMode } | null = null;
   /** Painting on the active object in the paint workspace; it handles the left mouse button there. */
   private readonly paintView: PaintView;
   private readonly pixelPaintView: PixelPaintView;
+  private readonly weightPaintView: WeightPaintView;
   /** Rectangle of a box selection in progress. */
   private readonly boxElement = document.createElement('div');
   private readonly tools: EditTools;
@@ -276,11 +307,13 @@ export class ViewportEngine {
       outlineMaterials: this.outlineMaterials,
       editMaterials: this.editMaterials,
     };
+    this.boneOverlay = new BoneOverlay(this.wireMaterials);
     this.docScene = new DocScene(this.looks, (entry) => {
       // Nothing may stay attached to an object that leaves the scene.
-      if (this.gizmo.object === entry.group || this.pivot.parent === entry.group) {
+      if (this.gizmo.object === entry.group || this.pivot.parent === entry.group || this.bonePivot.parent === entry.group) {
         this.gizmo.detach();
         this.pivot.removeFromParent();
+        this.bonePivot.removeFromParent();
       }
     });
     this.entries = this.docScene.entries;
@@ -352,9 +385,9 @@ export class ViewportEngine {
       sync: () => this.syncIfNeeded(),
       target: (id) => {
         const entry = this.entries.get(id);
-        return entry && !entry.edit && entry.obj.visible ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
+        return entry && !entry.edit && entry.obj.visible && !isMarker(entry.obj) ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
       },
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
       refresh: () => {
         this.needsSync = true;
         this.invalidate();
@@ -368,7 +401,7 @@ export class ViewportEngine {
       raycaster: this.raycaster,
       sync: () => this.syncIfNeeded(),
       target: () => null,
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
       objectIdOf: (solid) => {
         for (const [id, entry] of this.entries) if (entry.solid === solid) return id;
         return null;
@@ -379,6 +412,23 @@ export class ViewportEngine {
       },
     });
     this.surfaces.pixels = this.pixelPaintView;
+    this.weightPaintView = new WeightPaintView({
+      canvas: this.canvas,
+      container,
+      camera: this.camera,
+      raycaster: this.raycaster,
+      sync: () => this.syncIfNeeded(),
+      target: (id) => {
+        const entry = this.entries.get(id);
+        return entry && !entry.edit && entry.obj.visible && !isMarker(entry.obj) ? { solid: entry.solid, mesh: entry.geometry.mesh, group: entry.group } : null;
+      },
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
+      firstShown: (hits) => this.surfaces.firstShown(hits),
+      refresh: () => {
+        this.needsSync = true;
+        this.invalidate();
+      },
+    });
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -396,6 +446,11 @@ export class ViewportEngine {
     });
     // The playhead moved, or the camera preview was switched: show the document at that frame.
     this.unsubscribePlayback = usePlayback.subscribe(() => {
+      this.needsSync = true;
+      this.invalidate();
+    });
+    // Bones in front or not.
+    this.unsubscribeRigView = useRigView.subscribe(() => {
       this.needsSync = true;
       this.invalidate();
     });
@@ -430,6 +485,7 @@ export class ViewportEngine {
 
   dispose(): void {
     if (this.disposed) return;
+    stopBlendPreview();
     // A lost device or a rebuild can end the engine in the middle of a drag: commit what the user sees.
     // (The paint views do the same for a stroke when they are disposed below.)
     try {
@@ -445,6 +501,8 @@ export class ViewportEngine {
     this.unsubscribe();
     this.unsubscribeAppearance();
     this.unsubscribePlayback();
+    this.unsubscribeRigView();
+    this.boneOverlay.dispose();
     this.areaOverlay.dispose();
     this.tools.dispose();
     window.removeEventListener('resize', this.onWindowResize);
@@ -460,6 +518,7 @@ export class ViewportEngine {
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
     this.paintView.dispose();
     this.pixelPaintView.dispose();
+    this.weightPaintView.dispose();
     this.preview.dispose();
     this.gizmo.detach();
     this.gizmo.dispose();
@@ -555,7 +614,14 @@ export class ViewportEngine {
     camera.updateMatrixWorld();
     // The gizmo is drawn in the studio scene (its materials ignore depth, so it stays on top).
     const overlays = this.gizmo.object && this.gizmoHelper.visible ? [this.gizmoHelper] : [];
-    studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.worldBox(), accumulate: 1, overlays });
+    // A rendered look: without the markers of empties.
+    const empties = [...this.entries.values()].filter((entry) => isMarker(entry.obj) && entry.group.visible);
+    for (const entry of empties) entry.group.visible = false;
+    try {
+      studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.renderedBox(), accumulate: 1, overlays });
+    } finally {
+      for (const entry of empties) entry.group.visible = true;
+    }
     if (studio.isTemporal(settings) && ++this.studioFrames < studio.accumulationOf(settings) && !this.refineRequest) {
       this.refineRequest = requestAnimationFrame(() => {
         this.refineRequest = 0;
@@ -583,7 +649,12 @@ export class ViewportEngine {
    */
   private displayed(doc: { id: string; state: DocState }): DocState {
     const state = doc.state;
-    return state.animation && !state.edit ? animatedState(state, frameOf(doc.id)) : state;
+    // A running blend preview (clip.preview_blend) replaces the pose at the playhead.
+    const blended = state.animation ? blendPreviewState(doc.id, state) : null;
+    if (blended) return blended;
+    const shown = state.animation && !showsStaticPose(state) ? animatedState(state, frameOf(doc.id)) : state;
+    // Bone editing works on the rest pose of its armature.
+    return state.rig?.mode === 'edit' ? restPoseState(shown) : shown;
   }
 
   /** Switches the camera preview on or off for the document on screen and poses its camera for the playhead. */
@@ -591,7 +662,7 @@ export class ViewportEngine {
     const playback = usePlayback.getState();
     const state = doc.state;
     // Painting and edit-mode picking work with the user's camera.
-    const frame = playback.cameraView && !state.edit && app.workspace !== 'paint' ? cameraAt(state.animation, frameOf(doc.id, playback)) : null;
+    const frame = playback.cameraView && !showsStaticPose(state) && app.workspace !== 'paint' ? cameraAt(state.animation, frameOf(doc.id, playback)) : null;
     this.previewing = frame !== null;
     if (frame) {
       const camera = this.animCamera;
@@ -737,16 +808,27 @@ export class ViewportEngine {
     const edit = state.edit;
     // What the screen shows in studio mode: the materials (a picture with a look of its own keeps that).
     this.docScene.sync(app === useApp.getState() ? this.screenLook(app) : app, state);
+    // The weights of the active bone in the Paint workspace (a no-op elsewhere).
+    if (app === useApp.getState()) this.weightPaintView.update();
     this.inherited.sync(app, state);
     this.areaOverlay.sync(state);
     this.updatePreview(app, doc);
     this.surfaces.sweep(app);
     this.surfaces.applyLighting(app, this.scene, this.ambient);
 
+    // The bones of an armature in pose mode or bone editing.
+    const rig = app.workspace === 'paint' ? undefined : doc.state.rig;
+    const rigEntry = rig ? this.entries.get(rig.objectId) : undefined;
+    this.boneOverlay.sync(rigEntry?.obj.visible ? rigEntry : undefined, rigEntry?.obj.armature, rig, useRigView.getState().inFront);
+
     // The gizmo: on the active object, or in edit mode on the selected elements.
     let target: Object3D | null = null;
-    if (app.tool === 'select' || app.workspace === 'paint') {
-      // No gizmo.
+    if (app.tool === 'select' || app.workspace === 'paint' || (!edit && usePlayback.getState().blend?.docId === doc.id)) {
+      // No gizmo (while a blend preview runs the objects show a pose that is not in the document: nothing to drag).
+    } else if (rig) {
+      // The active bone, along its own axes.
+      const armature = rigEntry?.obj.armature;
+      if (rigEntry?.obj.visible && armature && rig.activeBone !== null && this.placeBonePivot(rigEntry, armature, rig.activeBone, rig.mode)) target = this.bonePivot;
     } else if (edit) {
       const entry = this.entries.get(edit.objectId);
       const box = entry?.edit && entry.obj.visible ? selectionBox(entry.edit, edit) : null;
@@ -767,13 +849,33 @@ export class ViewportEngine {
     if (target && app.tool !== 'select' && app.workspace !== 'paint') {
       if (this.gizmo.object !== target) this.gizmo.attach(target);
       this.gizmo.setMode(gizmoModes[app.tool]);
-      // Edit mode works along the object's local axes.
-      this.gizmo.setSpace(edit ? 'local' : 'world');
+      // Edit mode works along the object's local axes, and so do the bones.
+      this.gizmo.setSpace(edit || rig ? 'local' : 'world');
     } else if (this.gizmo.object) {
       this.gizmo.detach();
     }
     this.minecraft = isMinecraft(state);
     this.applySnapping();
+  }
+
+  /**
+   * Puts the bone pivot where bone `boneId` of `armature` is (in the armature object's own space) and turns it as the bone
+   * is turned, so that the gizmo works along the bone's axes. False if the armature has no such bone.
+   */
+  private placeBonePivot(entry: Entry, armature: Armature, boneId: string, mode: RigMode): boolean {
+    const index = armature.bones.findIndex((b) => b.id === boneId);
+    if (index < 0) return false;
+    const m = poseMatrices(armature).subarray(index * MAT, index * MAT + MAT);
+    new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1).decompose(this.bonePivot.position, this.bonePivot.quaternion, this.bonePivot.scale);
+    if (this.bonePivot.parent !== entry.group) entry.group.add(this.bonePivot);
+    this.bonePivotFor = { armatureId: entry.obj.id, boneId, mode };
+    return true;
+  }
+
+  /** The pivot's place in the armature's space as a 3x4 matrix (row-major, as core/rig/pose.ts has them). */
+  private bonePivotMatrix(): number[] {
+    const e = new Matrix4().compose(this.bonePivot.position, this.bonePivot.quaternion, this.bonePivot.scale).elements;
+    return [e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14]];
   }
 
   /** Whether the displayed document is a Minecraft one: its gizmo snaps to the pixel grid. */
@@ -838,7 +940,9 @@ export class ViewportEngine {
   private commitGroupDrag(drag: Extract<Drag, { kind: 'group' }>): void {
     if (isUnmoved(this.gizmo.mode, this.groupPivot.quaternion, this.groupPivot.scale)) return this.resetTransforms();
     const state = this.stateOf(drag.docId);
-    const { items, gone } = groupDragItems(state?.objects, this.groupDragTransforms(drag), drag.start);
+    const next = this.groupDragTransforms(drag);
+    const following = state && drag.docId !== null ? followingPlaces(this.displayed({ id: drag.docId, state }), next) : undefined;
+    const { items, gone } = groupDragItems(state?.objects, next, drag.start, following);
     if (gone) notifyError(new Error(getT().viewportNotices.dragTargetsGone));
     if (items.length === 0) return this.resetTransforms();
     this.commitTransforms(items, drag.docId);
@@ -847,11 +951,12 @@ export class ViewportEngine {
   /**
    * Commits dragged transforms as one undo step. On animated objects the drag changed the pose at the
    * playhead: channels that have keys get a key on that frame with the resulting value, channels without
-   * keys change the static transform (anim.set_pose with autoKey). Without animated objects it is a plain
-   * scene.set_transform.
+   * keys change the static transform (anim.set_pose with autoKey). The same holds for a child whose parent is
+   * animated, which is not displayed at its static place either. Otherwise it is a plain scene.set_transform.
    */
   private commitTransforms(items: TransformItem[], docId: string | null): void {
-    const plan = dragCommand(docId, this.stateOf(docId)?.animation?.tracks, items, frameOf);
+    const state = this.stateOf(docId);
+    const plan = dragCommand(docId, (id) => state !== undefined && isAnimated(state, id), items, frameOf);
     const run = execute(plan.command, plan.params, plan.options);
     run.catch((error) => {
       this.reportDragFailure(error, docId);
@@ -934,12 +1039,25 @@ export class ViewportEngine {
     // The setting `doubleClickEdit`: a double click enters edit mode (today's behaviour) or does nothing.
     if (!(this.preferences ?? useApp.getState().preferences).doubleClickEdit) return;
     this.syncIfNeeded();
-    if (this.docState()?.edit) return;
+    const state = this.docState();
+    if (!state || state.edit) return;
     const id = this.pick(event.clientX, event.clientY);
-    if (id) execute('edit.enter', { id }).catch((error) => console.error(error));
+    // Not in pose mode or bone editing: the mesh under a bone must not end them (ui/rig/rigLogic.ts).
+    const plan = id ? doubleClickPlan(state, id) : null;
+    if (plan) execute(plan.command, plan.params).catch((error) => console.error(error));
   };
 
   private click(event: PointerEvent): void {
+    const rig = this.docState()?.rig;
+    if (rig) {
+      // Bones come before everything else; a click on nothing clears the bone selection (another object ends the mode).
+      const bone = this.pickBone(event.clientX, event.clientY);
+      if (bone) return void execute('armature.select_bones', { bones: [bone], mode: event.shiftKey ? 'toggle' : 'replace' }).catch((error) => console.error(error));
+      if (!this.pick(event.clientX, event.clientY)) {
+        if (!event.shiftKey && rig.bones.length > 0) execute('armature.select_bones', { bones: [] }).catch((error) => console.error(error));
+        return;
+      }
+    }
     const id = this.pick(event.clientX, event.clientY);
     const selection = this.docState()?.selection ?? [];
     let params: { ids: string[]; mode: 'replace' | 'toggle' } | null = null;
@@ -1054,7 +1172,7 @@ export class ViewportEngine {
     if (rect.width === 0 || rect.height === 0) return null;
     const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const targets: Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    for (const entry of this.entries.values()) if (entry.obj.visible && !isMarker(entry.obj)) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
@@ -1081,7 +1199,7 @@ export class ViewportEngine {
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     if (onObjects) {
       const targets: Mesh[] = [];
-      for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+      for (const entry of this.entries.values()) if (entry.obj.visible && !isMarker(entry.obj)) targets.push(entry.solid);
       const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
       if (hit) return [hit.point.x, hit.point.y, hit.point.z];
     }
@@ -1103,6 +1221,23 @@ export class ViewportEngine {
     this.invalidate();
   }
 
+  /** Id of the bone of the armature in pose mode or bone editing under the given client coordinates, or null. Meshes in front of it do not matter. */
+  private pickBone(clientX: number, clientY: number): string | null {
+    const rig = this.docState()?.rig;
+    const entry = rig ? this.entries.get(rig.objectId) : undefined;
+    const armature = entry?.obj.armature;
+    const rect = this.canvas.getBoundingClientRect();
+    // The studio renderer does not show armatures, so there their bones cannot be clicked either.
+    if (!entry || !armature || !entry.obj.visible || rect.width === 0 || rect.height === 0 || this.studioOnScreen()) return null;
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.scene.updateMatrixWorld();
+    this.viewCamera.updateMatrixWorld();
+    this.raycaster.setFromCamera(ndc, this.viewCamera);
+    const face = this.raycaster.intersectObject(entry.solid, false)[0]?.faceIndex;
+    const index = face === undefined || face === null ? -1 : boneAtFace(armature, face);
+    return index >= 0 ? armature.bones[index].id : null;
+  }
+
   /** Id of the frontmost visible object under the given client coordinates. */
   private pick(clientX: number, clientY: number): string | null {
     const rect = this.canvas.getBoundingClientRect();
@@ -1112,7 +1247,9 @@ export class ViewportEngine {
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     const targets: Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
+    // The studio renderer does not show empties, so there they cannot be clicked either.
+    const empties = !this.studioOnScreen();
+    for (const entry of this.entries.values()) if (entry.obj.visible && (empties || !isMarker(entry.obj))) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     // Objects are picked where they are displayed (the animated pose), through the camera that displays them.
     this.viewCamera.updateMatrixWorld();
@@ -1138,9 +1275,23 @@ export class ViewportEngine {
   };
 
   private beginDrag(): void {
-    // The pose is edited at the frame the playhead stands on.
+    // The pose is edited at the frame the playhead stands on, not on a blend preview.
     pause();
+    stopBlendPreview();
     const state = this.docState();
+    if (this.gizmo.object === this.bonePivot) {
+      // The pivot sits at the bone it was placed for at the last sync, not necessarily the store's active bone.
+      const placed = this.bonePivotFor;
+      const rig = state?.rig;
+      // `armature` is the synced one the pivot was built from (what the drag works on); `current` only checks the bone still exists.
+      const armature = placed ? this.entries.get(placed.armatureId)?.obj.armature : undefined;
+      const current = placed ? state?.objects[placed.armatureId]?.armature : undefined;
+      if (!placed || !rig || !armature || !current?.bones.some((b) => b.id === placed.boneId)) return;
+      // A switch of mode or armature since the sync changes what the pivot means (rest or posed bone): no drag.
+      if (rig.mode !== placed.mode || rig.objectId !== placed.armatureId) return;
+      this.drag = { kind: 'bone', docId: this.docId, armatureId: placed.armatureId, boneId: placed.boneId, rigMode: placed.mode, gizmo: this.gizmo.mode, shown: armature, latest: null };
+      return;
+    }
     if (this.gizmo.object === this.pivot) {
       // The pivot sits in the edited object's group as of the last sync, not necessarily the store's edit object.
       const view = [...this.entries.values()].find((entry) => entry.group === this.pivot.parent)?.edit;
@@ -1190,6 +1341,7 @@ export class ViewportEngine {
   private readonly onGizmoChange = (): void => {
     const active = this.gizmo.object;
     if (!this.drag || !active) return;
+    if (this.drag.kind === 'bone') return this.previewBone(this.drag);
     if (this.drag.kind === 'edit') {
       const [x, y, z] = this.drag.start.pivot;
       const matrix = new Matrix4()
@@ -1203,12 +1355,61 @@ export class ViewportEngine {
         const entry = this.drag.entries.get(id);
         if (entry) applyTransform(entry.group, t);
       }
+      this.previewChildren(this.drag.start.keys());
       return;
     }
-    if (this.drag.mode !== 'translate') return;
-    const delta = active.position.clone().sub(this.drag.origin);
-    for (const { entry, start } of this.drag.followers.values()) entry.group.position.copy(start).add(delta);
+    if (this.drag.mode === 'translate') {
+      const delta = active.position.clone().sub(this.drag.origin);
+      for (const { entry, start } of this.drag.followers.values()) entry.group.position.copy(start).add(delta);
+    }
+    this.previewChildren([this.drag.active.id, ...this.drag.followers.keys()]);
   };
+
+  /**
+   * A bone is being dragged: works out what the gizmo makes of it (a pose, or a changed rest pose) and shows it on the
+   * armature's marker, the bone overlay and the meshes bound to it. The document only changes when the drag ends.
+   */
+  private previewBone(drag: Extract<Drag, { kind: 'bone' }>): void {
+    const doc = useApp.getState().docs[drag.docId ?? ''];
+    const entry = this.entries.get(drag.armatureId);
+    const index = drag.shown.bones.findIndex((b) => b.id === drag.boneId);
+    if (!doc || !entry || index < 0) return;
+    const bone = drag.shown.bones[index];
+    let shown: Armature;
+    if (drag.rigMode === 'pose') {
+      const pose = draggedPose(drag.shown, index, this.bonePivotMatrix(), drag.gizmo, drag.shown.pose?.[drag.boneId]);
+      drag.latest = { pose };
+      shown = withBonePose(drag.shown, drag.boneId, pose);
+    } else {
+      const rotation = new Euler().setFromQuaternion(this.bonePivot.quaternion, 'XYZ');
+      const { position, scale } = this.bonePivot;
+      const items = restEdit(drag.shown, bone, drag.gizmo, [position.x, position.y, position.z], [MathUtils.radToDeg(rotation.x), MathUtils.radToDeg(rotation.y), MathUtils.radToDeg(rotation.z)], [scale.x, scale.y, scale.z]);
+      drag.latest = items ? { items } : null;
+      try {
+        shown = items ? updateBones(drag.shown, items, spaceOf('armature', entry.obj.transform)).armature : drag.shown;
+      } catch {
+        // A move that gives no bone (a length of 0) shows nothing new.
+        shown = drag.shown;
+      }
+    }
+    this.docScene.previewArmature(this.displayed(doc), drag.armatureId, shown);
+    this.boneOverlay.sync(entry, shown, doc.state.rig, useRigView.getState().inFront);
+  }
+
+  /** Moves everything below the dragged objects along: the scene is flat, and the document only changes when the drag ends. */
+  private previewChildren(dragged: Iterable<string>): void {
+    const doc = useApp.getState().docs[this.docId ?? ''];
+    if (!doc || parentedIds(doc.state.objects).length === 0) return;
+    const moved = new Map<string, Transform>();
+    for (const id of dragged) {
+      const group = this.entries.get(id)?.group;
+      if (group) moved.set(id, transformOf(group));
+    }
+    for (const [id, transform] of movedDescendants(this.displayed(doc), moved)) {
+      const entry = this.entries.get(id);
+      if (entry) applyTransform(entry.group, transform);
+    }
+  }
 
   /** Commits the dragged transform as one command, i.e. one undo step. */
   private endDrag(): void {
@@ -1218,6 +1419,10 @@ export class ViewportEngine {
     // Picks up anything that changed in the store while the drag was in progress.
     this.needsSync = true;
     this.invalidate();
+    if (drag.kind === 'bone') {
+      this.commitBoneDrag(drag);
+      return;
+    }
     if (drag.kind === 'edit') {
       this.commitEditDrag(drag.view, drag.start);
       return;
@@ -1237,6 +1442,38 @@ export class ViewportEngine {
     if (!state?.objects[drag.active.id]) notifyError(new Error(getT().viewportNotices.dragTargetGone));
     if (items.length > 0) this.commitTransforms(items, drag.docId);
     else this.resetTransforms();
+  }
+
+  /**
+   * Commits a bone drag as one command, i.e. one undo step. Pose mode: `pose.set` with the channel the gizmo changed; on
+   * a bone with keys, or with auto-key on, it is keyed at the playhead like the pose of an animated object (the same
+   * rule as `dragCommand`), else the static pose changes. Bone editing: `armature.update_bones`.
+   */
+  private commitBoneDrag(drag: Extract<Drag, { kind: 'bone' }>): void {
+    const state = this.stateOf(drag.docId);
+    const options = drag.docId === null ? undefined : { documentId: drag.docId };
+    const fail = (error: unknown) => {
+      this.reportDragFailure(error, drag.docId);
+      this.needsSync = true;
+      this.invalidate();
+    };
+    if (!state || !state.objects[drag.armatureId]?.armature || !drag.latest) {
+      // Nothing moved, or the armature is gone: show the document again.
+      this.needsSync = true;
+      return;
+    }
+    if ('items' in drag.latest) {
+      execute('armature.update_bones', { armatureId: drag.armatureId, items: drag.latest.items }, options).catch(fail);
+      return;
+    }
+    const channel = { translate: 'position', rotate: 'rotation', scale: 'scale' }[drag.gizmo] as PoseChannel;
+    const value = drag.latest.pose[channel];
+    const before = drag.shown.pose?.[drag.boneId]?.[channel] ?? (channel === 'scale' ? [1, 1, 1] : [0, 0, 0]);
+    if (!value || value.every((v, i) => v === Math.round(before[i] * 1e6) / 1e6)) {
+      this.needsSync = true;
+      return;
+    }
+    execute('pose.set', poseSetParams(state, drag.armatureId, drag.boneId, channel, value, frameOf(drag.docId!), useRigView.getState().autoKey), options).catch(fail);
   }
 
   /** The state of an open document, or undefined if it was closed. */
@@ -1534,7 +1771,8 @@ export class ViewportEngine {
       const shown: Entry[] = [];
       for (const [id, entry] of scene.entries) {
         if (!entry.obj.visible) continue;
-        const show = !hide.has(id) && (!only || only.has(id));
+        // Empties are helpers of the editor, not part of a picture.
+        const show = !isMarker(entry.obj) && !hide.has(id) && (!only || only.has(id));
         entry.group.visible = show;
         if (show) shown.push(entry);
       }
@@ -1563,7 +1801,7 @@ export class ViewportEngine {
         const target = this.poseShot(camera, view, opts.fit !== false, frame, current);
         // Each view is rendered at its own size, not scaled down from a larger picture.
         this.renderer.setSize(rect.width, rect.height, false);
-        if (studio && opts.studio) studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.worldBox(), accumulate });
+        if (studio && opts.studio) studio.draw(scene.content, camera, target, { settings: opts.studio.settings, bounds: scene.renderedBox(), accumulate });
         else stage.draw(this.renderer, camera, target, undefined, scene.worldBox());
         // Read the canvas in the same task, before the browser presents (and may discard) the frame.
         context.drawImage(this.canvas, rect.x, rect.y, rect.width, rect.height);

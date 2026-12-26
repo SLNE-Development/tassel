@@ -472,6 +472,11 @@ function Editor({ objectId, material }: { objectId: string | null; material: Mat
  */
 export function MaterialPanel() {
   const activeId = useApp((s) => selectDocState(s).activeId);
+  // An armature is drawn as bones, with nothing to assign a material to (its properties leave the materials out too).
+  const armature = useApp((s) => {
+    const state = selectDocState(s);
+    return state.activeId ? state.objects[state.activeId]?.armature !== undefined : false;
+  });
   const own = useApp((s) => {
     const state = selectDocState(s);
     const materialId = state.activeId ? state.objects[state.activeId]?.materialId : null;
@@ -488,12 +493,14 @@ export function MaterialPanel() {
     <section aria-label={t.workbench.panels.material} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-1.5 px-3 pb-4">
-          {activeId ? (
+          {armature ? (
+            <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.workbench.panels.noMaterial}</p>
+          ) : activeId ? (
             <Picker material={own} />
           ) : (
             !shown && <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.workbench.panels.materialHint}</p>
           )}
-          {shown && activeId && shown.id !== own?.id && (
+          {!armature && shown && activeId && shown.id !== own?.id && (
             // Picked in the materials panel: shown here, not yet the object's.
             <div className="flex items-center gap-2 rounded-md bg-ink px-2 py-1.5 text-[calc(12px*var(--font-scale))] text-dim ring-1 ring-line ring-inset">
               <span className="min-w-0 flex-1 truncate">{t.workbench.panels.notAssigned(shown.name)}</span>
@@ -509,7 +516,7 @@ export function MaterialPanel() {
               </button>
             </div>
           )}
-          {shown ? (
+          {armature ? null : shown ? (
             // Keyed by the material, so that drafts of one material never show on another.
             <Editor key={shown.id} objectId={activeId} material={shown} />
           ) : (

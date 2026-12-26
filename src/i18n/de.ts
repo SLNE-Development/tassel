@@ -4,11 +4,15 @@
 import type { DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolsDe } from './agentTools';
+import { clipsDe } from './clips.de';
+import { parentingDe } from './parenting.de';
+import { rigDe } from './rig.de';
 import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
 import { settingsDe } from './settings.de';
 import { workbenchDe } from './workbench.de';
 import { viewportNoticesDe } from './viewportNotices.de';
+import { weightPaintDe } from './weightPaint.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1944,6 +1948,14 @@ export const de = {
   workbench: workbenchDe,
   /** The settings window (settings.de.ts). */
   settings: settingsDe,
+  /** Object hierarchy: parents and children (parenting.de.ts). */
+  parenting: parentingDe,
+  /** Armatur: Pose-Modus und Knochen bearbeiten (rig.de.ts). */
+  rig: rigDe,
+  /** Gewichte malen im Malen-Arbeitsbereich (weightPaint.de.ts). */
+  weightPaint: weightPaintDe,
+  /** Clip-Leiste der Timeline (clips.de.ts). */
+  clips: clipsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',

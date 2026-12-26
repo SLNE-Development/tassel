@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { decodeMesh, encodeMesh } from '../fileFormat';
 import { boolean, initManifold, transformMatrix } from '../modifiers/boolean';
 import type { Edge, PolyMesh, Vec3 } from '../types';
-import { carry, locate, mixWeights } from './attributes';
+import { carry, concatMeshes, locate, mixWeights } from './attributes';
 import { bevelEdges } from './ops/bevel';
 import { extrudeFaces, insetFaces } from './ops/extrude';
 import { edgeLoop, loopCut } from './ops/loops';
@@ -340,6 +340,21 @@ describe('the rules', () => {
     // A source without weights counts for nothing; only such sources give none.
     expect(mixWeights(weights, [[0, 0.5], [2, 0.5]])).toEqual([0, 0.5, 1, 0.5]);
     expect(mixWeights(weights, [[2, 1]])).toEqual([]);
+  });
+
+  it('joined meshes share one list of bones, ties stay ordered by bone index, meshes without weights follow the armature', () => {
+    const tri = (weights?: { bones: string[]; vertices: number[][] }): PolyMesh => ({ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]], ...(weights ? { weights } : {}) });
+    const joined = concatMeshes([tri({ bones: ['x'], vertices: [[0, 1], [], [0, 1]] }), tri(), tri({ bones: ['y', 'x'], vertices: [[0, 0.5, 1, 0.5], [1, 1], []] })]);
+    expect(joined.weights!.bones).toEqual(['x', 'y']);
+    expect(joined.weights!.vertices).toEqual([[0, 1], [], [0, 1], [], [], [], [0, 0.5, 1, 0.5], [0, 1], []]);
+    expect(concatMeshes([tri(), tri()]).weights).toBeUndefined();
+  });
+
+  it('weights a result copied along from the old mesh are recomputed from the sources', () => {
+    const before: PolyMesh = { ...cube, weights: { bones: ['a'], vertices: cube.positions.map((_, v) => (v % 3 === 0 ? [0, 1] : [])).slice(0, cube.positions.length / 3) } };
+    const result = { ...before, positions: [...before.positions, 9, 9, 9] };
+    const carried = carry(before, result, () => ({ vertices: Array.from({ length: result.positions.length / 3 }, (_, v) => ({ from: [[Math.min(v, 7), 1] as [number, number]], on: true })), faces: before.faces.map((_, f) => f) }));
+    expect(carried.weights!.vertices).toHaveLength(result.positions.length / 3);
   });
 
   it('locates a point of a face on a corner, an edge or inside', () => {
