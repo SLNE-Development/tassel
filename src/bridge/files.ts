@@ -49,6 +49,13 @@ function copyPath(path: string): string {
   return folder + suggestedFileName(`${fileStem(path)} (${getT().files.copySuffix})`, 'tessel');
 }
 
+/** The `library` of the result of `document.mark_saved`: the linked textures that were written, failed or were not written over a file the document does not know. */
+export interface LibrarySaveReport {
+  written: { textureId: string; location: string }[];
+  failed: { textureId: string; location: string; error: string }[];
+  skipped?: { textureId: string; location: string; reason: string; code: 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable'; file: string }[];
+}
+
 /**
  * Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled.
  * `changedOnDisk` (set when the file changed and the user chose another file) offers a copy next to it and refuses the
@@ -59,6 +66,8 @@ export async function saveProject(opts?: {
   changedOnDisk?: boolean;
   onSavedAsCopy?: (path: string) => void;
   onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void;
+  /** What the save did not write of the linked library textures (not called when it wrote all or none was to be written). */
+  onLibraryNotWritten?: (documentId: string, library: LibrarySaveReport) => void;
 }): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
@@ -89,8 +98,9 @@ export async function saveProject(opts?: {
   await invoke('write_text_file', { path, contents: doc.json });
   await rememberDiskTime(doc.id, path);
   // With the revision, what changed while the file was written stays unsaved.
-  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: { failed: { textureId: string; location: string }[] } };
+  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: LibrarySaveReport };
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
+  if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
   if (opts?.changedOnDisk) opts.onSavedAsCopy?.(path);
   return true;
 }

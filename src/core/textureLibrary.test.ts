@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import type { DocState } from './types';
 import {
+  LibraryMemory,
+  baseImage,
   fileTextureLink,
   filterEntries,
+  fingerprint,
   joinLink,
   libraryTree,
   linkLocation,
+  lookBack,
+  mayOverwrite,
   parseMcmeta,
   parseProjectConfig,
   parseTextureLocation,
@@ -14,12 +20,10 @@ import {
   rewriteProjectLinks,
   serializeProjectConfig,
   shortLinkLocation,
-  syncDecision,
   textureFilePath,
   textureLink,
   type LibraryEntry,
 } from './textureLibrary';
-import { MISSING_TEXTURE_PNG } from './materials';
 
 function entry(location: string, sourceKind: LibraryEntry['sourceKind'], source = sourceKind === 'vanilla' ? 'vanilla' : `${sourceKind}:1`): LibraryEntry {
   const link = parseTextureLocation(location);
@@ -141,15 +145,87 @@ describe('mcmeta', () => {
   });
 });
 
-describe('sync decisions', () => {
-  it('takes the file unless the document has its own changes', () => {
-    expect(syncDecision('a', 'a', undefined)).toBe('same');
-    expect(syncDecision('cached', 'file', undefined)).toBe('update');
-    expect(syncDecision('base', 'new', 'base')).toBe('update');
-    expect(syncDecision('painted', 'base', 'base')).toBe('local');
-    expect(syncDecision('painted', 'new', 'base')).toBe('conflict');
-    // The placeholder takes the file even when another document already set the baseline to it.
-    expect(syncDecision(MISSING_TEXTURE_PNG, 'file', 'file')).toBe('update');
+describe('what a document knows of a library file', () => {
+  const link = { namespace: 'ns', path: 'a' };
+  const location = 'ns:a';
+  const stateOf = (data: string, textureId = 't', over: object = {}) => ({ textures: { [textureId]: { id: textureId, data, link, ...over } } }) as unknown as DocState;
+  const docOf = (current: string, ...past: string[]) => ({ id: 'd', state: stateOf(current), past: past.map((data) => stateOf(data)), future: [] as DocState[] });
+
+  it('remembers per document and location, learns and wrote apart, and carries it to a moved file', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'a');
+    memory.wrote('d', location, 'b');
+    expect([memory.knows('d', location, 'a'), memory.knows('d', location, 'b'), memory.knows('d', location, 'c')]).toEqual([true, true, false]);
+    expect(memory.written('d', location)).toBe('b');
+    expect(memory.knows('other', location, 'a')).toBe(false);
+    expect(memory.knowsAny('other', location)).toBe(false);
+    memory.move(location, 'ns:b');
+    expect([memory.knows('d', 'ns:b', 'a'), memory.written('d', 'ns:b'), memory.latest('ns:b')]).toEqual([true, 'b', 'b']);
+    expect(memory.wasRead('ns:b')).toBe(true);
+    expect(new LibraryMemory().wasRead(location)).toBe(false);
+  });
+
+  it('forgets a closed document, but only after a write for it has finished', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'a');
+    memory.learn('e', location, 'a');
+    const release = memory.hold('d');
+    memory.forget('d');
+    expect(memory.knows('d', location, 'a')).toBe(true);
+    release();
+    expect(memory.knows('d', location, 'a')).toBe(false);
+    memory.forget('e');
+    expect(memory.knowsAny('e', location)).toBe(false);
+  });
+
+  it('forgets the oldest contents first, and tells its listener what changed', () => {
+    let changes = 0;
+    const memory = new LibraryMemory(() => changes++);
+    for (let i = 0; i < 40; i++) memory.learn('d', location, `v${i}`);
+    expect([memory.knows('d', location, 'v0'), memory.knows('d', location, 'v39')]).toEqual([false, true]);
+    memory.markRead(location, 'x');
+    memory.markRead(location, 'x');
+    expect(changes).toBe(41);
+  });
+
+  it('goes back through the history to the newest image of the texture that the document knows', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'file');
+    const texture = { id: 't', link };
+    expect(baseImage(memory, 'd', texture, lookBack(docOf('painted', 'file', 'older painting')))).toBe('file');
+    expect(baseImage(memory, 'd', texture, lookBack(docOf('painted', 'painted')))).toBeUndefined();
+    expect(baseImage(memory, 'other', texture, lookBack(docOf('file')))).toBeUndefined();
+    // Only states in which the texture is linked to the same file count.
+    const state = stateOf('file', 't', { link: { namespace: 'ns', path: 'other' } });
+    expect(baseImage(memory, 'd', texture, [state])).toBeUndefined();
+  });
+
+  it('looks back from the saved state, not from newer ones', () => {
+    const [saved, newer, newest] = [stateOf('saved'), stateOf('newer'), stateOf('newest')];
+    const doc = { state: newest, past: [stateOf('oldest'), saved, newer], future: [stateOf('redo')] };
+    expect(lookBack(doc, saved).map((s) => s.textures.t.data)).toEqual(['saved', 'oldest']);
+    expect(lookBack(doc).map((s) => s.textures.t.data)).toEqual(['newest', 'newer', 'saved', 'oldest']);
+    expect(lookBack(doc, doc.future[0]).map((s) => s.textures.t.data)).toEqual(['redo', 'newest', 'newer', 'saved', 'oldest']);
+    // A state that is not in the history is looked at first, then the past.
+    expect(lookBack(doc, stateOf('stray')).map((s) => s.textures.t.data)).toEqual(['stray', 'newer', 'saved', 'oldest']);
+  });
+
+  it('writes over a file that is what the image goes back to, or what the document wrote itself last, and over a missing one only if known', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'base');
+    memory.wrote('d', location, 'mine');
+    expect(mayOverwrite(memory, 'd', location, 'base', 'base')).toBe(true);
+    expect(mayOverwrite(memory, 'd', location, 'base', 'mine')).toBe(true);
+    expect(mayOverwrite(memory, 'd', location, 'base', 'other')).toBe(false);
+    expect(mayOverwrite(memory, 'd', location, undefined, 'base')).toBe(false);
+    expect(mayOverwrite(memory, 'd', location, undefined, null)).toBe(true);
+    expect(mayOverwrite(memory, 'x', location, undefined, null)).toBe(false);
+  });
+
+  it('tells contents apart by a fingerprint', () => {
+    expect(fingerprint('abc')).toBe(fingerprint('abc'));
+    expect(fingerprint('abc')).not.toBe(fingerprint('abd'));
+    expect(fingerprint('abc')).not.toBe(fingerprint('abcd'));
   });
 });
 

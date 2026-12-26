@@ -3,8 +3,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../../app/store';
-import { isOutdated, linkLocation, type LibraryEntry, type TextureLibraryService, type TextureLink } from '../../core/textureLibrary';
-import type { CuboidFaceName, Texture, TextureSlot } from '../../core/types';
+import { differsFromFile, linkLocation, type LibraryEntry, type LibraryMemory, type TextureLink } from '../../core/textureLibrary';
+import type { CuboidFaceName, Doc, Texture, TextureSlot } from '../../core/types';
 import { libraryProject, librarySnapshot, onLibraryChange, readLibraryImage, resolveCached, textureLibrary } from '../../texlib';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo } from '../toast';
@@ -122,12 +122,16 @@ function useLibraryVersion(): number {
   return version;
 }
 
-export type LinkStatus = 'embedded' | 'linked' | 'outdated' | 'missing' | 'vanilla';
+export type LinkStatus = 'embedded' | 'linked' | 'differs' | 'missing' | 'vanilla';
 
-/** The status of a texture whose link resolves to `entry`; `scanned`: the library has been read at all. */
+/**
+ * The status of a texture whose link resolves to `entry`; `scanned`: the library has been read at all.
+ * "differs" is computed: the image differs from the file as last read and saving would not write it over
+ * the file (it has pixels the document did not load or write itself).
+ */
 export function linkStatus(
-  library: Pick<TextureLibraryService, 'baseline' | 'isMarkedOutdated'>,
-  documentId: string,
+  memory: LibraryMemory,
+  doc: Pick<Doc, 'id' | 'state' | 'past' | 'future'>,
   texture: Pick<Texture, 'id' | 'data' | 'link'>,
   entry: LibraryEntry | null,
   scanned: boolean,
@@ -135,25 +139,26 @@ export function linkStatus(
   if (!texture.link) return 'embedded';
   if (!entry) return scanned ? 'missing' : 'linked';
   // Before read-only: the message about a kept image points to the action the status offers.
-  if (isOutdated(library, documentId, texture)) return 'outdated';
+  if (!entry.readOnly && differsFromFile(memory, doc, texture)) return 'differs';
   return entry.readOnly ? 'vanilla' : 'linked';
 }
 
 /** Whether the texture bar offers to write the texture to its file. */
 export function canSaveToLibrary(status: LinkStatus, entry: LibraryEntry | null): boolean {
-  return (status === 'linked' || status === 'outdated') && !entry?.readOnly;
+  return (status === 'linked' || status === 'differs') && !entry?.readOnly;
 }
 
 /** How a texture of the active document stands with the library. */
 export function useLinkStatus(texture: Pick<Texture, 'id' | 'data' | 'link'>): { status: LinkStatus; entry: LibraryEntry | null; documentId: string } {
-  // Marks of outdated textures are library changes too.
+  // What the documents know of the files is a library change too.
   useLibraryVersion();
   const documentId = useApp((s) => s.activeDocId);
+  const doc = useApp((s) => s.docs[s.activeDocId]);
   const entry = texture.link ? resolveCached(texture.link) : null;
-  return { status: linkStatus(textureLibrary, documentId, texture, entry, librarySnapshot().length > 0), entry, documentId };
+  return { status: linkStatus(textureLibrary.memory, doc, texture, entry, librarySnapshot().length > 0), entry, documentId };
 }
 
-/** Replaces an outdated texture by its file, dropping the paint layers in one undo step. */
+/** Replaces a texture that differs from its file by the file, dropping the paint layers in one undo step. */
 export async function takeLibraryVersion(documentId: string, texture: Pick<Texture, 'id' | 'link'>): Promise<void> {
   await execute('texture.link', { id: texture.id, location: linkLocation(texture.link!) }, { documentId });
 }

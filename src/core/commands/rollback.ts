@@ -7,7 +7,8 @@ import type { AnyCommand, CommandContext } from './registry';
 /**
  * Commands whose changes to existing documents stay when they fail; documents they created are closed all
  * the same. library.refresh brings textures in line with files it has already read: old pixels back would
- * count as unsaved painting and be written over the newer file. The same holds for library.import, which
+ * leave textures showing images older than their files, which then differ from them (saving does not write them
+ * over the newer file: what a document knows of a file is not part of its history). The same holds for library.import, which
  * updates linked copies after writing and can then fail to link. script.run puts its own document back and
  * may have run such commands on others.
  */

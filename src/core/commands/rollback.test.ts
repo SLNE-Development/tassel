@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { runSandboxed } from '../../agentTools/scriptSandbox';
 import type { AgentToolsService } from '../agent/service';
 import { minecraftApp, testApp, type TestApp } from '../minecraft/testing';
-import { linkLocation, parseTextureLocation, type TextureLibraryService, type TextureLink } from '../textureLibrary';
+import { LibraryMemory, linkLocation, parseTextureLocation, type TextureLibraryService, type TextureLink } from '../textureLibrary';
 import { scriptTimings } from './agentScript';
 import { commands } from './index';
 import { defineCommand, runCommand, updateDocState, type AnyCommand, type CommandContext } from './registry';
@@ -25,7 +25,6 @@ function png(tag: number): string {
 /** Just enough of the texture library to add and refresh textures; `broken` locations fail to read. */
 function library() {
   const files = new Map<string, string>();
-  const baselines = new Map<string, string>();
   const broken = new Set<string>();
   const held = new Map<string, { reached: () => void; released: Promise<void> }>();
   /** Makes the next reads of `location` wait, then fail. */
@@ -49,13 +48,9 @@ function library() {
       if (broken.has(location)) throw new Error(`cannot read ${location}`);
       const data = files.get(location);
       if (data === undefined) return null;
-      baselines.set(location, data);
       return { data, entry: { width: 16, height: 16, readOnly: false } };
     },
-    baseline: (location: string) => baselines.get(location),
-    markOutdated: () => {},
-    isMarkedOutdated: () => false,
-    clearOutdated: () => {},
+    memory: new LibraryMemory(),
   } as unknown as TextureLibraryService;
   return { service, put, broken, hold };
 }

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execute, services, useApp } from '../../app/store';
 import { createAppState } from '../../core/state';
-import type { LibraryEntry } from '../../core/textureLibrary';
-import type { Services } from '../../core/types';
+import { LibraryMemory, type LibraryEntry } from '../../core/textureLibrary';
+import type { DocState, Services } from '../../core/types';
 import { createImagingService } from '../../imaging/service';
 import { addLibraryTexture, importIntoLibrary, linkStatus, takeLibraryVersion, canSaveToLibrary } from './libraryUi';
 
@@ -22,7 +22,7 @@ describe('library actions', () => {
     services.textureLibrary = {
       config: async () => ({ project: null, config: { textures: { defaultNamespace: null, defaultFolder: 'block' } } }),
       entries: async () => [],
-      baseline: () => undefined,
+      memory: new LibraryMemory(),
       read: async () => ({ entry: { animation: null }, data: png }),
       write: async (link: object, data: string, opts?: { source?: string }) => {
         written.push(opts?.source);
@@ -62,25 +62,53 @@ describe('library actions', () => {
   });
 });
 
-describe('outdated textures', () => {
+describe('differing textures', () => {
   const link = { namespace: 'minecraft', path: 'block/a' };
+  const location = 'minecraft:block/a';
   const texture = { id: 't', data: 'old', link };
-  const marked = { baseline: () => 'new', isMarkedOutdated: (documentId: string) => documentId === 'd' };
   const entry = { readOnly: false } as LibraryEntry;
-
-  it('shows as outdated in the document the image was kept in', () => {
-    expect(linkStatus(marked, 'd', texture, entry, true)).toBe('outdated');
-    expect(linkStatus(marked, 'other', texture, entry, true)).toBe('linked');
-    expect(linkStatus({ ...marked, baseline: () => 'old' }, 'd', texture, entry, true)).toBe('linked');
-    expect(linkStatus(marked, 'd', texture, null, true)).toBe('missing');
+  /** A document that shows `texture` and whose history is `past`. */
+  const docOf = (id: string, past: (typeof texture)[] = []) => ({
+    id,
+    state: { textures: { t: texture } } as unknown as DocState,
+    past: past.map((t) => ({ textures: { t } }) as unknown as DocState),
+    future: [],
   });
 
-  it('shows as outdated where the file is read-only too, without offering to save there', () => {
+  // The status is computed: the image differs from the file as last read, and a save would not write it over the file.
+  it('differs where the file has an image the document does not know, and nowhere else', () => {
+    const memory = new LibraryMemory();
+    memory.markRead(location, 'new');
+    memory.learn('d', location, 'old');
+    expect(linkStatus(memory, docOf('d'), texture, entry, true)).toBe('differs');
+    // Another document that knows nothing of the file cannot tell that it may write over it either.
+    expect(linkStatus(memory, docOf('other'), texture, entry, true)).toBe('differs');
+    // The document wrote that image itself: it may write it again.
+    memory.wrote('d', location, 'new');
+    expect(linkStatus(memory, docOf('d'), texture, entry, true)).toBe('linked');
+    // The file as the document shows it, or not read yet: nothing differs.
+    expect(linkStatus(memory, docOf('d'), { ...texture, data: 'new' }, entry, true)).toBe('linked');
+    expect(linkStatus(new LibraryMemory(), docOf('d'), texture, entry, true)).toBe('linked');
+    expect(linkStatus(memory, docOf('d'), texture, null, true)).toBe('missing');
+  });
+
+  it('goes back with the history: an image the file had before is what an undo shows', () => {
+    const memory = new LibraryMemory();
+    memory.learn('d', location, 'base');
+    memory.markRead(location, 'base');
+    const painted = { ...texture, data: 'painted' };
+    expect(linkStatus(memory, docOf('d', [{ ...texture, data: 'base' }]), painted, entry, true)).toBe('linked');
+    memory.markRead(location, 'someone else');
+    expect(linkStatus(memory, docOf('d', [{ ...texture, data: 'base' }]), painted, entry, true)).toBe('differs');
+  });
+
+  it('shows read-only files as vanilla, without offering to save there', () => {
+    const memory = new LibraryMemory();
+    memory.markRead(location, 'new');
     const vanilla = { readOnly: true } as LibraryEntry;
-    expect(linkStatus(marked, 'd', texture, vanilla, true)).toBe('outdated');
-    expect(linkStatus(marked, 'other', texture, vanilla, true)).toBe('vanilla');
-    expect(canSaveToLibrary('outdated', vanilla)).toBe(false);
-    expect(canSaveToLibrary('outdated', entry)).toBe(true);
+    expect(linkStatus(memory, docOf('d'), texture, vanilla, true)).toBe('vanilla');
+    expect(canSaveToLibrary('differs', vanilla)).toBe(false);
+    expect(canSaveToLibrary('differs', entry)).toBe(true);
     expect(canSaveToLibrary('linked', entry)).toBe(true);
   });
 
@@ -89,7 +117,7 @@ describe('outdated textures', () => {
     services.imaging = createImagingService();
     const old = await services.imaging.blank(16, 16, '#000000');
     const data = await services.imaging.blank(16, 16, '#ffffff');
-    services.textureLibrary = { baseline: () => undefined, read: async () => ({ entry: { animation: null }, data }) } as unknown as Services['textureLibrary'];
+    services.textureLibrary = { memory: new LibraryMemory(), read: async () => ({ entry: { animation: null }, data }) } as unknown as Services['textureLibrary'];
     const { id } = (await execute('texture.add', { name: 'a', mimeType: 'image/png', data: old, width: 16, height: 16 })) as { id: string };
     const first = useApp.getState().activeDocId;
     await execute('document.new', {});

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
-import { linkedBaselines, writeLinkedTextures } from './library';
+import { writeLinkedTextures } from './library';
 import { docFormat } from '../formats';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
@@ -186,8 +186,7 @@ export const documentCommands = [
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
       const json = serializeProject(doc, { compact: p.compact });
-      const lib = ctx.services.textureLibrary;
-      const revision = rememberRevision(doc.id, doc.state, lib ? linkedBaselines(lib, doc.state) : new Map());
+      const revision = rememberRevision(doc.id, doc.state);
       return { id: doc.id, name: doc.name, filePath: doc.filePath, json, revision };
     },
   }),
@@ -238,7 +237,7 @@ export const documentCommands = [
     internal: true,
     title: 'Als gespeichert markieren',
     description:
-      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason }, that were not written because the library file has newer pixels since the revision.',
+      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved, the next save does not (the project file holds the image by then), so the painting is lost on a later first read of the file unless it is written with library_save_texture, which writes such a texture anyway.',
     params: z.object({
       id: docIdParam,
       filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .tessel; for any other it asks for a new one.'),
@@ -250,17 +249,20 @@ export const documentCommands = [
       const doc = requireDoc(ctx.get(), p.id);
       // What is in the file. Undefined for a revision that is not known (any more): then nothing counts as saved.
       const revision = p.revision === undefined ? undefined : revisionOf(p.revision, doc.id);
-      const saved = p.revision === undefined ? doc.state : revision?.state;
-      // Saving a document also saves the library files of its linked textures (e.g. after painting).
-      const library = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, saved ? { ...doc, state: saved } : doc, undefined, revision?.baselines) : null;
+      const inFile = p.revision === undefined ? doc.state : revision?.state;
+      // Saving a document also saves the library files of its linked textures (e.g. after painting), but never over a file it does not know.
+      const writes = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, doc, { snapshot: inFile }) : null;
+      // The saved state as the library writes left it: other textures on a file that was written show its new image, as the document does.
+      const saved = inFile && writes ? writes.state : inFile;
+      const library = writes && { written: writes.written, failed: writes.failed, ...(writes.skipped ? { skipped: writes.skipped } : {}) };
       let unsavedChanges = false;
       ctx.set((app) => {
         const current = own(app.docs, doc.id);
         if (!current) return app;
-        // Paint that was not written over newer pixels and is still shown.
-        const unwritten = library?.skipped?.some(({ textureId, location }) => {
+        // Paint that was not written because the file has pixels the document does not know, and is still shown.
+        const unwritten = writes?.unsaved.some((textureId) => {
           const texture = own(current.state.textures, textureId);
-          return texture !== undefined && texture.data !== ctx.services.textureLibrary?.baseline(location);
+          return texture !== undefined && texture.data === saved?.textures[textureId]?.data;
         });
         // Compared now: the document may have changed since serializing, also while the textures were written.
         unsavedChanges = !saved || !sameFileContent(saved, current.state) || unwritten === true;

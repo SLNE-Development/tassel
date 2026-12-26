@@ -14,6 +14,8 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ save: async () => savePath, open: 
 const toasts = vi.hoisted(() => ({ notifyInfo: vi.fn(), notifySuccess: vi.fn(), notifyError: vi.fn() }));
 vi.mock('./toast', () => toasts);
 
+import { LibraryMemory } from '../core/textureLibrary';
+
 let store: typeof import('../app/store');
 let actions: typeof import('./actions');
 let getT: typeof import('../i18n').getT;
@@ -23,6 +25,18 @@ beforeAll(async () => {
   actions = await import('./actions');
   ({ getT } = await import('../i18n'));
 }, 60_000);
+
+/** A library whose files are missing, which the document knew, and which cannot be written. */
+const readOnlyLibrary = () =>
+  ({
+    memory: Object.assign(new LibraryMemory(), { knowsAny: () => true }),
+    read: async () => null,
+    entries: async () => [],
+    sources: async () => [],
+    write: async () => {
+      throw new Error('read-only');
+    },
+  }) as unknown as NonNullable<typeof store.services.textureLibrary>;
 
 describe('saveActiveDoc', () => {
   it('says that there are still unsaved changes instead of "saved"', async () => {
@@ -40,14 +54,7 @@ describe('saveActiveDoc', () => {
     const { parseTextureLocation } = await import('../core/textureLibrary');
     toasts.notifyInfo.mockClear();
     toasts.notifySuccess.mockClear();
-    store.services.textureLibrary = {
-      baseline: () => 'old',
-      entries: async () => [],
-      isMarkedOutdated: () => false,
-      write: async () => {
-        throw new Error('read-only');
-      },
-    } as unknown as NonNullable<typeof store.services.textureLibrary>;
+    store.services.textureLibrary = readOnlyLibrary();
     const texture = { id: 't', name: 'Rock', mimeType: 'image/png', data: 'new', width: 16, height: 16, link: parseTextureLocation('ns:block/rock') };
     store.useApp.setState((app) => {
       const doc = app.docs[app.activeDocId];
@@ -66,14 +73,7 @@ describe('saveActiveDoc', () => {
   it('also says that there are still unsaved changes when textures were not written', async () => {
     const { parseTextureLocation } = await import('../core/textureLibrary');
     toasts.notifyInfo.mockClear();
-    store.services.textureLibrary = {
-      baseline: () => 'old',
-      entries: async () => [],
-      isMarkedOutdated: () => false,
-      write: async () => {
-        throw new Error('read-only');
-      },
-    } as unknown as NonNullable<typeof store.services.textureLibrary>;
+    store.services.textureLibrary = readOnlyLibrary();
     const texture = { id: 't', name: 'Rock', mimeType: 'image/png', data: 'again', width: 16, height: 16, link: parseTextureLocation('ns:block/rock') };
     store.useApp.setState((app) => {
       const doc = app.docs[app.activeDocId];
@@ -89,14 +89,7 @@ describe('saveActiveDoc', () => {
   it('still names them when a file changed on disk makes it save under another name', async () => {
     const { execute, useApp } = store;
     const { parseTextureLocation } = await import('../core/textureLibrary');
-    store.services.textureLibrary = {
-      baseline: () => 'old',
-      entries: async () => [],
-      isMarkedOutdated: () => false,
-      write: async () => {
-        throw new Error('read-only');
-      },
-    } as unknown as NonNullable<typeof store.services.textureLibrary>;
+    store.services.textureLibrary = readOnlyLibrary();
     const texture = { id: 't', name: 'Rock', mimeType: 'image/png', data: 'newer', width: 16, height: 16, link: parseTextureLocation('ns:block/rock') };
     await actions.saveActiveDoc();
     useApp.setState((app) => {
