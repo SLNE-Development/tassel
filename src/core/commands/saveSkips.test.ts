@@ -74,6 +74,20 @@ describe('document.mark_saved with a skipped library painting', () => {
     expect(t.app().docs[t.app().activeDocId].dirty).toBe(false);
   });
 
+  it('stays kept when a later save fails to read or write the file', async () => {
+    const { t, id } = await paintedOverNewerFile();
+    await save(t);
+    lib.broken.add(location);
+    const failed = await save(t);
+    expect(failed.library.failed).toHaveLength(1);
+    expect(failed.unsavedChanges).toBe(true);
+    lib.broken.delete(location);
+    const again = await save(t);
+    expect(again.unsavedChanges).toBe(true);
+    expect(again.unsavedTextures).toEqual([{ textureId: id, location }]);
+    expect(t.app().docs[t.app().activeDocId].dirty).toBe(true);
+  });
+
   it('is clean again after the pixels change (the normal rules apply)', async () => {
     const { t, id } = await paintedOverNewerFile();
     await save(t);

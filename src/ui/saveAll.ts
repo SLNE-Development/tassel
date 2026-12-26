@@ -69,7 +69,7 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
             false,
             (textures) => notWritten.set(id, textures),
             (path) => copies.set(id, `${name} (${path.split(/[\\/]/).pop() ?? path})`),
-            (textures) => kept.set(id, { name, textures }),
+            (textures) => kept.set(id, { name, textures: textures.map((texture) => texture.name) }),
           ));
         }
       } catch (error) {

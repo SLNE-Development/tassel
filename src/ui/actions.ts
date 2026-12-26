@@ -184,6 +184,12 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   return execute('document.close', { id });
 }
 
+/** A linked texture whose skipped painting keeps its document unsaved: write it by id, show its name. */
+export interface KeptTexture {
+  textureId: string;
+  name: string;
+}
+
 /**
  * `onNotWritten` gets the names of the linked textures whose library file could not be written;
  * `onSavedAsCopy` the path of the copy a changed file was saved as instead; `onKeptUnsaved` the names of the linked
@@ -193,7 +199,7 @@ export async function saveActiveDoc(
   saveAs = false,
   onNotWritten?: (textures: string[]) => void,
   onSavedAsCopy?: (path: string) => void,
-  onKeptUnsaved?: (textures: string[]) => void,
+  onKeptUnsaved?: (textures: KeptTexture[]) => void,
 ): Promise<boolean> {
   const id = useApp.getState().activeDocId;
   let failed: { textureId: string; location: string }[] = [];
@@ -206,7 +212,7 @@ export async function saveActiveDoc(
     onLibraryUnsaved: (list) => (kept = list),
   });
   const doc = useApp.getState().docs[id];
-  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location));
+  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location }) => ({ textureId, name: doc?.state.textures[textureId]?.name ?? location })));
   const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
   if (notWritten.length > 0) onNotWritten?.(notWritten);
   if (saved) notifySavedResult(doc, failed, doc?.name);

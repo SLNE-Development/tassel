@@ -432,12 +432,15 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
       const fileFingerprint = file ? fingerprint(file.data) : '';
       if (!only && !readOnly.has(location)) {
         if (file?.data === texture.data) {
+          // The file holds the image: nothing is left to keep.
           memory.learn(doc.id, location, file.data);
+          memory.unkeep(doc.id, texture.id);
           continue;
         }
         if (wrote.has(location)) {
           // Two textures of one document on one file: the first one written wins.
-          if (texture.data !== wrote.get(location)) skip(texture, location, 'sameFile', 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
+          if (texture.data === wrote.get(location)) memory.unkeep(doc.id, texture.id);
+          else skip(texture, location, 'sameFile', 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
           continue;
         }
         if (file) {
@@ -467,10 +470,10 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
       }
     } catch (error) {
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
+      // Painting that a save skipped before is still not in the file: it stays kept.
+      if (!only && memory.isKept(doc.id, texture.id, texture.data)) unsaved.push(texture.id);
     }
   }
-  // Painting that was kept and is no longer skipped (the file takes it, or it was written) keeps nothing unsaved.
-  if (!only) for (const texture of candidates) if (!unsaved.includes(texture.id)) memory.unkeep(doc.id, texture.id);
   return { written, failed, ...(skipped.length > 0 ? { skipped } : {}), state, unsaved };
 }
 

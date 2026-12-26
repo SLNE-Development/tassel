@@ -25,8 +25,9 @@ describe('saveAndCloseDoc', () => {
   });
 
   it('names the textures and does not close or ask the generic question when painting was skipped', async () => {
-    mocks.saveActiveDoc.mockImplementation(async (_saveAs, _notWritten, _copy, onKept?: (names: string[]) => void) => (onKept?.(['Rock']), true));
-    await expect(saveAndCloseDoc('d1')).resolves.toEqual(['Rock']);
+    const kept = [{ textureId: 't1', name: 'Rock' }];
+    mocks.saveActiveDoc.mockImplementation(async (_saveAs, _notWritten, _copy, onKept?: (textures: typeof kept) => void) => (onKept?.(kept), true));
+    await expect(saveAndCloseDoc('d1')).resolves.toEqual(kept);
     expect(mocks.requestCloseDoc).not.toHaveBeenCalled();
   });
 
@@ -39,12 +40,18 @@ describe('saveAndCloseDoc', () => {
 
 describe('writeKeptAndClose', () => {
   it('writes each texture to its library file, then saves and closes', async () => {
-    await expect(writeKeptAndClose('d1', ['Rock', 'Moss'])).resolves.toEqual([]);
+    // Written by id: two textures may share a name, and a rename while the dialog is open must not change the target.
+    await expect(
+      writeKeptAndClose('d1', [
+        { textureId: 't1', name: 'Rock' },
+        { textureId: 't2', name: 'Rock' },
+      ]),
+    ).resolves.toEqual([]);
     const calls = mocks.execute.mock.calls.map(([command, params]) => `${command} ${JSON.stringify(params)}`);
     expect(calls).toEqual([
       'document.switch {"id":"d1"}',
-      'library.save_texture {"id":"Rock"}',
-      'library.save_texture {"id":"Moss"}',
+      'library.save_texture {"id":"t1"}',
+      'library.save_texture {"id":"t2"}',
       'document.switch {"id":"d1"}',
     ]);
     expect(mocks.requestCloseDoc).toHaveBeenCalledWith('d1', true);

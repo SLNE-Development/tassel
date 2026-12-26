@@ -6,7 +6,7 @@ import { useJobs } from '../app/jobs';
 import { busyWork } from '../app/updater';
 import { isFinished } from '../core/jobs';
 import { answerDiskChange, registerDiskDialog, usePendingDiskChange } from '../bridge/saveGuard';
-import { requestCloseDoc } from './actions';
+import { requestCloseDoc, type KeptTexture } from './actions';
 import { saveAndCloseDoc, writeKeptAndClose } from './closeSave';
 import { dirtyDocNames, mayQuitAfterSave, quitNow } from './closeGuard';
 import { describeError } from './ErrorBoundary';
@@ -57,7 +57,7 @@ function CloseDocDialog() {
   const t = useT();
   const name = useApp((s) => (id && s.docs[id] ? documentName(s.docs[id], t) : undefined));
   // The linked textures whose skipped painting keeps the document unsaved after "Save and close": a variant of the question.
-  const [kept, setKept] = useState<string[]>([]);
+  const [kept, setKept] = useState<KeptTexture[]>([]);
   const close = () => {
     setKept([]);
     useUi.setState({ closeDocId: null });
@@ -69,7 +69,7 @@ function CloseDocDialog() {
   };
 
   /** The tab stays open with the question about the painting if the save left some. */
-  const run = async (work: (id: string) => Promise<string[]>) => {
+  const run = async (work: (id: string) => Promise<KeptTexture[]>) => {
     close();
     if (!id) return;
     try {
@@ -110,7 +110,7 @@ function CloseDocDialog() {
         )
       }
     >
-      {kept.length > 0 ? t.dialogs.keptText(name ?? '', kept) : t.dialogs.unsavedText(name ?? '')}
+      {kept.length > 0 ? t.dialogs.keptText(name ?? '', kept.map((texture) => texture.name)) : t.dialogs.unsavedText(name ?? '')}
     </Confirm>
   );
 }

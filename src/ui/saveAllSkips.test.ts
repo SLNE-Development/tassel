@@ -35,7 +35,7 @@ let lib: FakeLibrary;
 beforeEach(() => {
   writes = 0;
   duringWrite = async () => {};
-  lib =new FakeLibrary();
+  lib = new FakeLibrary();
   lib.put(location, ROCK);
   services.textureLibrary = lib;
   useApp.setState(createAppState(), true);

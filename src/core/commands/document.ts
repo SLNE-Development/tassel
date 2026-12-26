@@ -264,7 +264,7 @@ export const documentCommands = [
         // Paint that was not written because the file has pixels the document does not know, and is still shown.
         unsavedTextures = (writes?.unsaved ?? []).flatMap((textureId) => {
           const texture = own(current.state.textures, textureId);
-          const location = writes?.skipped?.find((s) => s.textureId === textureId)?.location;
+          const location = (writes?.skipped?.find((s) => s.textureId === textureId) ?? writes?.failed.find((f) => f.textureId === textureId))?.location;
           return texture !== undefined && location !== undefined && texture.data === saved?.textures[textureId]?.data ? [{ textureId, location }] : [];
         });
         // Compared now: the document may have changed since serializing, also while the textures were written.
