@@ -239,6 +239,29 @@ describe('object gizmo drag', () => {
     expect(state(second).order).toEqual([]);
     expect(toasts()).toEqual([]);
   });
+
+  it('moves a follower by the dragged amount although an agent changed the active object after the gizmo was placed', async () => {
+    const { id: a } = await run('scene.add_primitive', { type: 'cube' });
+    const { id: b } = await run('scene.add_primitive', { type: 'cube' });
+    await run('scene.set_transform', { items: [{ id: a, position: [1, 0, 0] }, { id: b, position: [-9, 0, 0] }] });
+    await run('scene.select', { ids: [a, b] });
+    inside.syncIfNeeded();
+    const held = inside.gizmo.object;
+    const attachedTo = [a, b].find((id) => inside.entries.get(id).group === held)!;
+    const other = attachedTo === a ? b : a;
+    const otherX = state().objects[other].transform.position[0];
+    // The agent makes the other object the active one in the frame before the press: no sync has run yet.
+    await run('scene.select', { ids: [attachedTo, other] });
+    expect(state().activeId).toBe(other);
+
+    inside.gizmo.axis = 'X';
+    inside.gizmo.dragging = true;
+    moveGizmo(1);
+    expect(inside.entries.get(other).group.position.x).toBeCloseTo(otherX + 1);
+    await release();
+
+    expect(state().objects[other].transform.position[0]).toBeCloseTo(otherX + 1);
+  });
 });
 
 describe('screenshot during a gizmo drag', () => {
@@ -327,6 +350,52 @@ describe('group gizmo drag', () => {
 
     expect(state()).toBe(before);
     expect(activeDoc(useApp.getState()).past).toHaveLength(steps);
+  });
+});
+
+describe('gizmo press after the store changed since the last sync', () => {
+  it('rotates the objects the group gizmo was placed for, not the selection of the moment', async () => {
+    const { id: a } = await run('scene.add_primitive', { type: 'cube' });
+    const { id: b } = await run('scene.add_primitive', { type: 'cube' });
+    await run('scene.set_transform', { items: [{ id: a, position: [-3, 0, 0] }, { id: b, position: [3, 0, 0] }] });
+    await run('scene.select', { ids: [a, b] });
+    await run('view.set_tool', { tool: 'rotate' });
+    inside.syncIfNeeded();
+    expect(inside.gizmo.object).toBe(inside.groupPivot);
+    // An agent narrows the selection in the frame before the press; no sync has run yet.
+    await run('scene.select', { ids: [a] });
+    const before = state().objects[b].transform.position;
+
+    inside.gizmo.axis = 'Y';
+    inside.gizmo.dragging = true;
+    inside.groupPivot.rotateY(Math.PI / 2);
+    inside.gizmo.dispatchEvent({ type: 'objectChange' });
+    await release();
+
+    expect(state().objects[b].transform.position).not.toEqual(before);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('moves the vertices of the object the edit pivot sits in, and says so if another one is edited by now', async () => {
+    const { id: a } = await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    await run('mesh.select', { indices: [0] });
+    inside.syncIfNeeded();
+    const { id: b } = await run('scene.add_primitive', { type: 'cube' });
+    await run('edit.enter');
+    await run('mesh.select', { indices: [0] });
+    expect(state().edit?.objectId).toBe(b);
+    const before = state().objects[b].mesh;
+
+    inside.gizmo.axis = 'X';
+    inside.gizmo.dragging = true;
+    moveGizmo(1);
+    await release();
+
+    expect(state().objects[b].mesh).toBe(before);
+    expect(state().objects[a].mesh.positions[0]).toBe(before.positions[0]);
+    expect(toasts()).toHaveLength(1);
+    expect(messages('dragLeftEditMode')).toContain(toasts()[0]);
   });
 });
 
