@@ -280,7 +280,7 @@ function ActionItem({ id, label, icon: Icon, checked }: { id: string; label: str
     );
   }
   return (
-    <Menu.CheckboxItem checked={checked} onCheckedChange={() => void runAction(id)} className={itemClass}>
+    <Menu.CheckboxItem checked={checked} closeOnClick onCheckedChange={() => void runAction(id)} className={itemClass}>
       {body}
       <span className="flex w-4 shrink-0 justify-center">
         <Menu.CheckboxItemIndicator>

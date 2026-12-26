@@ -70,7 +70,8 @@ export const workbenchEn: typeof workbenchDe = {
     selection: 'Selection',
     allTip: 'Every object with keys, plus the selection and the camera',
     selectionTip: 'Only the selected objects and the camera',
-    preference: 'Timeline: rows',  },
+    preference: 'Timeline: rows',
+  },
   head: {
     mode: { object: 'Object', vertex: 'Vertices', edge: 'Edges', face: 'Faces' },
     modeMenu: 'Choose mode',

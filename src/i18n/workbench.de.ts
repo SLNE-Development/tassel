@@ -75,7 +75,8 @@ export const workbenchDe = {
     selection: 'Auswahl',
     allTip: 'Alle Objekte mit Keys, dazu die Auswahl und die Kamera',
     selectionTip: 'Nur die ausgewählten Objekte und die Kamera',
-    preference: 'Zeitleiste: Zeilen',  },
+    preference: 'Zeitleiste: Zeilen',
+  },
   /** The head over the viewport: the mode switch on the left, the display on the right. */
   head: {
     mode: { object: 'Objekt', vertex: 'Punkte', edge: 'Kanten', face: 'Flächen' },
