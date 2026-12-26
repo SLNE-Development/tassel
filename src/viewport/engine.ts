@@ -67,6 +67,7 @@ import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './
 import { GeometryStore } from './geometry';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
+import { WeightPaintView } from './weightPaintView';
 import { PreviewController } from './preview/controller';
 import { isUnmoved, rotateAbout, scaleAbout } from './groupTransform';
 import { worldBoxOf } from './instancing';
@@ -216,6 +217,7 @@ export class ViewportEngine {
   /** Painting on the active object in the paint workspace; it handles the left mouse button there. */
   private readonly paintView: PaintView;
   private readonly pixelPaintView: PixelPaintView;
+  private readonly weightPaintView: WeightPaintView;
   /** Rectangle of a box selection in progress. */
   private readonly boxElement = document.createElement('div');
   private readonly tools: EditTools;
@@ -390,6 +392,22 @@ export class ViewportEngine {
       },
     });
     this.surfaces.pixels = this.pixelPaintView;
+    this.weightPaintView = new WeightPaintView({
+      canvas: this.canvas,
+      container,
+      camera: this.camera,
+      raycaster: this.raycaster,
+      sync: () => this.syncIfNeeded(),
+      target: (id) => {
+        const entry = this.entries.get(id);
+        return entry && !entry.edit && entry.obj.visible && !isMarker(entry.obj) ? { solid: entry.solid, mesh: entry.geometry.mesh, group: entry.group } : null;
+      },
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
+      refresh: () => {
+        this.needsSync = true;
+        this.invalidate();
+      },
+    });
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -478,6 +496,7 @@ export class ViewportEngine {
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
     this.paintView.dispose();
     this.pixelPaintView.dispose();
+    this.weightPaintView.dispose();
     this.preview.dispose();
     this.gizmo.detach();
     this.gizmo.dispose();
@@ -741,6 +760,8 @@ export class ViewportEngine {
     const edit = state.edit;
     // What the screen shows in studio mode: the materials (a picture with a look of its own keeps that).
     this.docScene.sync(app === useApp.getState() ? this.screenLook(app) : app, state);
+    // The weights of the active bone in the Paint workspace (a no-op elsewhere).
+    if (app === useApp.getState()) this.weightPaintView.update();
     this.inherited.sync(app, state);
     this.areaOverlay.sync(state);
     this.updatePreview(app, doc);

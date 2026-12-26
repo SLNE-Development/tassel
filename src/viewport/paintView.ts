@@ -21,8 +21,10 @@ import type { PolyMesh, StrokePoint, Texture } from '../core/types';
 import { getT } from '../i18n';
 import { brushColor, currentTarget, isScalarSlot, rememberColor, usePaint } from '../ui/paint/paintStore';
 import { paintSession } from '../ui/paint/session';
+import { useWeightPaint, weightsActive } from '../ui/paint/weightStore';
 import { notifyInfo } from '../ui/toast';
 import { uvGeometry } from '../ui/uv/geometry';
+import { createBrushRing } from './brushRing';
 import { nearestHit, perFrame } from './paintRaycast';
 
 /** What the paint view needs from the viewport engine. */
@@ -90,7 +92,7 @@ function chartsOf(mesh: PolyMesh): Int32Array | null {
  * texture, so that a stroke shows while it is painted and stays put when it is committed.
  */
 export class PaintView {
-  private readonly ring = document.createElement('div');
+  private readonly ring: HTMLDivElement;
   /** One GPU texture per colour space over the session's pixel buffer; made when a material asks for it. */
   private gpu: { srgb: DataTexture | null; linear: DataTexture | null } = { srgb: null, linear: null };
   private gpuPixels: Uint8ClampedArray | null = null;
@@ -105,18 +107,7 @@ export class PaintView {
   readonly stats = { uploads: 0 };
 
   constructor(private readonly host: PaintHost) {
-    Object.assign(this.ring.style, {
-      display: 'none',
-      position: 'absolute',
-      left: '0',
-      top: '0',
-      pointerEvents: 'none',
-      boxSizing: 'border-box',
-      borderRadius: '50%',
-      border: '1px solid rgb(255 255 255 / 0.9)',
-      boxShadow: '0 0 0 1px rgb(0 0 0 / 0.55), inset 0 0 0 1px rgb(0 0 0 / 0.55)',
-    });
-    host.container.appendChild(this.ring);
+    this.ring = createBrushRing(host.container);
     const canvas = host.canvas;
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
@@ -126,6 +117,7 @@ export class PaintView {
     this.unsubscribe = [
       paintSession.onChange(this.onPixels),
       usePaint.subscribe(() => this.ringFrame.request()),
+      useWeightPaint.subscribe(() => this.ringFrame.request()),
       useApp.subscribe((app, previous) => {
         if (app.workspace !== previous.workspace) this.ringFrame.request();
       }),
@@ -220,8 +212,8 @@ export class PaintView {
 
   private active(): boolean {
     const app = useApp.getState();
-    // Minecraft documents paint pixel art instead (pixelPaintView.ts).
-    return app.workspace === 'paint' && !isMinecraft(selectDocState(app));
+    // Minecraft documents paint pixel art instead (pixelPaintView.ts), skinned meshes in the weights target paint weights (weightPaintView.ts).
+    return app.workspace === 'paint' && !isMinecraft(selectDocState(app)) && !weightsActive();
   }
 
   /** The point of the paint target under the given client position; null if something else (or nothing) is there. */
@@ -397,7 +389,7 @@ export class PaintView {
   private updateCursor(): void {
     const ui = usePaint.getState();
     const ready = this.active() && !currentTarget().problem;
-    this.host.canvas.style.cursor = ready ? 'crosshair' : '';
+    this.host.canvas.style.cursor = ready || weightsActive() ? 'crosshair' : '';
     const pointer = this.pointer;
     const hit = ready && pointer && ui.tool !== 'picker' ? this.hit(pointer.x, pointer.y) : null;
     if (!hit || !pointer || hit.uvPerPixel <= 0 || paintSession.width === 0) {

@@ -17,6 +17,8 @@ import { textureBlob } from '../../viewport/textureImage';
 import { canRemoveLayer, createMaterial, createTexture, moveLayer, normalFromHeight, removeFocusedLayer, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
 import { createThumbnailCache } from './thumbnailCache';
+import { TargetSwitch, WeightPanel } from './WeightPanel';
+import { useWeightPaint, useWeightTarget } from './weightStore';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -394,6 +396,8 @@ export function PaintPanel() {
   const target = usePaintTarget();
   const t = useT();
   const { texture, problem } = target;
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   return (
     <section aria-label={t.paint.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       <header className="flex h-8 shrink-0 items-center justify-between gap-2 px-3">
@@ -401,10 +405,17 @@ export function PaintPanel() {
         {target.object && <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>}
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
-        <Target target={target} />
-        {problem && <Problem target={target} />}
-        {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
-        {!problem && texture && <Layers texture={texture} active={target.layer} />}
+        <TargetSwitch />
+        {weights ? (
+          <WeightPanel target={weightTarget} />
+        ) : (
+          <>
+            <Target target={target} />
+            {problem && <Problem target={target} />}
+            {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
+            {!problem && texture && <Layers texture={texture} active={target.layer} />}
+          </>
+        )}
       </div>
     </section>
   );

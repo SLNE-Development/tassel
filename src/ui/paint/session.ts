@@ -3,6 +3,8 @@ import type { PaintBrush, StrokePoint, Texture } from '../../core/types';
 import { beginStrokePreview, compositeTexture, type StrokePreview } from '../../imaging';
 import { notifyError } from '../toast';
 import { activeLayerOf, currentTarget, usePaint } from './paintStore';
+import type { StrokeTarget } from './strokeTarget';
+import { VertexTarget } from './weightTarget';
 
 /** A break in a stroke, queued between its points. */
 const BREAK = null;
@@ -59,6 +61,18 @@ class PaintSession {
     useApp.subscribe(() => this.sync());
     usePaint.subscribe(() => this.sync());
   }
+
+  /** The two things a stroke can paint on: the pixels of the texture (this session's own stroke handling) and the vertices of a skinned mesh. */
+  readonly textureTarget: StrokeTarget<StrokePoint, PaintBrush> = {
+    begin: (brush) => this.begin(brush),
+    add: (points) => this.add(points),
+    split: () => this.split(),
+    end: () => this.end(),
+    get painting() {
+      return paintSession.painting;
+    },
+  };
+  readonly vertexTarget = new VertexTarget();
 
   /** Calls `listener` whenever `pixels` (the buffer or its contents) changed. */
   onChange(listener: () => void): () => void {

@@ -3,6 +3,7 @@ import type { BlendMode, PaintLayer, Texture } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
+import { weightPaintActions } from './weightActions';
 import { activeLayerOf, brushColor, currentTarget, greyHex, paintTools, stepBrushSize, usePaint, type PaintSlot, type PaintTarget } from './paintStore';
 
 type Text = (t: Dictionary) => string;
@@ -182,4 +183,5 @@ export const paintActions = (action: Define): Action[] => [
   action({ id: 'paint.remove_layer', title: (t) => t.paint.removeLayer, group: 'paint', command: 'paint.remove_layer', available: inPaint, run: removeLayer }),
   action({ id: 'paint.merge_down', title: (t) => t.paint.mergeDown, group: 'paint', keys: ['Ctrl+E'], command: 'paint.merge_down', available: inPaint, run: mergeDown }),
   action({ id: 'paint.flatten', title: (t) => t.paint.flatten, group: 'paint', command: 'paint.flatten', available: inPaint, run: flatten }),
+  ...weightPaintActions(action),
 ];

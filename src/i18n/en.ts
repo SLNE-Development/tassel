@@ -6,6 +6,7 @@ import { parentingEn } from './parenting.en';
 import { rigEn } from './rig.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { viewportNoticesEn } from './viewportNotices.en';
+import { weightPaintEn } from './weightPaint.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
@@ -1772,6 +1773,7 @@ export const en: Dictionary = {
   studio: studioEn,
   parenting: parentingEn,
   rig: rigEn,
+  weightPaint: weightPaintEn,
   clips: clipsEn,
   prefabs: {
     menu: 'Assets & Instances',
@@ -2041,6 +2043,7 @@ export const commandTitles: Record<string, string> = {
   'skin.get_weights': 'Get Weights',
   'skin.set_weights': 'Set Weights',
   'skin.normalize': 'Normalize Weights',
+  'skin.paint_stroke': 'Weight Brush Stroke',
   'skin.auto_weights': 'Automatic Weights',
   'skin.apply_auto_weights': 'Apply Automatic Weights',
   'material.replace': 'Replace Material',
