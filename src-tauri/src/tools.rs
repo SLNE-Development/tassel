@@ -71,9 +71,11 @@ pub fn native_tools() -> Vec<NativeTool> {
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
         (its previous name). unsavedChanges: true means the file is written but the document still has changes it \
         does not hold. Without unsavedTextures these were made while saving: save again. unsavedTextures \
-        [{ textureId, location }] lists linked textures whose painting was skipped (see library): saving again does not \
-        help, every later save keeps the document unsaved too, and the library file would replace the painting the \
-        next time the file is opened; write it with library_save_texture or take the library version. \
+        [{ textureId, location, code }] lists linked textures whose painting was skipped (see library; code is the same \
+        as in skipped): saving again does not help, every later save keeps the document unsaved too, and the library \
+        file would replace the painting the next time the file is opened; write it with library_save_texture or take \
+        the library version. Exception, code \"sourceUnavailable\": reconnect the library source and save again; do not \
+        use library_save_texture for it, that would write the image into the project instead of the library file. \
         library { written, failed, skipped } lists the linked textures \
         written to their texture library files; skipped ones were not written because that file has newer pixels. \
         Other open tabs of the written file are detached from it, keeping their content as unsaved \

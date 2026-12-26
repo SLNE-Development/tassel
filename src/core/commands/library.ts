@@ -23,6 +23,7 @@ import {
   validFolder,
   validNamespace,
   type LibraryEntry,
+  type SkipCode,
   type TextureLibraryService,
   type TextureLink,
 } from '../textureLibrary';
@@ -339,7 +340,13 @@ export async function syncLinkedTextures(ctx: CommandContext, opts: { documentId
 }
 
 /** Why a texture was not written, for the editor's own texts: the file has pixels the document does not know, the file is refused, a second texture on one file, or a library source is unavailable. */
-export type SkipCode = 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable';
+export type { SkipCode };
+
+/** A skipped texture whose painting keeps the document unsaved, and why it was skipped. */
+export interface KeptWrite {
+  textureId: string;
+  code: SkipCode;
+}
 
 /** What writing the library files of a document's linked textures did. */
 export interface LibraryWrites {
@@ -364,7 +371,7 @@ export interface LibraryWrites {
  * nor had when it was last saved or loaded); the others do not keep the document unsaved.
  * The document may be closed while this runs; its memory is kept until this has finished.
  */
-export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState } = {}): Promise<LibraryWrites & { state: DocState; unsaved: string[] }> {
+export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState } = {}): Promise<LibraryWrites & { state: DocState; unsaved: KeptWrite[] }> {
   const release = library(ctx).memory.hold(doc.id);
   try {
     return await writeTextures(ctx, doc, opts);
@@ -373,7 +380,7 @@ export async function writeLinkedTextures(ctx: CommandContext, doc: Doc, opts: {
   }
 }
 
-async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState }): Promise<LibraryWrites & { state: DocState; unsaved: string[] }> {
+async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: string; snapshot?: DocState }): Promise<LibraryWrites & { state: DocState; unsaved: KeptWrite[] }> {
   const lib = library(ctx);
   const { memory } = lib;
   const { only } = opts;
@@ -383,7 +390,7 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
   const written: LibraryWrites['written'] = [];
   const failed: LibraryWrites['failed'] = [];
   const skipped: NonNullable<LibraryWrites['skipped']> = [];
-  const unsaved: string[] = [];
+  const unsaved: KeptWrite[] = [];
   /** Nothing to write: the image is what the file was last seen to hold, or, before any read, what the document loaded, saved or knows. */
   const unchanged = (t: Texture): boolean => {
     const location = linkLocation(t.link!);
@@ -397,8 +404,8 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
   const skip = (texture: Texture, location: string, code: SkipCode, reason: string, file: string) => {
     skipped.push({ textureId: texture.id, location, reason, code, file });
     if (memory.isKept(doc.id, texture.id, texture.data) || (!memory.knows(doc.id, location, texture.data) && doc.savedState?.textures[texture.id]?.data !== texture.data)) {
-      unsaved.push(texture.id);
-      if (!only) memory.keep(doc.id, texture.id, location, texture.data);
+      unsaved.push({ textureId: texture.id, code });
+      if (!only) memory.keep(doc.id, texture.id, location, texture.data, code);
     }
   };
   // Each file is read once, all of them at the same time, before anything is written. Read-only entries are not read.
@@ -471,7 +478,8 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
     } catch (error) {
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
       // Painting that a save skipped before is still not in the file: it stays kept.
-      if (!only && memory.isKept(doc.id, texture.id, texture.data)) unsaved.push(texture.id);
+      const code = memory.keptReason(doc.id, texture.id);
+      if (!only && code && memory.isKept(doc.id, texture.id, texture.data)) unsaved.push({ textureId: texture.id, code });
     }
   }
   return { written, failed, ...(skipped.length > 0 ? { skipped } : {}), state, unsaved };

@@ -3,6 +3,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { factoryModelName } from '../core/modelFiles';
 import { isProjectPath } from '../core/project';
+import type { SkipCode } from '../core/textureLibrary';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 import { samePath } from '../ui/projects/projectModel';
@@ -53,7 +54,7 @@ function copyPath(path: string): string {
 export interface LibrarySaveReport {
   written: { textureId: string; location: string }[];
   failed: { textureId: string; location: string; error: string }[];
-  skipped?: { textureId: string; location: string; reason: string; code: 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable'; file: string }[];
+  skipped?: { textureId: string; location: string; reason: string; code: SkipCode; file: string }[];
 }
 
 /**
@@ -69,7 +70,7 @@ export async function saveProject(opts?: {
   /** What the save did not write of the linked library textures (not called when it wrote all or none was to be written). */
   onLibraryNotWritten?: (documentId: string, library: LibrarySaveReport) => void;
   /** Linked textures whose skipped painting keeps the document unsaved: saving again does not help, only writing them to the library does. */
-  onLibraryUnsaved?: (textures: { textureId: string; location: string }[]) => void;
+  onLibraryUnsaved?: (textures: { textureId: string; location: string; code: SkipCode }[]) => void;
 }): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
@@ -104,7 +105,7 @@ export async function saveProject(opts?: {
   // With the revision, what changed while the file was written stays unsaved.
   const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as {
     library?: LibrarySaveReport;
-    unsavedTextures?: { textureId: string; location: string }[];
+    unsavedTextures?: { textureId: string; location: string; code: SkipCode }[];
   };
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
   if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);

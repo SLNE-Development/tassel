@@ -2,12 +2,27 @@
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
 import type { DroppedData } from '../core/removedFeatures';
+import type { SkipCode } from '../core/textureLibrary';
 import { agentToolsDe } from './agentTools';
 import { studioDe } from './studio.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
+
+/** Warum die Bemalung verknüpfter Texturen ungespeichert bleibt: ein Satz je Grund, die Texturen eines Grundes zusammen. */
+const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
+  const reasons: Record<SkipCode, (names: string) => string> = {
+    differs: (n) => `Die Bibliotheksdatei hat andere Pixel als die Bemalung von ${n} und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie durch die Bemalung, oder übernimm die Bibliotheksversion.`,
+    sourceUnavailable: (n) => `Die Bibliotheksquelle von ${n} ist nicht verfügbar. Verbinde die Bibliotheksquelle wieder und speichere erneut.`,
+    refused: (n) => `Die Bibliotheksdatei von ${n} kann nicht als Bild verwendet werden (beschädigt oder kein PNG) und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie.`,
+    sameFile: (n) => `Eine andere Textur dieses Dokuments wurde in dieselbe Bibliotheksdatei geschrieben wie ${n}. „In die Bibliotheksdatei schreiben“ schreibt stattdessen diese.`,
+  };
+  return (Object.keys(reasons) as SkipCode[])
+    .filter((code) => items.some((item) => item.code === code))
+    .map((code) => reasons[code](items.filter((item) => item.code === code).map((item) => item.name).join(', ')))
+    .join(' ');
+};
 
 const shotsDe = (n: number) => (n === 1 ? '1 Shot' : `${num(n)} Shots`);
 
@@ -1005,8 +1020,8 @@ export const de = {
     unsavedText: (name: string) => `„${name}“ hat ungespeicherte Änderungen. Wenn du sie verwirfst, sind sie weg.`,
     discard: 'Verwerfen',
     keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
-    keptText: (name: string, textures: readonly string[]) =>
-      `„${name}“ wurde gespeichert, aber die Bibliotheksdatei hat andere Pixel als die Bemalung von ${textures.join(', ')} und wurde nicht überschrieben; das Dokument bleibt ungespeichert. Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird. Schreibe die Bemalung in die Bibliotheksdatei oder schließe trotzdem.`,
+    keptText: (name: string, textures: readonly { name: string; code: SkipCode }[]) =>
+      `„${name}“ wurde gespeichert, das Dokument bleibt aber ungespeichert. ${keptReasons(textures)} Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
     closeAnyway: 'Trotzdem schließen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
@@ -1054,8 +1069,8 @@ export const de = {
     reloadCancel: 'Abbrechen',
     stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Nicht in die Texturbibliothek geschrieben: ${names.join(', ')}.`,
-    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
-      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} bleibt ungespeichert: Die Bibliotheksdatei dieser Texturen hat andere Pixel und wurde nicht überschrieben. Schreibe die Textur mit „In die Bibliotheksdatei schreiben“ oder übernimm die Bibliotheksversion; erneutes Speichern hilft nicht, und die Bibliotheksdatei würde das Gemälde beim nächsten Öffnen ersetzen.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
+      `${items.map((i) => `${i.name} bleibt ungespeichert. ${keptReasons(i.textures)}`).join(' ')} Solange sie nicht geschrieben sind, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
     closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
     busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
     busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',

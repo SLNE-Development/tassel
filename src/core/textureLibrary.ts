@@ -284,6 +284,9 @@ export function libraryTree(entries: readonly LibraryEntry[]): { namespace: stri
 
 // ---- what a document knows of a library file ---------------------------------------------------------
 
+/** Why a save did not write a linked texture's library file. */
+export type SkipCode = 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable';
+
 /** How many file contents are remembered per document and location; the oldest are forgotten first (that only makes a write refuse more often). */
 const MAX_KNOWN = 32;
 
@@ -333,11 +336,16 @@ export class LibraryMemory {
   }
 
   /** Painting a save skipped, by document and texture: it keeps the document unsaved for as long as the texture shows it. */
-  private readonly keptPaint = new Map<string, { location: string; data: string }>();
+  private readonly keptPaint = new Map<string, { location: string; data: string; code: SkipCode }>();
 
-  /** The document's own painting of this texture was not written to its library file. */
-  keep(documentId: string, textureId: string, location: string, data: string): void {
-    this.keptPaint.set(this.key(documentId, textureId), { location, data });
+  /** The document's own painting of this texture was not written to its library file, for the reason `code`. */
+  keep(documentId: string, textureId: string, location: string, data: string, code: SkipCode): void {
+    this.keptPaint.set(this.key(documentId, textureId), { location, data, code });
+  }
+
+  /** Why the painting of the texture was not written (see `keep`), if it is kept. */
+  keptReason(documentId: string, textureId: string): SkipCode | undefined {
+    return this.keptPaint.get(this.key(documentId, textureId))?.code;
   }
 
   /** Whether this image of the texture is painting that a save skipped and that is still not written. */
