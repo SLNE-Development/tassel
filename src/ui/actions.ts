@@ -111,7 +111,7 @@ function toggleEditMode() {
   const state = selectDocState(useApp.getState());
   if (!state.edit && !state.activeId) return notifyInfo(getT().toasts.noActiveObject, getT().toasts.noActiveObjectHint);
   // On an armature the switch is bone editing; an empty has no mesh to edit.
-  if (!state.edit && (state.rig || activeArmature(state))) return useApp.getState().workspace === 'paint' ? notifyInfo(getT().rig.toasts.paintNoBones, getT().rig.toasts.paintNoBonesHint) : toggleRig('edit');
+  if (!state.edit && (state.rig || activeArmature(state))) return useApp.getState().workspace === 'paint' && !state.rig ? notifyInfo(getT().rig.toasts.paintNoBones, getT().rig.toasts.paintNoBonesHint) : toggleRig('edit');
   if (!state.edit && state.activeId && own(state.objects, state.activeId)?.empty) return notifyInfo(getT().rig.toasts.emptyNoEdit, getT().rig.toasts.emptyNoEditHint);
   return execute('edit.toggle');
 }

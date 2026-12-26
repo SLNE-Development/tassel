@@ -379,9 +379,9 @@ describe('the project file', () => {
         { id: 'D\u0000', name: 'Bad nul' },
         { id: 'E\u007f', name: 'Bad del' },
         { id: 'F\u0085', name: 'Bad C1' },
-        { id: 'G ', name: 'Bad line separator' },
-        { id: 'H‮', name: 'Bad bidi override' },
-        { id: '﻿I', name: 'Bad BOM' },
+        { id: `G${String.fromCharCode(0x2028)}`, name: 'Bad line separator' },
+        { id: `H${String.fromCharCode(0x202e)}`, name: 'Bad bidi override' },
+        { id: `${String.fromCharCode(0xfeff)}I`, name: 'Bad BOM' },
         { id: 'Ünï ok', name: 'Fine', parentId: 'A' },
       ],
       pose: { 'B\n': { rotation: [0, 0, 5] }, A: { rotation: [0, 0, 1] } },
