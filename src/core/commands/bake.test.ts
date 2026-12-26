@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { activeDoc, createAppState } from '../state';
-import type { AppState, BakeRequest, DocState } from '../types';
+import { relinkAssets, syncInstance } from '../assets/model';
+import type { AppState, BakeRequest, DocState, Material } from '../types';
 import { commands } from './index';
-import { runCommand, type AnyCommand, type CommandContext } from './registry';
+import { runCommand, updateDocState, type AnyCommand, type CommandContext } from './registry';
 
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 
 // A 1 x 1 PNG stands in for the baked image; the real baker is tested in src/bake.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+/** The PNG with its header saying this size: commands refuse an image of another size than the texture's. */
+function sized(width: number, height = width): string {
+  const bytes = Buffer.from(PNG, 'base64');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes.toString('base64');
+}
 
 let app: AppState;
 let requests: BakeRequest[];
@@ -25,7 +34,7 @@ const ctx: CommandContext = {
       async bake(_state, request) {
         requests.push(request);
         await during?.();
-        return { data: PNG, coverage: 0.75, distance: request.type === 'normal' ? (request.maxDistance ?? 0.123) : (request.distance ?? 0.456) };
+        return { data: sized(request.size), coverage: 0.75, distance: request.type === 'normal' ? (request.maxDistance ?? 0.123) : (request.distance ?? 0.456) };
       },
     },
   },
@@ -58,8 +67,8 @@ describe('bake.normal', () => {
     const steps = doc().past.length;
     const result = await run('bake.normal', { targetId: low, sourceIds: [high, high], size: 256 });
     expect(requests).toEqual([{ type: 'normal', targetId: low, sourceIds: [high], size: 256, maxDistance: undefined }]);
-    expect(result).toEqual({ textureId: expect.any(String), name: 'Low Normal', materialId: expect.any(String), coverage: 0.75, maxDistance: 0.123 });
-    expect(state().textures[result.textureId]).toEqual({ id: result.textureId, name: 'Low Normal', mimeType: 'image/png', data: PNG, width: 256, height: 256 });
+    expect(result).toEqual({ textureId: expect.any(String), name: 'Low Normal', materialId: expect.any(String), materialIds: [result.materialId], coverage: 0.75, maxDistance: 0.123 });
+    expect(state().textures[result.textureId]).toEqual({ id: result.textureId, name: 'Low Normal', mimeType: 'image/png', data: sized(256), width: 256, height: 256 });
     const material = state().materials[result.materialId];
     expect(material).toMatchObject({ name: 'Low', baseColor: '#b9b5ae', roughness: 0.6, maps: { normal: result.textureId } });
     expect(state().objects[low].materialId).toBe(result.materialId);
@@ -86,6 +95,21 @@ describe('bake.normal', () => {
     expect(state().materials[materialId]).toMatchObject({ name: 'Stone', roughness: 0.9, maps: { normal: second.textureId, occlusion: ao.textureId } });
     expect(Object.keys(state().materials)).toEqual([materialId]);
     expect(Object.keys(state().textures)).toHaveLength(3);
+  });
+
+  it('gives the target a copy when another object shares its material, and undoes in one step', async () => {
+    const { id: shared } = await run('material.create', { name: 'Stone', assignTo: [low, high] });
+    const steps = doc().past.length;
+    const result = await run('bake.normal', { targetId: low, sourceIds: [high] });
+    expect(result.materialId).not.toBe(shared);
+    expect(state().objects[low].materialId).toBe(result.materialId);
+    expect(state().objects[high].materialId).toBe(shared);
+    expect(state().materials[shared].maps).toEqual({});
+    expect(state().materials[result.materialId]).toMatchObject({ name: 'Stone.001', maps: { normal: result.textureId } });
+    expect(doc().past.length).toBe(steps + 1);
+    await run('history.undo');
+    expect(state().objects[low].materialId).toBe(shared);
+    expect(Object.keys(state().materials)).toEqual([shared]);
   });
 
   it('only adds the texture with assign false', async () => {
@@ -133,12 +157,146 @@ describe('bake.normal', () => {
   });
 });
 
+describe('bake onto a placed asset', () => {
+  /** Makes `low` an instance of an asset with its mesh; the asset's part shows `partMaterialId`. */
+  function placeLow(partMaterialId: string | null) {
+    updateDocState(ctx, (s) => {
+      const obj = s.objects[low];
+      const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: obj.mesh, smooth: false, parts: [{ name: 'p', faceStart: 0, faceCount: obj.mesh.faces.length, materialId: partMaterialId }], revision: 1 };
+      return { ...s, assets: { a: asset }, objects: { ...s.objects, [low]: syncInstance({ ...obj, asset: { id: 'a' } }, asset) } };
+    });
+  }
+  const addMaterial = (id: string) => updateDocState(ctx, (s) => ({ ...s, materials: { [id]: material(id) } }));
+  const material = (id: string): Material => ({ id, name: id, baseColor: '#ff0000', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
+
+  it('stores the material as the part override, so it survives a relink, as one undo step', async () => {
+    placeLow(null);
+    const steps = doc().past.length;
+    const result = await run('bake.normal', { targetId: low, sourceIds: [high], size: 256 });
+    expect(state().objects[low].asset).toEqual({ id: 'a', overrides: { p: result.materialId } });
+    expect(state().objects[low].materialId).toBe(result.materialId);
+    expect(doc().past.length).toBe(steps + 1);
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].materialId).toBe(result.materialId);
+    await run('history.undo');
+    expect(state().objects[low].asset).toEqual({ id: 'a' });
+  });
+
+  it('copies a material that came with the asset instead of changing it', async () => {
+    const own = 'a~m';
+    addMaterial(own);
+    placeLow(own);
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(own);
+    expect(state().materials[own].maps).toEqual({});
+    expect(state().materials[result.materialId]).toMatchObject({ baseColor: '#ff0000', maps: { occlusion: result.textureId } });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+    expect(state().objects[low].materialId).toBe(result.materialId);
+  });
+
+  it('copies a material that another asset brought, since reloading that asset would wipe the bake', async () => {
+    const foreign = 'b~m';
+    addMaterial(foreign);
+    placeLow(null);
+    updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [low]: { ...s.objects[low], asset: { id: 'a', overrides: { p: foreign } } } } }));
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(foreign);
+    expect(state().materials[foreign].maps).toEqual({});
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+  });
+
+  it('leaves another instance alone that shares the colour-override material', async () => {
+    const shared = 'a-red';
+    addMaterial(shared);
+    placeLow(null);
+    updateDocState(ctx, (s) => {
+      const first = { ...s.objects[low], asset: { id: 'a', overrides: { p: shared } } };
+      const second = { ...first, id: 'second', name: 'Second' };
+      return { ...s, order: [...s.order, 'second'], objects: { ...s.objects, [low]: first, second } };
+    });
+    const steps = doc().past.length;
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe(shared);
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+    expect(state().objects.second.asset?.overrides).toEqual({ p: shared });
+    expect(state().materials[shared].maps).toEqual({});
+    expect(doc().past.length).toBe(steps + 1);
+    // The bake survives a relink; the other instance keeps its material.
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].asset?.overrides).toEqual({ p: result.materialId });
+    expect(relinked.objects.second.asset?.overrides).toEqual({ p: shared });
+    await run('history.undo');
+    expect(state().objects[low].asset?.overrides).toEqual({ p: shared });
+    expect(state().materials[result.materialId]).toBeUndefined();
+  });
+
+  it('changes a material of its own in place', async () => {
+    addMaterial('mine');
+    placeLow(null);
+    updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [low]: { ...s.objects[low], asset: { id: 'a', overrides: { p: 'mine' } } } } }));
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).toBe('mine');
+    expect(state().materials.mine.maps).toEqual({ occlusion: result.textureId });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: 'mine' });
+  });
+
+  it('copies a material that the asset definition uses, also when only the target places the asset', async () => {
+    addMaterial('mine');
+    placeLow('mine');
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    expect(result.materialId).not.toBe('mine');
+    expect(state().materials.mine.maps).toEqual({});
+    expect(state().materials[result.materialId].maps).toEqual({ occlusion: result.textureId });
+    expect(state().objects[low].asset?.overrides).toEqual({ p: result.materialId });
+  });
+
+  it('gives every part of a multi-part asset its own baked material', async () => {
+    const [m1, m2, m3] = ['a~one', 'mine', 'a~three'];
+    updateDocState(ctx, (s) => ({ ...s, materials: { [m1]: material(m1), [m2]: material(m2), [m3]: material(m3) } }));
+    updateDocState(ctx, (s) => {
+      const obj = s.objects[low];
+      const n = obj.mesh.faces.length;
+      // Parts p (m1) and q (m2) differ; r shares m1 with p; s shows nothing; t has an override to m3 (asset-owned).
+      const names = ['p', 'q', 'r', 's', 't'];
+      const mats = [m1, m2, m1, null, null];
+      const parts = names.map((name, i) => ({ name, faceStart: 0, faceCount: n, materialId: mats[i] }));
+      const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: obj.mesh, smooth: false, parts, revision: 1 };
+      return { ...s, assets: { a: asset }, objects: { ...s.objects, [low]: syncInstance({ ...obj, asset: { id: 'a', overrides: { t: m3, other: 'keep' } } }, asset) } };
+    });
+    const steps = doc().past.length;
+    const result = await run('bake.ao', { targetId: low, size: 256 });
+    const o = state().objects[low].asset!.overrides!;
+    const hasMap = (id: string) => state().materials[id].maps.occlusion === result.textureId;
+    // m1 is the asset's: copied once, shared by p and r. m2 is the user's, but the definition uses it: copied. s gets one new material. t's m3 is copied.
+    expect(o.p).toBe(o.r);
+    expect(o.p).not.toBe(m1);
+    expect(o.q).not.toBe(m2);
+    expect(state().materials[m2].maps).toEqual({});
+    expect(new Set([o.p, o.q, o.s, o.t]).size).toBe(4);
+    expect(o.t).not.toBe(m3);
+    expect(o.other).toBe('keep');
+    for (const id of [o.p, o.q, o.s, o.t]) expect(hasMap(id)).toBe(true);
+    expect(state().materials[m1].maps).toEqual({});
+    expect(state().materials[m3].maps).toEqual({});
+    expect(result.materialId).toBe(o.p);
+    expect(result.materialIds).toEqual([o.p, o.q, o.s, o.t]);
+    expect(doc().past.length).toBe(steps + 1);
+    // The overrides outlive a relink.
+    const relinked = relinkAssets({ ...state(), objects: { ...state().objects, [low]: { ...state().objects[low], materialId: null } } });
+    expect(relinked.objects[low].asset?.overrides).toEqual(o);
+    expect(relinked.objects[low].materialId).toBe(o.p);
+    await run('history.undo');
+    expect(state().objects[low].asset?.overrides).toEqual({ t: m3, other: 'keep' });
+    expect(state().materials[o.p]).toBeUndefined();
+  });
+});
+
 describe('bake.ao', () => {
   it('bakes into the occlusion slot with its defaults', async () => {
     const result = await run('bake.ao', { targetId: low, includeIds: [high, low, high] });
     // The target always occludes itself; listing it again changes nothing.
     expect(requests).toEqual([{ type: 'ao', targetId: low, includeIds: [high], size: 1024, samples: 64, distance: undefined }]);
-    expect(result).toEqual({ textureId: expect.any(String), name: 'Low AO', materialId: expect.any(String), distance: 0.456 });
+    expect(result).toEqual({ textureId: expect.any(String), name: 'Low AO', materialId: expect.any(String), materialIds: [result.materialId], distance: 0.456 });
     expect(state().materials[result.materialId].maps).toEqual({ occlusion: result.textureId });
     expect(state().textures[result.textureId]).toMatchObject({ width: 1024, height: 1024, mimeType: 'image/png' });
   });

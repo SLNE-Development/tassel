@@ -112,6 +112,8 @@ export function specContent(r: ResolvedSpec, name: string): ObjectContent {
     positions: r.mesh.positions,
     faces: r.mesh.faces,
     uvs: r.mesh.uvs,
+    seams: r.mesh.seams,
+    sharp: r.mesh.sharp,
     position: r.spec.position,
     rotation: r.spec.rotation,
     scale: r.scale,
@@ -141,11 +143,16 @@ export function objectOfSpec(r: ResolvedSpec, name: string, id = newId()): Scene
   };
 }
 
-/** The existing object with everything a spec decides replaced; id, modifiers and animation stay. */
+/**
+ * The existing object with everything a spec decides replaced; id, modifiers and animation stay. A placed asset
+ * loses its asset reference (the spec supplies the whole mesh), an empty becomes an ordinary object; an instance set is refused.
+ */
 export function replacedBySpec(obj: SceneObject, r: ResolvedSpec): SceneObject {
-  const { meta: _old, ...rest } = obj;
+  if (obj.instances) throw new Error(`"${obj.name}" is an instance set: replacing it with a mesh would throw away its instances. Use another name, or delete the set first.`);
+  const { meta: _old, asset: _asset, empty, ...rest } = obj;
   return {
     ...rest,
+    ...(empty && r.mesh.faces.length === 0 ? { empty } : {}),
     visible: r.spec.visible,
     transform: { position: r.spec.position, rotation: r.spec.rotation, scale: r.scale },
     mesh: r.mesh,

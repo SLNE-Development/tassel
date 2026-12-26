@@ -1,5 +1,7 @@
+import { instanceWorldTransform } from '../instances/model';
+import { mirrorBoneMap } from '../rig/mirrorNames';
 import { own } from '../state';
-import type { DocState, Modifier, PolyMesh, SceneObject, Transform } from '../types';
+import type { Bone, DocState, Modifier, PolyMesh, SceneObject, Transform } from '../types';
 import { array } from './array';
 import { boolean, initManifold, manifoldReady, relativeMatrix } from './boolean';
 import { mirror } from './mirror';
@@ -13,7 +15,7 @@ export interface Evaluated {
 }
 
 /** What a boolean modifier operates with, or the reason why it cannot. */
-type Target = { transform: Transform; evaluated: Evaluated } | string;
+type Target = { object: SceneObject; evaluated: Evaluated } | string;
 
 /** True if `fromId` depends on `toId` through enabled boolean modifiers. */
 function dependsOn(state: DocState, fromId: string, toId: string, seen = new Set<string>()): boolean {
@@ -31,7 +33,14 @@ function resolveTarget(state: DocState, object: SceneObject, targetId: string | 
   const target = own(state.objects, targetId);
   if (!target) return `The target object "${targetId}" does not exist`;
   if (dependsOn(state, targetId, object.id)) return 'The boolean targets form a cycle (the target depends on this object)';
-  return { transform: target.transform, evaluated: evaluateObject(state, targetId) };
+  if (target.instances && !target.instances.items.some((i) => i.visible !== false)) return 'The target instance set has no visible instances';
+  return { object: target, evaluated: evaluateObject(state, targetId) };
+}
+
+/** Where the target's mesh stands: at the object, or for an instance set at each of its visible instances. */
+function placements(target: SceneObject): Transform[] {
+  if (!target.instances) return [target.transform];
+  return target.instances.items.filter((i) => i.visible !== false).map((i) => instanceWorldTransform(target, i));
 }
 
 function sameOrientation(a: Transform, b: Transform): boolean {
@@ -40,22 +49,38 @@ function sameOrientation(a: Transform, b: Transform): boolean {
 
 function sameTarget(a: Target, b: Target): boolean {
   if (typeof a === 'string' || typeof b === 'string') return a === b;
-  return a.transform === b.transform && a.evaluated === b.evaluated;
+  // The item list, not the set: selecting instances or editing their tracks keeps it.
+  return a.object.transform === b.object.transform && a.object.instances?.items === b.object.instances?.items && a.evaluated === b.evaluated;
 }
 
-function applyResolved(object: SceneObject, mesh: PolyMesh, modifier: Modifier, target: Target | null): PolyMesh {
+/**
+ * The bones of the armature that bends a skinned object, when its mirror modifier needs their names (the mirrored half
+ * moves with the bones of the other side): their list, which changes when a bone is renamed, added or removed. Else undefined.
+ */
+function mirrorBones(state: DocState, object: SceneObject): readonly Bone[] | undefined {
+  if (!object.skin || !object.mesh.weights || !object.modifiers.some((m) => m.enabled && m.type === 'mirror' && m.axes.x)) return undefined;
+  return own(state.objects, object.skin.armatureId)?.armature?.bones;
+}
+
+function applyResolved(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier, target: Target | null): PolyMesh {
   switch (modifier.type) {
-    case 'mirror':
-      return mirror(mesh, modifier.axes, modifier.mergeDistance);
+    case 'mirror': {
+      const bones = mirrorBones(state, object);
+      const other = bones && mirrorBoneMap({ bones });
+      return mirror(mesh, modifier.axes, modifier.mergeDistance, other && other.size > 0 ? (id) => other.get(id) ?? id : undefined);
+    }
     case 'subdivision':
       return subdivide(mesh, modifier.levels);
     case 'array':
       return array(mesh, modifier.count, modifier.offset, { ...modifier, transform: object.transform });
     case 'boolean': {
       if (typeof target === 'string') throw new Error(target);
-      const matrix = relativeMatrix(target!.transform, object.transform);
-      if (!matrix) throw new Error('The object has a scale of zero');
-      return boolean(mesh, target!.evaluated.mesh, matrix, modifier.operation);
+      const matrices = placements(target!.object).map((placement) => {
+        const matrix = relativeMatrix(placement, object.transform);
+        if (!matrix) throw new Error('The object has a scale of zero');
+        return matrix;
+      });
+      return boolean(mesh, target!.evaluated.mesh, matrices, modifier.operation);
     }
   }
 }
@@ -63,7 +88,7 @@ function applyResolved(object: SceneObject, mesh: PolyMesh, modifier: Modifier, 
 /** Applies one modifier of `object` to `mesh` (in the object's local space). Throws if it cannot be applied. */
 export function applyModifier(state: DocState, object: SceneObject, mesh: PolyMesh, modifier: Modifier): PolyMesh {
   const target = modifier.type === 'boolean' ? resolveTarget(state, object, modifier.targetId) : null;
-  return applyResolved(object, mesh, modifier, target);
+  return applyResolved(state, object, mesh, modifier, target);
 }
 
 interface CacheEntry {
@@ -80,6 +105,8 @@ interface CacheEntry {
    * animated poses come with the offsets in local form, so playback does not get here.)
    */
   worldArray: boolean;
+  /** The bones list of the armature, when a mirror modifier of a skinned object reads their names (see `mirrorBones`). */
+  bones: readonly Bone[] | undefined;
   result: Evaluated;
 }
 
@@ -93,6 +120,7 @@ const unmodified = new WeakMap<PolyMesh, Evaluated>();
 function isValid(entry: CacheEntry | undefined, state: DocState, object: SceneObject): entry is CacheEntry {
   if (!entry || entry.mesh !== object.mesh) return false;
   if (entry.worldArray && !sameOrientation(entry.transform, object.transform)) return false;
+  if (entry.bones !== mirrorBones(state, object)) return false;
   if (entry.targets.length === 0) return true;
   if (entry.objectId !== object.id || entry.transform !== object.transform || entry.ready !== manifoldReady()) return false;
   let i = 0;
@@ -130,18 +158,43 @@ export function evaluateObject(state: DocState, objectId: string): Evaluated {
         let target: Target | null = null;
         if (modifier.type === 'boolean') targets.push((target = resolveTarget(state, object, modifier.targetId)));
         try {
-          mesh = applyResolved(object, mesh, modifier, target);
+          mesh = applyResolved(state, object, mesh, modifier, target);
         } catch (error) {
           errors[modifier.id] = error instanceof Error ? error.message : String(error);
         }
       }
       const worldArray = enabled.some((m) => m.type === 'array' && m.offsetSpace === 'world');
-      entry = { objectId, mesh: object.mesh, transform: object.transform, ready, targets, worldArray, result: { mesh, errors } };
+      entry = { objectId, mesh: object.mesh, transform: object.transform, ready, targets, worldArray, bones: mirrorBones(state, object), result: { mesh, errors } };
       byModifiers.set(object.modifiers, entry);
     }
     byObject.set(object, entry);
   }
   return entry.result;
+}
+
+/** The mesh `evaluateObject` last computed for exactly this object and still holds for it, if any. */
+export function cachedEvaluation(object: SceneObject): PolyMesh | undefined {
+  return byObject.get(object)?.result.mesh;
+}
+
+/**
+ * The evaluated mesh held for `object` that `newer`, its next version, does not share. `newer` need not have
+ * been evaluated yet: then this says whether evaluating it would take over the result (a change of a boolean's
+ * target is left aside, as it does not give the object a new version).
+ */
+export function unsharedEvaluation(object: SceneObject, newer: SceneObject | undefined): PolyMesh | undefined {
+  const entry = byObject.get(object);
+  if (!entry) return undefined;
+  const { mesh } = entry.result;
+  if (!newer) return mesh;
+  const next = byObject.get(newer);
+  if (next) return next.result.mesh === mesh ? undefined : mesh;
+  const takenOver =
+    newer.mesh === entry.mesh &&
+    newer.modifiers === object.modifiers &&
+    !(entry.worldArray && !sameOrientation(entry.transform, newer.transform)) &&
+    (entry.targets.length === 0 || (newer.id === entry.objectId && newer.transform === entry.transform));
+  return takenOver ? undefined : mesh;
 }
 
 /** Loads what boolean modifiers need (WASM). Resolves immediately once loaded. */

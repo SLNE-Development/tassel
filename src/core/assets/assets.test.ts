@@ -3,8 +3,8 @@ import { commandsById } from '../commands/index';
 import { runCommand, type CommandContext } from '../commands/registry';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState, createDoc, emptyDocState } from '../state';
-import type { AppState, DocState, ExportService, Material, SceneObject } from '../types';
-import { flattenAssets, subMesh } from './model';
+import type { AppState, Cuboid, CuboidFace, DocState, ExportService, Material, SceneObject, Texture } from '../types';
+import { flattenAssets, installAsset, subMesh } from './model';
 
 let app: AppState;
 const files: Record<string, string> = {};
@@ -40,7 +40,7 @@ async function run(id: string, params?: unknown): Promise<any> {
 const state = (): DocState => activeDoc(app).state;
 
 /** A .tessel file with a window: a frame (2 quads, material "Rahmen") and a pane (1 quad, material "Glas"). */
-function windowFile(paneZ = 0.01, frameColor = '#ffffff'): string {
+function windowFile(paneZ = 0.01, frameColor = '#ffffff', withPane = true): string {
   const material = (id: string, name: string, baseColor: string): Material => ({ id, name, baseColor, metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} });
   const quad = (z: number, x0 = 0) => ({ positions: [x0, 0, z, x0 + 1, 0, z, x0 + 1, 1, z, x0, 1, z], faces: [[0, 1, 2, 3]] });
   const obj = (id: string, name: string, mesh: SceneObject['mesh'], materialId: string): SceneObject => ({
@@ -57,8 +57,8 @@ function windowFile(paneZ = 0.01, frameColor = '#ffffff'): string {
   const frame = { positions: [...quad(0).positions, ...quad(0, 2).positions], faces: [[0, 1, 2, 3], [4, 5, 6, 7]] };
   const doc = createDoc('Fenster', {
     ...emptyDocState,
-    objects: { f: obj('f', 'Rahmen', frame, 'mr'), g: obj('g', 'Glas', quad(paneZ), 'mg') },
-    order: ['f', 'g'],
+    objects: { f: obj('f', 'Rahmen', frame, 'mr'), ...(withPane ? { g: obj('g', 'Glas', quad(paneZ), 'mg') } : {}) },
+    order: withPane ? ['f', 'g'] : ['f'],
     materials: { mr: material('mr', 'Rahmen', frameColor), mg: material('mg', 'Glas', '#88aaff') },
   });
   return serializeProject(doc);
@@ -105,6 +105,120 @@ describe('assets (prefabs)', () => {
     await run('history.undo');
     expect(ids.every((id) => state().objects[id].mesh === state().assets![assetId].mesh)).toBe(true);
     expect(state().assets![assetId].revision).toBe(1);
+  });
+
+  it('reload drops overrides for parts that are gone and for materials that do not exist, and keeps the others', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const red = (await run('material.create', { name: 'Rot' })).id as string;
+    const placed = (await run('asset.place', { asset: 'fenster', overrides: { Glas: red, Rahmen: red } })).id as string;
+    const kept = (await run('asset.place', { asset: 'fenster', overrides: { '*': red } })).id as string;
+    // Hand-made damage: an override for a material that is not in the document.
+    const dangling = (await run('asset.place', { asset: 'fenster', overrides: { Rahmen: red } })).id as string;
+    app = {
+      ...app,
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: { ...state(), objects: { ...state().objects, [dangling]: { ...state().objects[dangling], asset: { id: assetId, overrides: { Rahmen: 'gone' } } } } },
+        },
+      },
+    };
+
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().objects[placed].asset!.overrides).toEqual({ Rahmen: red });
+    expect(state().objects[kept].asset!.overrides).toEqual({ '*': red });
+    expect(state().objects[dangling].asset).not.toHaveProperty('overrides');
+    for (const obj of Object.values(state().objects)) for (const mat of Object.values(obj.asset?.overrides ?? {})) expect(state().materials[mat]).toBeDefined();
+    await run('history.undo');
+    expect(state().objects[placed].asset!.overrides).toEqual({ Glas: red, Rahmen: red });
+  });
+
+  it('reload keeps materials of the old revision that an override or another asset still uses', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const frame = `${assetId}~mr`;
+    expect(state().materials[glass]).toBeDefined();
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id as string;
+    const other = (await run('asset.define', { name: 'Kiste', fromIds: [cube] })).id as string;
+    // An override of another object (shadowed by a part override) names the glass, which the new revision drops.
+    const placed = (await run('asset.place', { asset: other, overrides: { '*': glass } })).id as string;
+    await run('asset.set_overrides', { ids: [placed], overrides: { '*': glass, [state().assets![other].parts[0].name]: frame } });
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeDefined();
+  });
+
+  it('reload keeps a dropped material that a part of another asset uses, with its textures', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const tex = `${assetId}~tx`;
+    const cube = (await run('scene.add_primitive', { type: 'cube' })).id as string;
+    const other = (await run('asset.define', { name: 'Kiste', fromIds: [cube] })).id as string;
+    const def = state().assets![other];
+    const texture = { id: tex, name: 'tx', mimeType: 'image/png', data: '', width: 1, height: 1 } as unknown as Texture;
+    app = {
+      ...app,
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: {
+            ...state(),
+            textures: { ...state().textures, [tex]: texture },
+            materials: { ...state().materials, [glass]: { ...state().materials[glass], maps: { baseColor: tex } } },
+            assets: { ...state().assets, [other]: { ...def, parts: [{ ...def.parts[0], materialId: glass }] } },
+          },
+        },
+      },
+    };
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeDefined();
+    expect(state().textures[tex]).toBeDefined();
+    // Nothing uses the glass any more: it and its texture go.
+    const gone = { ...state(), assets: { ...state().assets, [other]: { ...state().assets![other], parts: [{ ...state().assets![other].parts[0], materialId: null }] } } };
+    app = { ...app, docs: { ...app.docs, [activeDoc(app).id]: { ...activeDoc(app), state: gone } } };
+    files['C:/assets/fenster.tessel'] = windowFile(0.02, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().materials[glass]).toBeUndefined();
+    expect(state().textures[tex]).toBeUndefined();
+  });
+
+  it('reload does not keep a material for an override of a part the new revision lacks', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const glass = `${assetId}~mg`;
+    const placed = (await run('asset.place', { asset: assetId, overrides: { Glas: glass } })).id as string;
+    files['C:/assets/fenster.tessel'] = windowFile(0.01, '#ffffff', false);
+    await run('asset.reload', { asset: assetId });
+    expect(state().objects[placed].asset).not.toHaveProperty('overrides');
+    expect(state().materials[glass]).toBeUndefined();
+  });
+
+  it('loading a file drops overrides of missing materials and clears missing part materials', async () => {
+    const { id: assetId } = await run('asset.define', { path: 'C:/assets/fenster.tessel' });
+    const placed = (await run('asset.place', { asset: assetId, overrides: { Glas: `${assetId}~mg` } })).id as string;
+    const def = state().assets![assetId];
+    const obj = state().objects[placed];
+    app = {
+      ...app,
+      docs: {
+        ...app.docs,
+        [activeDoc(app).id]: {
+          ...activeDoc(app),
+          state: {
+            ...state(),
+            objects: { ...state().objects, [placed]: { ...obj, asset: { id: assetId, overrides: { Rahmen: 'weg', Glas: `${assetId}~mg` } } } },
+            assets: { ...state().assets, [assetId]: { ...def, parts: [{ ...def.parts[0], materialId: 'fort' }, def.parts[1]] } },
+          },
+        },
+      },
+    };
+    const loaded = parseProject(serializeProject(activeDoc(app))).state;
+    expect(loaded.objects[placed].asset!.overrides).toEqual({ Glas: `${assetId}~mg` });
+    expect(loaded.assets![assetId].parts.map((p) => p.materialId)).toEqual([null, `${assetId}~mg`]);
+    expect(loaded.objects[placed].materialId).toBeNull();
   });
 
   it('keeps the link and the geometry when the file cannot be read', async () => {
@@ -215,5 +329,63 @@ describe('assets (prefabs)', () => {
   it('only works in free documents', async () => {
     expect(commandsById.get('asset.place')!.formats).toEqual(['free']);
     expect(commandsById.get('scatter')!.formats).toEqual(['free']);
+  });
+});
+
+describe('installAsset textures', () => {
+  it('keeps a texture that a kept material still maps', () => {
+    const tex = { id: 'a~t', name: 't', mimeType: 'image/png', data: '', width: 1, height: 1 } as DocState['textures'][string];
+    const mat = (id: string, maps: Material['maps']): Material => ({ id, name: id, baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps });
+    const asset = { id: 'a', name: 'a', path: null, tags: [], mesh: { positions: [], faces: [] }, smooth: false, parts: [], revision: 2 };
+    const other: SceneObject = { id: 'o', name: 'o', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: 'a~m' };
+    const before: DocState = { ...emptyDocState, objects: { o: other }, order: ['o'], materials: { 'a~m': mat('a~m', { baseColor: 'a~t' }) }, textures: { 'a~t': tex } };
+    const after = installAsset(before, { asset, materials: {}, textures: {} });
+    expect(after.materials['a~m']).toBeDefined();
+    expect(after.textures['a~t']).toBeDefined();
+    const free = installAsset({ ...before, objects: {}, order: [] }, { asset, materials: {}, textures: {} });
+    expect(free.textures['a~t']).toBeUndefined();
+  });
+});
+
+describe('installAsset keeps what other assets use', () => {
+  const tex = { id: 'b~t', name: 't', mimeType: 'image/png', data: '', width: 1, height: 1 } as DocState['textures'][string];
+  const material: Material = { id: 'b~m', name: 'm', baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: { baseColor: 'b~t' } };
+  const asset = (id: string, materials: (string | null)[]) => ({ id, name: id, path: null, tags: [], mesh: { positions: [], faces: [] }, smooth: false, parts: materials.map((materialId, i) => ({ name: `part${i}`, materialId, faceStart: 0, faceCount: 0 })), revision: 1 });
+  const instance = (overrides?: Record<string, string>): SceneObject => ({ id: 'o', name: 'o', visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: null, asset: { id: 'a', ...(overrides ? { overrides } : {}) } });
+  /** Asset b is reloaded and no longer brings its material and texture. */
+  const reloadB = (before: DocState) => installAsset(before, { asset: { ...asset('b', []), revision: 2 }, materials: {}, textures: {} });
+  const document = (overrides: Record<string, string> | undefined, parts: (string | null)[]): DocState => ({
+    ...emptyDocState,
+    objects: { o: instance(overrides) },
+    order: ['o'],
+    assets: { a: asset('a', parts), b: asset('b', ['b~m']) },
+    materials: { 'b~m': material },
+    textures: { 'b~t': tex },
+  });
+
+  it('keeps a material and its texture that an instance uses only as an override of a later part', () => {
+    const after = reloadB(document({ part1: 'b~m' }, [null, null]));
+    expect(Object.keys(after.materials)).toEqual(['b~m']);
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('keeps a material and its texture that a part of another asset definition refers to', () => {
+    const after = reloadB(document(undefined, [null, 'b~m']));
+    expect(Object.keys(after.materials)).toEqual(['b~m']);
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('keeps a texture that a cuboid face shows directly', () => {
+    const before = document(undefined, [null, null]);
+    const face = { texture: 'b~t' } as CuboidFace;
+    const cuboid = { faces: { north: face } } as unknown as Cuboid;
+    const after = reloadB({ ...before, objects: { ...before.objects, box: { ...instance(), id: 'box', asset: undefined, cuboid } } });
+    expect(Object.keys(after.textures)).toEqual(['b~t']);
+  });
+
+  it('removes them when nothing else uses them', () => {
+    const after = reloadB(document(undefined, [null, null]));
+    expect(after.materials).toEqual({});
+    expect(after.textures).toEqual({});
   });
 });

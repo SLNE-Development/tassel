@@ -2,23 +2,31 @@
 // transforms, raw meshes, one-shot booleans) and queries that tell a client that cannot see what is where
 // (ray casts, world bounds, overlaps).
 import { z } from 'zod';
-import { animationWarning } from '../animation';
+import { animationWarning, evaluateTrack } from '../animation';
+import { mapClipTracks } from '../clips';
+import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
+import { ancestorsOf, descendantsOf, inheritsScale, localTransform, composeTransform, localOf, parentedIds, parentInfo, parentOf, tidyTransform } from '../hierarchy';
+import { mapTrack } from '../parentKeys';
+import { itemTransform } from '../instances/model';
+import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
 import { flipFaces } from '../mesh/ops/flip';
+import { carried } from '../mesh/ops/types';
 import { meshStats, polyMeshSchema } from '../mesh/polymesh';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
-import { relativeMatrix } from '../modifiers/boolean';
+import { relativeMatrix, type Mat } from '../modifiers/boolean';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { withTransform } from '../modifiers/worldOffsets';
 import { raycast } from '../raycast';
+import { copyModifiers } from '../modifiers/copy';
 import { castManyRays, manyRaysParams, MANY_RAYS_HINT } from '../agent/manyRays';
 import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
-import { newId, own, uniqueName } from '../state';
-import { applyMat, determinant, eulerMatrix, matrixEuler, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
-import { booleanOperations, type DocState, type Modifier, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { nameAllocator, newId, own, uniqueName } from '../state';
+import { applyMat, determinant, eulerMatrix, matrixEuler, multiply3, rotateAbout, roundVec3, scaleAbout, type Mat3 } from '../transformMath';
+import { booleanOperations, type DocState, type InstanceSet, type Modifier, type ObjectTrack, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
+import { defineCommand, docState, updateDocState, withWarnings, type CommandContext } from './registry';
 
 const MAX_ELEMENTS = 2_000_000;
 
@@ -77,17 +85,159 @@ function keysNotAdjusted(state: DocState, ids: readonly string[], what: string):
   return warning ? { warnings: [warning] } : {};
 }
 
-const brief = (o: SceneObject) => ({ id: o.id, name: o.name, transform: o.transform });
+const brief = (state: DocState, id: string) => {
+  const o = state.objects[id];
+  return { id, name: o.name, transform: o.transform, ...parentInfo(state, o) };
+};
 
 /** All faces turned around; UVs follow their corners. */
 function flipAll(mesh: PolyMesh): PolyMesh {
-  return flipFaces(
+  return carried(
     mesh,
-    mesh.faces.map((_, i) => i),
-  ).mesh;
+    flipFaces(
+      mesh,
+      mesh.faces.map((_, i) => i),
+    ),
+  );
+}
+
+/** Column `j` of a 3x3 matrix. */
+const column = (m: Mat3, j: number): Vec3 => [m[j], m[3 + j], m[6 + j]];
+
+/**
+ * `basis * diag(factors)` as Euler rotation and scale, or null if it is sheared. The signs of `factors` stay in
+ * the scale; `basis` must not mirror.
+ */
+function rotationAndScale(basis: Mat3, factors: Vec3): { rotation: Vec3; scale: Vec3 } | null {
+  const scale = factors.map((s, j) => s * Math.hypot(...column(basis, j))) as Vec3;
+  // Gram-Schmidt on the first two columns; the third axis completes a right-handed rotation.
+  const unit = (v: Vec3) => v.map((c) => c / Math.hypot(...v)) as Vec3;
+  const x = unit(column(basis, 0));
+  const second = column(basis, 1);
+  const dot = second[0] * x[0] + second[1] * x[1] + second[2] * x[2];
+  const y = unit([second[0] - dot * x[0], second[1] - dot * x[1], second[2] - dot * x[2]]);
+  const z: Vec3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  const rotation = matrixEuler([0, 1, 2].flatMap((i) => [x[i], y[i], z[i]]));
+  // Recompose: what rotation and scale cannot express (shear) shows up here.
+  const r = eulerMatrix(rotation);
+  const tolerance = 1e-5 * Math.max(...scale.map(Math.abs)) + 1e-9;
+  const exact = r.every((v, n) => Math.abs(v * scale[n % 3] - basis[n] * factors[n % 3]) <= tolerance);
+  return exact ? { rotation, scale: scale.map(tidy) as Vec3 } : null;
+}
+
+/** `linear` as a rotation times one positive factor, or null if it is anything else. */
+function uniformRotation(linear: Mat3): { rotation: Mat3; factor: number } | null {
+  const factor = Math.hypot(...column(linear, 0));
+  if (!(factor > 1e-9)) return null;
+  const rotation = linear.map((v) => v / factor);
+  const orthonormal = [0, 1, 2].every((a) =>
+    [0, 1, 2].every((b) => Math.abs(column(rotation, a).reduce((sum, v, i) => sum + v * column(rotation, b)[i], 0) - (a === b ? 1 : 0)) < 1e-6),
+  );
+  return orthonormal ? { rotation, factor } : null;
+}
+
+/**
+ * The instances of a set with `m` (set space to set space) baked into their transforms and keys, so that they
+ * stay where they are when the set's transform loses `m`. Throws if an instance cannot express the result.
+ */
+function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
+  const set = obj.instances!;
+  const fail = (reason: string) => new Error(`Cannot apply the transform of the instance set "${obj.name}": ${reason}`);
+  // The cutter of a boolean sits relative to the set's transform, so baking would change the shape of every instance.
+  if (obj.modifiers.some((x) => x.type === 'boolean')) {
+    throw fail('it has a boolean modifier, whose target is placed relative to the set, so every instance would change shape; remove the modifier first (modifier.remove)');
+  }
+  if ([obj.transform, ...set.items].some((t) => t.scale.includes(0))) throw fail('the set or one of its instances has a scale of 0');
+  // Instances are drawn with one instanced mesh, which cannot turn the faces of single mirrored instances around.
+  if (determinant(m) < 0) throw fail('its scale is mirroring and instances cannot be mirrored; keep the scale (scale: false)');
+  const linear: Mat3 = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
+  const uniform = uniformRotation(linear);
+  const point = (v: Vec3) => applyMat(m, ...v).map(tidy) as Vec3;
+
+  const items = set.items.map((item) => {
+    const next = rotationAndScale(multiply3(linear, eulerMatrix(item.rotation)), item.scale);
+    if (!next) throw fail(`instance "${item.id}" would be sheared, which its rotation and scale cannot express`);
+    return { ...item, position: point(item.position), ...next };
+  });
+
+  const tracks: Record<string, ObjectTrack> = { ...set.tracks };
+  for (const item of set.items) {
+    const track = own(tracks, item.id);
+    if (!track) continue;
+    let next: ObjectTrack = track.position ? { ...track, position: track.position.map((k) => ({ ...k, value: point(k.value) })) } : track;
+    if (track.rotation?.length || track.scale?.length) {
+      if (!uniform) throw fail(`instance "${item.id}" has rotation or scale keys, which can only be converted for a rotation and a uniform, positive scale`);
+      const { rotation, factor } = uniform;
+      const turns = rotation.some((v, i) => Math.abs(v - (i % 4 === 0 ? 1 : 0)) > 1e-9);
+      next = {
+        ...next,
+        ...(track.rotation && turns ? { rotation: track.rotation.map((k) => ({ ...k, value: matrixEuler(multiply3(rotation, eulerMatrix(k.value))) })) } : {}),
+        ...(track.scale ? { scale: track.scale.map((k) => ({ ...k, value: k.value.map((v) => tidy(v * factor)) as Vec3 })) } : {}),
+      };
+      // Between two keys that differ by 180° the way round is ambiguous and may change with the converted values.
+      const keys = track.rotation ?? [];
+      for (let i = 1; i < keys.length; i++) {
+        const frame = (keys[i - 1].frame + keys[i].frame) / 2;
+        const rotationAt = (t: ObjectTrack) => eulerMatrix(evaluateTrack(t, itemTransform(item), true, frame).transform.rotation);
+        const expected = multiply3(rotation, rotationAt(track));
+        if (rotationAt(next).some((v, n) => Math.abs(v - expected[n]) > 1e-4)) {
+          throw fail(`instance "${item.id}" turns by 180° between the keys on frames ${keys[i - 1].frame} and ${keys[i].frame}, which would run the other way round afterwards; add a key between them`);
+        }
+      }
+    }
+    tracks[item.id] = next;
+  }
+  return { ...set, items, ...(set.tracks ? { tracks } : {}) };
 }
 
 const axisIndex = { x: 0, y: 1, z: 2 } as const;
+
+/** The local axis closest to the world axis `axis`. */
+function mirroredLocalAxis(t: Transform, axis: number): number {
+  const r = eulerMatrix(t.rotation);
+  let l = 0;
+  for (let i = 1; i < 3; i++) if (Math.abs(r[axis * 3 + i]) > Math.abs(r[axis * 3 + l])) l = i;
+  return l;
+}
+
+/** The world transform of an object mirrored as `mirrorObject` does it, its mesh being mirrored along the local axis `l`. */
+function mirrorTransform(t: Transform, axis: number, pivot: Vec3, l: number): Transform {
+  const r = [...eulerMatrix(t.rotation)];
+  for (let c = 0; c < 3; c++) r[axis * 3 + c] = -r[axis * 3 + c];
+  for (let row = 0; row < 3; row++) r[row * 3 + l] = -r[row * 3 + l];
+  const position = [...t.position] as Vec3;
+  position[axis] = 2 * pivot[axis] - position[axis];
+  return { position: roundVec3(position), rotation: matrixEuler(r), scale: t.scale };
+}
+
+/**
+ * The document with these objects mirrored in place. Objects that have a parent or children (`ids` then holds every
+ * descendant) get their keys mirrored too, seen from the static place of their parent: the parts of a mirrored
+ * hierarchy would otherwise move apart. `converted` are the ids of those objects.
+ */
+function mirrorInPlace(state: DocState, ids: readonly string[], axis: number, pivot: Vec3): { state: DocState; converted: Set<string> } {
+  const mirrored = stateWithObjects(
+    state,
+    ids.map((id): SceneObject => ({ ...state.objects[id], ...mirrorObject(state.objects[id], axis, pivot) })),
+  );
+  const linked = new Set(parentedIds(state.objects).flatMap((id) => [id, state.objects[id].parentId!]));
+  const converted = new Set(ids.filter((id) => linked.has(id)));
+  // How the keys of an object are mirrored, in every clip that has keys for it.
+  const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
+  for (const id of converted) {
+    const obj = state.objects[id];
+    const inherit = inheritsScale(obj);
+    const [from, to] = [parentOf(state, id)?.transform, parentOf(mirrored, id)?.transform];
+    const l = mirroredLocalAxis(obj.transform, axis);
+    keys.set(id, (track) =>
+      mapTrack(track, localOf(state, obj), (t) => {
+        const world = mirrorTransform(from ? composeTransform(from, t, inherit) : t, axis, pivot, l);
+        return to ? localTransform(to, world, inherit) : tidyTransform(world);
+      }),
+    );
+  }
+  return { state: mapClipTracks(mirrored, (id, track) => keys.get(id)!(track), keys.keys()), converted };
+}
 
 /**
  * The object mirrored across the world plane through `pivot` perpendicular to world axis `axis`.
@@ -96,13 +246,7 @@ const axisIndex = { x: 0, y: 1, z: 2 } as const;
  * transform stays a plain position / rotation / scale with the scale unchanged.
  */
 function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers'> {
-  const r = [...eulerMatrix(obj.transform.rotation)];
-  let l = 0;
-  for (let i = 1; i < 3; i++) if (Math.abs(r[axis * 3 + i]) > Math.abs(r[axis * 3 + l])) l = i;
-  for (let c = 0; c < 3; c++) r[axis * 3 + c] = -r[axis * 3 + c];
-  for (let row = 0; row < 3; row++) r[row * 3 + l] = -r[row * 3 + l];
-  const position = [...obj.transform.position] as Vec3;
-  position[axis] = 2 * pivot[axis] - position[axis];
+  const l = mirroredLocalAxis(obj.transform, axis);
   const positions = obj.mesh.positions.map((v, i) => (i % 3 === l ? -v + 0 : v));
   // The array modifier's step is mirrored with the mesh: offset and pivot along the mirrored local axis (a
   // world-space offset along the world axis instead), and the turn about the two other axes runs the other way.
@@ -119,7 +263,7 @@ function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneOb
     };
   });
   return {
-    transform: { position: roundVec3(position), rotation: matrixEuler(r), scale: obj.transform.scale },
+    transform: mirrorTransform(obj.transform, axis, pivot, l),
     mesh: flipAll({ ...obj.mesh, positions }),
     modifiers,
   };
@@ -149,7 +293,8 @@ export const sceneOpsCommands = [
       'against the world axes would need a shear, so its own scale is approximated per local axis (the position is still exact) - the same as the viewport gizmo does. ' +
       'Everything that belongs to an object moves rigidly with it: the copies of an array modifier with a world-space offset turn and scale too (its `offset` is rewritten for the new rotation / scale). ' +
       'Scale factors must not be 0; a negative factor mirrors (prefer scene.mirror_objects). The selection does not change. ' +
-      'Returns `ids`, the new `transform` of every object, the `pivot` used and the new combined world `bounds` { min, max, center, size }. One undo step.',
+      'Children (scene.set_parent) follow a parent that is transformed; one that is a target itself is transformed once, with the others. ' +
+      'Returns `ids`, the new world `transform` of every object, the `pivot` used and the new combined world `bounds` { min, max, center, size }. One undo step.',
     params: z.object({
       ids: idsParam('Default (if groupId is not given either): the current selection.'),
       groupId: groupParam('all objects inside it, including nested groups, are transformed too.'),
@@ -180,14 +325,17 @@ export const sceneOpsCommands = [
         return withTransform(obj, t);
       });
       updateDocState(ctx, (s) => stateWithObjects(s, changed));
+      const now = docState(ctx);
+      // The keys of a child are relative to its parent, so they go along when the parent is transformed with it.
+      const given = new Set(ids);
       return {
         ids,
-        objects: changed.map(brief),
+        objects: ids.map((id) => brief(now, id)),
         pivot,
         bounds: boundsOf(docState(ctx), ids),
         ...keysNotAdjusted(
           state,
-          ids,
+          ids.filter((id) => !ancestorsOf(state, id).some((ancestor) => given.has(ancestor.id))),
           'the static transform was changed, but the keys were NOT adjusted - channels that have keys keep following them. To animate a move use anim.add_motion.',
         ),
       };
@@ -202,10 +350,13 @@ export const sceneOpsCommands = [
       '`scale` (default true) resets the scale to [1, 1, 1], `rotation` (default true) resets the rotation to [0, 0, 0], `position` (default false) moves the object origin to the world origin [0, 0, 0]. ' +
       'The mesh vertices are moved accordingly (world-space positions stay identical; faces are re-wound if a negative scale is baked, so normals keep pointing outwards). ' +
       'Typical use: after a non-uniform scale, so that mesh edits, bevel widths and array offsets are in real meters again. ' +
-      'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first) and if a part that is kept has a scale of 0. ' +
+      'Targets default to the current selection. Fails for an object that is in edit mode (call edit.exit first), for a placed asset (its mesh belongs to the asset: asset.unlink first) and if a part that is kept has a scale of 0. ' +
+      'On an instance set the transform is baked into the instances (their position / rotation / scale and their keys) instead of the mesh, which belongs to the asset. It fails if an instance cannot express the result: a shear (non-uniform scale with rotated instances), a mirroring (negative) scale, rotation / scale keys unless what is applied is a rotation and a uniform scale, or two rotation keys 180° apart whose way round would change (add a key between them). It also fails for a set with a boolean modifier, and if the set or an instance has a scale of 0. ' +
       'Modifiers stay on the object unchanged; they work in LOCAL space, so a local array offset, an array pivot / per-copy rotation or a mirror plane now means something different (e.g. after baking scale 2 a local array offset of 1 is 1 m in the world instead of 2 m) - adjust them, or apply the modifiers first. ' +
       'Exception: an array offset with offsetSpace "world" is in world meters and stays exactly right, since the object does not move in the world. ' +
-      'Returns the objects with their new transform, and the (unchanged) world bounds. One undo step.',
+      'None of this affects instance sets: their modifiers work on the mesh of each instance, which is not baked, so local offsets keep their meaning. ' +
+      'Children of an object (scene.set_parent) stay where they are, and their keys are converted to the new space of their parent. An empty has no mesh to bake into and is left alone. ' +
+      'Returns the objects with their new world transform, and the (unchanged) world bounds. One undo step.',
     params: z.object({
       ids: idsParam('Default: the current selection.'),
       position: z.boolean().default(false).describe('Also bake the position: the object origin moves to the world origin.'),
@@ -220,6 +371,7 @@ export const sceneOpsCommands = [
       for (const id of ids) {
         const obj = state.objects[id];
         if (state.edit?.objectId === id) throw new Error(`Object "${obj.name}" is in edit mode; call edit.exit before applying its transform`);
+        if (obj.empty || obj.armature) continue;
         const t = obj.transform;
         const kept: Transform = {
           position: p.position ? [0, 0, 0] : t.position,
@@ -231,6 +383,13 @@ export const sceneOpsCommands = [
         }
         const m = relativeMatrix(t, kept);
         if (!m) throw new Error(`Object "${obj.name}" has a scale of 0 on an axis, which cannot be kept while other parts are applied; apply the scale too`);
+        if (obj.instances) {
+          // The mesh belongs to the asset: the instances take over what the set's transform loses.
+          // World-space array offsets move with the set's transform (their local form is what the instances show).
+          changed.push({ ...withTransform(obj, kept), instances: bakeIntoInstances(obj, m) });
+          continue;
+        }
+        assertOwnMesh(state, obj);
         const src = obj.mesh.positions;
         const positions: number[] = new Array(src.length);
         for (let i = 0; i < src.length; i += 3) {
@@ -244,17 +403,18 @@ export const sceneOpsCommands = [
         // so a world-space array offset is still the same world vector (its local form changes exactly like the mesh).
         changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh });
       }
-      if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed));
+      // The objects themselves do not move, so neither do their children.
+      if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed), { children: 'stay' });
       const now = docState(ctx);
       return {
         ids,
         applied: changed.length,
-        objects: ids.map((id) => brief(now.objects[id])),
+        objects: ids.map((id) => brief(now, id)),
         bounds: boundsOf(now, ids),
         ...keysNotAdjusted(
           state,
           changed.map((o) => o.id),
-          'the mesh now contains the applied transform, but the keys were NOT adjusted and still hold the old position / rotation / scale values, so the animated object looks different now. Re-key the applied channels (anim.set_key) or remove them (anim.delete_key / anim.clear).',
+          'the mesh (on an instance set: the instances) now contains the applied transform, but the keys were NOT adjusted and still hold the old position / rotation / scale values, so the animated object looks different now. Re-key the applied channels (anim.set_key) or remove them (anim.delete_key / anim.clear).',
         ),
       };
     },
@@ -271,8 +431,10 @@ export const sceneOpsCommands = [
       'With `duplicate` false the objects themselves are mirrored (not allowed for the object in edit mode). ' +
       'The result is exact for any rotation and scale: the base mesh is mirrored in local space (faces re-wound so that normals still point outwards, UVs follow their corners) ' +
       'and position and rotation are adjusted; the scale stays as it is and never becomes negative through this command. ' +
+      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. With `duplicate` false that also holds for everything below the targets in the hierarchy. ' +
       'Modifiers are kept: an array offset is mirrored too, and a boolean modifier whose target is mirrored in the same call points at the mirrored copy. ' +
-      'Targets default to the current selection. Returns `ids` and `objects` (id, name, transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
+      'Parents (scene.set_parent): in place, everything below a target is mirrored with it, and the keys of objects that have a parent or children are mirrored too. As copies, only the targets themselves are; links among them point to the copies, and the copy of a child whose parent is not a target is attached to the same parent. An empty is mirrored in its position and rotation. ' +
+      'Targets default to the current selection. Returns `ids` and `objects` (id, name, world transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
     params: z.object({
       ids: idsParam('Default: the current selection.'),
       axis: z.enum(['x', 'y', 'z']).describe('World axis the mirror plane is perpendicular to.'),
@@ -282,33 +444,50 @@ export const sceneOpsCommands = [
     }),
     run(ctx, p) {
       const state = docState(ctx);
-      const ids = targets(state, p.ids, undefined, 'selection');
+      const given = targets(state, p.ids, undefined, 'selection');
+      // Mirroring goes into the mesh, so there is no mirrored parent that children could follow.
+      const ids = p.duplicate ? given : [...new Set([...given, ...descendantsOf(state, given)])];
       const groupId = p.groupId === undefined ? undefined : resolveGroupId(state, p.groupId);
       if (groupId !== undefined && !p.duplicate) throw new Error('groupId is only used with duplicate: true (use group.move to move existing objects)');
       const axis = axisIndex[p.axis];
+      // Mirroring rewrites the base mesh, which a placed asset does not own; instances cannot be mirrored.
+      const chosen = new Set(given);
+      for (const id of ids) {
+        const obj = state.objects[id];
+        const editing = state.edit?.objectId === id;
+        const above = chosen.has(id) || !(obj.asset || editing) ? undefined : ancestorsOf(state, id).find((ancestor) => chosen.has(ancestor.id));
+        if (above) {
+          const reason = editing ? 'in edit mode (edit.exit leaves it)' : `${obj.instances ? 'an instance set' : 'a placed asset'}, which cannot be mirrored`;
+          throw new Error(
+            `"${obj.name}" is below "${above.name}" and would be mirrored with it, but it is ${reason}. Detach it first (scene.set_parent with parentObjectId: null), or mirror a copy of "${above.name}" (duplicate: true), which leaves out what is below it.`,
+          );
+        }
+        if (obj.instances) throw new Error(`"${obj.name}" is an instance set: instance sets cannot be mirrored`);
+        assertOwnMesh(state, obj);
+      }
       if (!p.duplicate) {
         for (const id of ids) {
           if (state.edit?.objectId === id) throw new Error(`Object "${state.objects[id].name}" is in edit mode; call edit.exit before mirroring it`);
         }
-        const changed = ids.map((id): SceneObject => ({ ...state.objects[id], ...mirrorObject(state.objects[id], axis, p.pivot) }));
-        updateDocState(ctx, (s) => stateWithObjects(s, changed));
+        const mirrored = mirrorInPlace(state, ids, axis, p.pivot);
+        updateDocState(ctx, () => mirrored.state);
+        const now = docState(ctx);
         return {
           ids,
-          objects: changed.map(brief),
-          bounds: boundsOf(docState(ctx), ids),
+          objects: ids.map((id) => brief(now, id)),
+          bounds: boundsOf(now, ids),
           ...keysNotAdjusted(
             state,
-            ids,
+            ids.filter((id) => !mirrored.converted.has(id)),
             'the mesh and the static transform were mirrored, but the keys were NOT adjusted: position and rotation keys still describe the un-mirrored motion. Re-create the animation of these objects.',
           ),
         };
       }
-      const taken = objectNames(state);
+      const nextName = nameAllocator(objectNames(state));
       const copyOf = new Map(ids.map((id) => [id, newId()]));
       const copies = ids.map((id): SceneObject => {
         const src = state.objects[id];
-        const name = uniqueName(taken, src.name);
-        taken.push(name);
+        const name = nextName(src.name);
         const mirrored = mirrorObject(src, axis, p.pivot);
         return {
           ...src,
@@ -316,12 +495,10 @@ export const sceneOpsCommands = [
           id: copyOf.get(id)!,
           name,
           groupId: groupId ?? src.groupId,
-          modifiers: mirrored.modifiers.map((m) =>
-            // Fresh modifier ids; a boolean between two mirrored objects stays between their copies.
-            m.type === 'boolean' && m.targetId !== null && copyOf.has(m.targetId)
-              ? { ...m, id: newId(), targetId: copyOf.get(m.targetId)! }
-              : { ...m, id: newId() },
-          ),
+          ...(src.parentId !== undefined && copyOf.has(src.parentId) ? { parentId: copyOf.get(src.parentId)! } : {}),
+          ...(src.skin && copyOf.has(src.skin.armatureId) ? { skin: { ...src.skin, armatureId: copyOf.get(src.skin.armatureId)! } } : {}),
+          // A boolean between two mirrored objects stays between their copies.
+          modifiers: copyModifiers(mirrored.modifiers, (target) => copyOf.get(target) ?? target),
         };
       });
       const newIds = copies.map((c) => c.id);
@@ -334,7 +511,7 @@ export const sceneOpsCommands = [
       }));
       return {
         ids: newIds,
-        objects: copies.map(brief),
+        objects: newIds.map((id) => brief(docState(ctx), id)),
         bounds: boundsOf(docState(ctx), newIds),
         ...keysNotAdjusted(state, ids, 'the mirrored copies are NOT animated (a mirrored motion is not derived); they stand at the mirrored static pose.'),
       };
@@ -437,7 +614,7 @@ export const sceneOpsCommands = [
       'Give exactly ONE of: `targetId` (an existing object) or `cutter` (a temporary primitive described inline: `type` plus the shape parameters of scene.add_primitive, ' +
       'and `position` / `rotation` (Euler XYZ degrees) / `scale` in WORLD space, meters) - e.g. a cylinder cutter to drill a hole without creating and deleting a helper object. ' +
       'With `apply` true (default) the result is baked into the base mesh of the object (as modifier.apply does: the boolean acts on the base mesh, before any other modifiers of the object) ' +
-      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated and has no UVs (`uvsDropped`). Not allowed while the object is in edit mode. ' +
+      'and the target object is deleted (the cutter never appears) unless `keepTarget` is true. The baked mesh is triangulated; it keeps the marked edges of both shapes and, if the object has UVs, the UVs of both. Faces of a shape without UVs are listed as `newUvFaces`. Not allowed while the object is in edit mode, or if the object is a placed asset or instance set (the target may be one). ' +
       'With `apply` false a non-destructive boolean modifier is added instead and the target (or the cutter, which then becomes a real object) is hidden; the result contains `modifierId` and `targetId`. ' +
       'Both meshes must be closed manifolds (watertight, no open edges). If the operation fails or the result would be empty, the command fails with the reason and the document is NOT changed. ' +
       'Afterwards the object is the selection and the active object. Returns objectId, name, mesh statistics of the result, world `bounds` and `removed` (ids of deleted objects). One undo step.',
@@ -470,6 +647,9 @@ export const sceneOpsCommands = [
       if (!id || !own(state.objects, id)) throw new Error('No objectId given and there is no active object');
       const object = state.objects[id];
       if (p.apply && state.edit?.objectId === id) throw new Error('Cannot bake a boolean while the object is in edit mode; call edit.exit first (or pass apply: false)');
+      if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to cut or join`);
+      if (object.armature) throw new Error(`"${object.name}" is an armature: it has no geometry to cut or join`);
+      if (p.apply) assertOwnMesh(state, object);
 
       let target: SceneObject;
       const isCutter = p.cutter !== undefined;
@@ -530,7 +710,7 @@ export const sceneOpsCommands = [
         const error = evaluateObject(next, id).errors[modifier.id];
         if (error) throw fail(error.replace(/\.$/, ''));
       }
-      updateDocState(ctx, () => next);
+      const warnings = updateDocState(ctx, () => next);
       const now = docState(ctx);
       return {
         objectId: id,
@@ -540,8 +720,9 @@ export const sceneOpsCommands = [
         ...meshStats(p.apply ? now.objects[id].mesh : evaluateObject(now, id).mesh),
         bounds: boundsOf(now, [id]),
         removed,
-        ...(p.apply ? (object.mesh.uvs ? { uvsDropped: true } : {}) : { modifierId: modifier.id }),
+        ...(p.apply ? newUvFaces(now.objects[id].mesh) : { modifierId: modifier.id }),
         ...(own(now.objects, target.id) ? { targetId: target.id } : {}),
+        ...withWarnings(warnings),
       };
     },
   }),
@@ -552,7 +733,7 @@ export const sceneOpsCommands = [
     description:
       'Shoot a ray through the scene and get the nearest surface point it hits - for placing parts on surfaces whose height or slope is not known ' +
       '(e.g. origin high above, direction [0, -1, 0] to find the ground or a roof). `origin` and `direction` are in WORLD space (Y up, meters); the direction need not be normalised. ' +
-      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides. ' +
+      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides, and fully: cut-out (mask) and see-through areas of a material count as surface. ' +
       '`maxDistance` (meters) limits the ray. Returns { hit: false } or { hit: true, objectId, name, point (world), normal (unit, world, the geometric normal of the hit face pointing to its outside), ' +
       'distance (meters from origin), faceIndex (index of the face in the mesh after modifiers; equals the base mesh face index for objects without modifiers), ' +
       'frontFacing (false if the face was hit from behind, i.e. the origin is inside the object or the face is flipped) }. Changes nothing. ' +

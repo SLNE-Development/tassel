@@ -1,14 +1,22 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
-import type { DocState, Material, Texture } from '../core/types';
+import { clipName, orderedClips, pickClips } from '../core/clips';
+import { materialAlpha } from '../core/materials';
+import { rootBonesOf } from '../core/rig/model';
+import { uniqueName } from '../core/state';
+import type { Animation, DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
+import { planMotion, writeAnimation } from './gltfAnimation';
+import { SCENE_NAME, planNodes, type NodeOptions, type NodePlan } from './gltfNodes';
+import { planSkins } from './gltfSkin';
 import type { ImageOps, PackedImage } from './imageOps';
 import { polygonExtra } from './polygons';
-import { fallbackMaterial, hexToRgb, indexedTriangles, srgbToLinear, transformQuaternion, type ExportItem } from './scene';
+import { fallbackMaterial, hexToRgb, indexedTriangles, srgbToLinear, type ExportItem } from './scene';
 
 type Json = Record<string, unknown>;
 
 const FLOAT = 5126;
+const UBYTE = 5121;
 const USHORT = 5123;
 const UINT = 5125;
 const ARRAY_BUFFER = 34962;
@@ -39,11 +47,11 @@ class Buffer {
     return this.views.push(view) - 1;
   }
 
-  accessor(data: Float32Array | Uint16Array | Uint32Array, type: 'SCALAR' | 'VEC2' | 'VEC3', target: number, bounds = false): number {
-    const size = type === 'SCALAR' ? 1 : type === 'VEC2' ? 2 : 3;
+  accessor(data: Float32Array | Uint8Array | Uint16Array | Uint32Array, type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4' | 'MAT4', target: number, bounds = false): number {
+    const size = type === 'SCALAR' ? 1 : type === 'VEC2' ? 2 : type === 'VEC3' ? 3 : type === 'VEC4' ? 4 : 16;
     const accessor: Json = {
       bufferView: this.view(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), target),
-      componentType: data instanceof Float32Array ? FLOAT : data instanceof Uint16Array ? USHORT : UINT,
+      componentType: data instanceof Float32Array ? FLOAT : data instanceof Uint8Array ? UBYTE : data instanceof Uint16Array ? USHORT : UINT,
       count: data.length / size,
       type,
     };
@@ -72,13 +80,33 @@ class Buffer {
 }
 
 /**
+ * A material's transparency and sides in glTF's words. The factor's alpha is written in every mode, so that
+ * a stored opacity comes back even while the material is opaque (which ignores it, here as in glTF).
+ * Faces of cuboid elements are cut out like pixel art and seen from their front only, whose two sides
+ * would otherwise flicker.
+ */
+function writeTransparency(out: Json, pbr: Json, material: Material, pixelated: boolean, oneSided: boolean) {
+  const alpha = materialAlpha(material);
+  (pbr.baseColorFactor as number[])[3] = alpha.opacity;
+  out.doubleSided = !oneSided && alpha.doubleSided;
+  if (pixelated) {
+    out.alphaMode = 'MASK';
+    out.alphaCutoff = 0.1;
+  } else if (alpha.mode === 'mask') {
+    out.alphaMode = 'MASK';
+    out.alphaCutoff = alpha.cutoff;
+  } else if (alpha.mode === 'blend') {
+    out.alphaMode = 'BLEND';
+  }
+}
+
+/**
  * Builds the glTF document. Conventions: our UVs have v up, glTF has v down, so v is written as 1 - v and
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
  */
-async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean) {
+async function build(state: DocState, items: readonly ExportItem[], ops: ImageOps, embedImages: boolean, plan: NodePlan, animate?: { source: DocState; animations: readonly Animation[]; names: readonly string[]; several: boolean; warnings: string[] }) {
   const buffer = new Buffer();
-  const nodes: Json[] = [];
   const meshes: Json[] = [];
   const materials: Json[] = [];
   const textures: Json[] = [];
@@ -135,16 +163,12 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       metallicFactor: material.metallic,
       roughnessFactor: material.roughness,
     };
-    // Double-sided, as the editor draws surfaces; not the faces of elements, whose two sides would flicker.
-    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: !oneSided };
+    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: true };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
     if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
     const baseColor = map('baseColor');
     if (baseColor) pbr.baseColorTexture = { index: plain(baseColor, pixelated ? PIXEL_SAMPLER : SMOOTH_SAMPLER) };
-    if (pixelated) {
-      out.alphaMode = 'MASK';
-      out.alphaCutoff = 0.1;
-    }
+    writeTransparency(out, pbr, material, pixelated, oneSided);
     const roughness = map('roughness');
     const metallic = map('metallic');
     if (roughness || metallic) {
@@ -177,19 +201,20 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const meshIds = new Map<object, number>();
   const idOf = (key: object) => meshIds.get(key) ?? (meshIds.set(key, meshIds.size), meshIds.size - 1);
   /** One glTF mesh for the items of one object, a primitive per item. */
-  async function addMesh(parts: readonly ExportItem[]): Promise<number> {
+  async function addMesh(parts: readonly ExportItem[], nodeName: string, joints = 0): Promise<number> {
     const used: number[] = [];
     for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
     const key = parts.map((part, i) => `${idOf(part.mesh)}:${part.smooth ? 1 : 0}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;
-    const primitives = parts.map((part, i) => addPrimitive(part, used[i]));
-    const index = meshes.push({ name: parts[0].name, primitives }) - 1;
+    const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints));
+    const name = plan.names.mesh(nodeName, primitives.length);
+    const index = meshes.push({ name, primitives, ...(name === nodeName ? {} : { extras: { tessel: { name: nodeName } } }) }) - 1;
     meshIndex.set(key, index);
     return index;
   }
-  function addPrimitive(item: ExportItem, material: number): Json {
-    const tris = indexedTriangles(item.mesh, item.smooth);
+  function addPrimitive(item: ExportItem, material: number, joints: number): Json {
+    const tris = indexedTriangles(item.mesh, item.smooth, item.skin);
     const attributes: Json = {
       POSITION: buffer.accessor(tris.positions, 'VEC3', ARRAY_BUFFER, true),
       NORMAL: buffer.accessor(tris.normals, 'VEC3', ARRAY_BUFFER),
@@ -198,6 +223,11 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       const uvs = new Float32Array(tris.uvs);
       for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
       attributes.TEXCOORD_0 = buffer.accessor(uvs, 'VEC2', ARRAY_BUFFER);
+    }
+    // Skinned: the joint of a vertex is one byte up to 256 joints, else two.
+    if (tris.joints && tris.skinWeights) {
+      attributes.JOINTS_0 = buffer.accessor(joints <= 256 ? Uint8Array.from(tris.joints) : tris.joints, 'VEC4', ARRAY_BUFFER);
+      attributes.WEIGHTS_0 = buffer.accessor(tris.skinWeights, 'VEC4', ARRAY_BUFFER);
     }
     const small = tris.positions.length / 3 <= 65535;
     const indices = buffer.accessor(small ? new Uint16Array(tris.indices) : tris.indices, 'SCALAR', ELEMENT_ARRAY_BUFFER);
@@ -208,55 +238,57 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     return primitive;
   }
 
-  // --- Nodes: groups become parent nodes without a transform ------------------------------------
-  const roots: number[] = [];
-  const groupNode = new Map<string, number>();
-  function childrenOfGroup(id: string | null): number[] {
-    if (id === null || !state.groups[id]) return roots;
-    let index = groupNode.get(id);
-    if (index === undefined) {
-      index = nodes.push({ name: state.groups[id].name, children: [] }) - 1;
-      groupNode.set(id, index);
-      childrenOfGroup(state.groups[id].parentId).push(index);
+  // --- Nodes: groups, objects and their parents (gltfNodes.ts) -----------------------------------
+  for (const { node, parts, name, skin } of plan.meshes) {
+    node.mesh = await addMesh(parts, name, skin === undefined ? 0 : plan.skins[skin].joints.length);
+    if (skin !== undefined) node.skin = skin;
+  }
+  // One skin per armature: the joints and their inverse bind matrices (gltfSkin.ts).
+  const skins = plan.skins.map((skin) => ({
+    name: skin.name,
+    inverseBindMatrices: buffer.accessor(skin.inverse, 'MAT4', 0),
+    joints: skin.joints,
+    skeleton: skin.node,
+    ...(skin.extra >= 0 ? { extras: { tessel: { armatureJoint: skin.extra } } } : {}),
+  }));
+  // The animation of the document (gltfAnimation.ts), after the nodes it moves.
+  // One glTF animation per clip, named after it; with several clips every warning says which clip it is about.
+  const animations = (animate?.animations ?? []).flatMap((animation, i) => {
+    const { source, names, several, warnings } = animate!;
+    const own: string[] = [];
+    // `rootMotion: 'remove'` takes the horizontal movement of the root bone of an armature, else of the root object, out (without one it only warns).
+    const removeRoot = animation.clip?.rootMotion === 'remove';
+    const rootBones = removeRoot ? rootBonesOf(source) : [];
+    if (removeRoot && source.rootObject === undefined && rootBones.length === 0) {
+      const rigged = source.order.some((id) => source.objects[id]?.armature !== undefined);
+      // A root bone that is set but gone or given a parent bone since.
+      const stale = source.order.flatMap((id) => {
+        const armature = source.objects[id]?.armature;
+        return armature?.rootBone === undefined ? [] : [`The root bone "${armature.bones.find((b) => b.id === armature.rootBone)?.name ?? armature.rootBone}" of "${source.objects[id].name}" is gone or has a parent bone. `];
+      });
+      own.push(`${stale.join('')}rootMotion "remove" needs a ${rigged ? 'root bone (armature.set_root_bone) or a ' : ''}root object (scene.set_root): the movement of the root is written as animated.`);
     }
-    return nodes[index].children as number[];
-  }
-  // Groups in outliner order first, then the objects.
-  const used = new Set<string>();
-  for (const item of items) {
-    for (let id = item.groupId; id !== null && state.groups[id] && !used.has(id); id = state.groups[id].parentId) used.add(id);
-  }
-  for (const id of state.groupOrder) if (used.has(id)) childrenOfGroup(id);
-
-  // The items of one object follow each other (see `collectItems`) and share its node.
-  const objects: ExportItem[][] = [];
-  for (const item of items) {
-    const last = objects[objects.length - 1];
-    if (last?.[0].id === item.id) last.push(item);
-    else objects.push([item]);
-  }
-
-  for (const parts of objects) {
-    const item = parts[0];
-    const node: Json = { name: item.name, mesh: await addMesh(parts) };
-    const { position, scale } = item.transform;
-    const q = transformQuaternion(item.transform);
-    if (position.some((v) => v !== 0)) node.translation = [...position];
-    if (q.x !== 0 || q.y !== 0 || q.z !== 0) node.rotation = [q.x, q.y, q.z, q.w];
-    if (scale.some((v) => v !== 1)) node.scale = [...scale];
-    childrenOfGroup(item.groupId).push(nodes.push(node) - 1);
-  }
+    const written = writeAnimation(source, animation, plan, (data, type, bounds) => buffer.accessor(data, type, 0, bounds), own, names[i], removeRoot && rootBones.length === 0 ? source.rootObject : undefined, rootBones);
+    const label = several ? `Clip "${names[i]}": ` : '';
+    warnings.push(...own.map((w) => label + w));
+    if (!written && several && own.length === 0) warnings.push(`${label}there is nothing to export in this clip, so it was left out.`);
+    return written ?? [];
+  });
 
   const json: Json = {
-    asset: { version: '2.0', generator: 'Tessel' },
+    asset: { version: '2.0', generator: 'Tessel', ...(plan.hierarchy ? { extras: { tessel: { hierarchy: true } } } : {}) },
     scene: 0,
-    scenes: [{ name: 'Scene', nodes: roots }],
-    nodes,
+    scenes: [{ name: SCENE_NAME, nodes: plan.roots }],
+    nodes: plan.nodes,
     meshes,
     materials,
     accessors: buffer.accessors,
     bufferViews: buffer.views,
   };
+  // Only empties: glTF does not allow empty lists.
+  for (const key of ['meshes', 'materials', 'accessors', 'bufferViews']) if ((json[key] as Json[]).length === 0) delete json[key];
+  if (skins.length > 0) json.skins = skins;
+  if (animations.length > 0) json.animations = animations;
   if (textures.length > 0) {
     json.textures = textures;
     json.images = images;
@@ -297,16 +329,48 @@ export function packGlb(json: unknown, bin: Uint8Array): Uint8Array<ArrayBuffer>
   return out;
 }
 
+/** What the node structure needs besides the items: the document before its assets were resolved, and which objects to write. */
+export interface GltfOptions extends NodeOptions {
+  /** Default: the state the items came from. */
+  source?: DocState;
+  /** Write the animation of `source` (default true): one glTF animation per clip. */
+  animations?: boolean;
+  /** Which clips to write, by id or name (default all, in the order of the document). */
+  clips?: readonly string[];
+  /** Receives what could not be written. */
+  warnings?: string[];
+}
+
+/** The nodes of a file, and what its animation needs, which also decides which objects get a node of their own. */
+function planned(state: DocState, items: readonly ExportItem[], options: GltfOptions) {
+  const source = options.source ?? state;
+  // One plan per animation (clip), merged: the nodes have to suit all of them. Clip names are made unique.
+  const animations = options.animations === false ? [] : pickClips(source, options.clips);
+  const names: string[] = [];
+  for (const animation of animations) names.push(uniqueName(names, clipName(animation)));
+  const several = orderedClips(source).length > 1;
+  const motions = animations.map((animation) => planMotion(source, animation, options.ids));
+  const warnings = options.warnings ?? [];
+  motions.forEach((motion, i) => warnings.push(...motion.warnings.map((w) => (several ? `Clip "${names[i]}": ${w}` : w))));
+  const union = (first: ReadonlySet<string> | undefined, more: readonly ReadonlySet<string>[]) => new Set([...(first ?? []), ...more.flatMap((set) => [...set])]);
+  const nodeOptions = motions.length > 0 ? { ...options, own: union(options.own, motions.map((m) => m.nodes.own)), split: union(options.split, motions.map((m) => m.nodes.split)), hidden: union(undefined, motions.map((m) => m.nodes.hidden)) } : options;
+  // Skinned objects are written as their rest mesh in armature space, with the bones below their armature (gltfSkin.ts).
+  const skins = planSkins(source, state, items, animations, options.ids, warnings);
+  return { plan: planNodes(source, state, skins?.items ?? items, skins ? { ...nodeOptions, skins: skins.options } : nodeOptions), animate: motions.length > 0 ? { source, animations, names, several, warnings } : undefined };
+}
+
 /** GLB: one self-contained binary file, images stored as they are. */
-export async function writeGlb(state: DocState, items: readonly ExportItem[], ops: ImageOps): Promise<Uint8Array<ArrayBuffer>> {
-  const { json, bin } = await build(state, items, ops, false);
-  json.buffers = [{ byteLength: bin.byteLength }];
+export async function writeGlb(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
+  const { plan, animate } = planned(state, items, options);
+  const { json, bin } = await build(state, items, ops, false, plan, animate);
+  if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength }];
   return packGlb(json, bin);
 }
 
 /** glTF JSON text, self-contained: the geometry buffer and the images are embedded as data URIs. */
-export async function writeGltf(state: DocState, items: readonly ExportItem[], ops: ImageOps): Promise<string> {
-  const { json, bin } = await build(state, items, ops, true);
-  json.buffers = [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${toBase64(bin)}` }];
+export async function writeGltf(state: DocState, items: readonly ExportItem[], ops: ImageOps, options: GltfOptions = {}): Promise<string> {
+  const { plan, animate } = planned(state, items, options);
+  const { json, bin } = await build(state, items, ops, true, plan, animate);
+  if (bin.byteLength > 0) json.buffers = [{ byteLength: bin.byteLength, uri: `data:application/octet-stream;base64,${toBase64(bin)}` }];
   return JSON.stringify(json);
 }

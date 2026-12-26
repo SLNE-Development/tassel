@@ -137,6 +137,23 @@ describe('array: defaults', () => {
   });
 });
 
+describe('array: large meshes', () => {
+  it('copies the UVs of more than 130,000 faces', () => {
+    // Many faces on the same three vertices: cheap to build, and every face has its own UVs.
+    const count = 131_000;
+    const mesh: PolyMesh = {
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+      faces: Array.from({ length: count }, () => [0, 1, 2]),
+      uvs: Array.from({ length: count }, (_, f) => [f, 0, f + 1, 0, f, 1]),
+    };
+    const out = array(mesh, 2, [2, 0, 0]);
+    expect(out.faces).toHaveLength(2 * count);
+    expect(out.uvs).toHaveLength(2 * count);
+    // One assertion for all faces: every copy refers to the UV list of its original.
+    expect(out.uvs!.findIndex((uv, f) => uv !== mesh.uvs![f % count])).toBe(-1);
+  });
+});
+
 describe('array: rotation', () => {
   it('a rotation without an offset places the copies on a circle (radial array)', () => {
     const n = 8;

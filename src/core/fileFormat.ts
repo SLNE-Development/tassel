@@ -2,10 +2,13 @@
 // instead of JSON number arrays. Used by `serializeProject(doc, { compact: true })` (what file saves write);
 // `parseProject` reads both forms, so files written before this existed open unchanged. DOM-free.
 //
-// Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32> }
+// Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32>,
+//              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
-import type { InstanceItem, PolyMesh } from './types';
+import type { Repairs } from './fileRepair';
+import { repairWeights } from './rig/weights';
+import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
 
@@ -55,6 +58,18 @@ export function isCompactMesh(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && (value as Record<string, unknown>).$m === 1;
 }
 
+const packIndices = (values: readonly number[], wide: boolean) => toBase64(wide ? Uint32Array.from(values) : Uint16Array.from(values));
+
+function readIndices(base64: unknown, wide: boolean, what: string): Uint16Array | Uint32Array {
+  return wide ? fromBase64(base64, (b) => new Uint32Array(b), 4, what) : fromBase64(base64, (b) => new Uint16Array(b), 2, what);
+}
+
+/** Vertex pairs; which of them are edges is left to the project schema. */
+function readPairs(base64: unknown, wide: boolean, what: string): Edge[] {
+  const flat = readIndices(base64, wide, what);
+  return Array.from({ length: flat.length >> 1 }, (_, i): Edge => [flat[i * 2], flat[i * 2 + 1]]);
+}
+
 /** The compact form of a mesh. */
 export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   const vertexCount = mesh.positions.length / 3;
@@ -68,19 +83,89 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   const out: Record<string, unknown> = {
     $m: 1,
     p: floats(mesh.positions),
-    f: toBase64(wide ? Uint32Array.from(flat) : Uint16Array.from(flat)),
+    f: packIndices(flat, wide),
     i: wide ? 32 : 16,
     // Corner counts: one number when every face has the same, else one byte per face (faces have at most 255 corners here).
     n: uniform !== null && uniform <= 255 ? uniform : mesh.faces.every((f) => f.length <= 255) ? toBase64(Uint8Array.from(mesh.faces.map((f) => f.length))) : mesh.faces.map((f) => f.length),
   };
   if (mesh.uvs) out.uv = floats(mesh.uvs.flat());
+  if (mesh.seams) out.se = packIndices(mesh.seams.flat(), wide);
+  if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
+  if (mesh.weights) out.w = encodeWeights(mesh.weights);
   return out;
 }
 
+// Skin weights: { "b": [bone ids], "n": <uint8 influences per vertex>, "i": <uint16 bone indices>, "w": <float32 weights> }.
+// Read leniently and outside the strict mesh schema (see `readWeights`): bad weights never reject a file.
+
+/** The compact form of skin weights: bone ids, the number of influences per vertex (uint8), their bone indices (uint16) and weights (float32). */
+export function encodeWeights(weights: MeshWeights): Record<string, unknown> {
+  const counts: number[] = [];
+  const bones: number[] = [];
+  const values: number[] = [];
+  for (const list of weights.vertices) {
+    counts.push(list.length >> 1);
+    for (let k = 0; k + 1 < list.length; k += 2) {
+      bones.push(list[k]);
+      values.push(list[k + 1]);
+    }
+  }
+  return { b: [...weights.bones], n: toBase64(Uint8Array.from(counts)), i: toBase64(Uint16Array.from(bones)), w: floats(values) };
+}
+
+/** The weights of an untrusted object of a project file: the compact `w` of its mesh, or the plain `weights`. Nothing else is looked at. */
+export function rawWeights(object: unknown): unknown {
+  const mesh = typeof object === 'object' && object !== null ? (object as Record<string, unknown>).mesh : undefined;
+  if (typeof mesh !== 'object' || mesh === null) return undefined;
+  const m = mesh as Record<string, unknown>;
+  return m.w !== undefined ? { compact: m.w } : m.weights !== undefined ? { plain: m.weights } : undefined;
+}
+
+/**
+ * The weights of a mesh with `vertexCount` vertices from an untrusted file (`rawWeights`). Never throws: data of the wrong
+ * length is dropped (undefined), influences with a bone index out of range are removed and the vertex is normalised again.
+ */
+export function readWeights(raw: unknown, vertexCount: number): MeshWeights | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { compact, plain } = raw as { compact?: unknown; plain?: unknown };
+  try {
+    if (compact !== undefined) {
+      if (typeof compact !== 'object' || compact === null) return undefined;
+      const c = compact as Record<string, unknown>;
+      const counts = fromBase64(c.n, (b) => new Uint8Array(b), 1, 'weight counts');
+      const indices = fromBase64(c.i, (b) => new Uint16Array(b), 2, 'weight bones');
+      const values = fromBase64(c.w, (b) => new Float32Array(b), 4, 'weights');
+      if (counts.length !== vertexCount) return undefined;
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      if (indices.length !== total || values.length !== total) return undefined;
+      const lists: number[][] = [];
+      let at = 0;
+      for (const n of counts) {
+        const list: number[] = [];
+        for (let k = 0; k < n; k++, at++) list.push(indices[at], tidy(values[at]));
+        lists.push(list);
+      }
+      return repairWeights(c.b, lists, vertexCount);
+    }
+    if (typeof plain !== 'object' || plain === null) return undefined;
+    const p = plain as Record<string, unknown>;
+    return Array.isArray(p.vertices) ? repairWeights(p.bones, p.vertices, vertexCount) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */
-export function decodeMesh(value: Record<string, unknown>): PolyMesh {
-  const positions = readFloats(value.p, 'mesh positions');
-  const indices = value.i === 32 ? fromBase64(value.f, (b) => new Uint32Array(b), 4, 'mesh faces') : fromBase64(value.f, (b) => new Uint16Array(b), 2, 'mesh faces');
+export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): PolyMesh {
+  // A coordinate too large for float32 was stored as infinity, which no mesh may hold.
+  const finite = (v: number) => {
+    if (Number.isFinite(v)) return v;
+    if (repairs) repairs.numbers++;
+    return 0;
+  };
+  const positions = readFloats(value.p, 'mesh positions').map(finite);
+  const wide = value.i === 32;
+  const indices = readIndices(value.f, wide, 'mesh faces');
   const counts: number[] | number =
     typeof value.n === 'number'
       ? value.n
@@ -99,8 +184,12 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     }
     if (at !== indices.length) throw new Error('mesh face sizes do not add up to the number of indices');
   }
-  if (value.uv === undefined) return { positions, faces };
-  const flat = readFloats(value.uv, 'mesh uvs');
+  const marks = {
+    ...(value.se !== undefined ? { seams: readPairs(value.se, wide, 'mesh seams') } : {}),
+    ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
+  };
+  if (value.uv === undefined) return { positions, faces, ...marks };
+  const flat = readFloats(value.uv, 'mesh uvs').map(finite);
   const uvs: number[][] = [];
   let at = 0;
   for (const face of faces) {
@@ -108,7 +197,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     at += face.length * 2;
   }
   if (at !== flat.length) throw new Error('mesh uvs do not match the faces');
-  return { positions, faces, uvs };
+  return { positions, faces, uvs, ...marks };
 }
 
 /** True if a JSON value is a compact instance list. */
@@ -159,13 +248,13 @@ export function decodeItems(value: Record<string, unknown>): unknown[] {
  * Turns the compact parts of a parsed project file back into the plain JSON form, in place on a copy of the
  * affected entries: meshes of objects and assets, and instance items. Malformed compact data throws.
  */
-export function expandCompact(raw: unknown): unknown {
+export function expandCompact(raw: unknown, repairs?: Repairs): unknown {
   if (typeof raw !== 'object' || raw === null) return raw;
   const project = raw as Record<string, unknown>;
   const expandObject = (obj: unknown): unknown => {
     if (typeof obj !== 'object' || obj === null) return obj;
     let o = obj as Record<string, unknown>;
-    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh) };
+    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh, repairs) };
     const set = o.instances as Record<string, unknown> | undefined;
     if (set && typeof set === 'object' && isCompactInstances(set.items)) o = { ...o, instances: { ...set, items: decodeItems(set.items) } };
     return o;

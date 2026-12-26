@@ -7,6 +7,8 @@ import { documentCommands } from './document';
 import { meshCommands } from './mesh';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
+import { sceneOpsCommands } from './sceneOps';
+import { runCommandOn } from './targeting';
 
 // Bevel and the loop tools are implemented elsewhere; here only the wiring is tested.
 vi.mock('../mesh/ops/bevel', () => ({ bevelEdges: vi.fn() }));
@@ -14,7 +16,7 @@ vi.mock('../mesh/ops/loops', () => ({ edgeLoop: vi.fn(), edgeRing: vi.fn(), loop
 const { bevelEdges } = await import('../mesh/ops/bevel');
 const { edgeLoop, edgeRing, loopCut } = await import('../mesh/ops/loops');
 
-const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...meshCommands].map((c) => [c.id, c]));
+const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...sceneOpsCommands, ...meshCommands].map((c) => [c.id, c]));
 
 let app: AppState;
 const ctx: CommandContext = {
@@ -169,6 +171,7 @@ describe('everything else requires edit mode', () => {
         'mesh.select_less', 'mesh.select_loop', 'mesh.select_ring', 'mesh.select_by', 'mesh.get_elements',
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
+        'mesh.dissolve', 'mesh.rip', 'mesh.slide', 'mesh.bridge', 'mesh.connect', 'mesh.knife',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -178,7 +181,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide', 'bridge', 'connect', 'knife'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
@@ -194,6 +197,8 @@ describe('everything else requires edit mode', () => {
       'mesh.select_ring': { edge: [0, 1] },
       'mesh.select_by': { normal: [0, 1, 0] },
       'mesh.transform': { translate: [1, 0, 0] },
+      'mesh.knife': { points: [{ vertex: 0 }, { vertex: 2 }] },
+      'mesh.slide': { factor: 0.5 },
     };
     await expect(run(id, params[id] ?? {})).rejects.toThrow('Not in edit mode. Call edit.enter first');
     expect(app).toBe(before);
@@ -584,6 +589,10 @@ describe('undo', () => {
 });
 
 describe('bevel and loop tools (mocked kernel functions)', () => {
+  // A mesh without UVs or marked edges has nothing to carry, so the sources are never asked for.
+  const sources = (): never => {
+    throw new Error('sources asked for');
+  };
   /** What the mocked kernel returns: the cube with one more vertex, so that a change is visible. */
   const changed = (): PolyMesh => ({ positions: [...mesh().positions, 0, 5, 0], faces: [...mesh().faces, [7, 6, 8]] });
 
@@ -592,7 +601,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
     await run('mesh.select', { edges: [[6, 7], [3, 2]] });
     const before = mesh();
     const result = changed();
-    vi.mocked(bevelEdges).mockReturnValue({ mesh: result, faces: [6] });
+    vi.mocked(bevelEdges).mockReturnValue({ mesh: result, faces: [6], sources });
     expect(await run('mesh.bevel', { width: 0.25, segments: 3 })).toMatchObject({
       vertices: 9, edges: 14, faces: 7, triangles: 13, elementMode: 'edge', selected: 3,
     });
@@ -608,7 +617,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('bevel uses the defaults and converts a face selection to its edges', async () => {
     await editCube('face');
     await run('mesh.select', { indices: [4] });
-    vi.mocked(bevelEdges).mockReturnValue({ mesh: changed(), faces: [6] });
+    vi.mocked(bevelEdges).mockReturnValue({ mesh: changed(), faces: [6], sources });
     expect(await run('mesh.bevel')).toMatchObject({ elementMode: 'face', selected: 1 });
     const [, edges, width, segments] = vi.mocked(bevelEdges).mock.calls[0];
     expect(edges.map(([a, b]) => `${a}:${b}`).sort()).toEqual(['2:3', '2:6', '3:7', '6:7']);
@@ -632,7 +641,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('loop_cut takes an explicit edge (normalized) or the single selected edge', async () => {
     await editCube('edge');
     const before = mesh();
-    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]] }));
+    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]], sources }));
     expect(await run('mesh.loop_cut', { edge: [7, 6], cuts: 3 })).toMatchObject({ vertices: 9, elementMode: 'edge', selected: 2 });
     expect(loopCut).toHaveBeenLastCalledWith(before, [6, 7], 3);
     expect(edit().edges).toEqual([[6, 8], [7, 8]]);
@@ -653,7 +662,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('loop_cut in vertex mode: two selected vertices of an edge name that edge; the result is converted', async () => {
     await editCube('vertex');
     await run('mesh.select', { indices: [6, 7] });
-    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]] }));
+    vi.mocked(loopCut).mockImplementation(() => ({ mesh: changed(), edges: [[6, 8], [7, 8]], sources }));
     expect(await run('mesh.loop_cut')).toMatchObject({ elementMode: 'vertex', selected: 3 });
     expect(vi.mocked(loopCut).mock.calls[0].slice(1)).toEqual([[6, 7], 1]);
     expect(edit().vertices).toEqual([6, 8, 7]);
@@ -662,7 +671,7 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('select_loop / select_ring select what the kernel returns, combined by action', async () => {
     await editCube('edge');
     vi.mocked(edgeLoop).mockReturnValue([[6, 7], [2, 6], [2, 3], [3, 7]]);
-    vi.mocked(edgeRing).mockReturnValue([[6, 7], [4, 5], [0, 1], [2, 3]]);
+    vi.mocked(edgeRing).mockReturnValue({ edges: [[6, 7], [4, 5], [0, 1], [2, 3]], faces: [0, 5, 1, 4] });
     const past = doc().past;
 
     expect(await run('mesh.select_loop', { edge: [7, 6] })).toEqual({ elementMode: 'edge', selected: 4 });
@@ -684,15 +693,331 @@ describe('bevel and loop tools (mocked kernel functions)', () => {
   it('select_loop / select_ring convert to vertex and face mode', async () => {
     await editCube('vertex');
     vi.mocked(edgeLoop).mockReturnValue([[6, 7], [2, 6], [2, 3], [3, 7]]);
-    vi.mocked(edgeRing).mockReturnValue([[6, 7], [4, 5], [0, 1], [2, 3]]);
+    vi.mocked(edgeRing).mockReturnValue({ edges: [[6, 7], [4, 5], [0, 1], [2, 3]], faces: [0, 5, 1, 4] });
     await run('mesh.select_loop', { edge: [6, 7] });
     expect(edit().vertices).toEqual([6, 7, 2, 3]);
     await run('edit.set_element_mode', { mode: 'face' });
     await run('mesh.select_none');
-    // The ring around the cube: all eight vertices, so in face mode every face.
+    // The ring around the cube: all eight vertices, but in face mode only the four faces it passes through.
     await run('mesh.select_ring', { edge: [6, 7] });
-    expect(edit().faces).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(edit().faces).toEqual([0, 5, 1, 4]);
     await run('mesh.select_loop', { edge: [6, 7] });
     expect(edit().faces).toEqual([4]);
+  });
+});
+
+describe('mesh.transform with objectId and vertices', () => {
+  it('moves the given vertices instead of the selection, which stays', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [7] });
+    const before = mesh().positions;
+    await run('mesh.transform', { objectId: cube, vertices: [0], translate: [1, 0, 0] });
+    expect(mesh().positions[0]).toBe(before[0] + 1);
+    expect(mesh().positions.slice(3)).toEqual(before.slice(3));
+    expect(edit().vertices).toEqual([7]);
+  });
+
+  it('rejects a vertex that does not exist and an object that is not in edit mode', async () => {
+    await editCube('vertex');
+    await expect(run('mesh.transform', { vertices: [8], translate: [1, 0, 0] })).rejects.toThrow('Vertex 8 does not exist');
+    const other = (await run('scene.add_primitive', { type: 'cone', name: 'Other' })).id;
+    await run('edit.enter', { id: cube });
+    await expect(run('mesh.transform', { objectId: other, vertices: [0], translate: [1, 0, 0] })).rejects.toThrow('is not the object in edit mode');
+  });
+
+  it('changes the document it is addressed to and not the visible one', async () => {
+    await editCube('vertex');
+    const first = app.activeDocId;
+    const a = cube;
+    const second = (await run('document.new', {})).id;
+    await editCube('vertex');
+    const untouched = mesh();
+    const x = app.docs[first].state.objects[a].mesh.positions[0];
+
+    await runCommandOn(byId.get('mesh.transform')!, ctx, { objectId: a, vertices: [0], translate: [1, 0, 0] }, first);
+
+    expect(app.docs[first].state.objects[a].mesh.positions[0]).toBe(x + 1);
+    expect(app.activeDocId).toBe(second);
+    expect(mesh()).toBe(untouched);
+  });
+});
+
+describe('mesh.knife', () => {
+  const across = [{ edge: [4, 5], t: 0.5 }, { edge: [7, 6], t: 0.5 }];
+
+  it('cuts the face and selects the new vertices in vertex mode, in one undo step', async () => {
+    await editCube('vertex');
+    const before = mesh();
+    const result = await run('mesh.knife', { points: across });
+    expect(result).toMatchObject({ vertices: 10, faces: 7, newVertices: [8, 9], elementMode: 'vertex', selected: 2 });
+    expect(edit().vertices).toEqual([8, 9]);
+    expect(result.selectionBounds).toEqual({ min: [0, -1, 1], max: [0, 1, 1] });
+    expect(meshProblems(mesh())).toEqual([]);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().vertices).toEqual([]);
+  });
+
+  it('selects the cut edge in edge mode and the split faces in face mode', async () => {
+    await editCube('edge');
+    await run('mesh.knife', { points: across });
+    expect(edit().edges).toEqual([[8, 9]]);
+    await run('history.undo');
+    await run('edit.set_element_mode', { mode: 'face' });
+    await run('mesh.knife', { points: [{ vertex: 4 }, { face: 0, position: [0, 0, 1] }, { vertex: 6 }] });
+    expect(edit().faces).toHaveLength(2);
+    expect(mesh().faces).toHaveLength(7);
+  });
+
+  it('reports a bad point with its index and changes nothing', async () => {
+    await editCube('vertex');
+    const before = app;
+    await expect(run('mesh.knife', { points: [{ vertex: 4 }, { vertex: 2 }] })).rejects.toThrow('do not lie on a common face');
+    await expect(run('mesh.knife', { points: [{ vertex: 4 }, { face: 0, position: [0, 0, 1] }] })).rejects.toThrow('point 1 is inside a face');
+    await expect(run('mesh.knife', { points: [{ vertex: 4 }] })).rejects.toThrow();
+    await expect(run('mesh.knife', { points: [{ vertex: 4 }, { edge: [4, 5], t: 1.5 }] })).rejects.toThrow();
+    expect(app).toBe(before);
+  });
+});
+
+describe('mesh.connect', () => {
+  it('joins the selected vertices in selection order: two corners of a quad give two triangles', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [4, 6] });
+    const before = mesh();
+    const result = await run('mesh.connect');
+    expect(result).toMatchObject({ vertices: 8, edges: 13, faces: 7, elementMode: 'vertex', selected: 2 });
+    expect(mesh().faces.filter((f) => f.length === 3)).toHaveLength(2);
+    expect(edit().vertices).toEqual([4, 6]);
+    expect(meshProblems(mesh())).toEqual([]);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().vertices).toEqual([4, 6]);
+  });
+
+  it('takes explicit vertices and explains what does not work', async () => {
+    await editCube('vertex');
+    expect(await run('mesh.connect', { vertices: [5, 7] })).toMatchObject({ faces: 7 });
+    await run('history.undo');
+    await expect(run('mesh.connect', { vertices: [0, 6] })).rejects.toThrow('Vertices 0 and 6 do not share a face');
+    await expect(run('mesh.connect', { vertices: [4, 5] })).rejects.toThrow('Nothing to connect');
+    await expect(run('mesh.connect')).rejects.toThrow('at least two vertices (0 selected)');
+    await expect(run('mesh.connect', { vertices: [4] })).rejects.toThrow();
+  });
+
+  it('needs vertex mode (or explicit vertices): other modes have no order', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0] });
+    await expect(run('mesh.connect')).rejects.toThrow('in vertex mode, or pass `vertices`');
+    expect(await run('mesh.connect', { vertices: [4, 6] })).toMatchObject({ faces: 7 });
+  });
+
+  it('knife with only vertex points selects the vertices of the cut', async () => {
+    await editCube('vertex');
+    await run('mesh.knife', { points: [{ vertex: 4 }, { vertex: 6 }] });
+    expect(edit().vertices).toEqual([4, 6]);
+  });
+});
+
+describe('mesh.bridge', () => {
+  /** Two strips of four quads each, 2 m apart, facing +Z; the chains are the top of the lower and the bottom of the upper strip. */
+  async function editStrips(mode: 'vertex' | 'edge' | 'face') {
+    const row = (y: number) => Array.from({ length: 5 }, (_, i) => [i, y, 0]).flat();
+    const quads = (base: number) => Array.from({ length: 4 }, (_, i) => [base + i, base + i + 1, base + i + 6, base + i + 5]);
+    cube = (await run('scene.add_mesh', {
+      name: 'Streifen',
+      positions: [...row(0), ...row(1), ...row(3), ...row(4)],
+      faces: [...quads(0), ...quads(10)],
+    })).id;
+    await run('edit.enter');
+    await run('edit.set_element_mode', { mode });
+  }
+  const chains: [number, number][] = [[5, 6], [6, 7], [7, 8], [8, 9], [10, 11], [11, 12], [12, 13], [13, 14]];
+
+  it('bridges two open edge chains with quads in one undo step', async () => {
+    await editStrips('edge');
+    await run('mesh.select', { edges: chains });
+    const before = mesh();
+    const result = await run('mesh.bridge');
+    expect(result).toMatchObject({ vertices: 20, faces: 12, elementMode: 'edge' });
+    expect(mesh().faces.slice(8).every((f) => f.length === 4)).toBe(true);
+    expect(mesh().faces.slice(8).every((f) => faceNormal(mesh(), f)[2] > 0.99)).toBe(true);
+    expect(meshProblems(mesh(), false)).toEqual([]);
+    expect(result.selectionBounds).toEqual({ min: [0, 1, 0], max: [4, 3, 0] });
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().edges).toHaveLength(8);
+  });
+
+  it('takes selected vertices, several rows, and reports problems', async () => {
+    await editStrips('vertex');
+    await run('mesh.select', { indices: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14] });
+    expect(await run('mesh.bridge', { segments: 2 })).toMatchObject({ vertices: 25, faces: 16 });
+    await run('history.undo');
+    await run('mesh.select', { indices: [5, 6, 7, 8, 9] });
+    await expect(run('mesh.bridge')).rejects.toThrow('exactly two');
+    await run('edit.set_element_mode', { mode: 'face' });
+    await expect(run('mesh.bridge')).rejects.toThrow('not faces');
+    await expect(run('mesh.bridge', { segments: 0 })).rejects.toThrow();
+    await expect(run('mesh.bridge', { segments: 65 })).rejects.toThrow();
+  });
+});
+
+describe('mesh.slide', () => {
+  it('slides the selected edge along the faces next to it and keeps the selection', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = mesh();
+    const result = await run('mesh.slide', { factor: 0.5 });
+    expect(result).toMatchObject({ vertices: 8, faces: 6, moved: 2, stuck: 0, elementMode: 'edge', selected: 1 });
+    // The +Z face is on the left of the walk 6 -> 7: the edge moves down along it.
+    expect(positionsOf([6, 7])).toEqual([[-1, 0, 1], [1, 0, 1]]);
+    expect(mesh().faces).toBe(before.faces);
+    expect(edit().edges).toEqual([[6, 7]]);
+    expect(result.selectionBounds).toEqual({ min: [-1, 0, 1], max: [1, 0, 1] });
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+  });
+
+  it('a negative factor slides to the other side, `toward` names it by a vertex', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    await run('mesh.slide', { factor: -0.5 });
+    expect(positionsOf([6, 7])).toEqual([[-1, 1, 0], [1, 1, 0]]);
+    await run('history.undo');
+    await run('mesh.slide', { factor: 1, toward: 5 });
+    expect(positionsOf([6, 7])).toEqual([[-1, -1, 1], [1, -1, 1]]);
+    await expect(run('mesh.slide', { factor: 1, toward: 0 })).rejects.toThrow('not at the end of any rail');
+  });
+
+  it('slides a single vertex towards a neighbour', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [6] });
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs `toward`');
+    await expect(run('mesh.slide', { factor: -0.5, toward: 7 })).rejects.toThrow('greater than 0 and at most 1');
+    await expect(run('mesh.slide', { factor: 0.5, toward: 0 })).rejects.toThrow('not a neighbour');
+    expect(await run('mesh.slide', { factor: 0.5, toward: 7 })).toMatchObject({ moved: 1, elementMode: 'vertex', selected: 1 });
+    expect(positionsOf([6])).toEqual([[0, 1, 1]]);
+    expect(edit().vertices).toEqual([6]);
+  });
+
+  it('refuses face mode and an empty selection and changes nothing', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0] });
+    const before = app;
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('select edges');
+    await run('edit.set_element_mode', { mode: 'edge' });
+    await run('mesh.select_none');
+    await expect(run('mesh.slide', { factor: 0.5 })).rejects.toThrow('needs selected edges');
+    expect(mesh()).toBe(before.docs[before.activeDocId].state.objects[cube].mesh);
+    await run('mesh.select', { edges: [[6, 7]] });
+    await expect(run('mesh.slide', { factor: 0 })).rejects.toThrow('factor is 0');
+    await expect(run('mesh.slide', {})).rejects.toThrow();
+    await expect(run('mesh.slide', { factor: 2 })).rejects.toThrow();
+  });
+});
+
+describe('mesh.rip', () => {
+  it('vertex mode: every face at the vertex gets its own copy, selected afterwards', async () => {
+    await editCube('vertex');
+    await run('mesh.select', { indices: [6] });
+    const before = mesh();
+    const result = await run('mesh.rip');
+    expect(result).toMatchObject({ vertices: 10, faces: 6, selected: 2, elementMode: 'vertex' });
+    expect(edit().vertices).toEqual([8, 9]);
+    expect(positionsOf([6, 8, 9])).toEqual([before.positions.slice(18, 21), before.positions.slice(18, 21), before.positions.slice(18, 21)]);
+    expect(result.selectionBounds.min).toEqual(result.selectionBounds.max);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().vertices).toEqual([6]);
+  });
+
+  it('vertex mode tears only the selected vertices, not their neighbours', async () => {
+    await run('scene.add_mesh', {
+      name: 'Gitter',
+      positions: [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0, 0, 2, 0, 1, 2, 0, 2, 2, 0],
+      faces: [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]],
+    });
+    await run('edit.enter');
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [4] });
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 12, selected: 3 });
+    expect(mesh().faces[0].includes(1) && mesh().faces[1].includes(1)).toBe(true);
+  });
+
+  it('edge mode tears along the selected edges and selects the edges at the copies', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7], [3, 7]] });
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 9, elementMode: 'edge', selected: 2 });
+    expect(edit().edges).toEqual([[6, 8], [3, 8]]);
+  });
+
+  it('face mode lets the selected faces come loose', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [4] });
+    const before = mesh();
+    expect(await run('mesh.rip')).toMatchObject({ vertices: 12, faces: 6, elementMode: 'face', selected: 1 });
+    expect(edit().faces).toEqual([4]);
+    expect(mesh().faces[4].every((v) => v >= 8)).toBe(true);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+  });
+
+  it('fails when nothing separates and changes nothing', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = app;
+    await expect(run('mesh.rip')).rejects.toThrow('Nothing to rip');
+    await run('mesh.select_none');
+    await expect(run('mesh.rip')).rejects.toThrow('at least one selected edge');
+    expect(mesh()).toBe(before.docs[before.activeDocId].state.objects[cube].mesh);
+  });
+});
+
+describe('mesh.dissolve', () => {
+  it('merges the two faces of a selected edge into one face and leaves the mesh closed', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = mesh();
+    const result = await run('mesh.dissolve', { cleanup: false });
+    expect(result).toMatchObject({ faces: 5, vertices: 8, skipped: [], elementMode: 'edge', selected: 6 });
+    expect(mesh().faces.filter((f) => f.length === 6)).toHaveLength(1);
+    expect(meshProblems(mesh())).toEqual([]);
+    await run('history.undo');
+    expect(mesh()).toBe(before);
+    expect(edit().edges).toEqual([[6, 7]]);
+  });
+
+  it('removes the vertices that are left between two edges by default', async () => {
+    await editCube('edge');
+    await run('mesh.select', { edges: [[6, 7]] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 5, vertices: 6 });
+    expect(meshProblems(mesh())).toEqual([]);
+  });
+
+  it('dissolves faces and vertices, by element mode or by kind', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [0, 4] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 5, elementMode: 'face', selected: 1 });
+    await run('history.undo');
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [6] });
+    expect(await run('mesh.dissolve')).toMatchObject({ faces: 4 });
+    await run('history.undo');
+    await run('mesh.select', { indices: [6, 7], action: 'add' });
+    expect(await run('mesh.dissolve', { kind: 'edges', cleanup: false })).toMatchObject({ faces: 5 });
+  });
+
+  it('reports skipped edges, and fails when nothing can be dissolved', async () => {
+    await editCube('face');
+    await run('mesh.select', { indices: [4] });
+    await run('mesh.delete');
+    await run('edit.set_element_mode', { mode: 'edge' });
+    // The edge around the hole now has one face.
+    await run('mesh.select', { edges: [[6, 7]] });
+    const before = app;
+    await expect(run('mesh.dissolve')).rejects.toThrow('Nothing to dissolve');
+    await expect(run('mesh.dissolve', { kind: 'faces' })).rejects.toThrow('no faces are selected');
+    expect(app).toBe(before);
   });
 });

@@ -1,10 +1,10 @@
 // What every exporter starts from: the visible objects with their evaluated meshes.
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
-import { newell, triangulate } from '../core/mesh/polymesh';
+import { newell, triangulate, triangulateFaceCorners } from '../core/mesh/polymesh';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { posedMesh } from '../core/rig/skinning';
 import { cuboidFaces, type Cuboid, type DocState, type Material, type PolyMesh, type Texture, type Transform } from '../core/types';
 
 export interface ExportItem {
@@ -24,6 +24,8 @@ export interface ExportItem {
    */
   oneSided?: boolean;
   groupId: string | null;
+  /** glTF: the joints and weights of every vertex of `mesh`, for a mesh that a skeleton deforms (gltfSkin.ts). */
+  skin?: SkinVertices;
 }
 
 /** Stands in for "no material": the editor's default clay look. */
@@ -68,7 +70,8 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
   for (const id of state.order) {
     const obj = state.objects[id];
     if (!obj || !obj.visible || (only && !only.has(id))) continue;
-    const mesh = evaluateObject(state, id).mesh;
+    // Bound meshes in their static pose: the exporters and the path tracer write what is shown.
+    const mesh = posedMesh(state, id);
     if (mesh.faces.length === 0) continue;
     const item = { id, name: obj.name, smooth: obj.smooth, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {
@@ -115,7 +118,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     positions[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
     positions[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
   }
-  if (matrix.determinant() >= 0) return mesh.uvs ? { positions, faces: mesh.faces, uvs: mesh.uvs } : { positions, faces: mesh.faces };
+  if (matrix.determinant() >= 0) return { ...mesh, positions };
   // Keep the first corner, reverse the rest.
   const faces = mesh.faces.map((face) => [face[0], ...face.slice(1).reverse()]);
   const uvs = mesh.uvs?.map((uv) => {
@@ -123,7 +126,7 @@ export function bakeMesh(mesh: PolyMesh, matrix: Matrix4): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /** The item's mesh in world space. */
@@ -151,6 +154,14 @@ export function vertexNormals(mesh: PolyMesh): Float64Array {
   return normals;
 }
 
+/** Four joints and their weights for every vertex of a mesh (skinning, see gltfSkin.ts). */
+export interface SkinVertices {
+  /** Four per vertex of the mesh. */
+  joints: Uint16Array;
+  /** Four per vertex of the mesh, adding up to 1. */
+  weights: Float32Array;
+}
+
 export interface IndexedTriangles {
   /** xyz per vertex. */
   positions: Float32Array;
@@ -158,21 +169,44 @@ export interface IndexedTriangles {
   /** uv per vertex (v up), if the mesh has UVs. */
   uvs?: Float32Array;
   indices: Uint32Array;
+  /** With skin data: four joints per vertex. Corners that differ in their joints or weights are not merged. */
+  joints?: Uint16Array;
+  /** With skin data: four weights per vertex. */
+  skinWeights?: Float32Array;
 }
 
 /**
- * Triangulates a mesh and merges corners that agree in position, normal and UV, which is how
+ * Triangulates a mesh and merges corners that agree in position, normal and UV (and skin data), which is how
  * formats with per-vertex attributes (glTF, PLY) want their data.
  */
-export function indexedTriangles(mesh: PolyMesh, smooth: boolean): IndexedTriangles {
+export function indexedTriangles(mesh: PolyMesh, smooth: boolean, skin?: SkinVertices): IndexedTriangles {
   const soup = triangulate(mesh, smooth);
   const corners = soup.positions.length / 3;
-  const stride = soup.uvs ? 8 : 6;
+  const base = soup.uvs ? 8 : 6;
+  const stride = skin ? base + 8 : base;
   const data = new Float32Array(corners * stride);
   for (let c = 0; c < corners; c++) {
     data.set(soup.positions.subarray(c * 3, c * 3 + 3), c * stride);
     data.set(soup.normals.subarray(c * 3, c * 3 + 3), c * stride + 3);
     if (soup.uvs) data.set(soup.uvs.subarray(c * 2, c * 2 + 2), c * stride + 6);
+  }
+  // The vertex of the mesh behind every corner, in the order `triangulate` writes them.
+  const cornerVertex = skin ? new Uint32Array(corners) : null;
+  if (skin && cornerVertex) {
+    const local: number[] = [];
+    let at = 0;
+    for (const face of mesh.faces) {
+      local.length = 0;
+      triangulateFaceCorners(mesh, face, local);
+      for (const corner of local) cornerVertex[at++] = face[corner];
+    }
+    for (let c = 0; c < corners; c++) {
+      const v = cornerVertex[c];
+      for (let k = 0; k < 4; k++) {
+        data[c * stride + base + k] = skin.joints[v * 4 + k];
+        data[c * stride + base + 4 + k] = skin.weights[v * 4 + k];
+      }
+    }
   }
   // Compare bit patterns, so that 0 and -0 or NaNs cannot merge what is not identical.
   const bits = new Uint32Array(data.buffer);
@@ -192,12 +226,20 @@ export function indexedTriangles(mesh: PolyMesh, smooth: boolean): IndexedTriang
   const positions = new Float32Array(order.length * 3);
   const normals = new Float32Array(order.length * 3);
   const uvs = soup.uvs ? new Float32Array(order.length * 2) : undefined;
+  const joints = skin ? new Uint16Array(order.length * 4) : undefined;
+  const skinWeights = skin ? new Float32Array(order.length * 4) : undefined;
   order.forEach((c, i) => {
     positions.set(soup.positions.subarray(c * 3, c * 3 + 3), i * 3);
     normals.set(soup.normals.subarray(c * 3, c * 3 + 3), i * 3);
     uvs?.set(soup.uvs!.subarray(c * 2, c * 2 + 2), i * 2);
+    if (skin && cornerVertex) {
+      joints!.set(skin.joints.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
+      skinWeights!.set(skin.weights.subarray(cornerVertex[c] * 4, cornerVertex[c] * 4 + 4), i * 4);
+    }
   });
-  return uvs ? { positions, normals, uvs, indices } : { positions, normals, indices };
+  const result: IndexedTriangles = uvs ? { positions, normals, uvs, indices } : { positions, normals, indices };
+  if (joints && skinWeights) return { ...result, joints, skinWeights };
+  return result;
 }
 
 /** "#rrggbb" → sRGB components 0..1. */

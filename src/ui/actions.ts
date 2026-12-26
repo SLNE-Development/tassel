@@ -6,29 +6,39 @@ import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
 import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
+import type { SkipCode } from '../core/textureLibrary';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
 import { activeFormat } from './format';
 import { runOp } from './live';
+import { cancelKnife, confirmKnife, removeLastKnifePoint, startKnife } from './knifeTool';
+import { cancelSlide, confirmSlide, slideActive, startSlide } from './slideTool';
 import { minecraftActions } from './minecraft/minecraftActions';
 import { modelImportActions } from './modelImport/modelImportActions';
 import { paintActions } from './paint/paintActions';
 import { previewActions } from './preview/previewActions';
+import { clipActions } from './timeline/clipActions';
 import { timelineActions } from './timeline/timelineActions';
 import { notifyError, notifyInfo, notifySuccess } from './toast';
 import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
+import { notifyNotWritten, notifySavedResult } from './library/libraryNotices';
 import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
-import { effectiveKeys, useKeymap, type KeymapOverrides } from './keymap';
+import { effectiveKeys, splitCombo, useKeymap, type KeymapOverrides } from './keymap';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
 import { sceneActions } from './scene/register';
+import { parentActions } from './scene/parentActions';
+import { rigActions } from './rig/rigActions';
+import { exitRig, inRig, toggleRig } from './rig/rigCommands';
+import { activeArmature } from './rig/rigLogic';
+import { own } from '../core/state';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -102,6 +112,9 @@ export const isAvailable = (action: Action) =>
 function toggleEditMode() {
   const state = selectDocState(useApp.getState());
   if (!state.edit && !state.activeId) return notifyInfo(getT().toasts.noActiveObject, getT().toasts.noActiveObjectHint);
+  // On an armature the switch is bone editing; an empty has no mesh to edit.
+  if (!state.edit && (state.rig || activeArmature(state))) return useApp.getState().workspace === 'paint' && !state.rig ? notifyInfo(getT().rig.toasts.paintNoBones, getT().rig.toasts.paintNoBonesHint) : toggleRig('edit');
+  if (!state.edit && state.activeId && own(state.objects, state.activeId)?.empty) return notifyInfo(getT().rig.toasts.emptyNoEdit, getT().rig.toasts.emptyNoEditHint);
   return execute('edit.toggle');
 }
 
@@ -116,6 +129,24 @@ const meshOp = (id: string, title: Text, command: string, keys?: readonly string
     command,
     run: () => runOp(command, params, panelTitle),
   });
+
+const toolActive = () => useUi.getState().knife !== null || useUi.getState().slide !== null;
+
+/**
+ * Starts the knife or the slide. One that runs is ended first: the slide is kept (it is a finished change), the knife
+ * dropped (nothing was cut yet). A button that still has the focus from a click would take Enter for itself.
+ */
+async function runTool(start: () => void): Promise<void> {
+  if (slideActive()) await confirmSlide();
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+  start();
+}
+
+/** Enter: the knife cuts, the slide stays. */
+const confirmTool = () => (slideActive() ? confirmSlide() : confirmKnife());
+
+/** Escape: the knife is dropped, the slide taken back. */
+const cancelTool = () => (slideActive() ? cancelSlide() : cancelKnife());
 
 /** "Verschmelzen: Mitte" is just "Verschmelzen" in the panel, which shows the rest as a field. */
 const mergeOp = (id: string, title: Text, command: string, params?: Record<string, unknown>): Action =>
@@ -163,9 +194,40 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   return execute('document.close', { id });
 }
 
-export async function saveActiveDoc(saveAs = false): Promise<boolean> {
-  const saved = await saveProject({ saveAs });
-  if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
+/** A linked texture whose skipped painting keeps its document unsaved: write it by id, show its name. */
+export interface KeptTexture {
+  textureId: string;
+  name: string;
+  /** Why the save skipped it. */
+  code: SkipCode;
+}
+
+/**
+ * `onNotWritten` gets the names of the linked textures whose library file could not be written;
+ * `onSavedAsCopy` the path of the copy a changed file was saved as instead; `onKeptUnsaved` the names of the linked
+ * textures whose skipped painting keeps the document unsaved (saving again does not change that).
+ */
+export async function saveActiveDoc(
+  saveAs = false,
+  onNotWritten?: (textures: string[]) => void,
+  onSavedAsCopy?: (path: string) => void,
+  onKeptUnsaved?: (textures: KeptTexture[]) => void,
+): Promise<boolean> {
+  const id = useApp.getState().activeDocId;
+  let failed: { textureId: string; location: string }[] = [];
+  let kept: { textureId: string; location: string; code: SkipCode }[] = [];
+  const saved = await saveProject({
+    saveAs,
+    onSavedAsCopy,
+    onLibraryFailed: (list) => (failed = list),
+    onLibraryNotWritten: notifyNotWritten,
+    onLibraryUnsaved: (list) => (kept = list),
+  });
+  const doc = useApp.getState().docs[id];
+  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location, code }) => ({ textureId, name: doc?.state.textures[textureId]?.name ?? location, code })));
+  const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
+  if (notWritten.length > 0) onNotWritten?.(notWritten);
+  if (saved) notifySavedResult(doc, failed, doc?.name);
   return saved;
 }
 
@@ -186,6 +248,9 @@ async function importIntoActiveDoc() {
 export const actions: readonly Action[] = [
   // Pixel-Malen (Minecraft): first, so that its keys win in the paint workspace of Minecraft documents.
   ...pixelActionDefs(),
+
+  // Armatur: Pose-Modus und Knochen bearbeiten. Vor den Objektaktionen, deren Tasten (A, X, Entf, Strg+P, Alt+A, Tab) sie im jeweiligen Modus übernehmen.
+  ...rigActions(action),
 
   // Datei
   action({ id: 'file.new', title: (t) => t.actions.new, group: 'file', keys: ['Ctrl+N'], inInputs: true, command: 'document.new', run: () => useUi.setState({ newDocOpen: true }) }),
@@ -218,8 +283,9 @@ export const actions: readonly Action[] = [
 
   // Modus
   action({ id: 'mode.toggle', title: (t) => t.actions.toggleEditMode, group: 'mode', keys: ['Tab'], command: 'edit.toggle', run: toggleEditMode }),
-  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', when: 'edit', command: 'edit.exit', run: () => execute('edit.exit') }),
-  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', run: toggleEditMode }),
+  // Also leaves pose mode and bone editing; mode.edit is not offered while bone editing runs (it would toggle it off).
+  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', command: 'edit.exit', available: () => inEditMode() || inRig(), run: () => (inRig() ? exitRig() : execute('edit.exit')) }),
+  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', available: () => !inRig('edit'), run: toggleEditMode }),
   ...elementModes.map((mode) =>
     action({
       id: `element.${mode}`,
@@ -243,6 +309,16 @@ export const actions: readonly Action[] = [
   mergeOp('mesh.merge_first', (t) => t.actions.mergeFirst, 'mesh.merge', { at: 'first' }),
   mergeOp('mesh.merge_last', (t) => t.actions.mergeLast, 'mesh.merge', { at: 'last' }),
   mergeOp('mesh.merge_by_distance', (t) => t.actions.mergeByDistance, 'mesh.merge_by_distance'),
+  meshOp('mesh.dissolve', (t) => t.actions.dissolve, 'mesh.dissolve', ['Ctrl+X']),
+  meshOp('mesh.connect', (t) => t.actions.connect, 'mesh.connect', ['J']),
+  meshOp('mesh.bridge', (t) => t.actions.bridge, 'mesh.bridge'),
+  meshOp('mesh.rip', (t) => t.actions.rip, 'mesh.rip', ['V']),
+  // The interactive tools: they start here, the viewport (viewport/editTools.ts) feeds them with clicks.
+  action({ id: 'mesh.knife', title: (t) => t.actions.knife, group: 'mesh', keys: ['K'], when: 'edit', command: 'mesh.knife', run: () => runTool(startKnife) }),
+  action({ id: 'mesh.slide', title: (t) => t.actions.slide, group: 'mesh', when: 'edit', command: 'mesh.slide', run: () => runTool(startSlide) }),
+  action({ id: 'mesh.tool_confirm', title: (t) => t.actions.toolConfirm, group: 'mesh', keys: ['Enter'], when: 'edit', hidden: true, available: toolActive, run: confirmTool }),
+  action({ id: 'mesh.tool_cancel', title: (t) => t.actions.toolCancel, group: 'mesh', keys: ['Escape'], when: 'edit', hidden: true, available: toolActive, run: cancelTool }),
+  action({ id: 'mesh.tool_back', title: (t) => t.actions.toolBack, group: 'mesh', keys: ['Backspace'], when: 'edit', hidden: true, available: () => useUi.getState().knife !== null, run: removeLastKnifePoint }),
   meshOp('mesh.fill', (t) => t.actions.fill, 'mesh.fill', ['F']),
   meshOp('mesh.flip_normals', (t) => t.actions.flipNormals, 'mesh.flip_normals'),
   meshOp('mesh.delete', (t) => t.actions.delete, 'mesh.delete', ['X', 'Delete']),
@@ -261,6 +337,7 @@ export const actions: readonly Action[] = [
 
   // Animation
   ...timelineActions(action),
+  ...clipActions(action),
 
   // Hinzufügen
   action({ id: 'add.menu', title: (t) => t.actions.addMenu, group: 'add', keys: ['Shift+A'], hidden: true, run: () => useUi.setState({ addMenuOpen: true }) }),
@@ -376,6 +453,8 @@ export const actions: readonly Action[] = [
   ...agentToolActions(action),
   // Assets, instance sets, areas and scatter (ui/scene).
   ...sceneActions(action),
+  // Parents and children: Ctrl+P, Alt+P, Shift+G, Add Empty (ui/scene/parentActions.ts).
+  ...parentActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));
@@ -400,6 +479,13 @@ export function dispatch(id: string, params?: unknown): Promise<unknown> {
   return execute(id, params).catch(notifyError);
 }
 
+/** Unlinks a placed asset (the properties panel's button). */
+export async function unlinkAsset(id: string): Promise<void> {
+  const result = (await dispatch('asset.unlink', { ids: [id] })) as { warnings?: string[] } | undefined;
+  // The texts come from the command, like error messages.
+  if (result?.warnings) notifyInfo(getT().prefabs.unlink, result.warnings.join(' '));
+}
+
 // --- Shortcuts -------------------------------------------------------------------------------
 
 interface Combo {
@@ -410,16 +496,15 @@ interface Combo {
 }
 
 function parseCombo(text: string): Combo {
-  const parts = text.split('+');
-  const key = parts.pop()!;
+  const parts = splitCombo(text);
+  const key = parts.pop() ?? '';
   return { key: key.toLowerCase(), ctrl: parts.includes('Ctrl'), shift: parts.includes('Shift'), alt: parts.includes('Alt') };
 }
 
 /** Label for a combo in the current UI language: "Ctrl+Shift+Z" becomes "Strg+Umschalt+Z" in German. */
 export function formatCombo(text: string): string {
   const { numpad, ...names } = getT().keys;
-  return text
-    .split('+')
+  return splitCombo(text)
     .map((part) => (names as Record<string, string>)[part] ?? part.replace(/^Numpad/, numpad))
     .join('+');
 }
@@ -427,8 +512,19 @@ export function formatCombo(text: string): string {
 /** Label of an action's primary shortcut in the given mode, or undefined if it has none there. */
 export function comboLabel(action: Action, edit: boolean): string | undefined {
   if (edit && action.when === 'object') return undefined;
-  const keys = (edit && action.editKeys) || effectiveKeys(action);
-  return keys?.[0] ? formatCombo(keys[0]) : undefined;
+  const editKeys = edit ? editModeKeys(action) : undefined;
+  // The user's keys apply in edit mode too, but a key the mode gives to another action (F: Fill) is not this one's.
+  const key = editKeys ? editKeys.find((k) => !takenInEditMode(action, k)) : effectiveKeys(action)?.[0];
+  return key ? formatCombo(key) : undefined;
+}
+
+/** Whether edit mode runs another action for this combo (bindings are tried in this order, see `matchShortcut`). */
+function takenInEditMode(action: Action, text: string): boolean {
+  const combo = parseCombo(text);
+  const first = bindings.find(
+    (b) => b.mode === 'edit' && b.combo.key === combo.key && b.combo.ctrl === combo.ctrl && b.combo.shift === combo.shift && b.combo.alt === combo.alt,
+  );
+  return first !== undefined && first.action !== action;
 }
 
 /**
@@ -441,10 +537,16 @@ export function shortcutLabel(actionId: string): string | undefined {
 
 type Mode = 'object' | 'edit';
 
+/** The keys of an action in edit mode: its own `editKeys`, unless the user assigned keys, which then apply there too. */
+function editModeKeys(action: Action, overrides: KeymapOverrides = useKeymap.getState().overrides): readonly string[] | undefined {
+  if (!action.editKeys) return undefined;
+  return Object.hasOwn(overrides, action.id) ? overrides[action.id] : action.editKeys;
+}
+
 function buildBindings(overrides: KeymapOverrides) {
   return actions.flatMap((action) => {
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) => (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode }));
-    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(action.editKeys, 'edit')];
+    return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
 
@@ -453,6 +555,40 @@ let bindings = buildBindings(useKeymap.getState().overrides);
 useKeymap.subscribe((state) => {
   bindings = buildBindings(state.overrides);
 });
+
+/** The part of the Keyboard Map API (`navigator.keyboard.getLayoutMap()`) the Option matching needs. */
+export interface LayoutMap {
+  get(code: string): string | undefined;
+}
+
+// Option+letter is matched by the layout's base character of the physical key. Chromium (WebView2) offers the
+// Keyboard Map API; Safari/WKWebView on macOS does not, and there the match falls back to assuming a QWERTY
+// layout (event.code "KeyA" is "a"), which is wrong on e.g. AZERTY or QWERTZ for the keys that differ.
+let layoutMap: LayoutMap | null = null;
+
+/** Replaces the cached layout map (tests inject one; null restores the QWERTY fallback). */
+export function setLayoutMap(map: LayoutMap | null): void {
+  layoutMap = map;
+}
+
+type KeyboardApi = { getLayoutMap?(): Promise<LayoutMap>; addEventListener?(type: 'layoutchange', listener: () => void): void };
+
+function loadLayoutMap(keyboard: KeyboardApi): void {
+  keyboard
+    .getLayoutMap?.()
+    .then((map) => {
+      layoutMap = map;
+    })
+    .catch(() => {});
+}
+
+if (typeof navigator !== 'undefined') {
+  const keyboard = (navigator as Navigator & { keyboard?: KeyboardApi }).keyboard;
+  if (keyboard?.getLayoutMap) {
+    loadLayoutMap(keyboard);
+    keyboard.addEventListener?.('layoutchange', () => loadLayoutMap(keyboard));
+  }
+}
 
 /** Single printed symbols ("?", "#") already include Shift on many layouts, so Shift is not compared for them. */
 const isSymbol = (key: string) => key.length === 1 && !/[a-z0-9 ]/.test(key);
@@ -472,7 +608,16 @@ export function matchShortcut(event: KeyboardEvent): Action | undefined {
     (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
     combo.alt === event.altKey &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
-    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && combo.key === key);
+    (combo.key.startsWith('numpad') ? combo.key === code : !numpad && (combo.key === key || altCodeMatch(combo.key)));
+  // With Option/Alt held, macOS types another character (Option+A is "å"): compare the physical key instead.
+  // Only when Option produced a non-ASCII character: a letter key (AZERTY Alt+Q) or AltGr (Ctrl+Alt) keeps its own meaning.
+  const altCodeMatch = (comboKey: string) => {
+    if (!event.altKey || event.ctrlKey || /^[a-z0-9]$/i.test(event.key) || !/^[a-z0-9]$/.test(comboKey)) return false;
+    // The layout's own base character for this physical key (AZERTY: KeyQ is "a"), when the browser can tell.
+    const base = layoutMap?.get(event.code)?.toLowerCase();
+    if (base && /^[a-z0-9]$/.test(base)) return base === comboKey;
+    return code === (/\d/.test(comboKey) ? `digit${comboKey}` : `key${comboKey}`);
+  };
   // A binding of the current mode (Ctrl+R = loop cut in edit mode) wins over one for every mode (Ctrl+R = render).
   return (bindings.find(matches(mode)) ?? bindings.find(matches(undefined)))?.action;
 }

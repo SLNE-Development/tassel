@@ -1,7 +1,12 @@
 // The file format services: registered in main.tsx, called by the export.file / import.file commands.
-import type { ExportService, ImportService, ImportedScene } from '../core/types';
+import { shownLaterInClips } from '../core/animationShown';
+import { pickClips } from '../core/clips';
+import { flattenAssets } from '../core/assets/model';
+import type { DocState, ExportResult, ExportService, ImportService, ImportedScene } from '../core/types';
 import { FileError, fromBase64, toBase64 } from './bytes';
+import { animationNotWritten } from './gltfAnimation';
 import { readGltf } from './gltfRead';
+import { hasLinkedEmpties } from './gltfNodes';
 import { writeGlb, writeGltf } from './gltfWrite';
 import { browserImageOps, type ImageOps } from './imageOps';
 import { fileStem } from './names';
@@ -12,35 +17,55 @@ import { readFbx, readPly, readStl } from './threeLoaders';
 import { writeUsdz } from './usdz';
 import { exportJavaModel } from '../core/minecraft/javaExport';
 
+/** `exported` (`source` with its assets resolved, or `source` itself) with the objects `ids` of `source` visible. */
+function withShown(exported: DocState, source: DocState, ids: readonly string[]): DocState {
+  const visible = (state: DocState): DocState => ({ ...state, objects: { ...state.objects, ...Object.fromEntries(ids.map((id) => [id, { ...state.objects[id], visible: true }])) } });
+  return exported === source ? visible(source) : flattenAssets(visible(source));
+}
+
 export function createExporter(ops: ImageOps = browserImageOps): ExportService {
   return {
-    async export(state, { format, ids, name = 'model' }) {
+    async export(exported, { format, ids, name = 'model', source = exported, sourceIds = ids, animations = true, clips }) {
+      const gltf = format === 'glb' || format === 'gltf';
+      const warnings: string[] = [];
+      // Hidden objects that a key shows (in any clip that is written) are written visible; the animation hides them (scale 0) until then.
+      const shown = gltf && animations ? shownLaterInClips(source, sourceIds, pickClips(source, clips)) : [];
+      const state = shown.length > 0 ? withShown(exported, source, shown) : exported;
       const items = collectItems(state, ids);
-      // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
-      if (items.length === 0 && format !== 'json') throw new Error('Nothing to export: none of the objects to export is visible and has a face');
-      switch (format) {
-        case 'glb':
-          return { base64: toBase64(await writeGlb(state, items, ops)) };
-        case 'gltf':
-          return { text: await writeGltf(state, items, ops) };
-        case 'obj':
-          return writeObj(state, items, name);
-        case 'stl':
-          return { base64: toBase64(writeStl(items)) };
-        case 'ply':
-          return { base64: toBase64(writePly(items)) };
-        case 'usdz':
-          return { base64: toBase64(await writeUsdz(state, items)) };
-        case 'json':
-          return { text: exportJavaModel(state, ids ? { ids } : {}) };
+      if (!gltf && format !== 'json') {
+        const warning = animationNotWritten(source, format);
+        if (warning) warnings.push(warning);
       }
+      // glTF does not allow empty lists, and an empty file of another format helps nobody. A Java model may have no elements.
+      // Only glTF has empties; alone, without a parent or children, they are no reason for a file.
+      if (items.length === 0 && format !== 'json' && !(gltf && hasLinkedEmpties(source, sourceIds))) throw new Error('Nothing to export: none of the objects to export is visible and has a face');
+      const write = async (): Promise<ExportResult> => {
+        switch (format) {
+          case 'glb':
+            return { base64: toBase64(await writeGlb(state, items, ops, { source, ids: sourceIds, animations, clips, warnings })) };
+          case 'gltf':
+            return { text: await writeGltf(state, items, ops, { source, ids: sourceIds, animations, clips, warnings }) };
+          case 'obj':
+            return writeObj(state, items, name, ops);
+          case 'stl':
+            return { base64: toBase64(writeStl(items)) };
+          case 'ply':
+            return { base64: toBase64(writePly(items)) };
+          case 'usdz':
+            return { base64: toBase64(await writeUsdz(state, items)) };
+          case 'json':
+            return { text: exportJavaModel(state, ids ? { ids } : {}) };
+        }
+      };
+      const result = await write();
+      return warnings.length > 0 ? { ...result, warnings } : result;
     },
   };
 }
 
 export function createImporter(ops: ImageOps = browserImageOps): ImportService {
   return {
-    async import({ format, name, base64, text }) {
+    async import({ format, name, base64, text, hierarchy }) {
       const stem = fileStem(name) || 'Import';
       // Loaders throw all kinds of things on malformed files; callers get one clear sentence.
       const guarded = async (read: () => ImportedScene | Promise<ImportedScene>): Promise<ImportedScene> => {
@@ -58,7 +83,7 @@ export function createImporter(ops: ImageOps = browserImageOps): ImportService {
       switch (format) {
         case 'glb':
         case 'gltf':
-          return guarded(() => readGltf(bytes, stem, ops));
+          return guarded(() => readGltf(bytes, stem, ops, hierarchy));
         case 'stl':
           return guarded(() => readStl(bytes, stem));
         case 'ply':

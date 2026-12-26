@@ -1,11 +1,11 @@
 import type { PolyMesh, Vec3 } from '../../types';
+import { copiedSources, type MeshSources } from '../attributes';
 import type { MeshOpResult } from './types';
-import { add, position, scale, vertexCount, weld } from './util';
+import { add, keptVertices, position, scale, vertexCount, weld } from './util';
 
 /**
  * Merges the given vertices into one. `at`: 'center' = the average of their positions, 'first' /
- * 'last' = the position of the first / last vertex of the list. Faces that collapse are removed;
- * the surviving faces keep their UVs.
+ * 'last' = the position of the first / last vertex of the list. Faces that collapse are removed.
  * Selects the merged vertex.
  */
 export function mergeVertices(mesh: PolyMesh, vertices: readonly number[], at: 'center' | 'first' | 'last'): MeshOpResult {
@@ -24,8 +24,18 @@ export function mergeVertices(mesh: PolyMesh, vertices: readonly number[], at: '
   positions.splice(keep * 3, 3, ...where);
   const target = Int32Array.from({ length: count }, (_, i) => i);
   for (const v of list) target[v] = keep;
-  const result = weld(mesh.uvs ? { positions, faces: mesh.faces, uvs: mesh.uvs } : { positions, faces: mesh.faces }, target);
-  return { mesh: result.mesh, vertices: result.remap[keep] === -1 ? [] : [result.remap[keep]] };
+  const result = weld({ positions, faces: mesh.faces }, target);
+  const merged = result.remap[keep];
+  // The vertices that give the merged one its position.
+  const givers = at === 'center' ? list : [at === 'first' ? list[0] : list[list.length - 1]];
+  const sources = (): MeshSources => {
+    const out = weldedSources(mesh, target, result);
+    if (merged === -1) return out;
+    const vertices = [...out.vertices];
+    vertices[merged] = { from: givers.map((v) => [v, 1 / givers.length]), on: true };
+    return { ...out, vertices };
+  };
+  return { mesh: result.mesh, sources, vertices: merged === -1 ? [] : [merged] };
 }
 
 /**
@@ -81,5 +91,11 @@ export function mergeByDistance(mesh: PolyMesh, vertices: readonly number[] | nu
 
   const result = weld(mesh, target);
   const left = vertices ? [...new Set(candidates.map((v) => result.remap[v]).filter((v) => v !== -1))] : [];
-  return { mesh: result.mesh, vertices: left };
+  return { mesh: result.mesh, sources: () => weldedSources(mesh, target, result), vertices: left };
+}
+
+/** Every vertex that stays keeps its place; the ones welded into it are only known through `remap`. */
+function weldedSources(mesh: PolyMesh, target: ArrayLike<number>, result: ReturnType<typeof weld>): MeshSources {
+  const stays = Int32Array.from(result.remap, (v, old) => (target[old] === old ? v : -1));
+  return { ...copiedSources(keptVertices(stays), result.faces), remap: result.remap };
 }

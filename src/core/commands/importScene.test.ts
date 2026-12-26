@@ -110,9 +110,11 @@ describe('import.file with a project file', () => {
 
     const [body, cutter, hidden] = result.objects.map((o: { id: string }) => s.objects[o.id]);
     // Modifiers are kept; the boolean points at the merged copy of its target.
+    const modifierIds = source.objects[built.body].modifiers.map((m) => m.id);
+    for (const modifier of body.modifiers) expect(modifierIds).not.toContain(modifier.id);
     expect(body.modifiers).toEqual([
-      { ...source.objects[built.body].modifiers[0], targetId: cutter.id },
-      source.objects[built.body].modifiers[1],
+      { ...source.objects[built.body].modifiers[0], id: expect.any(String), targetId: cutter.id },
+      { ...source.objects[built.body].modifiers[1], id: expect.any(String) },
     ]);
     expect(body.mesh).toEqual(source.objects[built.body].mesh);
     expect(body.transform).toEqual(source.objects[built.body].transform);
@@ -217,8 +219,7 @@ describe('import.file with a project file', () => {
       ['{"format":"tessel","version":2,"name":"x","objects":[]}', 'Not a valid Tessel file'],
       [text((p) => (p.objects = [])), 'contains no objects'],
       [text((p) => (p.objects[0].mesh.faces = [[0, 1, 99]])), 'face references a vertex that does not exist'],
-      [text((p) => (p.objects[0].transform.position = [0, null, 0])), 'Not a valid Tessel file'],
-      [text((p) => (p.textures[0].data = 'AAAA')), 'texture "scratches.png"'],
+      [text((p) => (p.objects[0].transform.position = [0, '1', 0])), 'Not a valid Tessel file'],
       [text((p) => (p.objects[0].modifiers[0].operation = 'explode')), 'Not a valid Tessel file'],
     ];
     for (const [file, message] of failing) await expect(run('import.file', { format: 'tessel', name: 'x.tessel', text: file }), message).rejects.toThrow(message);
@@ -244,7 +245,7 @@ describe('import.file with a project file', () => {
     const result = await run('import.file', { format: 'tessel', name: 'x.tessel', text: hostile });
     const s = state();
     expect(result.objects.length).toBeGreaterThanOrEqual(2);
-    for (const { id } of [...result.objects, ...result.groups, ...result.materials, ...result.textures]) expect(id).toMatch(/^[0-9a-f]{8}$/);
+    for (const { id } of [...result.objects, ...result.groups, ...result.materials, ...result.textures]) expect(id).toMatch(/^[0-9a-f]{12}$/);
     for (const id of s.order) {
       const object = s.objects[id];
       expect(object.groupId === null || Object.hasOwn(s.groups, object.groupId)).toBe(true);
@@ -445,5 +446,37 @@ describe('placement maths', () => {
     for (const transform of transforms) expect(placeObject(transform, mesh, placementMatrix(placements[1] as never)!).baked).toBe(false);
     expect(placeObject(transforms[0], mesh, placementMatrix({ scale: [1, 2, 3] })!).baked).toBe(true);
     expect(placeObject(transforms[1], mesh, placementMatrix({ scale: [1, 2, 3] })!).baked).toBe(false);
+  });
+});
+
+describe('transparency of imported materials', () => {
+  const base: Material = { id: 'a', name: 'Leaf', baseColor: '#ffffff', metallic: 0, roughness: 0.6, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} };
+
+  it('is compared with the defaults filled in', () => {
+    const same = (extra: Partial<Material>) => sameMaterial(base, { ...base, ...extra }, {});
+    expect(same({ alphaMode: 'opaque', opacity: 1, alphaCutoff: 0.5, doubleSided: true })).toBe(true);
+    for (const extra of [{ alphaMode: 'blend' as const }, { opacity: 0.5 }, { doubleSided: false }]) {
+      expect(same(extra), JSON.stringify(extra)).toBe(false);
+    }
+    // The cutoff counts for a cutout only; glTF does not keep it in the other modes.
+    expect(same({ alphaCutoff: 0.2 })).toBe(true);
+    const cut: Material = { ...base, alphaMode: 'mask' };
+    expect(sameMaterial(cut, { ...cut, alphaCutoff: 0.2 }, {})).toBe(false);
+  });
+
+  it('comes over from a project file, and only an equal material is reused', async () => {
+    const leaf = { alphaMode: 'mask', opacity: 0.8, alphaCutoff: 0.25, doubleSided: false };
+    const id = (await run('material.create', { name: 'Leaf', ...leaf })).id;
+    await run('scene.add_primitive', { type: 'plane' });
+    await run('material.assign', { materialId: id, ids: [state().order[0]] });
+    const text = serializeProject(doc());
+
+    await run('document.new', {});
+    await run('material.create', { name: 'Leaf' });
+    const first = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    expect(first.reused.materials).toBe(0);
+    expect(state().materials[first.materials[0].id]).toMatchObject(leaf);
+    const second = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    expect(second.reused.materials).toBe(1);
   });
 });

@@ -15,6 +15,7 @@ pub struct Mock {
   tools: Vec<String>,
   calls: Mutex<Vec<(String, Value)>>,
   notes: Mutex<Vec<(String, Value)>>,
+  timeouts: Mutex<Vec<(String, Duration)>>,
   handler: Option<Handler>,
 }
 
@@ -36,6 +37,7 @@ impl Mock {
       tools: TOOLS.iter().map(|tool| tool.to_string()).collect(),
       calls: Mutex::new(Vec::new()),
       notes: Mutex::new(Vec::new()),
+      timeouts: Mutex::new(Vec::new()),
       handler: None,
     }
   }
@@ -113,6 +115,10 @@ impl Mock {
         "json": "{\"tessel\":1}"
       })),
       "document.mark_saved" => Ok(Value::Null),
+      "projects.before_write" => Ok(Value::Null),
+      "projects.files_replaced" => Ok(json!({ "detached": [] })),
+      "files.before_save" | "files.saved" => Ok(json!({})),
+      "files.open_project" => Ok(json!({ "id": "doc9", "name": params.get("name").cloned().unwrap_or(Value::Null) })),
       "document.load" => Ok(json!({ "id": "doc9", "name": params.get("name").cloned().unwrap_or(Value::Null) })),
       "document.import_java" => Ok(json!({ "id": "doc10", "name": params.get("name").cloned().unwrap_or(Value::Null), "warnings": [] })),
       "export.file" => Ok(match params.get("format").and_then(Value::as_str) {
@@ -153,7 +159,8 @@ impl Frontend for Mock {
     !self.tools.is_empty()
   }
 
-  async fn call(&self, command: &str, params: Value, _timeout: Duration) -> Reply {
+  async fn call(&self, command: &str, params: Value, timeout: Duration) -> Reply {
+    self.timeouts.lock().unwrap().push((command.to_string(), timeout));
     let number = {
       let mut calls = self.calls.lock().unwrap();
       calls.push((command.to_string(), params.clone()));
@@ -168,6 +175,11 @@ impl Frontend for Mock {
 }
 
 impl Mock {
+  /// The time limit every call of `command` was made with.
+  pub fn timeouts_of(&self, command: &str) -> Vec<Duration> {
+    self.timeouts.lock().unwrap().iter().filter(|(name, _)| name == command).map(|(_, timeout)| *timeout).collect()
+  }
+
   /// Every event sent to the editor without waiting (activity list progress).
   pub fn notes(&self) -> Vec<(String, Value)> {
     self.notes.lock().unwrap().clone()

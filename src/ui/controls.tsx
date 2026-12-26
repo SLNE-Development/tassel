@@ -8,6 +8,7 @@ import { itemClass, popupClass } from './menu';
 export function Switch({ checked, label, onChange }: { checked: boolean; label: string; onChange(checked: boolean): void }) {
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
@@ -37,6 +38,7 @@ export function Segmented<T extends string | number>({
         const active = option.value === value;
         return (
           <button
+            type="button"
             key={option.value}
             role="radio"
             aria-checked={active}

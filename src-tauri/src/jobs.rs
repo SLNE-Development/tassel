@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::batch;
 use crate::bridge::Bridge;
 use crate::shares;
-use crate::tools;
+use crate::tools::{self, ToolOutput};
 
 /// Event the frontend listens to for native jobs: `{ jobId, phase: "start" | "progress" | "end", ... }`.
 pub const JOB_EVENT: &str = "jobs://native";
@@ -87,28 +88,56 @@ pub fn take_async(args: &mut Value) -> Result<bool, String> {
 }
 
 /// Starts a batch in the background and answers with its job id. The activity list shows its progress and
-/// `job_status` reports it, with the batch result once it has ended.
-pub fn spawn(bridge: Arc<Bridge>, mut args: Value) -> Value {
+/// `job_status` reports it, with the batch result once it has ended. The batch is read and checked
+/// first: a problem with the arguments, the file or the commands (and the answer of `validateOnly`)
+/// is the answer of this call, as without `async`, because no job exists for it.
+pub async fn spawn(bridge: Arc<Bridge>, mut args: Value) -> ToolOutput {
   let job_id = new_id();
   if let Some(map) = args.as_object_mut() {
     map.insert("jobId".into(), json!(job_id));
   }
+  let plan = match batch::prepare(bridge.as_ref(), args).await {
+    Ok(plan) => plan,
+    Err(output) => return output,
+  };
   let id = job_id.clone();
   tauri::async_runtime::spawn(async move {
     // The batch reports its own end.
-    tools::call(bridge.as_ref(), "batch", args).await;
+    batch::run_plan(bridge.as_ref(), plan).await;
     forget(&id);
   });
-  json!({
+  let value = json!({
     "jobId": job_id,
     "async": true,
     "message": "Started in the background. Poll job_status { jobId } (or jobs_list) for progress and the result; job_cancel { jobId } stops it."
-  })
+  });
+  ToolOutput { value, is_error: false, images: Vec::new() }
+}
+
+/// Runs `future` on the runtime on its own and waits for its output. When the caller is dropped meanwhile (the MCP
+/// client went away or cancelled its request), `future` still runs to its end: a batch that is stopped between
+/// `begin_transaction` and the commit or rollback would leave the transaction open.
+pub async fn detached<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> Option<T> {
+  tauri::async_runtime::spawn(future).await.ok()
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_dropped_caller_does_not_stop_the_detached_work() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    tauri::async_runtime::block_on(async {
+      let waiting = detached(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        sender.send("rolled back").unwrap();
+      });
+      // The caller gives up after a moment, as when the MCP request is cancelled.
+      let _ = tokio::time::timeout(std::time::Duration::from_millis(10), waiting).await;
+      assert_eq!(receiver.recv_timeout(std::time::Duration::from_secs(5)), Ok("rolled back"));
+    });
+  }
 
   #[test]
   fn a_refused_output_file_says_how_to_open_it() {

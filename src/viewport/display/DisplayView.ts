@@ -33,6 +33,8 @@ import { GeometryStore } from '../geometry';
 import { loadSkin } from '../preview/controller';
 import { BlockKit } from '../preview/terrain';
 import { SurfaceMaterials } from '../surfaces';
+import { RendererGuard, type Unavailable } from '../rendererGuard';
+import { LatestBuild } from './latestBuild';
 import { buildBlocks, buildFox, buildFrame, buildGui, buildHolder, buildShelf, guiLayouts, type Built, type GuiKind } from './references';
 import {
   FIRST_PERSON_FOV,
@@ -80,6 +82,8 @@ export interface DisplayViewCallbacks {
   onGizmo(slot: DisplaySlot, transform: DisplayTransform): void;
   onGizmoEnd(): void;
   onOverlay(overlay: DisplayOverlay): void;
+  /** Called once if the renderer cannot start or loses its GPU device or WebGL context. */
+  onUnavailable(state: Unavailable): void;
 }
 
 type ViewPrefs = Pick<
@@ -164,8 +168,18 @@ export class DisplayView {
 
   private assets: MinecraftAssets | null = getMinecraftAssets();
   private kit = new BlockKit(this.assets);
-  private built: (Built & { key: string }) | null = null;
-  private generation = 0;
+  /** The reference scene of the selected slot; a build of an outdated slot never replaces it. */
+  private readonly referenceBuild = new LatestBuild<Built>(
+    (built) => {
+      this.reference.add(built.group);
+      this.invalidate();
+    },
+    (built) => {
+      releaseObjects(built.group);
+      this.reference.remove(built.group);
+    },
+    (error) => console.error('Display reference scene could not be built', error),
+  );
   private docState: DocState | null = null;
   private copiesOf: DocState | null = null;
   private slot: DisplaySlot = 'thirdperson_righthand';
@@ -177,6 +191,7 @@ export class DisplayView {
   private initialised = false;
   private disposed = false;
   private frameRequest = 0;
+  private readonly guard = new RendererGuard((state) => this.callbacks.onUnavailable(state));
   private readonly cameraByKind = new Map<string, { position: Vector3; target: Vector3; zoom: number }>();
   private currentCamera: PerspectiveCamera | OrthographicCamera = this.perspective;
   private start = performance.now();
@@ -186,7 +201,14 @@ export class DisplayView {
     private readonly container: HTMLElement,
     private readonly callbacks: DisplayViewCallbacks,
   ) {
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false });
+    // Reversed depth like the modelling viewport: without it some GPUs draw nothing but black.
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, reversedDepthBuffer: true });
+    // three.js stops drawing for good after a lost device; keep its own handling and report it.
+    const threeHandler = this.renderer.onDeviceLost;
+    this.renderer.onDeviceLost = (info) => {
+      threeHandler.call(this.renderer, info);
+      if (!this.disposed) this.guard.markLost(info.message);
+    };
     this.canvas = this.renderer.domElement as HTMLCanvasElement;
     Object.assign(this.canvas.style, { display: 'block', width: '100%', height: '100%', outline: 'none' });
     container.appendChild(this.canvas);
@@ -259,12 +281,16 @@ export class DisplayView {
       this.update();
     });
 
-    void this.renderer.init().then(() => {
+    const ready = this.renderer.init().then(() => {
       if (this.disposed) return;
       this.initialised = true;
       this.looks.surfaces.init(this.renderer);
       this.resize();
       this.update();
+    });
+    ready.catch((error) => {
+      console.error('Display view: renderer could not be initialised', error);
+      if (!this.disposed) this.guard.markInitFailed(error);
     });
   }
 
@@ -285,7 +311,7 @@ export class DisplayView {
     this.gizmo.dispose();
     this.orbit.dispose();
     this.orthoOrbit.dispose();
-    this.disposeReference();
+    this.referenceBuild.close();
     this.clearCopies();
     this.docScene.dispose();
     this.kit.dispose();
@@ -483,34 +509,12 @@ export class DisplayView {
   // ---- Reference scenes --------------------------------------------------------------------------------
 
   private disposeReference(): void {
-    this.generation++;
-    if (!this.built) return;
-    releaseObjects(this.built.group);
-    this.reference.remove(this.built.group);
-    this.built.dispose();
-    this.built = null;
+    this.referenceBuild.reset();
   }
 
   private ensureReference(prefs: ViewPrefs): void {
-    const key = sceneKey(prefs);
-    if (this.built?.key === key || this.pendingKey === key) return;
-    this.pendingKey = key;
-    const generation = ++this.generation;
-    void this.buildReference(prefs).then(
-      (built) => {
-        if (this.disposed || generation !== this.generation) return built.dispose();
-        this.disposeReference();
-        this.generation = generation;
-        this.pendingKey = null;
-        this.built = { ...built, key };
-        this.reference.add(built.group);
-        this.invalidate();
-      },
-      (error) => console.error('Display reference scene could not be built', error),
-    );
+    this.referenceBuild.ensure(sceneKey(prefs), () => this.buildReference(prefs));
   }
-
-  private pendingKey: string | null = null;
 
   private async buildReference(p: ViewPrefs): Promise<Built> {
     const parts: Built[] = [];
@@ -653,6 +657,8 @@ export class DisplayView {
 
   /** Resets the camera of the current slot to its start. */
   resetCamera(): void {
+    // No document synced yet (a view that was just rebuilt): it starts at the default camera anyway.
+    if (!this.prefs) return;
     this.cameraByKind.delete(this.cameraKey());
     this.cameraReady = false;
     this.lastCameraKey = '';
@@ -706,7 +712,7 @@ export class DisplayView {
   };
 
   private draw(): void {
-    if (!this.initialised || !this.prefs || !this.docState) return;
+    if (!this.initialised || this.guard.unavailable || !this.prefs || !this.docState) return;
     const animate = this.kind === 'ground' && this.prefs.displayGroundAnimation;
     if (animate) this.place();
     this.renderer.render(this.scene, this.currentCamera);

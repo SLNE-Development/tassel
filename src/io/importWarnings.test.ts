@@ -22,6 +22,7 @@ const png = () => {
 const ops: ImageOps = {
   packMetallicRoughness: async () => ({ mimeType: 'image/png', data: png(), width: 1, height: 1 }),
   splitChannels: async (_image, channels) => channels.map(() => null),
+  alphaMap: async () => null,
 };
 const importer = createImporter(ops);
 
@@ -39,7 +40,7 @@ const gltf = (parts: Record<string, unknown> = {}) =>
     buffers: [{ byteLength: 36, uri: `data:application/octet-stream;base64,${triangle}` }],
     ...parts,
   });
-const warningsOf = async (parts?: Record<string, unknown>) => (await importer.import({ format: 'gltf', name: 'a.gltf', text: gltf(parts) })).warnings;
+const warningsOf = async (parts?: Record<string, unknown>, hierarchy?: 'groups') => (await importer.import({ format: 'gltf', name: 'a.gltf', text: gltf(parts), hierarchy })).warnings;
 
 describe('glTF import warnings for ignored features', () => {
   it('says nothing about a plain file', async () => {
@@ -49,6 +50,7 @@ describe('glTF import warnings for ignored features', () => {
 
   it('names each feature once, with what it affects', async () => {
     const primitive = { attributes: { POSITION: 0, COLOR_0: 0 }, targets: [{ POSITION: 0 }], material: 0 };
+    // Skins are only skipped where the nodes become groups; as objects they become armatures (gltfSkin.test.ts).
     const warnings = await warningsOf({
       nodes: [{ name: 'Body', mesh: 0, skin: 0, camera: 0 }],
       meshes: [{ name: 'Hull', primitives: [primitive, primitive] }],
@@ -61,7 +63,7 @@ describe('glTF import warnings for ignored features', () => {
       skins: [{ joints: [0] }],
       cameras: [{ name: 'Shot', type: 'perspective', perspective: { yfov: 1, znear: 0.1 } }],
       extensions: { KHR_lights_punctual: { lights: [{ name: 'Sun', type: 'directional' }] } },
-    });
+    }, 'groups');
     expect(warnings).toEqual([
       'Skipped 2 animation(s), which cannot be imported: Walk, #1',
       'Skipped 1 skin(s): bones and weights cannot be imported, so meshes stay in their bind pose: Body',
@@ -69,14 +71,13 @@ describe('glTF import warnings for ignored features', () => {
       'Skipped 1 camera(s): Shot',
       'Skipped 1 light(s): Sun',
       'Skipped the vertex colours of 1 mesh(es): Hull',
-      'Transparency cannot be imported, so 3 material(s) are opaque: Glass, Leaves, a_material2',
       'Ignored the texture offset, rotation and scale (KHR_texture_transform) of 1 material(s): a_material2',
     ]);
   });
 
   it('counts all affected items but lists only the first five', async () => {
-    const materials = Array.from({ length: 7 }, (_, i) => ({ name: `m${i}`, alphaMode: 'BLEND' }));
-    expect(await warningsOf({ materials })).toEqual(['Transparency cannot be imported, so 7 material(s) are opaque: m0, m1, m2, m3, m4']);
+    const materials = Array.from({ length: 7 }, (_, i) => ({ name: `m${i}`, normalTexture: { index: 0, extensions: { KHR_texture_transform: {} } } }));
+    expect(await warningsOf({ materials })).toEqual(['Ignored the texture offset, rotation and scale (KHR_texture_transform) of 7 material(s): m0, m1, m2, m3, m4']);
   });
 
   it("says nothing about Tessel's own exports", async () => {

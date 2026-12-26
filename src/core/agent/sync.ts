@@ -2,6 +2,7 @@
 // differences as one new state. Used by scene.upsert_mesh and group.sync. DOM-free.
 import { resolveGroupId } from '../refs';
 import { newId } from '../state';
+import { keepData } from '../mesh/attributes';
 import type { DocState, SceneObject } from '../types';
 import { objectHash } from './hash';
 import { objectOfSpec, refResolver, replacedBySpec, resolveSpec, specHash, type MeshSpec } from './meshes';
@@ -21,6 +22,8 @@ export interface SyncReport {
 export interface SyncResult extends SyncReport {
   state: DocState;
   groupId: string | null;
+  /** Ids of the existing objects the specs place: they are where the spec says, also when a parent moved (followParents.ts). */
+  placed: string[];
 }
 
 function emptyReport(): SyncReport {
@@ -78,12 +81,15 @@ export function syncGroup(state: DocState, groupRef: string | null, specs: reado
   const report = emptyReport();
   const replaced: SceneObject[] = [];
   const added: SceneObject[] = [];
+  const placed: string[] = [];
   specs.forEach((spec, i) => {
     const resolved = resolveSpec({ ...spec, groupId: null }, refs, ` (objects[${i}], "${spec.name}")`);
     resolved.groupId = groupId;
     const name = spec.name!;
     const current = existing.get(name);
     if (current) {
+      placed.push(current.id);
+      resolved.mesh = keepData(current.mesh, resolved.mesh);
       if (objectHash(current) === specHash(resolved, name)) {
         report.unchanged++;
       } else {
@@ -103,7 +109,7 @@ export function syncGroup(state: DocState, groupRef: string | null, specs: reado
   report.added = added.length;
   report.changed = replaced.length;
   report.removed = remove.size;
-  if (replaced.length === 0 && added.length === 0 && remove.size === 0) return { state, groupId, ...report };
+  if (replaced.length === 0 && added.length === 0 && remove.size === 0) return { state, groupId, placed, ...report };
 
   let next: DocState = state;
   if (replaced.length > 0 || added.length > 0) {
@@ -112,7 +118,7 @@ export function syncGroup(state: DocState, groupRef: string | null, specs: reado
     for (const obj of added) objects[obj.id] = obj;
     next = { ...state, objects, order: added.length > 0 ? [...state.order, ...added.map((o) => o.id)] : state.order };
   }
-  return { state: removeObjects(next, remove), groupId, ...report };
+  return { state: removeObjects(next, remove), groupId, placed, ...report };
 }
 
 /**
@@ -130,17 +136,18 @@ export function upsertMesh(state: DocState, spec: MeshSpec & { name: string }): 
   if (matches.length > 1) throw new Error(`${matches.length} objects are called "${spec.name}"; scene.upsert_mesh needs a unique name (give groupId to look only in one group)`);
   const report = emptyReport();
   const current = matches.length === 1 ? state.objects[matches[0]] : undefined;
+  if (current) resolved.mesh = keepData(current.mesh, resolved.mesh);
   if (current && objectHash(current) === specHash(resolved, spec.name)) {
     report.unchanged = 1;
-    return { state, groupId: resolved.groupId, id: current.id, status: 'unchanged', ...report };
+    return { state, groupId: resolved.groupId, id: current.id, status: 'unchanged', placed: [current.id], ...report };
   }
   if (current) {
     report.changed = 1;
     report.changedIds.push(current.id);
-    return { state: { ...state, objects: { ...state.objects, [current.id]: replacedBySpec(current, resolved) } }, groupId: resolved.groupId, id: current.id, status: 'changed', ...report };
+    return { state: { ...state, objects: { ...state.objects, [current.id]: replacedBySpec(current, resolved) } }, groupId: resolved.groupId, id: current.id, status: 'changed', placed: [current.id], ...report };
   }
   const obj = objectOfSpec(resolved, spec.name);
   report.added = 1;
   report.addedIds.push(obj.id);
-  return { state: { ...state, objects: { ...state.objects, [obj.id]: obj }, order: [...state.order, obj.id] }, groupId: resolved.groupId, id: obj.id, status: 'added', ...report };
+  return { state: { ...state, objects: { ...state.objects, [obj.id]: obj }, order: [...state.order, obj.id] }, groupId: resolved.groupId, id: obj.id, status: 'added', placed: [], ...report };
 }

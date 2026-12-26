@@ -1,20 +1,24 @@
 import { ArrowDownToLine, Eye, EyeOff, Layers2, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch, getAction, runAction, shortcutLabel } from '../actions';
 import { PickMenu, Segmented } from '../controls';
-import { LiveEdit } from '../live';
+import { LayerNameField } from '../LayerNameField';
+import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
-import { layerRowKeyDown } from '../rowKeys';
+import { keepObject } from '../keepObject';
+import { handOverFocus, layerRowKeyDown } from '../rowKeys';
 import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { Tip } from '../Tip';
 import { textureBlob } from '../../viewport/textureImage';
-import { createMaterial, createTexture, moveLayer, normalFromHeight, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
+import { canRemoveLayer, createMaterial, createTexture, moveLayer, normalFromHeight, removeFocusedLayer, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
 import { createThumbnailCache } from './thumbnailCache';
+import { TargetSwitch, WeightPanel } from './WeightPanel';
+import { useWeightPaint, useWeightTarget } from './weightStore';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
@@ -214,28 +218,6 @@ function Height({ materialId, textureId }: { materialId: string; textureId: stri
 
 // --- Layers ----------------------------------------------------------------------------------
 
-/**
- * Live changes of a layer value through `paint.update_layer`, one undo step per drag. The command
- * re-encodes the texture, so it is still running when the next drag (or key press) starts: that one
- * waits for it instead of running into it.
- */
-function useLayerLive(): { scrub(params: Record<string, unknown>): Promise<void>; end(): void } {
-  const state = useRef<{ edit: LiveEdit | null; last: Promise<void>; previous: Promise<void> }>({ edit: null, last: Promise.resolve(), previous: Promise.resolve() });
-  return {
-    scrub(params) {
-      const s = state.current;
-      const edit = (s.edit ??= new LiveEdit());
-      s.last = s.previous.then(() => edit.apply('paint.update_layer', params));
-      return s.last;
-    },
-    end() {
-      const s = state.current;
-      s.previous = s.last;
-      s.edit = null;
-    },
-  };
-}
-
 function ActionButton({ id, icon, disabled }: { id: string; icon: ReactNode; disabled?: boolean }) {
   const { title } = getAction(id);
   return (
@@ -271,8 +253,12 @@ function LayerRow({
 }) {
   const thumbnail = useLayerThumbnail(layer, texture);
   const [renaming, setRenaming] = useState(false);
-  const reverting = useRef(false);
   const row = useRef<HTMLLIElement>(null);
+  // The cleanup of a layout effect runs while the row is still in the list.
+  useLayoutEffect(() => {
+    const element = row.current!;
+    return () => handOverFocus(element);
+  }, []);
   const t = useT().paint;
   const toggle = layer.visible ? t.hideLayer(layer.name) : t.showLayer(layer.name);
   return (
@@ -283,13 +269,15 @@ function LayerRow({
       tabIndex={tabStop ? 0 : -1}
       className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
       onClick={() => selectLayer(texture.id, layer.id)}
-      onKeyDown={(e) =>
+      onKeyDown={(e) => {
+        keepObject(e);
         layerRowKeyDown(e, {
           select: () => selectLayer(texture.id, layer.id),
           rename: () => setRenaming(true),
           move: (by) => void stepLayer(texture.id, layer.id, by),
-        })
-      }
+          remove: { enabled: canRemoveLayer(texture.layers?.length ?? 0), run: () => removeFocusedLayer(texture.id, layer.id) },
+        });
+      }}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', layer.name);
@@ -319,28 +307,7 @@ function LayerRow({
       </Tip>
       <Thumb url={thumbnail} />
       {renaming ? (
-        <input
-          autoFocus
-          aria-label={t.renameLayer}
-          defaultValue={layer.name}
-          spellCheck={false}
-          className="h-6 w-full min-w-0 rounded bg-ink px-1.5 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-accent outline-none ring-inset"
-          onFocus={(e) => e.currentTarget.select()}
-          onClick={(e) => e.stopPropagation()}
-          onBlur={(e) => {
-            const next = e.currentTarget.value.trim();
-            if (!reverting.current && next && next !== layer.name) void updateLayer(texture.id, layer.id, { name: next });
-            reverting.current = false;
-            setRenaming(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' && e.key !== 'Escape') return;
-            e.preventDefault();
-            reverting.current = e.key === 'Escape';
-            // Back to the row for the next key; leaving the field commits or reverts.
-            row.current?.focus();
-          }}
-        />
+        <LayerNameField name={layer.name} onRename={(name) => void updateLayer(texture.id, layer.id, { name })} onDone={() => setRenaming(false)} />
       ) : (
         <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
           {layer.name}
@@ -429,6 +396,8 @@ export function PaintPanel() {
   const target = usePaintTarget();
   const t = useT();
   const { texture, problem } = target;
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   return (
     <section aria-label={t.paint.panel} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       <header className="flex h-8 shrink-0 items-center justify-between gap-2 px-3">
@@ -436,10 +405,17 @@ export function PaintPanel() {
         {target.object && <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{target.object.name}</span>}
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
-        <Target target={target} />
-        {problem && <Problem target={target} />}
-        {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
-        {!problem && texture && <Layers texture={texture} active={target.layer} />}
+        <TargetSwitch />
+        {weights ? (
+          <WeightPanel target={weightTarget} />
+        ) : (
+          <>
+            <Target target={target} />
+            {problem && <Problem target={target} />}
+            {!problem && texture && target.slot === 'height' && <Height materialId={target.material!.id} textureId={texture.id} />}
+            {!problem && texture && <Layers texture={texture} active={target.layer} />}
+          </>
+        )}
       </div>
     </section>
   );

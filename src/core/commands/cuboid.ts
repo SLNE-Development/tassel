@@ -38,7 +38,7 @@ function faceTexture(state: DocState, ref: string): { id: string; variable?: str
   const java = state.textures[id].java;
   const other =
     !own(state.textures, ref) &&
-    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && state.java?.textureRefs?.[ref] !== undefined));
+    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && Object.hasOwn(state.java?.textureRefs ?? {}, ref)));
   return { id, ...(other ? { variable: ref } : {}) };
 }
 
@@ -274,7 +274,7 @@ export const cuboidCommands = [
   defineCommand({
     id: 'cuboid.set_pivot',
     title: 'Drehpunkt setzen',
-    description: `Set the rotation origin (pivot) of cuboid elements without moving their boxes: to a model-space point, or with "center" to the centre of each element's box. ${MC_HINT}`,
+    description: `Set the rotation origin (pivot) of cuboid elements without moving the elements in space (rotated elements get their from/to shifted to compensate; the "rescale" flag is only written to the export, the viewport does not scale for it, so it is not compensated): to a model-space point, or with "center" to the centre of each element's box. ${MC_HINT}`,
     params: z.object({ ids: idsParam, origin: pxVec3.optional(), center: z.boolean().default(false) }),
     run(ctx, p) {
       if (!p.origin && !p.center) throw new Error('Give origin or center: true');
@@ -283,9 +283,16 @@ export const cuboidCommands = [
       return store(
         ctx,
         elements.map((obj) => {
-          const { from, to } = modelBox(obj);
-          const origin = p.center ? ([0, 1, 2].map((i) => tidy((from[i] + to[i]) / 2)) as Vec3) : p.origin!;
-          return placed(obj, from, to, origin);
+          const { from, to, origin: old } = modelBox(obj);
+          // "center" is where the box's centre sits in space now (for a rotated element not the centre of the unrotated box).
+          const centre = [0, 1, 2].map((i) => (from[i] + to[i]) / 2) as Vec3;
+          const origin = p.center ? (addVec(old, apply(eulerMatrix(obj.transform.rotation), subVec(centre, old))).map(tidy) as Vec3) : p.origin!;
+          // A corner c sits at old + R (c - old). Around the new origin it must stay put: c' = c + (I - R^T)(origin - old).
+          const d = subVec(origin, old);
+          const back = apply(transpose(eulerMatrix(obj.transform.rotation)), d);
+          const shift = subVec(d, back);
+          const move = (c: Readonly<Vec3>) => addVec(c, shift).map(tidy) as Vec3;
+          return placed(obj, move(from), move(to), origin);
         }),
       );
     },

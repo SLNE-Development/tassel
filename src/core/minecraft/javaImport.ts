@@ -4,6 +4,7 @@
 // key is read without touching older versions. Unknown root keys are kept (JavaModelSettings.extra) and
 // written back on export. "parent" is kept as text; resolving the parent chain is parents.ts' job, which can
 // hand the variables and textures the parents provide in through the options.
+import { MISSING_TEXTURE_PNG, imageDimensions } from '../materials';
 import { emptyDocState, newId, uniqueName } from '../state';
 import { cuboidFaces } from '../types';
 import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSettings, SceneObject, Texture, Vec3 } from '../types';
@@ -11,13 +12,11 @@ import { blankFace, createCuboid, syncCuboidObject } from './cuboid';
 import { displayIssues } from './display';
 import { defaultJavaSettings } from './schema';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable, textureEntry, type TextureEntry } from './textures';
+import { followVariable, setVariable, textureEntry, type TextureEntry } from './textures';
 import { fromMinecraftRotation } from './transforms';
 import { DEFAULT_VERSION, inRange, isJavaVersion, type Ranged } from './versions';
 
-/** A 16 x 16 magenta and black checker PNG, for textures whose image is not available. */
-export const MISSING_TEXTURE_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAI0lEQVR42mP4wfDjPz7MwMCAH48aMCwMIKSACAtGDRj6BgAA9VT3EP8L2v4AAAAASUVORK5CYII=';
+export { MISSING_TEXTURE_PNG };
 
 /** Root keys the importer understands; everything else goes into `extra`. */
 const KNOWN_ROOT_KEYS = new Set(['credit', 'parent', 'ambientocclusion', 'texture_size', 'textures', 'elements', 'gui_light', 'display', 'groups']);
@@ -278,8 +277,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
         name: parsed.name,
         mimeType: 'image/png',
         data: image?.data ?? MISSING_TEXTURE_PNG,
-        width: image?.width ?? 16,
-        height: image?.height ?? 16,
+        ...(image ? imageDimensions(image.data, image.width, image.height) : { width: 16, height: 16 }),
         java: { namespace: parsed.namespace, folder: parsed.folder, key, ...(extra ? { extra } : {}) },
       };
       byLocation.set(signature, id);
@@ -316,7 +314,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     const end = followVariable(variables, sprite);
     if (end.startsWith('#')) {
       // Defined by the parent model (or a cycle): kept as a reference and written back on export.
-      textureRefs[key] = sprite;
+      setVariable(textureRefs, key, sprite);
       if (hasExtra(alias)) warnings.push(`Texture variable "${key}" refers to "${sprite}"; its "${Object.keys(extra!).join('", "')}" cannot be kept`);
       const last = end.slice(1);
       if (Object.hasOwn(variables, last)) warnings.push(`Texture variable "${key}" is part of a cycle of references and has no texture`);
@@ -328,9 +326,9 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     const location = locations.get(end)!;
     // The same image with other fields is another texture, which keeps them.
     if (hasExtra(alias) && locationKey(location, extra) !== locationKey(location, textures[end].java!.extra)) {
-      variables[key] = define(key, location, extra);
+      setVariable(variables, key, define(key, location, extra));
     } else {
-      textureRefs[key] = sprite;
+      setVariable(textureRefs, key, sprite);
       textureIds.set(key, end);
       if (key === 'particle') particle = end;
     }
@@ -341,7 +339,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
       const faces = isObject(element) && isObject(element.faces) ? Object.values(element.faces) : [];
       for (const face of faces) {
         const variable = isObject(face) && typeof face.texture === 'string' ? face.texture.replace(/^#/, '') : null;
-        const location = variable !== null ? opts.inheritedTextures[variable] : undefined;
+        const location = variable !== null && Object.hasOwn(opts.inheritedTextures, variable) ? opts.inheritedTextures[variable] : undefined;
         if (variable === null || location === undefined || textureIds.has(variable) || location.startsWith('#')) continue;
         // A reference of the model to a variable of the parent stays one; the texture gets the parent's name.
         const name = followVariable(textureRefs, `#${variable}`).replace(/^#/, '');
