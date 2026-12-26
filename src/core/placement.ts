@@ -21,12 +21,16 @@ export interface Placement {
 
 /** The matrix T * R * S of a placement, or null if it changes nothing. */
 export function placementMatrix(placement: Placement): Mat | null {
-  const position = placement.position ?? [0, 0, 0];
-  const rotation = placement.rotation ?? [0, 0, 0];
-  const scale: Vec3 = typeof placement.scale === 'number' ? [placement.scale, placement.scale, placement.scale] : (placement.scale ?? [1, 1, 1]);
+  const { position, rotation, scale } = placementTransform(placement);
   if (position.every((v) => v === 0) && rotation.every((v) => v === 0) && scale.every((v) => v === 1)) return null;
   return transformMatrix({ position, rotation, scale });
 }
+
+export const placementTransform = ({ position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }: Placement): Transform => ({
+  position,
+  rotation,
+  scale: typeof scale === 'number' ? [scale, scale, scale] : scale,
+});
 
 /** a * b for affine 3x4 matrices (apply b first). */
 export function multiply(a: Mat, b: Mat): Mat {
@@ -43,14 +47,14 @@ export function multiply(a: Mat, b: Mat): Mat {
 const round = (x: number, digits: number) => Number(x.toFixed(digits)) || 0;
 
 /**
- * The matrix as position / rotation / scale, or null if it has no such form with a positive scale
- * (shear from a non-uniform scale applied to a rotated object, mirroring, zero scale).
+ * The matrix as position / rotation / scale, or null if it has no such form with a scale of the given signs, by
+ * default positive (shear from a non-uniform scale applied to a rotated object, mirroring, zero scale).
  */
-export function decompose(m: Mat): Transform | null {
-  if (!m.every(Number.isFinite) || !(determinant(m) > 0)) return null;
-  const sx = Math.hypot(m[0], m[4], m[8]);
-  const sy = Math.hypot(m[1], m[5], m[9]);
-  const sz = Math.hypot(m[2], m[6], m[10]);
+export function decompose(m: Mat, signs: Vec3 = [1, 1, 1]): Transform | null {
+  if (!m.every(Number.isFinite) || !(determinant(m) * signs[0] * signs[1] * signs[2] > 0)) return null;
+  const sx = Math.hypot(m[0], m[4], m[8]) * signs[0];
+  const sy = Math.hypot(m[1], m[5], m[9]) * signs[1];
+  const sz = Math.hypot(m[2], m[6], m[10]) * signs[2];
   // The rotation, if the columns are orthogonal (checked below by composing the matrix again).
   const transform: Transform = {
     position: [round(m[3], 9), round(m[7], 9), round(m[11], 9)],
@@ -59,7 +63,7 @@ export function decompose(m: Mat): Transform | null {
   };
   const back = transformMatrix(transform);
   // Column by column, relative to that axis' own length, so that a small axis cannot hide a shear.
-  const lengths = [sx, sy, sz];
+  const lengths = [sx, sy, sz].map(Math.abs);
   for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) if (Math.abs(back[i] - m[i]) > 1e-6 * lengths[i % 4]) return null;
   return transform;
 }
@@ -93,9 +97,20 @@ export function bakeMatrix(mesh: PolyMesh, m: Mat): PolyMesh {
  * An object after its world matrix was multiplied from the left by `placement`: the new transform where
  * the result still is position / rotation / scale (always for a placement with a uniform positive scale),
  * otherwise the whole matrix is baked into the vertices and the transform becomes the identity.
+ *
+ * An object that is attached to another one or has some attached turns and scales them about its origin, so it keeps
+ * that: with `linkedBy`, the scale of the placement, a mirrored object stays a transform with a negative scale, and
+ * what has no transform form is baked without the position.
  */
-export function placeObject(transform: Transform, mesh: PolyMesh, placement: Mat): { transform: Transform; mesh: PolyMesh; baked: boolean } {
+export function placeObject(transform: Transform, mesh: PolyMesh, placement: Mat, linkedBy?: Vec3): { transform: Transform; mesh: PolyMesh; baked: boolean } {
   const world = multiply(placement, transformMatrix(transform));
+  if (linkedBy) {
+    const kept = decompose(world, transform.scale.map((s, i) => (s < 0 !== linkedBy[i] < 0 ? -1 : 1)) as unknown as Vec3) ?? decompose(world);
+    if (kept) return { transform: kept, mesh, baked: false };
+    const position: Vec3 = [round(world[3], 9), round(world[7], 9), round(world[11], 9)];
+    const linear = world.map((v, i) => (i % 4 === 3 ? 0 : v));
+    return { transform: { ...IDENTITY_TRANSFORM, position }, mesh: bakeMatrix(mesh, linear), baked: true };
+  }
   const placed = decompose(world);
   if (placed) return { transform: placed, mesh, baked: false };
   return { transform: IDENTITY_TRANSFORM, mesh: bakeMatrix(mesh, world), baked: true };

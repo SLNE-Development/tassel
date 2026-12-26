@@ -1,11 +1,30 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
+import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
+import { clipsEn } from './clips.en';
+import { parentingEn } from './parenting.en';
+import { rigEn } from './rig.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { viewportNoticesEn } from './viewportNotices.en';
+import { weightPaintEn } from './weightPaint.en';
 
 const locale = 'en-US';
 const num = (n: number) => n.toLocaleString(locale);
+
+/** Why painting of linked textures stays unsaved: one sentence per reason, the textures of one reason together. */
+const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
+  const reasons: Record<SkipCode, (names: string) => string> = {
+    differs: (n) => `The library file has other pixels than the painting of ${n}, so it was not overwritten. "Write to the library file" replaces it with the painting, or take the library version.`,
+    sourceUnavailable: (n) => `The library source of ${n} is not available. Reconnect the library source and save again.`,
+    refused: (n) => `The library file of ${n} cannot be used as an image (damaged or not a PNG), so it was not overwritten. "Write to the library file" replaces it.`,
+    sameFile: (n) => `Another texture of this document was written to the same library file as ${n}. "Write to the library file" writes this one instead.`,
+  };
+  return (Object.keys(reasons) as SkipCode[])
+    .filter((code) => items.some((item) => item.code === code))
+    .map((code) => reasons[code](items.filter((item) => item.code === code).map((item) => item.name).join(', ')))
+    .join(' ');
+};
 
 /** `of(n)` is the noun after "of n": "3 of 8 vertices". */
 const elements: Dictionary['elements'] = {
@@ -922,7 +941,7 @@ export const en: Dictionary = {
     discard: 'Discard',
     keptTitle: 'Painting not written to the library',
     keptText: (name, textures) =>
-      `“${name}” was saved, but its library file has other pixels than the painting of ${textures.join(', ')}, so it was not overwritten and the document stays unsaved. If you close it now, the library file replaces the painting the next time the file is opened. Write the painting to the library file, or close anyway.`,
+      `“${name}” was saved, but the document stays unsaved. ${keptReasons(textures)} If you close it now, the library file replaces the painting the next time the file is opened.`,
     closeAnyway: 'Close Anyway',
     save: 'Save',
     quitTitle: 'Quit Tessel?',
@@ -970,8 +989,8 @@ export const en: Dictionary = {
     reloadCancel: 'Cancel',
     stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Not written to the texture library: ${names.join(', ')}.`,
-    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
-      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} stays unsaved: the library file of these textures has other pixels and was not overwritten. Write the texture with "Write to the library file" or take the library version; saving again does not help, and the library file would replace the painting the next time the file is opened.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
+      `${items.map((i) => `${i.name} stays unsaved. ${keptReasons(i.textures)}`).join(' ')} Unless they are written, the library file replaces the painting the next time the file is opened.`,
     closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
     busyReloadConfirm: 'Reload anyway and stop the running work?',
     busyQuitConfirm: 'Quit anyway and stop the running work?',
@@ -1815,6 +1834,10 @@ export const en: Dictionary = {
   },
   agentTools: agentToolsEn,
   studio: studioEn,
+  parenting: parentingEn,
+  rig: rigEn,
+  weightPaint: weightPaintEn,
+  clips: clipsEn,
   prefabs: {
     menu: 'Assets & Instances',
     browser: 'Assets',
@@ -2062,6 +2085,30 @@ export const commandTitles: Record<string, string> = {
   'scene.get_bounds': 'Get Bounds',
   'scene.check_overlaps': 'Check Overlaps',
   'scene.select_by': 'Select by Property',
+  'scene.set_parent': 'Set Parent',
+  'scene.add_empty': 'Add Empty',
+  'scene.select_hierarchy': 'Select Hierarchy',
+  'armature.create': 'Create Armature',
+  'armature.get': 'Get Armature',
+  'armature.add_bones': 'Add Bones',
+  'armature.update_bones': 'Change Bones',
+  'armature.rename_bone': 'Rename Bone',
+  'armature.delete_bones': 'Delete Bones',
+  'armature.set_root_bone': 'Set Root Bone',
+  'armature.enter': 'Enter Armature Mode',
+  'armature.exit': 'Leave Armature Mode',
+  'armature.select_bones': 'Select Bones',
+  'pose.set': 'Set Pose',
+  'pose.get': 'Get Pose',
+  'pose.reset': 'Reset Pose',
+  'skin.bind': 'Bind to Armature',
+  'skin.unbind': 'Unbind from Armature',
+  'skin.get_weights': 'Get Weights',
+  'skin.set_weights': 'Set Weights',
+  'skin.normalize': 'Normalize Weights',
+  'skin.paint_stroke': 'Weight Brush Stroke',
+  'skin.auto_weights': 'Automatic Weights',
+  'skin.apply_auto_weights': 'Apply Automatic Weights',
   'material.replace': 'Replace Material',
   'app.validate_commands': 'Validate Commands',
 
@@ -2086,6 +2133,18 @@ export const commandTitles: Record<string, string> = {
   'anim.timeline': 'Timeline Overview',
   'anim.check': 'Check Animation',
   'anim.clear_warnings': 'Acknowledge Animation Warnings',
+
+  'clip.list': 'List Clips',
+  'clip.create': 'Create Clip',
+  'clip.duplicate': 'Duplicate Clip',
+  'clip.rename': 'Rename Clip',
+  'clip.delete': 'Delete Clip',
+  'clip.reorder': 'Move Clip',
+  'clip.activate': 'Activate Clip',
+  'clip.update': 'Change Clip Settings',
+  'clip.preview_blend': 'Preview Clip Blend',
+  'clip.stop_preview': 'Stop Clip Blend Preview',
+  'scene.set_root': 'Set Root Object',
 
   'group.create': 'Group',
   'group.ungroup': 'Ungroup',

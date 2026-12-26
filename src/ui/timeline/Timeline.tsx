@@ -1,12 +1,14 @@
 import { Menu } from '@base-ui/react/menu';
-import { AlertTriangle, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Bone, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
+import { clipLoops } from '../../core/clips';
 import { docFormat, isMinecraftFormat } from '../../core/formats';
 import { formatSeconds, trackChannels } from '../../core/playhead';
+import { showsStaticPose } from '../../core/rig/rigMode';
 import { own } from '../../core/state';
 import { keyInterpolations, type Animation } from '../../core/types';
 import { visibilitySpans } from '../../core/animVisibility';
@@ -19,6 +21,9 @@ import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
+import { ClipBar } from './ClipBar';
+import { boneRowId, boneTrackOf, parseBoneRow } from './boneRows';
+import { toggleLoop } from './clipActions';
 import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
@@ -50,8 +55,10 @@ const Divider = () => <div aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line
 function Transport() {
   const t = useT().timeline;
   const playing = usePlayback((s) => s.playing !== null);
-  const loop = usePlayback((s) => s.loop);
-  const editing = useApp((s) => selectDocState(s).edit !== null);
+  // The loop flag of the active clip if it has one, else the timeline's own (clipActions.ts `toggleLoop`).
+  const fallbackLoop = usePlayback((s) => s.loop);
+  const loop = useApp((s) => clipLoops(selectDocState(s).animation, fallbackLoop));
+  const editing = useApp((s) => showsStaticPose(selectDocState(s)));
   return (
     <div role="group" aria-label={t.title} className="flex items-center">
       <ActionButton id="timeline.start" label={t.toStart} icon={SkipBack} />
@@ -60,7 +67,7 @@ function Transport() {
       <ActionButton id="timeline.next_key" label={t.nextKey} icon={StepForward} disabled={editing} />
       <ActionButton id="timeline.end" label={t.toEnd} icon={SkipForward} />
       <Tip label={t.loop} side="top">
-        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => usePlayback.setState({ loop: !loop })}>
+        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => void toggleLoop()}>
           <Repeat size={15} strokeWidth={1.75} />
         </button>
       </Tip>
@@ -200,7 +207,7 @@ function Tracks() {
   const frame = usePlayback((s) => frameOf(docId, s));
   const fontScale = useApp((s) => s.preferences.fontScale ?? 1);
   const picked = useTimeline((s) => s.selectedKey);
-  const { animation, selection, objects } = state;
+  const { animation, selection, objects, rig } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
   const issues = useMemo(() => checkAnimation(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -211,9 +218,15 @@ function Tracks() {
       const object = own(objects, id);
       if (object) list.push(withExtras({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) }, animation, object.visible, issues));
     }
+    // The selected bones of the armature in pose mode or bone editing, below the objects.
+    const armature = rig ? own(objects, rig.objectId)?.armature : undefined;
+    for (const bone of rig && armature ? armature.bones.filter((b) => rig.bones.includes(b.id)) : []) {
+      const row = boneRowId(rig!.objectId, bone.id);
+      list.push({ id: row, label: bone.name, lists: trackChannels(boneTrackOf({ animation }, row)) });
+    }
     return list;
-  }, [animation, selection, objects, t.cameraRow, issues]);
-  const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0);
+  }, [animation, selection, objects, rig, t.cameraRow, issues]);
+  const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0 || Object.keys(animation.bones ?? {}).length > 0);
 
   // The frames in view; null shows the whole animation.
   const [zoom, setZoom] = useState<{ start: number; end: number } | null>(null);
@@ -406,6 +419,8 @@ function Tracks() {
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
               const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+              // Presets move objects, not bones.
+              if (row && parseBoneRow(row.id)) return;
               const at = Math.max(0, Math.round(xFrame(scale, event.clientX - rect.left)));
               void applyPresetTo(preset, row && row.id !== CAMERA_ROW ? [row.id] : undefined, at);
             }}
@@ -417,6 +432,7 @@ function Tracks() {
               style={{ top: (firstRow + i) * ROW_HEIGHT, height: ROW_HEIGHT, width: LABEL_WIDTH }}
             >
               {row.id === CAMERA_ROW && <Video size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
+              {parseBoneRow(row.id) && <Bone size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
               <span className={`min-w-0 truncate ${row.lists.length > 0 ? 'text-text' : ''}`}>{row.label}</span>
               {row.messages && (
                 <Tip label={row.messages.join('\n\n')} side="top">
@@ -453,6 +469,7 @@ export function TimelineDock() {
   return (
     <section aria-label={t.title} className="@container flex shrink-0 flex-col border-t border-line-strong bg-panel">
       <Header />
+      <ClipBar />
       <Tracks />
     </section>
   );
