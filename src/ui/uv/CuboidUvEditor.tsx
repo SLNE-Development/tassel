@@ -197,7 +197,7 @@ function FaceTabs({ element, face }: { element: CuboidObject; face: CuboidFaceNa
 
 function Row({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
       <div className="min-w-0">{children}</div>
     </div>
