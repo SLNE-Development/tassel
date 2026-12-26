@@ -201,7 +201,8 @@ export function cornerNormals(mesh: PolyMesh, shading: NormalShading): CornerNor
     const n = raw[f];
     for (let i = 0; i < face.length; i++) {
       const g = corner[offset[f] + i];
-      if (firstFace[g] === -1) firstFace[g] = f;
+      // The first face with a direction, for the fallback below (any face if the group has none).
+      if (firstFace[g] === -1 || (length[firstFace[g]] < DEGENERATE && length[f] >= DEGENERATE)) firstFace[g] = f;
       const w = shading.weightedNormals ? cornerAngle(p, face, i, unit[f]) : 1;
       normals[g * 3] += w * n[0];
       normals[g * 3 + 1] += w * n[1];
@@ -216,7 +217,7 @@ export function cornerNormals(mesh: PolyMesh, shading: NormalShading): CornerNor
       normals[g * 3 + 1] /= len;
       normals[g * 3 + 2] /= len;
     } else {
-      // The faces cancel out: take the direction of the group's first face.
+      // The faces cancel out: take the direction of the group's first non-degenerate face.
       const n = unit[firstFace[g]];
       normals[g * 3] = n[0];
       normals[g * 3 + 1] = n[1];
@@ -240,6 +241,8 @@ function cornerAngle(p: readonly number[], face: readonly number[], i: number, n
   const cx = ay * bz - az * by;
   const cy = az * bx - ax * bz;
   const cz = ax * by - ay * bx;
-  const angle = Math.atan2(cx * n[0] + cy * n[1] + cz * n[2], ax * bx + ay * by + az * bz);
-  return angle < 0 ? angle + 2 * Math.PI : angle;
+  // The true angle between the two edges (also on a non-planar n-gon); the sign of the cross product against the
+  // face normal tells a reflex corner, which counts as the rest of the turn.
+  const angle = Math.atan2(Math.hypot(cx, cy, cz), ax * bx + ay * by + az * bz);
+  return cx * n[0] + cy * n[1] + cz * n[2] < 0 ? 2 * Math.PI - angle : angle;
 }

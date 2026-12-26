@@ -354,6 +354,25 @@ describe('weighted normals', () => {
     expect(got).not.toEqual([0, 1, 2].map((a) => plain.normals[plain.corner[3] * 3 + a]));
   });
 
+  it('uses the true angle between the edges on a non-planar face, not its projection', () => {
+    const warped: PolyMesh = {
+      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0.4, 0, 1, 0, 0.5, -1, 0.3],
+      faces: [
+        [0, 1, 2, 3],
+        [1, 0, 4],
+      ],
+    };
+    const p = warped.positions;
+    const edge = (a: number, b: number) => [0, 1, 2].map((k) => p[b * 3 + k] - p[a * 3 + k]);
+    const angle = (a: number[], b: number[]) => Math.acos((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b)));
+    const w = [angle(edge(0, 1), edge(0, 3)), angle(edge(0, 4), edge(0, 1))];
+    const sum = [0, 0, 0];
+    warped.faces.forEach((face, f) => newell(p, face).forEach((x, a) => (sum[a] += x * w[f])));
+    const expected = sum.map((x) => x / Math.hypot(...sum));
+    const { normals, corner } = cornerNormals(warped, { smooth: true, autoSmooth: 180, weightedNormals: true });
+    for (let a = 0; a < 3; a++) expect(normals[corner[0] * 3 + a]).toBeCloseTo(expected[a], 10);
+  });
+
   it('counts a reflex corner as more than a half turn', () => {
     // Corner 2 of the L is the reflex one at (1, 1): 270 degrees.
     const l: PolyMesh = { positions: [0, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 1, 2, 0, 0, 2, 0], faces: [[0, 1, 2, 3, 4, 5]] };

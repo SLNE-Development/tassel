@@ -17,7 +17,7 @@ import {
   withoutAlphaDefaults,
 } from '../materials';
 import { worldBounds } from '../bounds';
-import { shadingFields } from '../mesh/normals';
+import { shadingFields, shadingKey, shadingOf } from '../mesh/normals';
 import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
@@ -290,9 +290,13 @@ function addAssets(
   };
 }
 
-/** Whether two meshes are the same geometry and UVs. */
+/**
+ * Whether two meshes are the same geometry, UVs and marked edges. Sharp edges change the shading and seams the
+ * unwrapping, so a mesh that differs in either is not the same asset. Marks are stored sorted and unique, so lists compare directly.
+ */
 function sameMesh(a: AssetDef['mesh'], b: AssetDef['mesh']): boolean {
-  return a === b || JSON.stringify([a.positions, a.faces, a.uvs ?? null]) === JSON.stringify([b.positions, b.faces, b.uvs ?? null]);
+  const key = (m: AssetDef['mesh']) => JSON.stringify([m.positions, m.faces, m.uvs ?? null, m.seams ?? null, m.sharp ?? null]);
+  return a === b || key(a) === key(b);
 }
 
 /** The scene's materials and textures as records keyed by their position, to compare them with the document's. */
@@ -316,6 +320,7 @@ function findSameAsset(state: DocState, asset: AssetDef, records: ReturnType<typ
   const textures = { ...state.textures, ...records.textures };
   const sameContent = (other: AssetDef) =>
     other.smooth === asset.smooth &&
+    shadingKey(shadingOf(other)) === shadingKey(shadingOf(asset)) &&
     other.parts.length === asset.parts.length &&
     other.parts.every((part, i) => {
       const source = asset.parts[i];

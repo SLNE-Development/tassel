@@ -127,6 +127,51 @@ describe('copies between documents', () => {
   });
 });
 
+describe('paste_from does not merge assets that differ in shading data', () => {
+  /** A document with a cylinder asset made after `prepare`, pasted into a document that has the same asset without it. */
+  async function paste(prepare: (t: ReturnType<typeof testApp>, id: string) => Promise<void>) {
+    const t = testApp();
+    const a = (await t.run('scene.add_primitive', { type: 'cylinder', segments: 8 })).id as string;
+    await t.run('scene.set_smooth', { ids: [a], smooth: true });
+    await prepare(t, a);
+    await t.run('asset.define', { fromIds: [a], name: 'Rohr', replace: true });
+    const instance = t.state().activeId!;
+    const source = t.app().activeDocId;
+    await t.run('document.new', {});
+    const b = (await t.run('scene.add_primitive', { type: 'cylinder', segments: 8 })).id as string;
+    await t.run('scene.set_smooth', { ids: [b], smooth: true });
+    await t.run('asset.define', { fromIds: [b], name: 'Rohr', replace: true });
+    const pasted = await t.run('scene.paste_from', { fromDocumentId: source, ids: [instance] });
+    return { obj: t.state().objects[pasted.objects[0].id], assets: Object.keys(t.state().assets ?? {}).length };
+  }
+
+  it('an angle', async () => {
+    const { obj, assets } = await paste((t, id) => t.run('scene.set_smooth', { ids: [id], autoSmooth: 30 }));
+    expect(obj).toMatchObject({ smooth: true, autoSmooth: 30 });
+    expect(assets).toBe(2);
+  });
+
+  it('the weighting', async () => {
+    const { obj, assets } = await paste((t, id) => t.run('scene.set_smooth', { ids: [id], weightedNormals: true }));
+    expect(obj.weightedNormals).toBe(true);
+    expect(assets).toBe(2);
+  });
+
+  it('sharp edges and seams', async () => {
+    const sharp = await paste((t, id) => t.run('mesh.mark_sharp', { objectId: id, edges: [[0, 1]] }));
+    expect(sharp.obj.mesh.sharp).toHaveLength(1);
+    expect(sharp.assets).toBe(2);
+    const seams = await paste((t, id) => t.run('mesh.mark_seam', { objectId: id, edges: [[0, 1]] }));
+    expect(seams.obj.mesh.seams).toHaveLength(1);
+    expect(seams.assets).toBe(2);
+  });
+
+  it('but still merges identical ones', async () => {
+    const { assets } = await paste(async () => {});
+    expect(assets).toBe(1);
+  });
+});
+
 describe('assets', () => {
   async function twoCylinders(second: { autoSmooth?: number; weightedNormals?: boolean }) {
     const t = testApp();
