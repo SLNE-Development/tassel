@@ -113,6 +113,38 @@ describe('wantsTangents', () => {
     expect(wantsTangents(state({ normal: 't' }), object({ materialId: null }))).toBe(false);
   });
 
+  it('is not recomputed for an unchanged materials object, and is when it, the textures or the object change', () => {
+    let reads = 0;
+    const counted = (materials: object) => new Proxy(materials, { get: (target, key, receiver) => (reads++, Reflect.get(target, key, receiver)) });
+    const base = state({ normal: 't' });
+    const shared = { ...base, materials: counted(base.materials) } as DocState;
+    expect(wantsTangents(shared, textured)).toBe(true);
+    const first = reads;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 5; i++) expect(wantsTangents(shared, textured)).toBe(true);
+    expect(reads).toBe(first);
+    // Another object, new textures or a new materials object ask again.
+    wantsTangents(shared, object({ materialId: 'other' }));
+    expect(reads).toBeGreaterThan(first);
+    const afterOther = reads;
+    expect(wantsTangents({ ...shared, textures: {} } as DocState, textured)).toBe(false);
+    expect(reads).toBeGreaterThan(afterOther);
+    const beforeNew = reads;
+    expect(wantsTangents({ ...shared, materials: counted(base.materials) } as DocState, textured)).toBe(true);
+    expect(reads).toBeGreaterThan(beforeNew);
+  });
+
+  it('asks again when only the assets change (a placed asset gets a second part with a normal map)', () => {
+    const placed = object({ asset: { id: 'a' } } as unknown as Partial<SceneObject>);
+    const base = state({ normal: 't' });
+    const withParts = (parts: { name: string; materialId: string }[]) => ({ ...base, assets: { a: { id: 'a', name: 'A', parts } } }) as unknown as DocState;
+    expect(wantsTangents(withParts([{ name: 'p1', materialId: 'other' }]), placed)).toBe(false);
+    // Same materials and textures objects as before, only `assets` is new.
+    const changed = withParts([{ name: 'p1', materialId: 'other' }, { name: 'p2', materialId: 'm' }]);
+    expect(changed.materials).toBe(base.materials);
+    expect(wantsTangents(changed, placed)).toBe(true);
+  });
+
   it('is on whatever the URL says, except for the dev flag that switches it off', () => {
     vi.stubGlobal('location', { search: '?tangents' });
     expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);

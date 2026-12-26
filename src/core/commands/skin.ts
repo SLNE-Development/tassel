@@ -8,8 +8,8 @@ import { findBone, requireArmature, requireBone, tidy } from '../rig/model';
 import { mirrorBoneMap } from '../rig/mirrorNames';
 import { applyStroke, MAX_STROKE_POINTS, maxStrokePoints, meshDiagonal, strokeModes } from '../rig/weightPaint';
 import { envelopeWeights, influencesOf, noWeights, normalizeWeights, packInfluences, remapWeights } from '../rig/weights';
-import type { AutoWeightsReport } from '../rig/autoWeights';
-import { baseWeights, peekAutoWeights, prepareAutoWeights, reportNotes, takeAutoWeights, type AutoWeightsRequest } from '../rig/autoWeightsJob';
+import { computeAutoWeights, type AutoWeightsReport } from '../rig/autoWeights';
+import { baseWeights, peekAutoWeights, prepareAutoWeights, reportNotes, stashAutoWeights, takeAutoWeights, type AutoWeightsRequest } from '../rig/autoWeightsJob';
 import { activeDoc } from '../state';
 import type { MeshWeights, SceneObject } from '../types';
 import { MAX_INFLUENCES } from '../mesh/attributes';
@@ -43,12 +43,27 @@ const withWeights = (obj: SceneObject, weights: MeshWeights): SceneObject => ({ 
 
 /** What a background computation of automatic weights needs for `ids` (bound to `armatureId`, or to their own armature when null). Refuses what it cannot do. */
 function requestFor(ctx: CommandContext, state: ReturnType<typeof docState>, ids: readonly string[], armatureId: string | null): AutoWeightsRequest {
-  if (!ctx.services.autoWeights) throw new Error('Automatic weights run as a background job, which needs the editor app (the job service is not available here). Use skin.bind with weights "envelope" instead');
+  if (!ctx.services.autoWeights && !ctx.services.synchronousJobs) throw new Error('Automatic weights run as a background job, which needs the editor app (the job service is not available here). Use skin.bind with weights "envelope" instead');
   return { documentId: activeDoc(ctx.get()).id, meshes: ids.map((id) => prepareAutoWeights(state, id, armatureId ?? state.objects[id].skin!.armatureId)) };
 }
 
-/** Starts the job for `request`. */
-function launch(ctx: CommandContext, request: AutoWeightsRequest) {
+let inlineRuns = 0;
+
+/** What skin.apply_auto_weights puts in for `jobId` (the same code for a finished job and for the inline run). */
+function applyAutoWeights(ctx: CommandContext, jobId: string): { meshes: unknown; warnings?: string[] } {
+  return skinCommands.find((c) => c.id === 'skin.apply_auto_weights')!.run(ctx, { jobId }) as { meshes: unknown; warnings?: string[] };
+}
+
+/**
+ * Starts the job for `request`. In a script or a transaction (`synchronousJobs`) there is no job: the weights are computed
+ * and put in right here, so later steps see them and a rollback takes them back.
+ */
+function launch(ctx: CommandContext, request: AutoWeightsRequest): { jobId: string; message: string; meshes: unknown } | { jobId?: undefined; meshes: unknown; warnings?: string[] } {
+  if (ctx.services.synchronousJobs) {
+    const jobId = `inline-${++inlineRuns}`;
+    stashAutoWeights(jobId, request, request.meshes.map((m) => ({ meshId: m.id, result: computeAutoWeights(m.input) })));
+    return applyAutoWeights(ctx, jobId);
+  }
   // The summary first: the job may take over the buffers of the input.
   const meshes = request.meshes.map((m) => ({ id: m.id, name: m.name, vertices: m.input.positions.length / 3, bones: m.input.bones.length }));
   const { jobId } = ctx.services.autoWeights!.start(request);
@@ -66,7 +81,7 @@ export const skinCommands = [
     description:
       'Bind meshes to an armature so that its bones deform them (after the meshes\' modifiers; the pose is set with pose.set). The meshes also become children of the armature object (as scene.set_parent does, without moving anywhere), so moving the armature moves them along. The bind pose is the REST pose of the armature, the mesh stands in its rest shape: at rest nothing moves. ' +
       '`weights`: "empty" (no influences: every vertex follows the armature object until weights are set with skin.set_weights), "keep" (use the weights the mesh already has, for bones of this armature), "envelope" (a simple first guess from the distance to the nearest deforming bones, up to 4 per vertex, weight about 1 / distance^3; good for tubes and limbs, to be refined with skin.set_weights), ' +
-      '"automatic" (binds with empty weights and starts skin.auto_weights: heat diffusion over the surface, smooth bends at joints; it runs in the background and returns { jobId } at once, see skin.auto_weights; the weights arrive as a second undo step when the job is done). ' +
+      '"automatic" (binds with empty weights and starts skin.auto_weights: heat diffusion over the surface, smooth bends at joints; it runs in the background and returns { jobId } at once, see skin.auto_weights; the weights arrive as a second undo step when the job is done; in a script or a transaction there is no jobId: the weights are put in during the call, in the same undo step as the binding). ' +
       'The armature cannot be a child of a mesh it deforms. Not for placed assets, instance sets, cuboids and meshes in edit mode. Example: { ids: ["Arm"], armatureId: "Armatur", weights: "envelope" }. Returns the bound meshes with the number of weighted vertices (with "automatic": also jobId, to poll with job_status).',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Meshes to bind: ${REFS_HINT}. Defaults to the current selection without the armature.`),
@@ -112,12 +127,18 @@ export const skinCommands = [
         }
         return { ...s, objects };
       });
+      // In a script or transaction the weights are computed right here (no job): the result below then shows them.
+      const launched = request ? launch(ctx, request) : null;
       const now = docState(ctx);
-      const notes = [...(parented.warnings ?? []), ...(dropped.length > 0 ? [`${dropped.join(', ')}: none of the existing weights belongs to a bone of this armature, so they were dropped.`] : [])];
+      const notes = [
+        ...(parented.warnings ?? []),
+        ...(dropped.length > 0 ? [`${dropped.join(', ')}: none of the existing weights belongs to a bone of this armature, so they were dropped.`] : []),
+        ...(launched && launched.jobId === undefined ? (launched.warnings ?? []) : []),
+      ];
       return {
         armatureId,
         meshes: ids.map((id) => ({ id, name: now.objects[id].name, weighted: weightedCount(now.objects[id].mesh.weights) })),
-        ...(request ? { jobId: launch(ctx, request).jobId, message: 'The weights are computed in the background: poll job_status { jobId }; job_cancel { jobId } stops it. They are put in as a second undo step when the job is done.' } : {}),
+        ...(launched?.jobId !== undefined ? { jobId: launched.jobId, message: 'The weights are computed in the background: poll job_status { jobId }; job_cancel { jobId } stops it. They are put in as a second undo step when the job is done.' } : {}),
         ...withWarnings(notes),
       };
     },
@@ -130,13 +151,12 @@ export const skinCommands = [
       'Compute the skin weights of bound meshes automatically by heat diffusion (as Blender\'s "automatic weights"): heat spreads over the surface from the bones, so the weights change smoothly where the mesh bends at a joint and stay with the nearest bone along limbs. ' +
       'Works on the meshes\' faces after their modifiers, with the rest pose of the armature; only deforming bones count; a bone only heats the vertices it can see (the mesh does not let a bone through the other side of a thin wall). Up to 4 bones per vertex, normalised. Replaces the weights the meshes have. ' +
       'Parts of the mesh that no bone sees (e.g. a closed shell the bones are outside of) get weights by inverse distance, and the result says so. Limits: 100000 vertices, 256 deforming bones; the system is factored once for all bones, 50000 vertices with 100 bones take a few seconds. The result reports the accuracy of the solves. ' +
-      'It runs in the background as a job of the activity list and returns { jobId } at once: poll job_status { jobId } (progress, and when it is done result with per-mesh counts and notes), stop it with job_cancel { jobId }. When it finishes, the weights are put in as ONE undo step (skin.apply_auto_weights); if a mesh was changed meanwhile its weights are not put in and the result says so. ' +
+      'It runs in the background as a job of the activity list and returns { jobId } at once: poll job_status { jobId } (progress, and when it is done result with per-mesh counts and notes), stop it with job_cancel { jobId }. When it finishes, the weights are put in as ONE undo step (skin.apply_auto_weights); if a mesh was changed meanwhile its weights are not put in and the result says so. A script or a transaction (batch { transaction: true } or history_begin_transaction) never gets a job: the weights are computed in the call and the result is the shape of skin.apply_auto_weights (meshes with weighted, bones, unseenPieces, unseenVertices, hiddenVertices, and warnings), not { jobId, meshes, message }, so later steps can use them and a rollback takes them back. ' +
       'The meshes must be bound (skin.bind, or skin.bind with weights "automatic" which does both). Example: { ids: ["Arm"] }. Returns { jobId, meshes: [{ id, name, vertices, bones }], message }.',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Bound meshes: ${REFS_HINT}. Defaults to the current selection without armatures.`),
       armatureId: z.string().optional().describe('Check that the meshes are bound to this armature (id or exact name). Default: each mesh\'s own armature.'),
     }),
-    history: false,
     run(ctx, p) {
       const state = docState(ctx);
       const only = p.armatureId === undefined ? null : resolveObjectId(state, p.armatureId);

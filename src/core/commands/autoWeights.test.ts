@@ -239,6 +239,33 @@ describe('skin.auto_weights', () => {
   });
 });
 
+describe('scripts and transactions (synchronousJobs) get the weights in the call', () => {
+  // No job service at all: the weights must not depend on it.
+  const inline: CommandContext = { ...ctx, services: { viewport: null, exporter: null, synchronousJobs: true } };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const runInline = async (id: string, params?: unknown): Promise<any> => runCommand(byId.get(id)!, inline, params);
+
+  it('skin.auto_weights computes and applies at once, without a jobId', async () => {
+    const armature = await skeleton();
+    const mesh = await cylinder(5);
+    await run('skin.bind', { ids: [mesh], armatureId: armature, weights: 'empty' });
+    const result = await runInline('skin.auto_weights', { ids: [mesh] });
+    expect(result.jobId).toBeUndefined();
+    expect(result.meshes[0]).toMatchObject({ id: mesh, name: 'Rohr', weighted: vertexCount(mesh) });
+    expect(weightedCount(mesh)).toBe(vertexCount(mesh));
+    expect(useJobs.getState().jobs).toHaveLength(0);
+  });
+
+  it('skin.bind with weights "automatic" binds and weighs in the call', async () => {
+    const armature = await skeleton();
+    const mesh = await cylinder(5);
+    const bound = await runInline('skin.bind', { ids: [mesh], armatureId: armature, weights: 'automatic' });
+    expect(bound.jobId).toBeUndefined();
+    expect(bound.meshes[0].weighted).toBe(vertexCount(mesh));
+    expect(weightedCount(mesh)).toBe(vertexCount(mesh));
+  });
+});
+
 describe('the mirror modifier and bone names', () => {
   /** An armature with bones for both sides and one without a counterpart. */
   async function sided(names: [string, string, string] = ['Arm.L', 'Arm.R', 'Spine']): Promise<{ armature: string; mesh: string }> {

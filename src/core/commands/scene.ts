@@ -399,7 +399,7 @@ export const sceneCommands = [
     id: 'scene.set_smooth',
     title: 'Glatt schattieren',
     description:
-      'Switch objects (default: the selection) between smooth shading (averaged vertex normals) and flat shading, and set how smooth normals are averaged: autoSmooth (degrees, 0-180) keeps faces that meet at a sharper angle apart, as do edges marked with mesh.mark_sharp; null removes the angle. weightedNormals weights each face by area times corner angle instead of area only, which keeps large flat faces flat next to bevels. Both only act while smooth is on. Give at least one of smooth, autoSmooth, weightedNormals. Only the shading changes, not the geometry. Objects that place an asset (and instance sets) are refused: the asset decides their shading, so open it (asset.open), or for a single placed object make it independent first (asset.unlink; instance sets cannot be unlinked).',
+      'Switch objects (default: the selection) between smooth shading (averaged vertex normals) and flat shading, and set how smooth normals are averaged: autoSmooth (degrees, 0-180) keeps faces that meet at a sharper angle apart, as do edges marked with mesh.mark_sharp; null removes the angle. weightedNormals weights each face by area times corner angle instead of area only, which keeps large flat faces flat next to bevels. Both only act while smooth is on. Give at least one of smooth, autoSmooth, weightedNormals. Only the shading changes, not the geometry. Objects that place an asset (and instance sets) are skipped with a warning in the result (the asset decides their shading: open it with asset.open, or for a single placed object make it independent first with asset.unlink; instance sets cannot be unlinked); the call fails only when every target is such an object. Returns { changed: ids of the objects that were changed, warnings? }.',
     params: z.object({
       ids: idsParam,
       smooth: z.boolean().optional().describe('Smooth (true) or flat (false) shading.'),
@@ -411,9 +411,20 @@ export const sceneCommands = [
         throw new Error('Give at least one of smooth, autoSmooth and weightedNormals');
       }
       const state = docState(ctx);
-      const ids = targetIds(state, p.ids);
-      for (const id of ids) assertNotPlaced(state, state.objects[id], 'open the asset to change it', ', which decides its shading');
-      // A placed asset takes its shading from the asset (syncInstance overwrites it), so a change here would be lost.
+      // A placed asset takes its shading from the asset (syncInstance overwrites it), so a change here would be lost:
+      // such objects are left out with a warning, and the call only fails when there is nothing else to change.
+      const refusals: string[] = [];
+      const ids = targetIds(state, p.ids).filter((id) => {
+        try {
+          assertNotPlaced(state, state.objects[id], 'open the asset to change it', ', which decides its shading');
+          return true;
+        } catch (error) {
+          refusals.push(error instanceof Error ? error.message : String(error));
+          return false;
+        }
+      });
+      if (ids.length === 0) throw new Error(refusals[0]);
+      const skipped = refusals.map((message) => `${message} (left unchanged)`);
       updateDocState(ctx, (s) => {
         const objects = { ...s.objects };
         for (const id of ids) {
@@ -427,6 +438,7 @@ export const sceneCommands = [
         }
         return { ...s, objects };
       });
+      return { changed: ids, ...withWarnings(skipped) };
     },
   }),
 

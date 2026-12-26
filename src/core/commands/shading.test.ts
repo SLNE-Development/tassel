@@ -203,9 +203,19 @@ describe('assets', () => {
     expect(t.state()).toBe(before);
     const set = (await t.run('instances.add', { asset, name: 'Wald', items: [{ position: [5, 0, 0] }] })).id as string;
     await expect(t.run('scene.set_smooth', { ids: [set], weightedNormals: true })).rejects.toThrow(/asset\.open/);
-    // The default target is the selection: one placed asset in it refuses the whole call.
+    // The default target is the selection: when every object in it is placed, the call is refused.
     await t.run('scene.select', { ids: [set] });
     await expect(t.run('scene.set_smooth', { smooth: true })).rejects.toThrow(/Wald/);
+    // A mixed selection: the placed objects are skipped with a warning, the others are changed.
+    const own = (await t.run('scene.add_primitive', { type: 'cylinder', segments: 8 })).id as string;
+    const mixed = await t.run('scene.set_smooth', { ids: [own, instance, set], smooth: true, autoSmooth: 20 });
+    expect(mixed.changed).toEqual([own]);
+    expect(mixed.warnings).toHaveLength(2);
+    expect(mixed.warnings[0]).toMatch(/places the asset "Zwei".*left unchanged/);
+    expect(mixed.warnings[1]).toMatch(/Wald.*left unchanged/);
+    expect(t.state().objects[own]).toMatchObject({ smooth: true, autoSmooth: 20 });
+    expect(t.state().objects[instance].autoSmooth).toBe(30);
+    expect(t.state().objects[set].autoSmooth).toBe(30);
     await t.run('asset.unlink', { ids: [instance] });
     await t.run('scene.set_smooth', { ids: [instance], autoSmooth: 60 });
     expect(t.state().objects[instance].autoSmooth).toBe(60);
