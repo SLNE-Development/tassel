@@ -52,7 +52,7 @@ describe('document.mark_saved with a skipped library painting', () => {
     const { t, id } = await paintedOverNewerFile();
     const marked = await save(t);
     expect(marked.unsavedChanges).toBe(true);
-    expect(marked.unsavedTextures).toEqual([{ textureId: id, location }]);
+    expect(marked.unsavedTextures).toEqual([{ textureId: id, location, code: 'differs' }]);
     expect(lib.files.get(location)!.data).toBe(NEW);
   });
 
@@ -61,7 +61,7 @@ describe('document.mark_saved with a skipped library painting', () => {
     await save(t);
     for (const again of [await save(t), await save(t)]) {
       expect(again.unsavedChanges).toBe(true);
-      expect(again.unsavedTextures).toEqual([{ textureId: id, location }]);
+      expect(again.unsavedTextures).toEqual([{ textureId: id, location, code: 'differs' }]);
     }
     expect(t.app().docs[t.app().activeDocId].dirty).toBe(true);
     expect(lib.files.get(location)!.data).toBe(NEW);
@@ -84,7 +84,7 @@ describe('document.mark_saved with a skipped library painting', () => {
     lib.broken.delete(location);
     const again = await save(t);
     expect(again.unsavedChanges).toBe(true);
-    expect(again.unsavedTextures).toEqual([{ textureId: id, location }]);
+    expect(again.unsavedTextures).toEqual([{ textureId: id, location, code: 'differs' }]);
     expect(t.app().docs[t.app().activeDocId].dirty).toBe(true);
   });
 
