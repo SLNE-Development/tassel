@@ -216,6 +216,17 @@ describe('a polygon whose first fan triangle has no area', () => {
     for (let c = 3; c < 9; c++) expect(t[c * 4 + 3], `corner ${c}`).toBe(-1);
     for (let c = 3; c < 9; c++) expect(t[c * 4], `corner ${c}`).toBeCloseTo(-1, 3);
   });
+
+  it('mirrored UVs with u along +x: the sign survives the one the made-up tangent of the empty triangle would give', () => {
+    // v runs down the screen while u runs right: T = +x, w = -1. The port's default for an empty triangle is (1, 0, 0, -1)
+    // too, and the made-up tangent of the empty triangle has w = +1, so only pass 2 (a made-up use does not win) keeps -1
+    // on polygon corner 0 and the others that the valid triangles share with the empty one.
+    const t = tangents((x, y) => [0.1 + x * 0.4, 0.9 - y * 0.4]);
+    for (let c = 3; c < 9; c++) {
+      expect(t[c * 4], `corner ${c}`).toBeCloseTo(1, 3);
+      expect(t[c * 4 + 3], `corner ${c}`).toBe(-1);
+    }
+  });
 });
 
 describe('triangulate with and without tangents', () => {
