@@ -13,6 +13,7 @@ import type { RenderService, RenderSettings } from './render';
 import type { StudioShot, ViewportRenderer } from './studio';
 import type { TextureLibraryService, TextureLink } from './textureLibrary';
 import type { DroppedData } from './removedFeatures';
+import type { AutoWeightsRequest } from './rig/autoWeightsJob';
 
 export type Vec3 = [number, number, number];
 
@@ -1050,6 +1051,14 @@ export interface Services {
   notices?: NoticeService | null;
   /** The blend preview of two clips in the viewport (src/app/playback.ts); nothing of it is stored. */
   clipPreview?: ClipPreviewService | null;
+  /** Automatic skin weights as a background job (src/app/autoWeights.ts; a stand-in in tests). */
+  autoWeights?: AutoWeightsService | null;
+}
+
+/** Runs automatic skin weights in the background. */
+export interface AutoWeightsService {
+  /** Adds a job to the activity list and returns at once; when the computation is done the weights go in through `skin.apply_auto_weights` (one undo step). */
+  start(request: AutoWeightsRequest): { jobId: string };
 }
 
 /** Shows a cross-fade of two clips of the visible document; changes no document. */
