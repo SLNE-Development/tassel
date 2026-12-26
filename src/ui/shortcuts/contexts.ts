@@ -56,11 +56,18 @@ export function contextsOf(action: { id: string; available?(): boolean }, mode: 
 }
 
 /**
+ * The class of a context: contexts above the work areas keep their rank, the work areas (paint, uv, display)
+ * and everywhere are one class, which a user key decides first. Two contexts of one class are a conflict
+ * when they share a key; contexts of different classes only note it.
+ */
+export const contextClass = (id: ContextId): number => (contexts[id].rank > contexts.paint.rank ? contexts[id].rank : contexts.everywhere.rank);
+
+/**
  * How strong a binding is right now. In this order: pixel > scene tool > edit > object > everything else;
  * among equals a key the user assigned beats a default or preset key; then a work area beats "everywhere".
  */
 export function bindingScore(ids: readonly ContextId[], assigned: boolean): number {
   const rank = Math.max(contexts.everywhere.rank, ...ids.filter((id) => contexts[id].active()).map((id) => contexts[id].rank));
-  const tier = rank > contexts.paint.rank ? rank : contexts.everywhere.rank;
+  const tier = rank > contexts.paint.rank ? rank : contexts.everywhere.rank; // = contextClass of the strongest active context
   return tier * 4 + (assigned ? 2 : 0) + (rank === contexts.paint.rank ? 1 : 0);
 }
