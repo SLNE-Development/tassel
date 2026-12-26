@@ -4,7 +4,8 @@ import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { PolyMesh, Transform, Vec3 } from '../core/types';
 import { useT } from '../i18n';
-import { dispatch, shortcutLabel } from './actions';
+import { dispatch } from './actions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { Switch } from './controls';
 import { useIsMinecraft } from './format';
 import { useLiveEdit } from './live';
@@ -205,6 +206,7 @@ export function Properties() {
   const selected = useApp((s) => selectDocState(s).selection.length);
   const minecraft = useIsMinecraft();
   const t = useT();
+  const addKey = useShortcutLabel('add.menu');
   return (
     <section aria-label={minecraft ? t.properties.title : t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       {/* The fields edit the active object only; say so when more is selected. */}
@@ -228,7 +230,7 @@ export function Properties() {
           <p className="px-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
             {hasObjects
               ? t.properties.selectHint
-              : t.properties.emptyHint(shortcutLabel('add.menu') ?? '')}
+              : t.properties.emptyHint(addKey)}
           </p>
         )}
       </div>

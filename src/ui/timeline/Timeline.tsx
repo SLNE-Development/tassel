@@ -16,6 +16,7 @@ import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTo
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { getT, useT } from '../../i18n';
 import { dispatch, runAction, shortcutLabel } from '../actions';
+import { useKeymapChanges, useShortcutLabel } from '../useShortcutLabel';
 import { Segmented } from '../controls';
 import { PanelHeader } from '../layout/PanelHeader';
 import { timelineRowIds } from './rows';
@@ -40,6 +41,7 @@ const iconButton = (active = false) =>
 
 /** A timeline button bound to a UI action: tooltip, shortcut and behaviour come from the action. */
 function ActionButton({ id, label, icon: Icon, active, disabled, text }: { id: string; label: string; icon: LucideIcon; active?: boolean; disabled?: boolean; text?: boolean }) {
+  useKeymapChanges();
   return (
     <Tip label={label} shortcut={shortcutLabel(id)} side="top">
       <button aria-label={label} aria-pressed={active} disabled={disabled} className={iconButton(active)} onClick={() => void runAction(id)}>
@@ -508,6 +510,7 @@ function withExtras(row: Row, animation: Animation | undefined, staticVisible: b
 /** The ruler and the key rows of the selection. */
 function Tracks() {
   const t = useT().timeline;
+  const setKeyLabel = useShortcutLabel('timeline.set_key');
   const tools = useT().animTools;
   const docId = useApp((s) => s.activeDocId);
   const state = useApp(selectDocState);
@@ -757,7 +760,7 @@ function Tracks() {
       </div>
       {!hasKeys && (
         <p className="pointer-events-none absolute right-3 bottom-2 max-w-[calc(100%-9.5rem)] truncate rounded-md bg-panel/90 px-2 py-0.5 text-[calc(12px*var(--font-scale))] text-faint" style={{ left: LABEL_WIDTH + 8 }}>
-          {t.empty}
+          {t.empty(setKeyLabel)}
         </p>
       )}
     </div>
@@ -811,6 +814,7 @@ export function TimelinePanel() {
 /** Shown over the viewport while it looks through the animated camera: says so, and leads back. */
 export function CameraViewBadge(): ReactNode {
   const t = useT().timeline;
+  useKeymapChanges();
   const active = usePlayback((s) => s.cameraView);
   const possible = useApp((s) => {
     const state = selectDocState(s);

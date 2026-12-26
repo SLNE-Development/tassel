@@ -7,7 +7,7 @@ import { execute, selectDocState, useApp } from '../app/store';
 import { saveImage } from '../bridge/files';
 import { documentName, getT, type Dictionary } from '../i18n';
 import { toggleActivityPanel } from './activity/activityUi';
-import type { Action } from './actions';
+import { shortcutLabel, type Action } from './actions';
 import { revealGroup } from './groupActions';
 import { filteredObjects } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
@@ -34,7 +34,7 @@ function renameActive(): void {
 /** Ctrl+Shift+R: the last render again, with the same settings. */
 async function repeatLastRender(): Promise<void> {
   const last = getLastRender();
-  if (!last) return notifyInfo(getT().shell.noLastRender, getT().shell.noLastRenderHint);
+  if (!last) return notifyInfo(getT().shell.noLastRender, getT().shell.noLastRenderHint(shortcutLabel('render.repeat')));
   const params = { ...(last.params as Record<string, unknown>) };
   const outputPath = typeof params.outputPath === 'string' ? params.outputPath : undefined;
   delete params.jobId;

@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { RailContent, RailGroup, railButtonClass, RailSeparator, useRailLook } from '../RailParts';
 import { Tip } from '../Tip';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { paintTools, usePaint, type PaintTool } from './paintStore';
 
 const toolIcons: Record<PaintTool, LucideIcon> = { brush: Brush, eraser: Eraser, picker: Pipette };
@@ -12,6 +13,7 @@ export function PaintRail() {
   const tool = usePaint((s) => s.tool);
   const look = useRailLook();
   const t = useT();
+  useKeymapChanges();
   return (
     <>
       <RailGroup role="radiogroup" label={t.paint.tools}>
