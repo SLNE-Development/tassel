@@ -141,6 +141,11 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: R
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
+  // An armature or an empty is drawn as a marker: it has no material to drop.
+  const takesMaterial = useApp((s) => {
+    const object = selectDocState(s).objects[id];
+    return object !== undefined && !object.armature && !object.empty;
+  });
   const collapsed = useOutliner((s) => Boolean(s.collapsed[id]));
   const parentDrop = useOutliner((s) => (s.drag?.drop?.kind === 'parent' && s.drag.drop.parentObjectId === id ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const parentName = useApp((s) => (selectDocState(s).objects[id] ? (parentOf(selectDocState(s), id)?.name ?? '') : ''));
@@ -173,12 +178,12 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: R
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select, hasChildren ? !collapsed : undefined)}
       // A material dragged from the materials panel goes to this object.
       onDragOver={(e) => {
-        if (!isMaterialDrag(e)) return;
+        if (!takesMaterial || !isMaterialDrag(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}
       onDrop={(e) => {
-        const material = droppedMaterial(e);
+        const material = takesMaterial ? droppedMaterial(e) : null;
         if (!material) return;
         e.preventDefault();
         void assignMaterial(material, [id]);

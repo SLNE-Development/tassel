@@ -87,7 +87,8 @@ describe('a stored keymap means what it meant', () => {
           // The one change: the key the user assigned beats a default of the same kind of context.
           const action = mod.actions.find((a) => a.id === user.id)!;
           const assigned = ![...(action.keys ?? []), ...(action.editKeys ?? [])].some((k) => sameCombo(k, user.key));
-          if (got?.id === user.id && assigned && userCompetes) continue;
+          // `mode.object` has no `when` (it also leaves the rig modes) but its context is edit mode: the old rule saw an every-mode binding.
+          if (got?.id === user.id && assigned && (userCompetes || user.id === 'mode.object')) continue;
           differences.push(`${workspace} ${mode} ${user.id}=${user.key}: ${want?.id} -> ${got?.id}`);
         }
       }

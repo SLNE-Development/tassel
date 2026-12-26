@@ -137,7 +137,7 @@ export function useHeadModeContext(): HeadModeContext {
   const hasActive = useApp((s) => selectDocState(s).activeId !== null);
   // The tooltips of the modes name their keys.
   useKeymapChanges();
-  const rigMode =useApp((s) => selectDocState(s).rig?.mode);
+  const rigMode = useApp((s) => selectDocState(s).rig?.mode);
   const kind = useApp((s): HeadObjectKind => {
     const state = selectDocState(s);
     const object = state.activeId ? state.objects[state.activeId] : undefined;

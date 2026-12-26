@@ -39,7 +39,7 @@ export const shortcutsEn: typeof shortcutsDe = {
       own: 'Own commands',
     },
     contextHints: {
-      object: 'applies while no mesh is being edited',
+      object: 'applies while neither a mesh nor bones are edited and pose mode is off',
       edit: 'applies in edit mode',
       bone_edit: 'applies while the bones of an armature are edited',
       pose: 'applies in pose mode of an armature',

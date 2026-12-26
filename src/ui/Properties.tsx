@@ -160,6 +160,8 @@ function ObjectProperties({ id }: { id: string }) {
   const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
   const editing = useApp((s) => selectDocState(s).edit !== null);
   const armature = useApp((s) => selectDocState(s).objects[id]?.armature !== undefined);
+  // An empty has no mesh surface or modifiers either (what is drawn for it is a marker).
+  const empty = useApp((s) => selectDocState(s).objects[id]?.empty !== undefined);
   const t = useT();
   return (
     <div className="flex flex-col gap-4 px-3 pb-4">
@@ -170,7 +172,7 @@ function ObjectProperties({ id }: { id: string }) {
       {!editing && <ParentSection id={id} />}
       {/* The mode and the active bone of an armature (ui/rig); it has no mesh, materials or modifiers to show. */}
       {armature && <BoneSection id={id} />}
-      {mesh && !armature && (
+      {mesh && !armature && !empty && (
         <div>
           <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.surface}</h3>
           <div className="flex items-center justify-between">
@@ -179,7 +181,7 @@ function ObjectProperties({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {!armature && <Modifiers id={id} />}
+      {!armature && !empty && <Modifiers id={id} />}
       {/* Asset, instance set and metadata (ui/scene). */}
       {!editing && <ObjectExtras id={id} />}
     </div>

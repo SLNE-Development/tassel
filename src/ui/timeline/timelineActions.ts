@@ -49,7 +49,7 @@ useApp.subscribe((s, prev) => {
   // Only the documents, the active one and the rows preference can change what is shown.
   if (s.docs === prev.docs && s.activeDocId === prev.activeDocId && s.preferences.timelineRows === prev.preferences.timelineRows) return;
   const selectionChanged = selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000');
-  if (s.activeDocId !== prev.activeDocId || selectionChanged || !isKeyShown(key, s.activeDocId, shownRows(selectDocState(s), s), shownBoneRows(selectDocState(s))))useTimeline.setState({ selectedKey: null });
+  if (s.activeDocId !== prev.activeDocId || selectionChanged || !isKeyShown(key, s.activeDocId, shownRows(selectDocState(s), s), shownBoneRows(selectDocState(s)))) useTimeline.setState({ selectedKey: null });
 });
 
 /** The picked key if it is shown and still exists in the document, else null. */

@@ -39,7 +39,7 @@ export const shortcutsDe = {
       own: 'Eigene Befehle',
     },
     contextHints: {
-      object: 'gilt, solange kein Netz bearbeitet wird',
+      object: 'gilt, solange weder Netz noch Knochen bearbeitet werden und kein Pose-Modus läuft',
       edit: 'gilt im Bearbeitungsmodus',
       bone_edit: 'gilt, solange die Knochen einer Armatur bearbeitet werden',
       pose: 'gilt im Pose-Modus einer Armatur',

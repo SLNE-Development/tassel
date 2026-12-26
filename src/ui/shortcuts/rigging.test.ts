@@ -17,6 +17,8 @@ const offered: Record<string, readonly Situation[]> = {
   'rig.pose_mode': ['object', 'edit', 'pose'],
   'rig.edit_bones': ['object', 'edit', 'pose'],
   'rig.exit': ['edit', 'pose'],
+  // Leaves a rig mode (and mesh edit mode, which this document has no part in).
+  'mode.object': ['edit', 'pose'],
   'rig.reset_position': ['pose'],
   'rig.reset_rotation': ['pose'],
   'rig.reset_scale': ['pose'],
@@ -119,7 +121,7 @@ describe('the rigging actions', () => {
   });
 
   it('list every action of the area (none was added without a line here)', () => {
-    const area = kit.actions.filter((a) => /^(rig|parent|clip)\./.test(a.id) || a.id === 'add.empty' || /^paint\.(weight_|target_)/.test(a.id)).map((a) => a.id);
+    const area = kit.actions.filter((a) => /^(rig|parent|clip)\./.test(a.id) || a.id === 'add.empty' || a.id === 'mode.object' || /^paint\.(weight_|target_)/.test(a.id)).map((a) => a.id);
     expect(area.sort()).toEqual(Object.keys(offered).sort());
   });
 
@@ -151,6 +153,8 @@ describe('the rigging actions', () => {
     expect(contextsOf(kit.actions.find((a) => a.id === 'rig.extrude')!, 'object')).toEqual(['bone_edit']);
     expect(contextsOf(kit.actions.find((a) => a.id === 'rig.key_bones')!, 'object')).toEqual(['pose']);
     expect(contextsOf(kit.actions.find((a) => a.id === 'paint.weight_mirror')!, undefined)).toEqual(['weights']);
+    // It only exists in a mode that leaves: not an everywhere action.
+    expect(contextsOf(kit.actions.find((a) => a.id === 'mode.object')!, undefined)).toEqual(['edit', 'bone_edit', 'pose']);
   });
 
   it('switch the contexts with the mode: object, bone editing and pose are never on together', async () => {

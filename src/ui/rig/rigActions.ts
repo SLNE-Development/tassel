@@ -1,6 +1,6 @@
-// The UI actions of pose mode and bone editing: shortcuts, command palette and menus. They are listed ahead of the object
-// actions (see actions.ts), because the keys they take (A, X, Delete, Ctrl+P, Alt+A) mean something else in object mode,
-// and only apply while their mode runs (`available`).
+// The UI actions of pose mode and bone editing: shortcuts, command palette and menus. The keys they take (A, X, Delete,
+// Ctrl+P, Alt+A) mean something else in object mode; while their mode runs they win by the rank of their context
+// (`bone_edit`, `pose` in shortcuts/contexts.ts), not by their place in the list, and only apply then (`available`).
 import { toggleAutoKey, toggleBonesInFront } from '../../app/rigView';
 import { useApp } from '../../app/store';
 import { FREE_ONLY } from '../../core/formats';

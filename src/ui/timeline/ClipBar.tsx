@@ -145,8 +145,11 @@ function ModeButtons({ loop, remove, rootName }: { loop: boolean; remove: boolea
 }
 
 /** A popover button for what has left the line (the measured collapse, clipBarLayout.ts); `ghost` is a plain box for measuring. */
-function MoreMenu({ label, icon, ghost, children }: { label: string; icon: LucideIcon; ghost?: boolean; children?: ReactNode }) {
+function MoreMenu({ label, icon, ghost, closeWhen, children }: { label: string; icon: LucideIcon; ghost?: boolean; closeWhen?: unknown; children?: ReactNode }) {
   const Icon = icon;
+  const [open, setOpen] = useState(false);
+  // Closed when `closeWhen` changes (a rename starts in the line, which the popover would cover).
+  useEffect(() => setOpen(false), [closeWhen]);
   const className = `${buttonClass()} w-auto gap-0.5 data-[popup-open]:bg-raised data-[popup-open]:text-text`;
   const face = (
     <>
@@ -156,7 +159,7 @@ function MoreMenu({ label, icon, ghost, children }: { label: string; icon: Lucid
   );
   if (ghost) return <span className={className}>{face}</span>;
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Tip label={label} side="top">
         <Popover.Trigger aria-label={label} className={className}>
           {face}
@@ -285,7 +288,7 @@ export function ClipBar() {
       {shape.menu && (
         // What has left the line, in the same forms as in it.
         <div className="ml-auto flex shrink-0 items-center">
-          <MoreMenu label={shape.edits ? t.blend : more} icon={shape.edits ? Blend : Ellipsis}>
+          <MoreMenu label={shape.edits ? t.blend : more} icon={shape.edits ? Blend : Ellipsis} closeWhen={renaming}>
             {!shape.edits && (
               <div className="flex items-center gap-1">
                 {edits}

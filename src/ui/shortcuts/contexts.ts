@@ -54,6 +54,8 @@ const explicit: Readonly<Record<string, readonly ContextId[]>> = {
   'mesh.tool_confirm': ['mesh_tool'],
   'mesh.tool_cancel': ['mesh_tool'],
   'mesh.tool_back': ['mesh_tool'],
+  // Leaves mesh edit mode, bone editing and pose mode (not offered in object mode); without this it would be an everywhere action.
+  'mode.object': ['edit', 'bone_edit', 'pose'],
   // Bone editing only.
   'rig.extrude': ['bone_edit'],
   'rig.add_bone': ['bone_edit'],

@@ -204,8 +204,9 @@ export function BoneSection({ id }: { id: string }) {
         value={mode}
         options={[
           { value: 'object', title: t.object },
-          { value: 'pose', title: t.pose },
+          // The order of the viewport head's mode switch.
           { value: 'edit', title: t.edit },
+          { value: 'pose', title: t.pose },
         ]}
         onChange={(next) => void (next === 'object' ? exitRig() : enterRig(id, next))}
       />
