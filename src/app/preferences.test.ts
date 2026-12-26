@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const OLD = 'tessel.preferences';
 const NEW = 'tessel.preferences.v2';
 
 /** Just enough of a page for the module: storage, the root element and the system's colour scheme. */
@@ -38,28 +37,20 @@ async function start() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('stored preferences', () => {
-  it('leaves the old key exactly as it was, so a downgrade finds it', async () => {
-    const old = '{"theme":"light","accentColor":"#e9b949",  "language":"en"}';
-    const { storage } = page({ [OLD]: old });
+  it('loads what is stored and writes every change back', async () => {
+    const { storage } = page({ [NEW]: '{"theme":"midnight","language":"en"}' });
     const { execute, useApp } = await start();
-    expect(useApp.getState().preferences).toMatchObject({ theme: 'slate_light', language: 'en' });
-    await execute('preferences.set', { theme: 'midnight' });
+    expect(useApp.getState().preferences).toMatchObject({ theme: 'midnight', language: 'en' });
+    await execute('preferences.set', { theme: 'slate' });
+    expect(JSON.parse(storage.get(NEW)!)).toMatchObject({ theme: 'slate', language: 'en' });
     await execute('preferences.reset');
-    expect(storage.get(OLD)).toBe(old);
     expect(JSON.parse(storage.get(NEW)!)).toMatchObject({ theme: 'workbench' });
   });
 
-  it('writes nothing under the old key on a fresh install', async () => {
-    const { storage } = page();
-    const { execute } = await start();
-    await execute('preferences.set', { theme: 'slate' });
-    expect(storage.has(OLD)).toBe(false);
-  });
-
-  it('prefers the new key and migrates only without it', async () => {
-    page({ [OLD]: '{"theme":"light"}', [NEW]: '{"theme":"midnight"}' });
+  it('starts with the defaults when nothing is stored', async () => {
+    page();
     const { useApp } = await start();
-    expect(useApp.getState().preferences.theme).toBe('midnight');
+    expect(useApp.getState().preferences.theme).toBe('workbench');
   });
 
   it('puts the theme, the density and the font on the page', async () => {
@@ -92,10 +83,8 @@ describe('first paint (index.html)', () => {
   const script = /<script>([\s\S]*?)<\/script>/.exec(readFileSync('index.html', 'utf8'))![1];
   const paint = () => new Function(script)();
 
-  const rows = [{}, { theme: 'dark', accentColor: '#e9b949' }, { theme: 'dark', accentColor: '#5fb5a3' }, { theme: 'light' }, { theme: 'light', accentColor: '#5fb5a3' }, { theme: 'system' }, { theme: 'system', accentColor: '#5fb5a3' }];
-
-  it.each(rows.flatMap((raw) => [true, false].map((dark) => [JSON.stringify(raw), dark] as const)))('before the first start with themes: %s, system dark %s', async (old, dark) => {
-    const { root } = page({ [OLD]: old }, dark);
+  it.each([true, false])('without what the app wrote, it paints the default theme (system dark %s)', async (dark) => {
+    const { root } = page({}, dark);
     paint();
     const early = { background: root.style.background, theme: root.dataset.theme };
     const { getAppearance } = await start();

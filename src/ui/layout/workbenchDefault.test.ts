@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DockLayout, PanelDefaults } from './model';
 import * as model from './model';
-import { isUntouchedV1, migrateCurrentV1, parseLayoutV1 } from './migrate';
 
 // The default layout of the workbench, with the panels as the app registers them.
 const media = { matches: false, addEventListener: () => {}, removeEventListener: () => {} };
@@ -60,59 +59,8 @@ function dockDefaults(): PanelDefaults[] {
   });
 }
 
-describe('layouts from before the workbench', () => {
-  it('give an untouched version 1 layout the new default', () => {
-    // The frozen copy of the old default still recognises it.
-    const raw = {
-      version: 1,
-      left: [],
-      right: [
-        {
-          id: 'sidebar',
-          width: 272,
-          groups: [
-            { id: 'top', panels: ['outliner'], active: 'outliner', weight: 2, collapsed: false },
-            { id: 'bottom', panels: ['properties', 'paint', 'pixel', 'display'], active: 'properties', weight: 3, collapsed: false },
-          ],
-        },
-      ],
-      closed: {},
-      known: ['outliner', 'properties', 'paint', 'pixel', 'display', 'projects', 'library', 'history', 'activity'],
-    };
-    const layout = parseLayoutV1(raw)!;
-    expect(isUntouchedV1(layout)).toBe(true);
-    // Null: the default applies, now and after it changes.
-    expect(migrateCurrentV1(layout, true, defs)).toBeNull();
-    expect(groupOf(model.defaultLayout(defs), 'mesh')).toContain('properties');
-  });
-
-  it('keep the arrangement of a changed version 1 layout and add the new panels beside their neighbours', () => {
-    const raw = {
-      version: 1,
-      left: [],
-      right: [
-        {
-          id: 'sidebar',
-          width: 300,
-          groups: [
-            { id: 'top', panels: ['outliner'], active: 'outliner', weight: 2, collapsed: false },
-            { id: 'mine', panels: ['library'], active: 'library', weight: 1, collapsed: false },
-            { id: 'bottom', panels: ['properties', 'paint', 'pixel', 'display'], active: 'properties', weight: 3, collapsed: false },
-          ],
-        },
-      ],
-      // As release 0.3.0 stored it: the asset browser exists and is closed.
-      closed: { assets: { side: 'left', columnId: 'assets', columnIndex: 0, groupId: 'assets', groupIndex: 0, width: 260 } },
-      known: ['outliner', 'properties', 'paint', 'pixel', 'display', 'library', 'assets'],
-    };
-    const layout = migrateCurrentV1(parseLayoutV1(raw)!, true, defs)!;
-    expect(layout.right[0].width).toBe(300);
-    expect(layout.right[0].groups.map((g) => g.panels)).toEqual([['outliner'], ['library'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]);
-    // Assets were never opened in this layout and the materials panel follows them: closed.
-    expect(sideOf(layout, 'materials')).toBe('closed');
-  });
-
-  it('gain mesh and material as tabs of a version 2 layout of the dock default, materials beside assets', () => {
+describe('panels a stored layout does not know yet', () => {
+  it('gain mesh and material as tabs of a layout of the dock default, materials beside assets', () => {
     // What a user of the dock default who changed something (a width, the front tab) has stored.
     const layout = model.reconcile(model.defaultLayout(dockDefaults()), defs);
     expect(layout.right.map((c) => c.groups.map((g) => g.panels))).toEqual([[['outliner'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);

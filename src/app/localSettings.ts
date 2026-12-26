@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // Settings of this installation that are NOT preferences: no command reads or writes them, so neither an MCP
 // client nor a script can reach them (the preferences are in core/preferences.ts and are). They live in
-// localStorage under `tessel.local`; a field that existed before this store keeps the key it always had.
+// localStorage under `tessel.local`.
 
 export const LOCAL_KEY = 'tessel.local';
 
@@ -41,12 +41,6 @@ export type LocalField = keyof LocalSettings;
 
 export const defaultLocal: LocalSettings = localSchema.parse({});
 
-/** Fields that kept the storage key they had before this store (read once from there, written only there). */
-export const legacyKeys: Readonly<Partial<Record<LocalField, string>>> = {
-  parentMode: 'tessel.parentMode',
-  cloneFolder: 'tessel.projects.cloneFolder',
-};
-
 /** Fields that hold a path of this machine: never exported. */
 export const pathFields: readonly LocalField[] = ['cloneFolder', 'projectsFolder', 'exportFolder', 'imageFolder', 'recentFiles'];
 
@@ -61,10 +55,9 @@ function readKey(key: string): string | null {
   }
 }
 
-function writeKey(key: string, value: string | null): void {
+function writeKey(key: string, value: string): void {
   try {
-    if (value === null) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, value);
+    globalThis.localStorage?.setItem(key, value);
   } catch {
     // Storage full or unavailable: the setting still applies for this session.
   }
@@ -80,9 +73,7 @@ function load(): LocalSettings {
   }
   const result: Record<string, unknown> = { ...defaultLocal };
   for (const [key, schema] of Object.entries(localSchema.shape)) {
-    const legacy = legacyKeys[key as LocalField];
-    // The old key holds the bare value, and no entry at all for the default.
-    const value = legacy ? (readKey(legacy) ?? undefined) : stored[key];
+    const value = stored[key];
     const parsed = schema.safeParse(value);
     if (value !== undefined && parsed.success) result[key] = parsed.data;
   }
@@ -93,15 +84,11 @@ export const useLocal = create<LocalSettings>(() => load());
 
 export const getLocal = (): LocalSettings => useLocal.getState();
 
-/** Writes the fields: the ones with an old key there, the rest as one JSON text under `tessel.local`. */
+/** Writes the fields as one JSON text under `tessel.local`; no entry means the default. */
 function save(values: LocalSettings): void {
   const own: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(values)) {
-    const legacy = legacyKeys[key as LocalField];
-    // Like the old keys, no entry means the default.
-    if (!legacy) {
-      if (JSON.stringify(value) !== JSON.stringify(defaultLocal[key as LocalField])) own[key] = value;
-    } else writeKey(legacy, value === defaultLocal[key as LocalField] ? null : String(value));
+    if (JSON.stringify(value) !== JSON.stringify(defaultLocal[key as LocalField])) own[key] = value;
   }
   writeKey(LOCAL_KEY, JSON.stringify(own));
 }

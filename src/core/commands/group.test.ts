@@ -765,7 +765,7 @@ describe('project files', () => {
     expect(state().groupOrder).toEqual([empty]);
   });
 
-  it('loads files written before groups existed', () => {
+  it('loads a file without groups', () => {
     const { state: loaded } = parseProject(project([object('a'), object('b')]));
     expect(loaded.groups).toEqual({});
     expect(loaded.groupOrder).toEqual([]);

@@ -27,7 +27,7 @@ import { composeTransform, tidyTransform } from '../hierarchy';
 import { decompose, multiply, placeObject, placementMatrix, placementTransform, type Mat, type Placement } from '../placement';
 import { globMatcher } from '../refs';
 import { nameAllocator, newId, own } from '../state';
-import { applyMat, eulerMatrix, matrixEuler, multiply3 } from '../transformMath';
+import { applyMat, eulerMatrix, keyScale, matrixEuler, multiply3 } from '../transformMath';
 import { textureMimeTypes, textureSlots } from '../types';
 import { cuboidFaces } from '../types';
 import type { Animation, AssetDef, Cuboid, DocState, Group, ImportedScene, JavaTextureRef, Key, Material, ObjectTrack, SceneObject, Texture, TextureSlot, Transform, Vec3 } from '../types';
@@ -366,7 +366,7 @@ function convertTrack(track: ObjectTrack, factor: number, report: { merged: bool
   const turn = placement && placement.transform.rotation.some((v) => v !== 0) ? eulerMatrix(placement.transform.rotation) : null;
   const rotation = turn ? (v: Vec3) => matrixEuler(multiply3(turn, eulerMatrix(v))) : same<Vec3>;
   const stretch = placement && placement.transform.scale.some((v) => v !== 1) ? placement.transform.scale : null;
-  const scale = stretch ? (v: Vec3) => v.map((n, i) => n * stretch[i]) as Vec3 : same<Vec3>;
+  const scale = stretch ? (v: Vec3) => keyScale(v.map((n, i) => n * stretch[i]) as Vec3) : same<Vec3>;
   return {
     ...track,
     ...(track.position ? { position: retimeKeys(track.position, factor, report, position) } : {}),

@@ -35,7 +35,7 @@ const theme = (id: BuiltInThemeId, name: string, base: ThemeBase, values: string
   return { id, name, base, colors: Object.fromEntries(themeColorKeys.map((key, i) => [key, list[i]])) as ThemeColors };
 };
 
-// One value per entry of themeColorKeys. `slate` and `slate_light` are the looks from before the themes and must not move.
+// One value per entry of themeColorKeys. `slate` and `slate_light` have hand-picked values that must not move.
 export const builtInThemes: Readonly<Record<BuiltInThemeId, Theme>> = {
   workbench: theme('workbench', 'Werkbank', 'dark', `
     #1d2022 #282c2f #30363a #343a3e #3c4347 #4d565b #eef1f2 #a9b2b6 #9ea7ab #36cdb8 #1f5f57
@@ -61,7 +61,7 @@ export const defaultThemeOf = (base: ThemeBase): BuiltInThemeId => (base === 'da
 
 export const isBuiltInThemeId = (id: string): id is BuiltInThemeId => (builtInThemeIds as readonly string[]).includes(id);
 
-/** `theme` as stored or set; `dark` and `light` are what the preference was before there were themes. */
+/** `theme` as stored or set; `dark` and `light` are aliases for the default dark and light themes. */
 export function normaliseThemeChoice(choice: string): string {
   return choice === 'dark' ? 'workbench' : choice === 'light' ? 'workbench_light' : choice;
 }
@@ -131,7 +131,7 @@ export interface ResolvedTheme {
 
 type Pinned = 'clayDim' | 'wireDim' | 'axisLineX' | 'axisLineZ' | 'highlight';
 
-// The hand-picked values of the two looks from before, which no formula reproduces. Each applies while the
+// The hand-picked values of the two slate themes, which no formula reproduces. Each applies while the
 // colours it was picked for are unchanged, so a copy of such a theme starts out looking the same.
 const pins: Record<'slate' | 'slate_light', Record<Pinned, string>> = {
   slate: { clayDim: '#4b4e4d', wireDim: '#3d4443', axisLineX: '#a8474f', axisLineZ: '#3f6db3', highlight: '#ffb84d' },
@@ -234,7 +234,7 @@ export function contrastIssues(theme: Theme): ContrastIssue[] {
     const ratio = contrastRatio(a, colors[on]);
     if (ratio < minimum) issues.push({ text, on, ratio: Math.floor(ratio * 100) / 100, minimum });
   };
-  // The two looks from before the themes keep their quiet third text colour.
+  // The two slate themes keep their quiet third text colour.
   const faint = theme.id === 'slate' || theme.id === 'slate_light' ? 3 : 4.5;
   for (const on of ['ink', 'panel', 'raised', 'overlay'] as const) {
     check('text', on, colors.text, 4.5);

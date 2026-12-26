@@ -6,7 +6,7 @@ import { movingRanges } from './animTimeline';
 import { ancestorsOf, composeTransform, inheritsScale, layersOf, localOf, localTransform, parentOf, sameTransform, tidyTransform } from './hierarchy';
 import { transformChannels } from './playhead';
 import { own } from './state';
-import { eulerMatrix } from './transformMath';
+import { eulerMatrix, keyScale } from './transformMath';
 import type { DocState, Key, ObjectTrack, SceneObject, Transform, Vec3 } from './types';
 
 /** The space keys are in: that of a parent at `parent`, or world space (null). */
@@ -31,7 +31,8 @@ export function mapTrack(track: ObjectTrack, rest: Transform, map: (t: Transform
   const next: TrackDraft = { ...track };
   const each = (channel: 'position' | 'rotation' | 'scale', poseOf: (key: Key<Vec3>) => Transform) => {
     const keys = track[channel];
-    if (keys) next[channel] = keys.map((key) => ({ ...key, value: map(poseOf(key))[channel] }));
+    // A scale that comes out as 0 (a tiny one below a huge parent) cannot be keyed: it gets the smallest scale.
+    if (keys) next[channel] = keys.map((key) => ({ ...key, value: channel === 'scale' ? keyScale(map(poseOf(key)).scale) : map(poseOf(key))[channel] }));
   };
   each('position', (key) => ({ ...rest, position: key.value }));
   each('rotation', (key) => ({ ...rest, rotation: key.value }));

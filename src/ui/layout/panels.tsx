@@ -20,7 +20,6 @@ import { MATERIAL_PANEL } from '../materialsUi';
 import { MeshPanel, Properties } from '../Properties';
 import { setTimelineOpen, usePlayback } from '../../app/playback';
 import { TimelinePanel } from '../timeline/Timeline';
-import { TIMELINE_PANEL } from './migrate';
 import { registerPanel, type PanelContext } from './registry';
 import { registerAnimToolsPanel } from '../animation/registerAnimTools';
 import { registerScenePanels } from '../scene/register';
@@ -29,6 +28,8 @@ import { registerScenePanels } from '../scene/register';
 // the left (both closed until opened), the Outliner over the Materials and Assets next to them, the
 // Properties as tabs (Object, Mesh, Material) on the right, in their place whatever the workspace and
 // format edit instead (paint layers, pixel art, display transforms), and the timeline under the views.
+
+const TIMELINE_PANEL = 'timeline';
 
 /** Height of the bottom zone in the Animation work area: about 40 % of the centre at a 1440 x 900 window. */
 export const ANIMATION_TIMELINE_HEIGHT = 320;

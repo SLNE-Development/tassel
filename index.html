@@ -6,20 +6,9 @@
     <meta name="color-scheme" content="dark" />
     <script>
       // Paint the blank window in the theme's colour right away, so a start never flashes another one.
-      // The app writes tessel.first_paint; before its first start with themes, the old choice is mapped
-      // the way the app will migrate it (src/core/preferences.ts).
+      // The app writes tessel.first_paint; without it the default theme's colour is used.
       try {
-        var p = JSON.parse(localStorage.getItem('tessel.first_paint') || 'null');
-        if (!p) {
-          var old = JSON.parse(localStorage.getItem('tessel.preferences') || '{}');
-          var own = /^#[0-9a-f]{6}$/i.test(old.accentColor) && old.accentColor.toLowerCase() !== '#e9b949';
-          p =
-            old.theme === 'light'
-              ? { dark: '#d9d8cf', light: '#d9d8cf', scheme: 'light' }
-              : old.theme === 'system'
-                ? { dark: '#14181a', light: '#d9d8cf', scheme: 'system' }
-                : { dark: own ? '#14181a' : '#1d2022', light: own ? '#14181a' : '#1d2022', scheme: 'dark' };
-        }
+        var p = JSON.parse(localStorage.getItem('tessel.first_paint') || 'null') || { dark: '#1d2022', light: '#1d2022', scheme: 'dark' };
         var scheme = p.scheme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p.scheme === 'light' ? 'light' : 'dark';
         var root = document.documentElement;
         root.dataset.theme = scheme;

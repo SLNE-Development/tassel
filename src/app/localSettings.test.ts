@@ -23,30 +23,13 @@ describe('the local settings', () => {
     expect(getLocal()).toEqual(defaultLocal);
   });
 
-  it('read what earlier versions stored under the keys they used', async () => {
-    storage.setItem('tessel.parentMode', 'merge');
-    storage.setItem('tessel.projects.cloneFolder', 'D:/clones');
+  it('read the stored values and ignore one that does not fit', async () => {
+    storage.setItem('tessel.local', JSON.stringify({ parentMode: 'sideways', cloneFolder: 'D:/clones' }));
     const { getLocal } = await load();
-    expect(getLocal()).toMatchObject({ parentMode: 'merge', cloneFolder: 'D:/clones' });
+    expect(getLocal()).toMatchObject({ parentMode: 'ask', cloneFolder: 'D:/clones' });
   });
 
-  it('ignore a stored value that does not fit', async () => {
-    storage.setItem('tessel.parentMode', 'sideways');
-    const { getLocal } = await load();
-    expect(getLocal().parentMode).toBe('ask');
-  });
-
-  it('keep those keys when written: the old key holds the value, and no entry means the default', async () => {
-    const { setLocal } = await load();
-    setLocal({ parentMode: 'reference', cloneFolder: 'D:/x' });
-    expect(storage.getItem('tessel.parentMode')).toBe('reference');
-    expect(storage.getItem('tessel.projects.cloneFolder')).toBe('D:/x');
-    setLocal({ parentMode: 'ask' });
-    expect(storage.getItem('tessel.parentMode')).toBeNull();
-    expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({});
-  });
-
-  it('store the new fields as one JSON text, only what differs from the default, and refuse what does not fit', async () => {
+  it('store the fields as one JSON text, only what differs from the default, and refuse what does not fit', async () => {
     const { getLocal, setLocal } = await load();
     setLocal({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
     expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
@@ -71,12 +54,12 @@ describe('the local settings', () => {
   it('are not reachable by any command', async () => {
     const { commands } = await import('../core/commands');
     const text = commands.map((c) => `${c.id} ${c.description}`).join(' ');
-    for (const key of ['tessel.local', 'tessel.parentMode', 'tessel.projects.cloneFolder']) expect(text).not.toContain(key);
+    for (const key of ['tessel.local']) expect(text).not.toContain(key);
     // No module of core (where the commands are) or of app (the stores the commands run against) reads the store or its keys.
     const { readdirSync, readFileSync } = await import('node:fs');
     for (const dir of ['src/core', 'src/app']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'localSettings.ts');
-      for (const file of files) expect(readFileSync(`${dir}/${file}`, 'utf8'), `${dir}/${file}`).not.toMatch(/localSettings|tessel\.local|tessel\.parentMode|tessel\.projects\.cloneFolder/);
+      for (const file of files) expect(readFileSync(`${dir}/${file}`, 'utf8'), `${dir}/${file}`).not.toMatch(/localSettings|tessel\.local/);
     }
   });
 });

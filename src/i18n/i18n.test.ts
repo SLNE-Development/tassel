@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { commands } from '../core/commands';
 import { de } from './de';
 import { commandTitles, en } from './en';
-import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import { documentName } from './index';
 
 /** All texts of a dictionary by dotted path. */
@@ -49,38 +48,5 @@ describe('i18n', () => {
     expect(documentName({ name: 'Untitled', filePath: null }, en)).toBe('Untitled');
     expect(documentName({ name: 'Untitled', filePath: 'C:/a/Untitled.tessel' }, de)).toBe('Untitled');
     expect(documentName({ name: 'Untitled house', filePath: null }, de)).toBe('Untitled house');
-  });
-});
-
-describe('dropped content', () => {
-  const texts = (entry: DroppedData) => [de.files.dropped(entry), en.files.dropped(entry)];
-
-  it('is named in German, with singular and plural', () => {
-    expect(de.files.dropped({ kind: 'factory_model' })).toContain('Factory-Modell');
-    expect(de.files.dropped({ kind: 'shot_list', count: 1 })).toBe('Die Kamera-Shotliste (1 Shot) wurde verworfen: Tessel unterstützt keine Shotlisten mehr.');
-    expect(de.files.dropped({ kind: 'shot_list', count: 2 })).toContain('(2 Shots)');
-    expect(de.files.dropped({ kind: 'set_shots', count: 1 })).toContain('(1 Shot)');
-    expect(de.files.dropped({ kind: 'zoom_chain' })).toContain('Zoomkette');
-    expect(de.files.dropped({ kind: 'world' })).toContain('Straßen, Gelände, Wasser, Baublöcke');
-    expect(de.files.dropped({ kind: 'figures', count: 1 })).toContain('(1 Figur)');
-    expect(de.files.dropped({ kind: 'figures', count: 3 })).toContain('(3 Figuren)');
-    expect(de.files.dropped({ kind: 'objects', object: 'particle', removed: true, count: 1, names: ['Rauch'] })).toBe(
-      '1 Partikelobjekt wurde entfernt („Rauch“): Tessel unterstützt keine Partikelsysteme mehr.',
-    );
-    expect(de.files.dropped({ kind: 'objects', object: 'particle', removed: false, count: 1, names: [null] })).toBe(
-      '1 Partikelobjekt bleibt als gewöhnliches Objekt erhalten, weil es eigene Geometrie hat ((ohne Namen)): Tessel unterstützt keine Partikelsysteme mehr.',
-    );
-    expect(de.files.dropped({ kind: 'objects', object: 'set', removed: true, count: 7, names: ['a', 'b', 'c', 'd', 'e'] })).toBe(
-      '7 Set-Einbindungen wurden entfernt („a“, „b“, „c“, „d“, „e“ und 2 weitere): Tessel unterstützt keine Sets mehr.',
-    );
-    expect(de.files.dropped({ kind: 'objects', object: 'set', removed: false, count: 2, names: ['a', 'b'] })).toContain('2 Set-Einbindungen bleiben als gewöhnliche Objekte erhalten, weil sie eigene Geometrie haben');
-  });
-
-  it('is named in English as in the command results', () => {
-    for (const entry of [{ kind: 'zoom_chain' }, { kind: 'figures', count: 2 }] as DroppedData[]) {
-      const [german, english] = texts(entry);
-      expect(english).toBe(describeDropped(entry));
-      expect(german).not.toBe(english);
-    }
   });
 });

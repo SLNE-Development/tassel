@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures, type SkipCode } from './library';
 import { docFormat } from '../formats';
@@ -206,7 +205,7 @@ export const documentCommands = [
     id: 'document.load',
     title: 'Dokument laden',
     description:
-      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId"). A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
+      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
     params: z.object({
       json: z.string(),
       name: z.string().min(1).optional(),
@@ -219,8 +218,7 @@ export const documentCommands = [
       const project = parseProject(p.json);
       const doc = createDoc(p.name ?? project.name, project.state, p.filePath ?? null);
       const loaded = p.unsaved ? { ...doc, dirty: true } : p.filePath ? { ...doc, savedState: doc.state } : doc;
-      const opened = open(ctx, loaded, p.activate, p.locked);
-      return { ...opened, ...reportDropped(ctx.services, project.dropped, { name: opened.name, rewritesFile: true }) };
+      return open(ctx, loaded, p.activate, p.locked);
     },
   }),
 

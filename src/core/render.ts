@@ -141,7 +141,7 @@ export function mergeRenderSettings(base: RenderSettings, patch: RenderSettingsP
 
 /**
  * Settings read from a project file. Never throws: a missing or invalid group or field falls back
- * to its default one by one, so a file from an older or newer version still opens.
+ * to its default one by one, so a partial entry (from a script or MCP client) still opens.
  */
 export function parseRenderSettings(raw: unknown): RenderSettings {
   const input = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};

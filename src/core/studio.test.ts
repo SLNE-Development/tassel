@@ -19,7 +19,7 @@ describe('studio settings', () => {
     expect(studioSettingsSchema.parse(defaultStudioSettings)).toEqual(defaultStudioSettings);
   });
 
-  it('load from files of older versions (no studio group) and repair bad fields one by one', () => {
+  it('load without a studio group and repair bad fields one by one', () => {
     const old = { ...defaultRenderSettings } as Record<string, unknown>;
     delete old.studio;
     expect(parseRenderSettings(old).studio).toEqual(defaultStudioSettings);

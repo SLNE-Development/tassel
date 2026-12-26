@@ -67,7 +67,7 @@ export function createIdSource(random: () => string = () => crypto.randomUUID())
 
 const ids = createIdSource();
 
-/** A new id for a document, object, group, material, ... Ids of older files are shorter and stay valid. */
+/** A new id for a document, object, group, material, ... */
 export const newId = (): string => ids.next();
 
 /** Keeps `newId` away from ids that are already in use (those of an opened file). */

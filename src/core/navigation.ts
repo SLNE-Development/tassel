@@ -15,7 +15,7 @@ export const navButtons = ['middle', 'right'] as const;
 export const navModifiers = ['none', 'shift', 'ctrl', 'alt'] as const;
 export type NavModifier = (typeof navModifiers)[number];
 
-// Every part has a default, so a partial value (from MCP or an old export) is filled in instead of refused.
+// Every part has a default, so a partial value (from MCP or a script) is filled in instead of refused.
 const ownBinding = (button: (typeof navButtons)[number], modifier: NavModifier) =>
   z
     .object({ button: z.enum(navButtons).default(button), modifier: z.enum(navModifiers).default(modifier) })

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { defaultPreferences, migratePreferences, parsePreferences, preferencesSchema, toolRailPositions } from './preferences';
+import { defaultPreferences, parsePreferences, preferencesSchema, toolRailPositions } from './preferences';
 
 describe('shell preferences', () => {
-  it('default to the layout the window had before they existed', () => {
+  it('default to a left tool rail without labels and a status bar', () => {
     expect(defaultPreferences.toolRail).toBe('left');
     expect(defaultPreferences.toolLabels).toBe(false);
     expect(defaultPreferences.statusBar).toBe(true);
@@ -12,7 +12,7 @@ describe('shell preferences', () => {
     expect(defaultPreferences.colouredAxes).toBe(true);
     expect(parsePreferences({ colouredAxes: false }).colouredAxes).toBe(false);
     expect(parsePreferences({ colouredAxes: 'no' }).colouredAxes).toBe(true);
-    expect(parsePreferences(migratePreferences({ theme: 'dark' })).colouredAxes).toBe(true);
+    expect(parsePreferences({ theme: 'dark' }).colouredAxes).toBe(true);
   });
 
   it('accept the three rail positions and nothing else', () => {
@@ -28,8 +28,4 @@ describe('shell preferences', () => {
     expect(parsed.statusBar).toBe(false);
   });
 
-  it('are untouched by the migration of an older stored set', () => {
-    const migrated = parsePreferences(migratePreferences({ theme: 'dark', accentColor: '#e9b949' }));
-    expect([migrated.toolRail, migrated.toolLabels, migrated.statusBar]).toEqual(['left', false, true]);
-  });
 });

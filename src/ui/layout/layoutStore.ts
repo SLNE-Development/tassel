@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { useApp } from '../../app/store';
-import * as migrate from './migrate';
 import * as model from './model';
 import type { DockLayout, DropTarget } from './model';
 import { getPanel, getPanels, usePanelRegistry, type PanelDef } from './registry';
@@ -8,12 +7,8 @@ import { getPanel, getPanels, usePanelRegistry, type PanelDef } from './registry
 // The current dock layout (one per work area), the user's named layouts, and their persistence.
 
 export const STORAGE_KEY = 'tessel.layout.v2';
-/** Version 1. Read once for the migration, never written: an older version finds its layout there after a rollback. */
-export const V1_KEY = 'tessel.layout';
-/** Where unreadable version 2 data is set aside before it is overwritten. */
+/** Where unreadable stored data is set aside before it is overwritten. */
 export const BROKEN_KEY = `${STORAGE_KEY}.broken`;
-/** The timeline's open flag (app/playback.ts), which decided before the timeline was a panel. */
-const TIMELINE_FLAG_KEY = 'tessel.timeline.open';
 /** Longest name of a saved layout. */
 export const MAX_NAME_LENGTH = 40;
 
@@ -121,30 +116,13 @@ function json(text: string | null): unknown {
   }
 }
 
-/** The version 2 data, or null. What cannot be read of it is set aside first, since it gets overwritten. */
+/** The stored data, or null. What cannot be read of it is set aside first, since it gets overwritten. */
 function readStored(): StoredLayouts | null {
   const text = readText(STORAGE_KEY);
   if (text === null) return null;
   const stored = parseStoredLayouts(json(text));
   if (!stored || stored.lost > 0) write(BROKEN_KEY, text);
   return stored;
-}
-
-/** The version 1 data as version 2, or null if there is none. */
-function readV1(): StoredLayouts | null {
-  const raw = json(readText(V1_KEY));
-  if (!isObject(raw)) return null;
-  const flagText = readText(TIMELINE_FLAG_KEY);
-  const flag = flagText === null ? null : flagText === '1';
-  const layout = migrate.parseLayoutV1(raw.layout);
-  const saved = parseEntries(raw.saved, migrate.parseLayoutV1, cleanName).entries;
-  for (const name of Object.keys(saved)) saved[name] = migrate.migrateSavedV1(saved[name], flag);
-  if (!layout && Object.keys(saved).length === 0) return null;
-  const areas: Record<string, DockLayout> = {};
-  const migrated = layout && migrate.migrateCurrentV1(layout, flag, getPanels());
-  if (migrated) for (const area of migrate.V1_AREAS) areas[area] = migrated;
-  const current = typeof raw.current === 'string' && saved[raw.current] ? raw.current : null;
-  return { version: 2, areas, saved, current };
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -291,7 +269,7 @@ function bind(def: PanelDef): () => void {
 let started = false;
 
 /**
- * Loads the stored layouts (migrating version 1 once, else the default), fits them to the registered panels,
+ * Loads the stored layouts (else the default), fits them to the registered panels,
  * and from then on follows the work area, saves every change and places panels registered later. Call once,
  * after the built-in panels are registered.
  */
@@ -299,9 +277,7 @@ export function initLayout(): void {
   if (started) return;
   started = true;
   const panels = getPanels();
-  const existing = readStored();
-  const migrated = existing ? null : readV1();
-  const stored = existing ?? migrated;
+  const stored = readStored();
   const area = useApp.getState().workspace;
   const areas: Record<string, DockLayout> = {};
   for (const [name, entry] of Object.entries(stored?.areas ?? {})) areas[name] = model.reconcile(entry, model.forArea(panels, name));
@@ -310,7 +286,7 @@ export function initLayout(): void {
   useLayout.setState({ area, layout, areas, saved: stored?.saved ?? {}, current: stored?.current ?? null });
 
   const bindings = new Map<PanelDef, () => void>();
-  const attach = (defs: readonly PanelDef[], firstRun: boolean) => {
+  const attach = (defs: readonly PanelDef[]) => {
     for (const [def, unbind] of bindings)
       if (!defs.includes(def)) {
         unbind();
@@ -318,19 +294,13 @@ export function initLayout(): void {
       }
     for (const def of defs) {
       if (!def.binding || bindings.has(def)) continue;
-      // Before there was a stored layout the panel's own flag decided (older versions kept it there); after that the layout does.
+      // The layout decides whether the panel is open.
       const open = def.binding.isOpen();
-      if (!stored && firstRun) {
-        if (open !== model.isPanelOpen(useLayout.getState().layout, def.id)) (open ? openPanel : closePanel)(def.id);
-      } else if (open !== model.isPanelOpen(useLayout.getState().layout, def.id)) def.binding.setOpen(!open);
+      if (open !== model.isPanelOpen(useLayout.getState().layout, def.id)) def.binding.setOpen(!open);
       bindings.set(def, bind(def));
     }
   };
-  attach(panels, true);
-  // Those flags knew no work areas: what they changed applies in all of them.
-  const fresh = useLayout.getState().layout;
-  if (!stored && !pristine.has(fresh)) useLayout.setState({ areas: Object.fromEntries(migrate.V1_AREAS.filter((name) => name !== area).map((name) => [name, fresh])) });
-  if (migrated) write(STORAGE_KEY, serializeLayouts(useLayout.getState()));
+  attach(panels);
 
   usePanelRegistry.subscribe((s, previous) => {
     if (s.panels === previous.panels) return;
@@ -338,7 +308,7 @@ export function initLayout(): void {
       layout: pristine.has(state.layout) ? defaultFor(state.area) : model.reconcile(state.layout, model.forArea(s.panels, state.area)),
       areas: Object.fromEntries(Object.entries(state.areas).map(([name, entry]) => [name, model.reconcile(entry, model.forArea(s.panels, name))])),
     }));
-    attach(s.panels, false);
+    attach(s.panels);
   });
   useApp.subscribe((s, previous) => {
     if (s.workspace !== previous.workspace) showArea(s.workspace);

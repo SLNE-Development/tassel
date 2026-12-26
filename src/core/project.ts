@@ -11,15 +11,14 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
 import { alphaFields, materialFields, repairMaterials, textureProblem, withoutAlphaDefaults } from './materials';
 import { parseRenderSettings } from './render';
 import { repairParents } from './hierarchy';
 import { metaSchema } from './meta';
 import { newId, reserveIds } from './state';
-import { noRepairs, repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
+import { MIN_SCALE } from './transformMath';
 import { blendModes, docFormats, emptyDisplays, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
@@ -46,7 +45,7 @@ const textureSchema = z
     data: z.string(),
     width: z.number(),
     height: z.number(),
-    // Paint layers, bottom first. Files written before texture painting existed have none.
+    // Paint layers, bottom first. Absent on a texture that was never painted.
     layers: z
       .array(
         z.object({
@@ -61,7 +60,7 @@ const textureSchema = z
       .optional(),
     // Minecraft documents only: where the texture lives in a resource pack.
     java: javaTextureRefSchema.optional(),
-    // Linked to a texture library file (core/textureLibrary.ts); files written before the library have none.
+    // Linked to a texture library file (core/textureLibrary.ts); absent on a texture of its own.
     link: textureLinkSchema.optional(),
     // Flipbook animation (a vertical strip of square frames).
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
@@ -147,7 +146,7 @@ const projectSchema = z.object({
   format: z.literal('tessel'),
   version: z.literal(1),
   name: z.string(),
-  // The kind of document (core/formats.ts). Files written before formats existed are free models.
+  // The kind of document (core/formats.ts). Free models leave it out.
   documentFormat: z.enum(docFormats).default('free'),
   // Minecraft Java model settings, present in minecraft_java documents.
   java: javaSettingsSchema.optional(),
@@ -159,11 +158,11 @@ const projectSchema = z.object({
       transform: z.object({ position: vec3, rotation: vec3, scale: vec3 }),
       // Placed assets (and instance sets of assets) leave their mesh out: it is the asset's (see `assets`).
       mesh: polyMeshSchema.optional(),
-      // Metadata, asset reference and instance set (core/meta.ts, core/assets, core/instances); older files have none.
+      // Metadata, asset reference and instance set (core/meta.ts, core/assets, core/instances); absent when unused.
       meta: metaSchema.optional(),
       asset: assetRefSchema.optional(),
       instances: instanceSetSchema.optional(),
-      // Parent object and empties (core/hierarchy.ts); older files have none. Values that make no sense never reject a file.
+      // Parent object and empties (core/hierarchy.ts); absent when unused. Values that make no sense never reject a file.
       parentId: z.string().optional().catch(undefined),
       inheritScale: z.boolean().optional().catch(undefined),
       empty: z.object({ display: z.enum(emptyDisplays), size: z.number().finite().positive() }).optional().catch(undefined),
@@ -171,7 +170,7 @@ const projectSchema = z.object({
       armature: z.unknown().optional(),
       skin: z.unknown().optional(),
       parentBone: z.string().optional().catch(undefined),
-      // Added after the first version of the format; older files simply lack them.
+      // Defaults for minimal JSON (scripts, MCP clients) that leaves them out.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
       ...shadingSchema,
@@ -181,7 +180,7 @@ const projectSchema = z.object({
       cuboid: cuboidSchema.optional(),
     }),
   ),
-  // In sibling order (DocState.groupOrder). Files written before groups existed have none.
+  // In sibling order (DocState.groupOrder). Optional in minimal JSON.
   groups: z
     .array(
       z.object({
@@ -192,18 +191,18 @@ const projectSchema = z.object({
       }),
     )
     .default([]),
-  // Files written before materials existed have neither.
+  // Optional in minimal JSON.
   materials: z.array(materialSchema).default([]),
   textures: z.array(textureSchema).default([]),
-  // Render settings (core/render.ts), read leniently field by field. Files written before rendering existed have none.
+  // Render settings (core/render.ts), read leniently field by field. Only documents with changed settings carry it.
   render: z.unknown().optional(),
-  // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
+  // Keyframe animation (core/animation.ts). Documents without one have none.
   animation: animationSchema.optional(),
   // The clips next to the active one (`animation`), see core/clips.ts. Absent with one clip.
   clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string(), animationSchema).default({}) }).optional(),
   // The object whose movement is the root motion of the clips (scene.set_root); read leniently, see `readRootObject`.
   rootObject: z.unknown().optional(),
-  // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
+  // Assets placed in the document and named areas (core/assets, core/scatter); absent when unused.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
 });
@@ -236,7 +235,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     format: 'tessel',
     version: 1,
     name: doc.name,
-    // Free documents leave the key out, so their files stay exactly as before formats existed.
+    // Free documents leave the key out (it defaults to free).
     ...(doc.state.format && doc.state.format !== 'free' ? { documentFormat: doc.state.format } : {}),
     ...(doc.state.java ? { java: doc.state.java } : {}),
     objects,
@@ -251,34 +250,47 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
-  return JSON.stringify(project);
+  return JSON.stringify(project, finiteNumbers);
 }
 
 /**
- * Parses and validates a project file. Throws with a readable message if it is not valid. `dropped` is the
- * removed data of the file that the state no longer has (core/removedFeatures.ts), `warnings` the same in English.
+ * JSON.stringify replacer: transforms and animation key values are plain JSON numbers, and commands can push
+ * them past the double range (1e308 + 1e308). JSON would write null for that and the loader refuses null, so
+ * no file may ever carry a non-finite number: infinities clamp to the largest finite double, NaN becomes 0 -
+ * except on an axis of a scale key (`scale: [{ frame, value, interpolation }]`): the loader refuses 0 in an
+ * object's scale key, so there NaN becomes MIN_SCALE (valid for bone and instance scale keys as well).
  */
-export function parseProject(json: string): { name: string; state: DocState; dropped: DroppedData[]; warnings: string[] } {
+function finiteNumbers(key: string, value: unknown): unknown {
+  if (key === 'scale' && Array.isArray(value)) return value.map(scaleKeyWithoutNaN);
+  if (typeof value !== 'number' || Number.isFinite(value)) return value;
+  if (Number.isNaN(value)) return 0;
+  return value > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE;
+}
+
+/** A scale key with its NaN axes set to MIN_SCALE; anything else (a static scale's number) is returned as it is. */
+function scaleKeyWithoutNaN(entry: unknown): unknown {
+  if (typeof entry !== 'object' || entry === null || !('frame' in entry) || !('value' in entry) || !Array.isArray(entry.value)) return entry;
+  return { ...entry, value: entry.value.map((s: unknown) => (Number.isNaN(s) ? MIN_SCALE : s)) };
+}
+
+/**
+ * Parses and validates a project file. Throws with a readable message if it is not valid.
+ */
+export function parseProject(json: string): { name: string; state: DocState } {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
     throw new Error('File is not valid JSON');
   }
-  // Before anything reads the content, so a removed document type is named instead of failing validation.
-  assertNoRemovedFeatures(raw);
-  const kept = dropRemovedData(raw);
-  raw = kept.raw;
   // Skin weights are taken out before the mesh is expanded and validated: they are read on their own and never reject a file.
   const weightsRaw = Array.isArray((raw as { objects?: unknown })?.objects) ? (raw as { objects: unknown[] }).objects.map(rawWeights) : [];
-  const repairs = noRepairs();
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
-    raw = expandCompact(raw, repairs);
+    raw = expandCompact(raw);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  repairFileValues(raw, repairs);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -341,10 +353,8 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const dropped = [...kept.dropped, ...repairedData(repairs)];
   return {
     name: parsed.data.name,
-    dropped, warnings: dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,

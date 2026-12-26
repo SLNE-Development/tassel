@@ -832,7 +832,7 @@ async fn read_checkpoint(path: &str) -> Checkpoint {
     }
     _ => HashMap::new(),
   };
-  // A checkpoint of an older version has neither: it only knows what ran before "resumeFrom".
+  // A checkpoint without them (partly written or hand-made) has neither: it only knows what ran before "resumeFrom".
   let reached = root
     .remove("reached")
     .and_then(|value| value.as_u64())

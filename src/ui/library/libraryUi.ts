@@ -37,16 +37,6 @@ export function droppedTexture(event: { dataTransfer: DataTransfer | null }): Dr
   return location ? { location, source: source ?? '' } : null;
 }
 
-const PANEL_KEY = 'tessel.library.open';
-
-function stored(key: string): string | null {
-  try {
-    return globalThis.localStorage?.getItem(key) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export interface LibraryUiState {
   panelOpen: boolean;
   /** 'all' or a source id. */
@@ -65,7 +55,7 @@ export interface LibraryUiState {
 }
 
 export const useLibraryUi = create<LibraryUiState>(() => ({
-  panelOpen: stored(PANEL_KEY) === '1',
+  panelOpen: false,
   source: 'all',
   namespace: null,
   folder: null,
@@ -78,11 +68,6 @@ export const useLibraryUi = create<LibraryUiState>(() => ({
 
 export function setLibraryPanelOpen(open: boolean): void {
   useLibraryUi.setState({ panelOpen: open });
-  try {
-    globalThis.localStorage?.setItem(PANEL_KEY, open ? '1' : '0');
-  } catch {
-    // Remembering the panel state is a convenience only.
-  }
   if (open) void refreshLibrary(false);
 }
 

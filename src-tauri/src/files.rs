@@ -460,23 +460,9 @@ pub fn java_texture_candidates(model_path: &Path, location: &str) -> Vec<std::pa
   candidates
 }
 
-/// For a `<model>.factory.json` path (any case): the file name of the model it belongs to, `<model>.json`.
-/// Such files hold machine data that Tessel does not support; they are neither opened nor written.
-pub fn factory_model_name(path: &str) -> Option<String> {
-  const SUFFIX: &str = ".factory.json";
-  if !path.to_ascii_lowercase().ends_with(SUFFIX) {
-    return None;
-  }
-  let name = Path::new(path).file_name()?.to_string_lossy();
-  Some(format!("{}.json", &name[..name.len() - SUFFIX.len()]))
-}
-
 /// Reads a Minecraft Java model and the PNG images of its textures that can be found (see
 /// `java_texture_candidates`). Returns `{ json, images: { location: { data, width, height } }, missing }`.
 pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
-  if let Some(model) = factory_model_name(path) {
-    return Err(format!("\"{path}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"{model}\" instead."));
-  }
   let bytes = read_bytes_capped(path, MAX_JAVA_MODEL_BYTES, "open").await?;
   let json = decode_text_capped(&bytes, MAX_JAVA_MODEL_BYTES).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
   let model: serde_json::Value =
@@ -944,31 +930,6 @@ mod tests {
       assert!(read["json"].as_str().unwrap().contains("block/nope"));
       std::fs::remove_dir_all(&dir).unwrap();
     });
-  }
-
-  #[test]
-  fn factory_sidecars_are_refused_as_models() {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    runtime.block_on(async {
-      let dir = std::env::temp_dir().join(format!("tessel-sidecar-{}", std::process::id()));
-      std::fs::create_dir_all(&dir).unwrap();
-      std::fs::write(dir.join("gear.json"), "{}").unwrap();
-      std::fs::write(dir.join("gear.factory.json"), r#"{"schema_version":1}"#).unwrap();
-
-      let sidecar = dir.join("gear.factory.json").to_string_lossy().into_owned();
-      let message = read_java_model_file(sidecar.clone()).await.unwrap_err();
-      assert_eq!(
-        message,
-        format!("\"{sidecar}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"gear.json\" instead.")
-      );
-
-      // The model next to it is read as a plain model.
-      let read = read_java_model_file(dir.join("gear.json").to_string_lossy().into_owned()).await.unwrap();
-      assert_eq!(read, serde_json::json!({ "json": "{}", "images": {}, "missing": [] }));
-      std::fs::remove_dir_all(&dir).unwrap();
-    });
-    assert_eq!(factory_model_name("/x/Gear.Factory.JSON").as_deref(), Some("Gear.json"));
-    assert_eq!(factory_model_name("/x/factory.json"), None);
   }
 
   #[test]

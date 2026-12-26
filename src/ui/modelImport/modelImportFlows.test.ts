@@ -6,16 +6,6 @@ import { openDroppedFiles } from './modelImportFlows';
 describe('dropped files', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('refuses the .factory.json of a factory model instead of opening an empty model', async () => {
-    const add = vi.spyOn(toastManager, 'add');
-    const before = Object.keys(useApp.getState().docs);
-    await openDroppedFiles([new File(['{}'], 'gear.factory.json')]);
-    expect(Object.keys(useApp.getState().docs)).toEqual(before);
-    expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'error', description: '"gear.factory.json" is the machine data of a factory model, which Tessel no longer supports. Open the model "gear.json" instead.' }),
-    );
-  });
-
   it('says why an item definition cannot be opened instead of opening an empty model', async () => {
     const add = vi.spyOn(toastManager, 'add');
     const before = Object.keys(useApp.getState().docs);

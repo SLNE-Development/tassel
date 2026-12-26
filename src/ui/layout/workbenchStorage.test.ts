@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as model from './model';
 import type { DockLayout, PanelDefaults } from './model';
 
-// Stored layouts of before the workbench, read the way the app reads them (`initLayout`, with the panels as the app registers them).
+// Stored layouts, read the way the app reads them (`initLayout`, with the panels as the app registers them).
 
 class MemoryStorage {
   data = new Map<string, string>();
@@ -35,7 +35,6 @@ async function start() {
 }
 
 const tabs = (layout: DockLayout, side: 'left' | 'right') => layout[side].map((c) => c.groups.map((g) => g.panels));
-const place = (side: string, id: string, width: number) => ({ side, columnId: id, columnIndex: 0, groupId: id, groupIndex: 0, width });
 
 /** The panels as the dock PR registered them: the outliner over the properties in one column, assets closed on their own. */
 function dockDefaults(defs: PanelDefaults[]): PanelDefaults[] {
@@ -50,19 +49,8 @@ function dockDefaults(defs: PanelDefaults[]): PanelDefaults[] {
     });
 }
 
-const v1Group = (id: string, panels: string[], weight: number) => ({ id, panels, active: panels[0], weight, collapsed: false });
-const v1 = (groups: ReturnType<typeof v1Group>[], width = 272) => ({
-  version: 1,
-  left: [],
-  right: [{ id: 'sidebar', width, groups }],
-  closed: { assets: place('left', 'assets', 260), library: place('left', 'library', 272), projects: place('left', 'projects', 248) },
-  known: ['outliner', 'properties', 'paint', 'pixel', 'display', 'library', 'projects', 'assets'],
-});
-
 describe('stored layouts', () => {
-  it('give an untouched version 1 layout the new default, and store nothing for it', async () => {
-    const untouched = v1([v1Group('top', ['outliner'], 2), v1Group('bottom', ['properties', 'paint', 'pixel', 'display'], 3)]);
-    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: untouched, saved: {}, current: null }));
+  it('start with the default layout when nothing is stored, and store nothing for it', async () => {
     const s = await start();
     const layout = s.useLayout.getState().layout;
     expect(tabs(layout, 'left')).toEqual([[['outliner'], ['materials', 'assets']]]);
@@ -70,21 +58,7 @@ describe('stored layouts', () => {
     expect(JSON.parse(storage.getItem('tessel.layout.v2') ?? '{"areas":{}}').areas).toEqual({});
   });
 
-  it('keep a changed version 1 layout and add mesh and material as tabs, materials closed beside the closed assets', async () => {
-    const changed = v1([v1Group('top', ['outliner'], 2), v1Group('mine', ['library'], 1), v1Group('bottom', ['properties', 'paint', 'pixel', 'display'], 3)], 300);
-    delete (changed.closed as Record<string, unknown>).library;
-    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: changed, saved: {}, current: null }));
-    const s = await start();
-    for (const area of ['modeling', 'uv', 'paint', 'display']) {
-      s.showArea(area);
-      const layout = s.useLayout.getState().layout;
-      expect(layout.right[0].width).toBe(300);
-      expect(tabs(layout, 'right')).toEqual([[['outliner'], ['library'], ['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
-      expect(layout.closed.materials).toEqual(layout.closed.assets);
-    }
-  });
-
-  it('keep every work area of a version 2 layout and add the panels to each', async () => {
+  it('keep every work area of a stored layout and add the panels to each', async () => {
     const { defs } = await start();
     vi.resetModules();
     const old = dockDefaults(defs);
@@ -110,10 +84,10 @@ describe('stored layouts', () => {
   });
 
   it('give the Animation and Render areas their own defaults, behind the arrangement the user keeps in the others', async () => {
-    const changed = v1([v1Group('top', ['outliner'], 2), v1Group('mine', ['library'], 1), v1Group('bottom', ['properties', 'paint', 'pixel', 'display'], 3)], 300);
-    delete (changed.closed as Record<string, unknown>).library;
-    storage.setItem('tessel.layout', JSON.stringify({ version: 1, layout: changed, saved: {}, current: null }));
-    storage.setItem('tessel.timeline.open', '0');
+    const first = await start();
+    vi.resetModules();
+    const modeling = model.closePanel(model.defaultLayout(first.defs, 'modeling'), 'timeline');
+    storage.setItem('tessel.layout.v2', JSON.stringify({ version: 2, areas: { modeling }, saved: {}, current: null }));
     const s = await start();
     const { useLayout } = s;
     const front = (id: string) => model.locatePanel(useLayout.getState().layout, id)?.group.active;
@@ -137,7 +111,7 @@ describe('stored layouts', () => {
     expect(model.isPanelOpen(useLayout.getState().layout, 'timeline')).toBe(true);
     // Nothing about the two new areas is stored until the user changes them.
     vi.advanceTimersByTime(300);
-    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas).sort()).toEqual(['display', 'modeling', 'paint', 'uv']);
+    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas).sort()).toEqual(['modeling']);
   });
 
   it('has the render panel behind the others in modelling, in free documents only', async () => {

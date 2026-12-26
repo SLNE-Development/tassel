@@ -1010,7 +1010,7 @@ describe('project files', () => {
     expect(file.textures).toEqual([]);
   });
 
-  it('loads files written before materials existed', () => {
+  it('loads a file without materials', () => {
     const { state: loaded } = parseProject(project({ objects: [object('a'), object('b')] }));
     expect(loaded.materials).toEqual({});
     expect(loaded.textures).toEqual({});
@@ -1060,7 +1060,6 @@ describe('project files', () => {
 
   it('rejects invalid textures with a readable message', () => {
     const load = (overrides: Record<string, unknown>) => () => parseProject(project({ textures: [fileTexture('t', { name: 'Holz', ...overrides })] }));
-    // What earlier versions could save is repaired instead (fileImages.test.ts).
     const invalid = /^Not a valid Tessel file: /;
     expect(load({ mimeType: 'image/gif' })).toThrow(invalid);
     expect(load({ data: undefined })).toThrow(invalid);

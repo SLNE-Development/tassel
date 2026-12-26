@@ -3,9 +3,12 @@ import { useT } from '../../i18n';
 import { UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
+import { ShadingMenuButton } from '../ViewportHead';
 import { MAX_WEIGHT_BRUSH, MIN_WEIGHT_BRUSH, setWeightSize, setWeightStrength, useWeightPaint } from './weightStore';
 
 const done = Promise.resolve();
+
+const Divider = () => <div aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line-strong" />;
 
 /** The options of the weight brush over the viewport: size, strength and mirroring (the mode and the bone are in the panel). */
 export function WeightOptions() {
@@ -46,6 +49,9 @@ export function WeightOptions() {
             {t.mirror}
           </button>
         </Tip>
+        {/* The shading of the view stays reachable here, where the viewport head is not shown. */}
+        <Divider />
+        <ShadingMenuButton />
       </div>
     </div>
   );

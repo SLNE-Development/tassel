@@ -1,13 +1,11 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { densityValues, fontStacks } from '../core/appearance';
-import { migratePreferences, parsePreferences, type Preferences } from '../core/preferences';
+import { parsePreferences, type Preferences } from '../core/preferences';
 import { findTheme, resolveTheme, type ResolvedTheme } from '../core/themes';
 import { useApp } from './store';
 
 const STORAGE_KEY = 'tessel.preferences.v2';
-/** Where the version without themes kept them: read once, never written, so that version still finds its own. */
-const OLD_STORAGE_KEY = 'tessel.preferences';
 /** What index.html paints the blank window with before the app has loaded. */
 const FIRST_PAINT_KEY = 'tessel.first_paint';
 
@@ -114,15 +112,10 @@ function save(preferences: Preferences): void {
   }
 }
 
-/** The saved preferences; on the first start with themes, those of the version before. */
+/** The saved preferences, or null when none are stored. */
 function load(): Preferences | null {
   const stored = read(STORAGE_KEY);
-  if (stored !== undefined) return parsePreferences(stored);
-  const old = read(OLD_STORAGE_KEY);
-  if (old === undefined) return null;
-  const migrated = parsePreferences(migratePreferences(old));
-  save(migrated);
-  return migrated;
+  return stored === undefined ? null : parsePreferences(stored);
 }
 
 /**

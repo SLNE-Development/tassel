@@ -1,12 +1,12 @@
 // Compact encoding of the bulky parts of project files: meshes and instance transforms as base64 typed arrays
 // instead of JSON number arrays. Used by `serializeProject(doc, { compact: true })` (what file saves write);
-// `parseProject` reads both forms, so files written before this existed open unchanged. DOM-free.
+// `parseProject` reads both forms (the plain form is what `serializeProject` writes without `compact`). DOM-free.
 //
 // Mesh:      { "$m": 1, "p": <float32 xyz>, "f": <uint16|uint32 indices>, "i": 16|32, "n": <uint8 corner counts> | 3 | 4, "uv"?: <float32>,
 //              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
-import type { Repairs } from './fileRepair';
+// Values beyond the float32 range are clamped when written (NaN becomes 0), so a saved file never holds infinity.
 import { repairWeights } from './rig/weights';
 import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
 
@@ -45,8 +45,17 @@ function fromBase64<T>(base64: unknown, make: (buffer: ArrayBuffer) => T, size: 
 /** A float32 value back as the shortest decimal with 7 significant digits. */
 const tidy = (v: number) => (v === 0 ? 0 : Number(v.toPrecision(7)));
 
+/**
+ * The largest magnitude written: the float32 nearest to the 7 digits `tidy` reads back, so that a value at the limit
+ * survives save -> load -> save unchanged. Larger values would be stored as infinity, which no file may hold.
+ */
+const FLOAT_LIMIT = Math.fround(3.402823e38);
+
+/** A value that float32 can hold: out-of-range values are clamped, NaN becomes 0. */
+const finite32 = (v: number) => (Number.isNaN(v) ? 0 : Math.max(-FLOAT_LIMIT, Math.min(FLOAT_LIMIT, v)));
+
 function floats(values: readonly number[]): string {
-  return toBase64(Float32Array.from(values));
+  return toBase64(Float32Array.from(values, finite32));
 }
 
 function readFloats(base64: unknown, what: string): number[] {
@@ -156,14 +165,8 @@ export function readWeights(raw: unknown, vertexCount: number): MeshWeights | un
 }
 
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */
-export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): PolyMesh {
-  // A coordinate too large for float32 was stored as infinity, which no mesh may hold.
-  const finite = (v: number) => {
-    if (Number.isFinite(v)) return v;
-    if (repairs) repairs.numbers++;
-    return 0;
-  };
-  const positions = readFloats(value.p, 'mesh positions').map(finite);
+export function decodeMesh(value: Record<string, unknown>): PolyMesh {
+  const positions = readFloats(value.p, 'mesh positions');
   const wide = value.i === 32;
   const indices = readIndices(value.f, wide, 'mesh faces');
   const counts: number[] | number =
@@ -189,7 +192,7 @@ export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): P
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
-  const flat = readFloats(value.uv, 'mesh uvs').map(finite);
+  const flat = readFloats(value.uv, 'mesh uvs');
   const uvs: number[][] = [];
   let at = 0;
   for (const face of faces) {
@@ -211,9 +214,9 @@ export function encodeItems(items: readonly InstanceItem[]): Record<string, unkn
   const hidden: number[] = [];
   const meta: Record<string, unknown> = {};
   items.forEach((item, n) => {
-    data.set(item.position, n * 9);
-    data.set(item.rotation, n * 9 + 3);
-    data.set(item.scale, n * 9 + 6);
+    data.set(item.position.map(finite32), n * 9);
+    data.set(item.rotation.map(finite32), n * 9 + 3);
+    data.set(item.scale.map(finite32), n * 9 + 6);
     if (item.visible === false) hidden.push(n);
     if (item.meta) meta[n] = item.meta;
   });
@@ -248,13 +251,13 @@ export function decodeItems(value: Record<string, unknown>): unknown[] {
  * Turns the compact parts of a parsed project file back into the plain JSON form, in place on a copy of the
  * affected entries: meshes of objects and assets, and instance items. Malformed compact data throws.
  */
-export function expandCompact(raw: unknown, repairs?: Repairs): unknown {
+export function expandCompact(raw: unknown): unknown {
   if (typeof raw !== 'object' || raw === null) return raw;
   const project = raw as Record<string, unknown>;
   const expandObject = (obj: unknown): unknown => {
     if (typeof obj !== 'object' || obj === null) return obj;
     let o = obj as Record<string, unknown>;
-    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh, repairs) };
+    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh) };
     const set = o.instances as Record<string, unknown> | undefined;
     if (set && typeof set === 'object' && isCompactInstances(set.items)) o = { ...o, instances: { ...set, items: decodeItems(set.items) } };
     return o;

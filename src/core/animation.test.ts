@@ -125,7 +125,7 @@ describe('interpolation between keys', () => {
     expect(at(5).transform.rotation).toBe(rest.rotation);
     // Visibility switches at its keys; before the first key the static flag applies (holdBefore defaults to false).
     expect([0, 4.9, 5, 9.9, 10, 19.9, 20, 99].map((f) => at(f).visible)).toEqual([true, true, false, false, true, true, false, false]);
-    // With holdBefore the first value holds before the first key (the rule before version 2).
+    // With holdBefore the first value holds before the first key.
     const held = { ...track, holdBefore: { visible: true } };
     expect([0, 4.9, 5].map((f) => evaluateTrack(held, rest, true, f).visible)).toEqual([false, false, false]);
     // Without visibility keys the static flag is used.
@@ -188,22 +188,17 @@ describe('project files', () => {
     expect(parseProject(JSON.stringify(json)).state.animation!.tracks.a).toEqual({ visible: [key(5, false, 'step')] });
   });
 
-  it('files from before version 2 keep their look: the first visibility value holds where it differs from the static flag', () => {
-    const old = (visible: boolean, frame: number, value: boolean) => {
-      const json = JSON.parse(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(frame, value, 'step')] } } }, visible));
-      delete json.animation.version;
-      return parseProject(JSON.stringify(json)).state;
+  it('read an entry without a version by the current rules and refuse any other version', () => {
+    const entry = (edit: (animation: Record<string, unknown>) => void) => {
+      const json = JSON.parse(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(20, false, 'step')] } } }));
+      edit(json.animation);
+      return JSON.stringify(json);
     };
-    // Static visible, one "hidden" key at 20: used to be hidden from frame 0, and still is.
-    const hidden = old(true, 20, false);
-    expect(hidden.animation!.tracks.a.holdBefore).toEqual({ visible: true });
-    expect(animatedState(hidden, 0).objects.a.visible).toBe(false);
-    // Where the old and the new rule agree nothing is added.
-    expect(old(false, 20, false).animation!.tracks.a.holdBefore).toBeUndefined();
-    expect(old(true, 0, false).animation!.tracks.a.holdBefore).toBeUndefined();
-    // Statically hidden, one "shown" key at 20: used to be shown from frame 0.
-    const shown = old(false, 20, true);
-    expect(animatedState(shown, 0).objects.a.visible).toBe(true);
+    // Static visible, one "hidden" key at 20: shown until frame 20 (holdBefore defaults to false for visibility).
+    const absent = parseProject(entry((a) => delete a.version)).state;
+    expect(absent.animation!.tracks.a.holdBefore).toBeUndefined();
+    expect(animatedState(absent, 0).objects.a.visible).toBe(true);
+    for (const version of [1, 3]) expect(() => parseProject(entry((a) => (a.version = version)))).toThrow('Not a valid Tessel file');
   });
 
   it('round-trip the camera keys and the write log', () => {
@@ -220,20 +215,11 @@ describe('project files', () => {
     expect(parsed.writes).toEqual([animation.writes![0]]);
   });
 
-  it('open with write ranges outside the frame range, cut off or dropped', () => {
+  it('refuse write ranges outside the frame range', () => {
     const write = (from: number, to: number) => ({ id: 'a', channel: 'scale' as const, from, to, by: 'anim.add_motion' });
-    const parsed = parseProject(
-      fileOf({
-        ...defaultAnimation(),
-        writes: [write(-12, 12), write(-20, -5), write(8, 2), write(-3, 0), write(999_000, 1_000_050), write(1_000_001, 1_000_020)],
-      }),
-    ).state.animation!;
-    expect(parsed.writes).toEqual([write(0, 12), write(0, 0), write(999_000, 1_000_000)]);
-    const emptied = parseProject(fileOf({ ...defaultAnimation(), writes: [write(-20, -5)] })).state.animation!;
-    expect(emptied).not.toHaveProperty('writes');
-    // Only writes are repaired; a key outside the range is still refused.
     expect(() => parseProject(fileOf({ ...defaultAnimation(), tracks: { a: { visible: [key(-1, true)] } } }))).toThrow('Not a valid Tessel file');
-    expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(0.5, 3)] }))).toThrow('Not a valid Tessel file');
+    for (const [from, to] of [[-12, 12], [8, 1_000_001], [0.5, 3]]) expect(() => parseProject(fileOf({ ...defaultAnimation(), writes: [write(from, to)] }))).toThrow('Not a valid Tessel file');
+    expect(parseProject(fileOf({ ...defaultAnimation(), writes: [write(0, 1_000_000)] })).state.animation!.writes).toEqual([write(0, 1_000_000)]);
   });
 });
 
