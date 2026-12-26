@@ -1,6 +1,7 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
 import { clipName, orderedClips, pickClips } from '../core/clips';
+import { materialAlpha } from '../core/materials';
 import { rootBonesOf } from '../core/rig/model';
 import { uniqueName } from '../core/state';
 import type { Animation, DocState, Material, Texture } from '../core/types';
@@ -79,6 +80,27 @@ class Buffer {
 }
 
 /**
+ * A material's transparency and sides in glTF's words. The factor's alpha is written in every mode, so that
+ * a stored opacity comes back even while the material is opaque (which ignores it, here as in glTF).
+ * Faces of cuboid elements are cut out like pixel art and seen from their front only, whose two sides
+ * would otherwise flicker.
+ */
+function writeTransparency(out: Json, pbr: Json, material: Material, pixelated: boolean, oneSided: boolean) {
+  const alpha = materialAlpha(material);
+  (pbr.baseColorFactor as number[])[3] = alpha.opacity;
+  out.doubleSided = !oneSided && alpha.doubleSided;
+  if (pixelated) {
+    out.alphaMode = 'MASK';
+    out.alphaCutoff = 0.1;
+  } else if (alpha.mode === 'mask') {
+    out.alphaMode = 'MASK';
+    out.alphaCutoff = alpha.cutoff;
+  } else if (alpha.mode === 'blend') {
+    out.alphaMode = 'BLEND';
+  }
+}
+
+/**
  * Builds the glTF document. Conventions: our UVs have v up, glTF has v down, so v is written as 1 - v and
  * images stay as they are. Metallic and roughness maps are packed into one image (G = roughness,
  * B = metallic) because glTF has a single slot for both; all other textures keep their original file bytes.
@@ -141,16 +163,12 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
       metallicFactor: material.metallic,
       roughnessFactor: material.roughness,
     };
-    // Double-sided, as the editor draws surfaces; not the faces of elements, whose two sides would flicker.
-    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: !oneSided };
+    const out: Json = { name: material.name, pbrMetallicRoughness: pbr, doubleSided: true };
     // The stand-in for "no material" (other applications show the clay look); the importer takes it as none.
     if (material === fallbackMaterial) out.extras = { tessel: { noMaterial: true } };
     const baseColor = map('baseColor');
     if (baseColor) pbr.baseColorTexture = { index: plain(baseColor, pixelated ? PIXEL_SAMPLER : SMOOTH_SAMPLER) };
-    if (pixelated) {
-      out.alphaMode = 'MASK';
-      out.alphaCutoff = 0.1;
-    }
+    writeTransparency(out, pbr, material, pixelated, oneSided);
     const roughness = map('roughness');
     const metallic = map('metallic');
     if (roughness || metallic) {

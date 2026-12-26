@@ -1,8 +1,8 @@
 // Pure helpers for materials and textures (see `Material` / `Texture` in types.ts).
 import { z } from 'zod';
 import { base64ImageSize } from './imageInfo';
-import { textureSlots } from './types';
-import type { Material, SceneObject, Texture, TextureSlot } from './types';
+import { alphaModes, textureSlots } from './types';
+import type { AlphaMode, Material, SceneObject, Texture, TextureSlot } from './types';
 
 export const defaultMaterial: Omit<Material, 'id' | 'name'> = {
   baseColor: '#b9b5ae',
@@ -23,6 +23,69 @@ export const materialFields = {
   emissiveStrength: z.number().min(0).max(100),
   normalScale: z.number().min(0).max(10).describe('Strength of the normal map'),
 };
+
+/** The transparency fields, all optional. Apart from `materialFields`, which every stored material has. */
+export const alphaFields = {
+  alphaMode: z.enum(alphaModes).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  alphaCutoff: z.number().min(0).max(1).optional(),
+  doubleSided: z.boolean().optional(),
+};
+
+type AlphaValues = Pick<Material, keyof typeof alphaFields>;
+
+const alphaDefaults: Required<AlphaValues> = { alphaMode: 'opaque', opacity: 1, alphaCutoff: 0.5, doubleSided: true };
+
+/**
+ * The material without transparency fields that hold their default (or undefined), so that documents without
+ * transparency are written as before, and with the others in one order, so that saving gives the same text
+ * whatever order they were set in. Everything that stores a material goes through this. The same object if
+ * there is nothing to change.
+ */
+export function withoutAlphaDefaults<T extends AlphaValues>(material: T): T {
+  const keys = Object.keys(alphaDefaults) as (keyof AlphaValues)[];
+  const kept = keys.filter((key) => material[key] !== undefined && material[key] !== alphaDefaults[key]);
+  const present = Object.keys(material).filter((key) => (keys as string[]).includes(key));
+  if (present.join() === kept.join()) return material;
+  const result: Record<string, unknown> = { ...(material as Record<string, unknown>) };
+  for (const key of keys) delete result[key];
+  for (const key of kept) result[key] = material[key];
+  return result as T;
+}
+
+export interface MaterialAlpha {
+  mode: AlphaMode;
+  opacity: number;
+  cutoff: number;
+  doubleSided: boolean;
+  /**
+   * 'mask': shown where the image's alpha (1 without an image) >= threshold; the opacity is folded in.
+   * 0 = everything, 2 = nothing. 0 in the other modes. Compare with `alpha > alphaTestFor(threshold)`, as the
+   * renderers do: the division can end a hair above an alpha that is exactly on the cutoff.
+   */
+  threshold: number;
+  /** A cutout that shows nothing (threshold > 1). A blended surface with opacity 0 does not count: it stays clickable. */
+  hidden: boolean;
+}
+
+/** The transparency of a material with the defaults filled in. `opacity` and `cutoff` are given in every mode. */
+export function materialAlpha(material: AlphaValues): MaterialAlpha {
+  const mode = material.alphaMode ?? alphaDefaults.alphaMode;
+  const opacity = material.opacity ?? alphaDefaults.opacity;
+  const cutoff = material.alphaCutoff ?? alphaDefaults.alphaCutoff;
+  const doubleSided = material.doubleSided ?? alphaDefaults.doubleSided;
+  // A cutoff of 0 shows everything, even at opacity 0.
+  const threshold = mode !== 'mask' || cutoff <= 0 ? 0 : opacity <= 0 ? 2 : Math.min(cutoff / opacity, 2);
+  return { mode, opacity, cutoff, doubleSided, threshold, hidden: threshold > 1 };
+}
+
+/**
+ * three's `alphaTest` for a threshold: it discards at `alpha <= alphaTest`, so this lies just below, by less
+ * than the gap between an 8-bit alpha and a cutoff of three decimals. 0 = no test.
+ */
+export function alphaTestFor(threshold: number): number {
+  return Math.max(0, threshold - 2 ** -16);
+}
 
 export function colorSchema(label: string) {
   return z

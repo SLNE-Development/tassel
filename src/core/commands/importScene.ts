@@ -1,7 +1,7 @@
 // Adding what an importer (or another project file) holds to a document: fresh ids, unique names,
 // references rewired, materials and textures reused where the document already has the same ones,
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
-import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, materialFields, textureDataProblem } from '../materials';
+import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, alphaFields, materialAlpha, materialFields, textureDataProblem, withoutAlphaDefaults } from '../materials';
 import { worldBounds } from '../bounds';
 import { isMinecraft } from '../formats';
 import { freeName } from '../minecraft/cuboid';
@@ -54,11 +54,17 @@ const VALUE_FIELDS = ['metallic', 'roughness', 'emissiveStrength', 'normalScale'
 
 /**
  * Whether two materials are the same: same name apart from a ".001" style suffix, same colours, same
- * numeric values (within 1e-6) and, slot by slot, the same texture image (see `sameTexture`).
+ * numeric values (within 1e-6), the same transparency (defaults filled in) and, slot by slot, the same texture image (see `sameTexture`).
  */
 export function sameMaterial(a: Material, b: Material, textures: Readonly<Record<string, Texture>>): boolean {
   if (baseName(a.name) !== baseName(b.name) || a.baseColor !== b.baseColor || a.emissive !== b.emissive) return false;
   if (VALUE_FIELDS.some((field) => !(Math.abs(a[field] - b[field]) <= 1e-6))) return false;
+  const x = materialAlpha(a);
+  const y = materialAlpha(b);
+  if (x.mode !== y.mode || x.doubleSided !== y.doubleSided) return false;
+  if (!(Math.abs(x.opacity - y.opacity) <= 1e-6)) return false;
+  // Only a cutout uses its cutoff, and glTF drops it in the other modes.
+  if (x.mode === 'mask' && !(Math.abs(x.cutoff - y.cutoff) <= 1e-6)) return false;
   return textureSlots.every((slot) => {
     const ta = a.maps[slot];
     const tb = b.maps[slot];
@@ -134,7 +140,7 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
       if (textureId) maps[slot] = textureId;
     }
     const name = source.name || fallbackName;
-    const material: Material = {
+    const material: Material = withoutAlphaDefaults({
       id: newId(),
       name,
       baseColor: fieldOr(materialFields.baseColor, source.baseColor, '#b9b5ae'),
@@ -144,7 +150,11 @@ function addAssets(state: DocState, scene: Pick<ImportedScene, 'textures' | 'mat
       emissiveStrength: fieldOr(materialFields.emissiveStrength, source.emissiveStrength, 1),
       normalScale: fieldOr(materialFields.normalScale, source.normalScale, 1),
       maps,
-    };
+      alphaMode: fieldOr(alphaFields.alphaMode, source.alphaMode, undefined),
+      opacity: fieldOr(alphaFields.opacity, source.opacity, undefined),
+      alphaCutoff: fieldOr(alphaFields.alphaCutoff, source.alphaCutoff, undefined),
+      doubleSided: fieldOr(alphaFields.doubleSided, source.doubleSided, undefined),
+    });
     if (reuse) {
       const candidates = existingMaterials.filter((m) => (source.nameOnly ? baseName(m.name) === baseName(name) : sameMaterial(m, material, textures)));
       const known = candidates.find((m) => m.name === name) ?? candidates[0];

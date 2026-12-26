@@ -2,7 +2,7 @@
 // read straight from the JSON, so images keep their original bytes and no DOM is needed to load them.
 import type { Object3D, Material as ThreeMaterial } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { defaultMaterial } from '../core/materials';
+import { defaultMaterial, withoutAlphaDefaults } from '../core/materials';
 import type { ImportHierarchy, ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, dataUriBytes, toBase64 } from './bytes';
 import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
@@ -113,12 +113,25 @@ function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean):
     meshesWith((primitive) => primitive?.attributes?.COLOR_0 !== undefined),
     (n) => `Skipped the vertex colours of ${n} mesh(es)`,
   );
-  warn(
-    materialsWith((m) => m.alphaMode === 'BLEND' || m.alphaMode === 'MASK' || m.pbrMetallicRoughness?.baseColorFactor?.[3] < 1),
-    (n) => `Transparency cannot be imported, so ${n} material(s) are opaque`,
-  );
   warn(materialsWith(hasTextureTransform), (n) => `Ignored the texture offset, rotation and scale (KHR_texture_transform) of ${n} material(s)`);
   return warnings;
+}
+
+/**
+ * A glTF material's transparency and sides as the document's fields; invalid values are left out. An absent
+ * `doubleSided` means single-sided in glTF, unlike in the document. A cutoff above 1 shows nothing, which
+ * the document says with opacity 0.
+ */
+function readTransparency(material: Json, pbr: Json) {
+  const unit = (value: unknown) => (typeof value === 'number' && value >= 0 && value <= 1 ? value : undefined);
+  const alphaMode = material.alphaMode === 'MASK' ? ('mask' as const) : material.alphaMode === 'BLEND' ? ('blend' as const) : undefined;
+  const invisible = alphaMode === 'mask' && typeof material.alphaCutoff === 'number' && material.alphaCutoff > 1;
+  return {
+    alphaMode,
+    opacity: invisible ? 0 : unit(Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor[3] : undefined),
+    alphaCutoff: alphaMode === 'mask' ? unit(material.alphaCutoff) : undefined,
+    doubleSided: material.doubleSided === true,
+  };
 }
 
 /**
@@ -244,7 +257,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     }
     if (occlusion !== null && occlusion !== packed) set('occlusion', whole(occlusion));
     materialOf.push(materials.length);
-    materials.push({
+    materials.push(withoutAlphaDefaults({
       name: typeof material.name === 'string' && material.name ? material.name : `${fallbackName}_material${i}`,
       baseColor: color(pbr.baseColorFactor, [1, 1, 1]),
       metallic: clamp(pbr.metallicFactor, 0, 1, 1),
@@ -253,7 +266,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       emissiveStrength: clamp(material.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 0, 100, defaultMaterial.emissiveStrength),
       normalScale: clamp(material.normalTexture?.scale, 0, 10, defaultMaterial.normalScale),
       maps,
-    });
+      ...readTransparency(material, pbr),
+    }));
   }
 
   // --- Geometry and hierarchy through GLTFLoader ---------------------------------------------------
