@@ -32,7 +32,7 @@ import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances, 
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
-import { tangentsMode } from './devFlags';
+import { tangentsOverride } from './devFlags';
 import { geometryKey, type GeometryStore, type MeshGeometry } from './geometry';
 import { GroundGrid } from './grid';
 import { surfaceAlpha } from './surfacePick';
@@ -115,11 +115,18 @@ export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, me
 }
 
 /**
- * Whether an object's geometry carries MikkTSpace tangents: one of its materials has a normal map whose texture exists.
- * Only behind the dev flag `?tangents` for now (devFlags.ts); without it no object gets tangents and nothing changes.
+ * Whether an object's geometry carries MikkTSpace tangents: one of its materials has a normal map whose texture exists
+ * (whatever the view mode: the map is part of the document, not of how it is shown). Objects without a normal map keep
+ * the geometry they always had. A dev build can switch this off with `?tangents=off` (devFlags.ts).
+ *
+ * Cost (measured, one thread): MikkTSpace adds about 1 microsecond per triangle to `triangulate` (5k triangles +3 ms, 20k +12 ms,
+ * 90k +83 ms; a smooth triangulation without it takes 0.5 ms per 1k). A skinned mesh with a normal map pays it for every pose
+ * change, because its geometry is rebuilt from `posedMesh` (the CPU deformation): negligible for the low-poly characters Tessel
+ * is made for, a visible share of a 33 ms frame above about 10k triangles. If that ever matters: compute the tangents of the
+ * rest mesh once and turn them per vertex with the skin matrices (as a GPU skinning does) instead of recomputing them.
  */
 export function wantsTangents(state: DocState, obj: SceneObject): boolean {
-  if (tangentsMode() === 'off') return false;
+  if (import.meta.env.DEV && tangentsOverride() === 'off') return false;
   for (const id of materialsOf(state, obj)) {
     const texture = state.materials[id]?.maps.normal;
     if (texture !== undefined && state.textures[texture]) return true;

@@ -21,7 +21,7 @@ import { alphaTestFor, materialAlpha } from '../core/materials';
 import { cuboidFaces, textureSlots } from '../core/types';
 import type { AppState, Cuboid, DocState, Material, SceneObject, Texture, TextureSlot } from '../core/types';
 import { textureBlob } from './textureImage';
-import { tangentsMode } from './devFlags';
+import { tangentsOverride } from './devFlags';
 import { surfaceNormal } from './tangentSpace';
 import { firstShownHit, texelAlpha, type AlphaReader, type SurfaceAlpha } from './surfacePick';
 import { frameCount } from '../core/minecraft/paintRegions';
@@ -376,8 +376,9 @@ export class SurfaceMaterials {
         // A map appearing or going away changes the shader; swapping one image for another does not.
         if ((current === null) !== (next === null)) material.needsUpdate = true;
         material[property] = next;
-        // `?tangents` (dev only): the normal map is read in our frame; it falls back to three's where the geometry has no tangents.
-        if (slot === 'normal') material.normalNode = next && tangentsMode() === 'node' ? (this.tangentFrame ??= surfaceNormal()) : null;
+        // The normal map is read in our frame (it falls back to three's derivative frame where the geometry has no tangents);
+        // a dev build can ask for three's own with `?tangents=off` or `?tangents=three` to compare.
+        if (slot === 'normal') material.normalNode = next && !(import.meta.env.DEV && tangentsOverride() !== null) ? (this.tangentFrame ??= surfaceNormal()) : null;
       }
     }
     const baseColor = textures?.[source.maps.baseColor ?? ''] ?? null;

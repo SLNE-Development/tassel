@@ -8,7 +8,7 @@ import { dilate } from './dilate';
 import { buildJob, defaultDistance, worldSoup } from './geometry';
 import { coverageMap, rasterizeTriangle } from './raster';
 import { cosineDirection, hammersley, hash32, radicalInverse2 } from './sampling';
-import { tangentFrame, toByte, toTangentSpace, uvGradients } from './tangent';
+import { tangentFrame, toByte, toTangentSpace } from './tangent';
 
 type V3 = [number, number, number];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -100,107 +100,44 @@ describe('rasterizeTriangle', () => {
 });
 
 describe('tangent frame', () => {
-  // A unit quad in the XY plane facing +z; `uv` gives the UVs of its corners (0,0) (1,0) (1,1).
-  const frameOf = (uv: number[], normal: V3 = [0, 0, 1], positions = [0, 0, 0, 1, 0, 0, 1, 1, 0]) => {
-    const g = new Float64Array(7);
-    const f = new Float64Array(6);
-    expect(uvGradients(positions, 0, uv, 0, g)).toBe(true);
-    expect(tangentFrame(g, normal[0], normal[1], normal[2], f)).toBe(true);
-    return { g: [...g], t: [...f.subarray(0, 3)].map((v) => v + 0), b: [...f.subarray(3, 6)].map((v) => v + 0) };
-  };
+  const frame = new Float64Array(9);
 
-  it('is T = +u, B = +v on a unit quad', () => {
-    const { g, t, b } = frameOf([0, 0, 1, 0, 1, 1]);
-    expect(g).toEqual([1, 0, 0, 0, 1, 0, 1]);
-    expect(t).toEqual([1, 0, 0]);
-    expect(b).toEqual([0, 1, 0]);
+  it('is T = +u, B = +v and N for a tangent along x with sign +1 on a surface facing +z', () => {
+    expect(tangentFrame(1, 0, 0, 1, 0, 0, 1, frame)).toBe(true);
+    expect([...frame].map((v) => v + 0)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    // The sign turns the bitangent round (mirrored UVs); the tangent is normalised, however long it was.
+    expect(tangentFrame(-3, 0, 0, -1, 0, 0, 1, frame)).toBe(true);
+    expect([...frame].map((v) => v + 0)).toEqual([-1, 0, 0, 0, 1, 0, 0, 0, 1]);
   });
 
-  it('follows mirrored and rotated UVs', () => {
-    // u runs against x: T points along -x, B still along +y.
-    const mirrored = frameOf([1, 0, 0, 0, 0, 1]);
-    expect(mirrored.g[6]).toBe(-1);
-    expect(mirrored.t).toEqual([-1, 0, 0]);
-    expect(mirrored.b).toEqual([0, 1, 0]);
-    // UVs turned by 90 degrees: u runs along +y, v along -x.
-    const turned = frameOf([0, 0, 0, -1, 1, -1]);
-    expect(turned.t).toEqual([0, 1, 0]);
-    expect(turned.b).toEqual([-1, 0, 0]);
+  it('has no frame without a tangent, or with one along the normal', () => {
+    expect(tangentFrame(0, 0, 0, 1, 0, 0, 1, frame)).toBe(false);
+    expect(tangentFrame(0, 0, 2, 1, 0, 0, 1, frame)).toBe(false);
+    expect(tangentFrame(1, 0, 0, 0, 0, 0, 1, frame)).toBe(false);
   });
 
-  it('scales T and B by one common factor, like three.js', () => {
-    // u covers the quad in 0..0.5: dP/du is twice as long as dP/dv.
-    const { g, t, b } = frameOf([0, 0, 0.5, 0, 0.5, 1]);
-    expect(g.slice(0, 6)).toEqual([2, 0, 0, 0, 1, 0]);
-    // T' = Pv x N = (1, 0, 0), B' = N x Pu = (0, 2, 0), both divided by the longer one.
-    expect(t).toEqual([0.5, 0, 0]);
-    expect(b).toEqual([0, 1, 0]);
-  });
-
-  it('has no gradients for UVs without area', () => {
-    expect(uvGradients([0, 0, 0, 1, 0, 0, 1, 1, 0], 0, [0, 0, 0.5, 0.5, 1, 1], 0, new Float64Array(7))).toBe(false);
-  });
-
-  /**
-   * three.js' frame, literally as in nodes/accessors/TangentUtils.js, from screen-space derivatives:
-   * q0/q1 = dFdx/dFdy of the position, st0/st1 = dFdx/dFdy of the UV.
-   */
-  const threeFrame = (q0: V3, q1: V3, st0: [number, number], st1: [number, number], n: V3) => {
-    const q1perp = cross(q1, n);
-    const q0perp = cross(n, q0);
-    const t = add(scale(q1perp, st0[0]), scale(q0perp, st1[0]));
-    const b = add(scale(q1perp, st0[1]), scale(q0perp, st1[1]));
-    const det = Math.max(dot(t, t), dot(b, b));
-    const s = det === 0 ? 0 : 1 / Math.sqrt(det);
-    return { t: scale(t, s), b: scale(b, s) };
-  };
-
-  it('equals the frame three.js derives per fragment, for any triangle, UV layout and view', () => {
-    const next = random(7);
+  it('encodes a world normal as the vector the renderer turns back into it, for any frame', () => {
+    // An interpolated tangent is not perpendicular to the normal: the frame is skewed, the inverse is exact.
+    const next = random(11);
     const signed = () => next() * 2 - 1;
-    for (let round = 0; round < 200; round++) {
-      const positions = Array.from({ length: 9 }, signed);
-      const uv = Array.from({ length: 6 }, signed);
-      const p0 = positions.slice(0, 3) as V3;
-      const e1 = add(positions.slice(3, 6) as V3, scale(p0, -1));
-      const e2 = add(positions.slice(6, 9) as V3, scale(p0, -1));
-      const front = normalize(cross(e1, e2));
-      // A shading normal up to ~50 degrees off the face normal.
-      const n = normalize(add(front, scale([signed(), signed(), signed()], 0.6)));
-      const g = new Float64Array(7);
-      const f = new Float64Array(6);
-      if (!uvGradients(positions, 0, uv, 0, g) || Math.abs((uv[2] - uv[0]) * (uv[5] - uv[1]) - (uv[4] - uv[0]) * (uv[3] - uv[1])) < 0.05) continue;
-      expect(tangentFrame(g, n[0], n[1], n[2], f)).toBe(true);
-
-      // A view: one screen pixel to the right / up moves the surface point by q0 / q1 (in the triangle's
-      // plane), any two directions that show the triangle from its front (q0 x q1 along the face normal).
-      let a = [signed(), signed()];
-      let b = [signed(), signed()];
-      if (Math.abs(a[0] * b[1] - a[1] * b[0]) < 0.05) continue;
-      if (a[0] * b[1] - a[1] * b[0] < 0) [a, b] = [b, a];
-      const q0 = add(scale(e1, a[0]), scale(e2, a[1]));
-      const q1 = add(scale(e1, b[0]), scale(e2, b[1]));
-      expect(dot(cross(q0, q1), front)).toBeGreaterThan(0);
-      // The UV moves along with the surface point.
-      const du1 = [uv[2] - uv[0], uv[3] - uv[1]];
-      const du2 = [uv[4] - uv[0], uv[5] - uv[1]];
-      const st0: [number, number] = [du1[0] * a[0] + du2[0] * a[1], du1[1] * a[0] + du2[1] * a[1]];
-      const st1: [number, number] = [du1[0] * b[0] + du2[0] * b[1], du1[1] * b[0] + du2[1] * b[1]];
-
-      const expected = threeFrame(q0, q1, st0, st1, n);
-      for (let i = 0; i < 3; i++) {
-        expect(f[i]).toBeCloseTo(expected.t[i], 9);
-        expect(f[3 + i]).toBeCloseTo(expected.b[i], 9);
-      }
-
-      // And encoding a world normal gives the vector three.js decodes back to it.
+    const m = new Float64Array(3);
+    let checked = 0;
+    for (let round = 0; round < 300; round++) {
+      const n = normalize([signed(), signed(), signed()]);
+      const t: V3 = [signed(), signed(), signed()];
+      const w = signed() < 0 ? -1 : 1;
+      if (!tangentFrame(t[0], t[1], t[2], w, n[0], n[1], n[2], frame)) continue;
       const world = normalize(add(n, scale([signed(), signed(), signed()], 0.5)));
-      const m = new Float64Array(3);
-      expect(toTangentSpace(f, n[0], n[1], n[2], world[0], world[1], world[2], m)).toBe(true);
+      if (!toTangentSpace(frame, world[0], world[1], world[2], m)) continue;
       expect(Math.hypot(m[0], m[1], m[2])).toBeCloseTo(1, 12);
-      const decoded = normalize(add(add(scale(expected.t, m[0]), scale(expected.b, m[1])), scale(n, m[2])));
+      const T = [...frame.subarray(0, 3)] as V3;
+      const B = [...frame.subarray(3, 6)] as V3;
+      // Three's decode: normalize(T m.x + B m.y + N m.z).
+      const decoded = normalize(add(add(scale(T, m[0]), scale(B, m[1])), scale(n, m[2])));
       for (let i = 0; i < 3; i++) expect(decoded[i]).toBeCloseTo(world[i], 9);
+      checked++;
     }
+    expect(checked).toBeGreaterThan(200);
   });
 
   it('maps components to bytes', () => {
@@ -432,16 +369,17 @@ describe('bake.normal', () => {
     const reference = bakeNormal(docWith({ low: { mesh: plane() }, high: { mesh: tilted } }), 1);
     const moved = bakeNormal(docWith({ low: { mesh: plane(), transform }, high: { mesh: tilted, transform } }), 2);
     expect(moved.hits).toBe(size * size);
-    expect(texel(moved, size, 3, 9)).toEqual(texel(reference, size, 3, 9));
+    // Within one step: a component of exactly 0 lies half way between two bytes, and float32 matrices tip it either way.
+    texel(moved, size, 3, 9).forEach((value, c) => expect(Math.abs(value - texel(reference, size, 3, 9)[c])).toBeLessThanOrEqual(1));
     // Slope -0.2 along x: the normal (0.2, 1, 0) normalised leans towards +u.
     expect(texel(reference, size, 3, 9)).toEqual([Math.round((0.2 / Math.hypot(0.2, 1)) * 127.5 + 127.5), 128, Math.round((1 / Math.hypot(0.2, 1)) * 127.5 + 127.5)]);
   });
 
-  it('uses the smooth or flat shading normal of the source, and the smooth normal of the target', () => {
+  it('uses the smooth or flat shading normal of the source, and the shading normal of the target', () => {
     // A coarse sphere as its own high-poly: with the same smooth normals on both sides the map is flat.
     const sphere: PolyMesh = createPrimitive('uv_sphere', { segments: 16, rings: 8 });
     const unwrapped: PolyMesh = { ...sphere, uvs: sphere.faces.map((face) => face.flatMap((v) => sphericalUv(sphere, v))) };
-    const smooth = bakeNormal(docWith({ low: { mesh: unwrapped }, high: { mesh: sphere, smooth: true } }), 0.1);
+    const smooth = bakeNormal(docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: sphere, smooth: true } }), 0.1);
     expect(smooth.hits).toBe(smooth.covered);
     let off = 0;
     for (let i = 0; i < smooth.pixels.length; i += 4) {
@@ -449,7 +387,7 @@ describe('bake.normal', () => {
     }
     expect(off).toBe(0);
     // A flat-shaded source bakes its facets: clearly not flat.
-    const flat = bakeNormal(docWith({ low: { mesh: unwrapped }, high: { mesh: sphere, smooth: false } }), 0.1);
+    const flat = bakeNormal(docWith({ low: { mesh: unwrapped, smooth: true }, high: { mesh: sphere, smooth: false } }), 0.1);
     let facets = 0;
     for (let i = 0; i < flat.pixels.length; i += 4) if (Math.abs(flat.pixels[i] - 128) > 8 || Math.abs(flat.pixels[i + 1] - 128) > 8) facets++;
     expect(facets).toBeGreaterThan(flat.covered * 0.5);

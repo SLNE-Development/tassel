@@ -1,3 +1,4 @@
+import { generateTangents } from 'three/addons/libs/mikktspace.module.js';
 import { describe, expect, it } from 'vitest';
 import type { PolyMesh } from '../types';
 import { triangulate } from './polymesh';
@@ -223,6 +224,44 @@ describe('triangulate with and without tangents', () => {
     const soup = triangulate(withUvs, false, { tangents: true });
     expect(soup.tangents).toBeUndefined();
     expect(Object.keys(soup)).toEqual(Object.keys(triangulate(withUvs, false)));
+  });
+
+  /** A unit quad facing +x, +y or +z (counter-clockwise seen from there), with the same UV at every corner. */
+  const collapsedQuad = (axis: 'x' | 'y' | 'z'): PolyMesh => {
+    const positions = { x: [0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1], y: [0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0], z: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0] }[axis];
+    return { positions, faces: [[0, 1, 2, 3]], uvs: [[0.3, 0.7, 0.3, 0.7, 0.3, 0.7, 0.3, 0.7]] };
+  };
+
+  it('the port itself returns a tangent along the normal of a face facing +x with collapsed UVs', () => {
+    const soup = triangulate(collapsedQuad('x'), false);
+    const raw = generateTangents(soup.positions, soup.normals, soup.uvs!);
+    expect([...raw.subarray(0, 4)]).toEqual([1, 0, 0, -1]);
+    expect([soup.normals[0], soup.normals[1], soup.normals[2]]).toEqual([1, 0, 0]);
+  });
+
+  for (const axis of ['x', 'y', 'z'] as const) {
+    it(`gives collapsed UVs on a face facing +${axis} a frame of its own: a unit tangent in the surface, sign +1, a unit bitangent`, () => {
+      const soup = triangulate(collapsedQuad(axis), false, { tangents: true });
+      for (let i = 0; i < 6; i++) {
+        const c = corner(soup, i);
+        expect(Math.hypot(...c.T)).toBeCloseTo(1, 6);
+        expect(dot(c.T, c.N)).toBeCloseTo(0, 6);
+        expect(c.w).toBe(1);
+        expect(Math.hypot(...c.B)).toBeCloseTo(1, 6);
+      }
+    });
+  }
+
+  it('does the same for a triangle of a mesh whose other triangles have UVs, and keeps theirs', () => {
+    // The second fan triangle (0 2 3) has no UV area; the first keeps its MikkTSpace tangent.
+    const mesh: PolyMesh = { positions: [0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1], faces: [[0, 1, 2, 3]], uvs: [[0, 0, 1, 0, 1, 1, 1, 1]] };
+    const soup = triangulate(mesh, false, { tangents: true });
+    const good = corner(soup, 1);
+    expect(good.N).toEqual([1, 0, 0]);
+    expect(Math.abs(dot(good.T, good.N))).toBeLessThan(1e-6);
+    expect(Math.hypot(...good.B)).toBeCloseTo(1, 6);
+    // Polygon corners 0 and 2 are shared by both fan triangles: they take their first use.
+    expect([...soup.tangents!.subarray(3 * 4, 3 * 4 + 4)]).toEqual([...soup.tangents!.subarray(0, 4)]);
   });
 
   it('keeps every tangent finite and of unit length on collapsed UVs and faces', () => {
