@@ -563,6 +563,9 @@ export const de = {
     /** Between the two numbers of "3 von 8 Eckpunkten". */
     of: ' von ',
     smooth: 'Glätten',
+    autoSmooth: 'Automatisch glätten',
+    autoSmoothAngle: 'Winkel',
+    weightedNormals: 'Gewichtete Normalen',
   },
 
   modifiers: {

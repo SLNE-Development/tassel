@@ -161,10 +161,67 @@ function ElementSelection({ mesh }: { mesh: PolyMesh }) {
   );
 }
 
+/** The angle that Auto Smooth starts with when it is switched on. */
+export const DEFAULT_AUTO_SMOOTH = 30;
+
+/**
+ * Shade Smooth and how smooth normals are averaged: Auto Smooth with its angle, and Weighted Normals. The two only
+ * act while smooth is on, so they are shown only then. Every change is one `scene.set_smooth`, so one undo step;
+ * scrubbing the angle is one step per drag.
+ */
+export function ShadingControls({ id }: { id: string }) {
+  const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
+  const autoSmooth = useApp((s) => selectDocState(s).objects[id]?.autoSmooth);
+  const weighted = useApp((s) => selectDocState(s).objects[id]?.weightedNormals ?? false);
+  const live = useLiveEdit();
+  const t = useT();
+  const set = (params: { smooth?: boolean; autoSmooth?: number | null; weightedNormals?: boolean }) => ({ ids: [id], ...params });
+  const label = 'text-[calc(12.5px*var(--font-scale))] text-dim';
+  return (
+    <div className="mt-2.5 flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className={label}>{t.properties.smooth}</span>
+        <Switch label={t.properties.smooth} checked={smooth} onChange={(next) => void dispatch('scene.set_smooth', set({ smooth: next }))} />
+      </div>
+      {smooth && (
+        <>
+          <div className="flex items-center justify-between">
+            <span className={label}>{t.properties.autoSmooth}</span>
+            <Switch
+              label={t.properties.autoSmooth}
+              checked={autoSmooth !== undefined}
+              onChange={(next) => void dispatch('scene.set_smooth', set({ autoSmooth: next ? DEFAULT_AUTO_SMOOTH : null }))}
+            />
+          </div>
+          {autoSmooth !== undefined && (
+            <ScrubField
+              wide
+              integer
+              label={t.properties.autoSmoothAngle}
+              ariaLabel={t.properties.autoSmoothAngle}
+              color="var(--dim)"
+              value={autoSmooth}
+              step={1}
+              min={0}
+              max={180}
+              onCommit={(value) => void dispatch('scene.set_smooth', set({ autoSmooth: value }))}
+              onScrub={(value) => live.scrub('scene.set_smooth', set({ autoSmooth: value }))}
+              onScrubEnd={live.end}
+            />
+          )}
+          <div className="flex items-center justify-between">
+            <span className={label}>{t.properties.weightedNormals}</span>
+            <Switch label={t.properties.weightedNormals} checked={weighted} onChange={(next) => void dispatch('scene.set_smooth', set({ weightedNormals: next }))} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ObjectProperties({ id }: { id: string }) {
   const name = useApp((s) => selectDocState(s).objects[id]?.name ?? '');
   const mesh = useApp((s) => selectDocState(s).objects[id]?.mesh);
-  const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
   const editing = useApp((s) => selectDocState(s).edit !== null);
   const t = useT();
   return (
@@ -177,10 +234,7 @@ function ObjectProperties({ id }: { id: string }) {
           <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.mesh}</h3>
           <MeshStats mesh={mesh} />
           <EvaluatedStats id={id} mesh={mesh} />
-          <div className="mt-2.5 flex items-center justify-between">
-            <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.properties.smooth}</span>
-            <Switch label={t.properties.smooth} checked={smooth} onChange={(next) => void dispatch('scene.set_smooth', { ids: [id], smooth: next })} />
-          </div>
+          <ShadingControls id={id} />
         </div>
       )}
       {!editing && <Materials id={id} />}

@@ -485,6 +485,9 @@ export const en: Dictionary = {
     selected: 'Selected',
     of: ' of ',
     smooth: 'Shade Smooth',
+    autoSmooth: 'Auto Smooth',
+    autoSmoothAngle: 'Angle',
+    weightedNormals: 'Weighted Normals',
   },
 
   modifiers: {
