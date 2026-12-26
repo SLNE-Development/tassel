@@ -10,6 +10,7 @@ import type { Preferences } from '../../core/preferences';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
+import { smallButton } from './Confirm';
 import { NavigationControl } from './NavigationControl';
 import { FontPicker } from '../FontPicker';
 import { ScrubField } from '../ScrubField';
@@ -249,6 +250,17 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
       return <FontName label={label} value={value as string} />;
     case 'folder':
       return <FolderField label={label} value={value as string} onChange={write} />;
+    case 'recent': {
+      const count = (value as readonly string[]).length;
+      return (
+        <div className="flex items-center gap-3">
+          <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.settings.files.recentCount(count)}</span>
+          <button type="button" className={smallButton} disabled={count === 0} onClick={() => setLocal({ recentFiles: [] })}>
+            {t.settings.files.clearRecent}
+          </button>
+        </div>
+      );
+    }
   }
 }
 

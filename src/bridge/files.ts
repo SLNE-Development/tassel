@@ -12,6 +12,7 @@ import { openPath, savePath } from './dialogPaths';
 import { suggestedFileName } from './fileNames';
 import { rememberDiskTime } from './fileTimes';
 import { openOrActivate } from './openFile';
+import { noteRecentFile } from './recentFiles';
 import { confirmSaveOver } from './saveGuard';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
@@ -108,6 +109,8 @@ export async function saveProject(opts?: {
     library?: LibrarySaveReport;
     unsavedTextures?: { textureId: string; location: string; code: SkipCode }[];
   };
+  // Every save counts, not only a new path.
+  noteRecentFile(path);
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
   if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
   if (marked.unsavedTextures?.length) opts?.onLibraryUnsaved?.(marked.unsavedTextures);

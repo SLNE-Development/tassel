@@ -62,10 +62,11 @@ const editingConsumers: Record<string, readonly string[]> = {
 
 const localConsumers: Record<string, readonly string[]> = {
   confirmDelete: ['src/ui/deleteObjects.ts', 'src/ui/actions.ts#deleteObjects(', 'src/ui/OutlinerMenu.tsx#deleteObjects('],
-  projectsFolder: ['src/bridge/files.ts'],
+  projectsFolder: ['src/bridge/files.ts', 'src/ui/scene/sceneUi.ts'],
   exportFolder: ['src/bridge/files.ts'],
   imageFolder: ['src/bridge/files.ts', 'src/ui/pixel/pixelActions.ts', 'src/ui/agentTools/AgentToolDialogs.tsx', 'src/ui/preview/previewActions.ts'],
   startup: ['src/bridge/startupFiles.ts'],
+  recentFiles: ['src/bridge/recentFiles.ts', 'src/bridge/startupFiles.ts'],
 };
 
 /** `cloneFolder` (the GitHub dialog) is older than this table and read by its dialog. */

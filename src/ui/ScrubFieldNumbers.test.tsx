@@ -46,7 +46,9 @@ async function mount(props: Partial<React.ComponentProps<typeof ScrubField>> & {
     await act(async () => fire(handle(), 'onPointerMove', { clientX: to, shiftKey }));
     await act(async () => fire(handle(), 'onPointerUp'));
   };
-  return { onCommit, shown, type, scrub };
+  const draft = (text: string) => act(async () => fire(input(), 'onChange', { currentTarget: { value: text } }));
+  const press = (key: string) => act(async () => fire(input(), 'onKeyDown', { key, shiftKey: false, nativeEvent: { key, code: key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }, currentTarget: { select() {}, blur() {} } }));
+  return { onCommit, shown, type, scrub, draft, press };
 }
 
 describe('a number field with the settings of editing', () => {
@@ -109,6 +111,41 @@ describe('a number field with the settings of editing', () => {
     const slow = await mount({ value: 0, step: 0.01 });
     await slow.scrub(0, 10);
     expect(slow.onCommit).toHaveBeenCalledWith(0.05);
+  });
+
+  it('steps by the arrow keys in the shown unit, from the value or from an open draft', async () => {
+    await set({ lengthUnit: 'cm' });
+    const field = await mount({ value: 0.5, length: true });
+    await field.press('ArrowUp');
+    // Ten steps of 0.01 m: 10 cm.
+    expect(field.onCommit).toHaveBeenLastCalledWith(0.6);
+    const typed = await mount({ value: 0.2, length: true });
+    await typed.draft('60');
+    await typed.press('ArrowDown');
+    expect(typed.onCommit).toHaveBeenLastCalledWith(0.5);
+    await typed.draft('60');
+    await typed.press('ArrowUp');
+    expect(typed.onCommit).toHaveBeenLastCalledWith(0.7);
+  });
+
+  it('reads a negative number with a decimal comma in the shown unit', async () => {
+    await set({ lengthUnit: 'cm', language: 'de' });
+    const field = await mount({ value: 0, length: true });
+    expect(field.shown()).toBe('0');
+    await field.type('-12,5');
+    expect(field.onCommit).toHaveBeenCalledWith(-0.125);
+    const shown = await mount({ value: -0.125, length: true });
+    expect(shown.shown()).toBe('-12,5');
+  });
+
+  it('reports every live value of a scrub in meters while the field shows the unit', async () => {
+    await set({ lengthUnit: 'cm' });
+    const live = vi.fn();
+    const field = await mount({ value: 0, length: true, step: 0.01, onScrub: live });
+    await field.scrub(0, 10);
+    expect(live).toHaveBeenLastCalledWith(0.1);
+    // With live reporting the owner commits; the field itself does not.
+    expect(field.onCommit).not.toHaveBeenCalled();
   });
 
   it('keeps the fields of the interface itself on the standard look', async () => {

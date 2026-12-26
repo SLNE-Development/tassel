@@ -56,24 +56,58 @@ describe('the list of recent files', () => {
     expect(getLocal().recentFiles).toEqual(['D:/saved.tessel']);
     stop();
   });
+
+  it('moves a file to the front when it is saved again or shown again, though no document got a new path', async () => {
+    const { useApp, execute } = await import('../app/store');
+    const { noteRecentFile } = await import('./recentFiles');
+    const { openOrActivate } = await import('./openFile');
+    const { getLocal } = await import('../app/localSettings');
+    await execute('document.new', {});
+    const id = useApp.getState().activeDocId;
+    await execute('document.mark_saved', { id, filePath: 'D:/first.tessel', name: 'first' });
+    noteRecentFile('D:/first.tessel');
+    noteRecentFile('D:/second.tessel');
+    expect(getLocal().recentFiles).toEqual(['D:/second.tessel', 'D:/first.tessel']);
+    // A save (bridge/files.ts) notes the path it wrote.
+    noteRecentFile('D:/first.tessel');
+    expect(getLocal().recentFiles).toEqual(['D:/first.tessel', 'D:/second.tessel']);
+    // Showing the tab of an open file counts too.
+    noteRecentFile('D:/second.tessel');
+    await openOrActivate('D:/first.tessel', async () => '', { name: 'first' });
+    expect(getLocal().recentFiles).toEqual(['D:/first.tessel', 'D:/second.tessel']);
+  });
+});
+
+describe('a file that cannot be read at start', () => {
+  it('is told apart: gone, or something else', async () => {
+    const { isMissingFile } = await import('./recentFiles');
+    expect(isMissingFile('Could not read "D:/a.tessel": The system cannot find the file specified. (os error 2)')).toBe(true);
+    expect(isMissingFile(new Error('Could not read "/a.tessel": No such file or directory (os error 2)'))).toBe(true);
+    expect(isMissingFile('Could not read "D:/a.tessel": Access is denied. (os error 5)')).toBe(false);
+    expect(isMissingFile('Could not read "D:/a.tessel": it is not valid UTF-8 text')).toBe(false);
+  });
 });
 
 describe('what happens at start', () => {
   const deps = () => {
     const opened: string[] = [];
-    const missing: string[] = [];
+    const errors: string[] = [];
+    const lists: string[][] = [];
     let dialog = 0;
     return {
       opened,
-      missing,
+      errors,
+      lists,
       dialogs: () => dialog,
       deps: {
         open: async (path: string) => {
-          if (path.includes('gone')) throw new Error('gone');
+          if (path.includes('gone')) throw new Error('No such file or directory (os error 2)');
+          if (path.includes('broken')) throw new Error('it is not valid UTF-8 text');
           opened.push(path);
         },
         openNewModelDialog: () => void dialog++,
-        onMissing: (path: string) => void missing.push(path),
+        setList: (list: string[]) => void lists.push(list),
+        onError: (path: string) => void errors.push(path),
       },
     };
   };
@@ -94,14 +128,32 @@ describe('what happens at start', () => {
     expect(d.opened).toEqual([]);
   });
 
-  it('opens the newest recent files that still exist, oldest first so that the newest ends up in front', async () => {
+  it('opens three files, older ones taking the place of those that are gone, and shows the newest', async () => {
     const { applyStartBehaviour } = await import('./recentFiles');
     const d = deps();
-    const opened = await applyStartBehaviour('recent', ['d.tessel', 'gone.tessel', 'b.tessel', 'a.tessel'], d.deps);
-    // Only the three newest are tried; the one that is gone is dropped from the list.
-    expect(d.opened).toEqual(['b.tessel', 'd.tessel']);
-    expect(opened).toBe(2);
-    expect(d.missing).toEqual(['gone.tessel']);
+    const opened = await applyStartBehaviour('recent', ['d.tessel', 'gone.tessel', 'c.tessel', 'b.tessel', 'a.tessel'], d.deps);
+    expect(opened).toBe(3);
+    // The newest again at the end, so that its tab is the shown one.
+    expect(d.opened).toEqual(['d.tessel', 'c.tessel', 'b.tessel', 'd.tessel']);
+    // The list keeps its order; the file that is gone leaves it.
+    expect(d.lists).toEqual([['d.tessel', 'c.tessel', 'b.tessel', 'a.tessel']]);
+    expect(d.errors).toEqual([]);
+  });
+
+  it('tells a file that failed for another reason and keeps it in the list', async () => {
+    const { applyStartBehaviour } = await import('./recentFiles');
+    const d = deps();
+    const opened = await applyStartBehaviour('recent', ['broken.tessel', 'a.tessel'], d.deps);
+    expect(opened).toBe(1);
+    expect(d.errors).toEqual(['broken.tessel']);
+    expect(d.lists).toEqual([['broken.tessel', 'a.tessel']]);
+  });
+
+  it('opens fewer when fewer exist', async () => {
+    const { applyStartBehaviour } = await import('./recentFiles');
+    const d = deps();
+    expect(await applyStartBehaviour('recent', ['gone.tessel', 'a.tessel'], d.deps)).toBe(1);
+    expect(d.opened).toEqual(['a.tessel']);
   });
 
   it('does nothing without recent files', async () => {

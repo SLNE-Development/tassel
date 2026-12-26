@@ -2,11 +2,11 @@
 // Tessel already runs - the second start passes it on (`app://open-files`) and exits.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getLocal } from '../app/localSettings';
+import { getLocal, setLocal } from '../app/localSettings';
 import { notifyError } from '../ui/toast';
 import { useUi } from '../ui/uiStore';
 import { openOrActivate } from './openFile';
-import { applyStartBehaviour, forgetRecentFile } from './recentFiles';
+import { applyStartBehaviour } from './recentFiles';
 
 function fileStem(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path;
@@ -31,7 +31,8 @@ async function startBehaviour(desktop: boolean): Promise<void> {
   await applyStartBehaviour(desktop ? startup : startup === 'recent' ? 'empty' : startup, recentFiles, {
     open: (path) => openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) }),
     openNewModelDialog: () => useUi.setState({ newDocOpen: true }),
-    onMissing: forgetRecentFile,
+    setList: (recentFiles) => setLocal({ recentFiles }),
+    onError: (_path, error) => notifyError(error),
   });
 }
 

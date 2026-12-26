@@ -6,6 +6,7 @@ import { commandTitle, useT } from '../i18n';
 import { PickMenu, Switch } from './controls';
 import { BUILTIN_FONT, FontPicker } from './FontPicker';
 import { tweakOp, useLastOp } from './live';
+import { useLengthUnit } from './numberFormat';
 import { ScrubField } from './ScrubField';
 import { XyzRow } from './XyzRow';
 
@@ -166,6 +167,7 @@ function TextParam({ label, value, lines, maxLength, onCommit }: { label: string
 export function LastOpPanel() {
   const op = useLastOp((s) => s.op);
   const t = useT();
+  const lengthUnit = useLengthUnit();
   const fields = useMemo(() => (op ? fieldsOf(op.commandId) : []), [op?.commandId]);
   if (!op) return null;
 
@@ -197,11 +199,13 @@ export function LastOpPanel() {
             const label = paramLabels[field.key] ?? field.key;
             const value = op.params[field.key] ?? field.fallback;
             if (field.kind === 'number') {
+              const isLength = lengthParams[op.commandId]?.includes(field.key) ?? false;
               return (
                 <ScrubField
                   key={field.key}
                   wide
-                  label={label}
+                  // A length in cm or mm says so in the label (meters are the unit nobody asks about).
+                  label={isLength && lengthUnit !== 'm' ? `${label} (${lengthUnit})` : label}
                   ariaLabel={label}
                   color="var(--dim)"
                   value={value as number}

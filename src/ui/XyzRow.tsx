@@ -54,7 +54,8 @@ export function XyzRow({
   const t = useT();
   // The values as the fields show them: the row has to fit the longest of them (and at least a floor sample).
   const numbers = useNumberFormat({ length });
-  const shownUnit = length ? numbers.unit : unit;
+  // A length row shows its unit symbol when the caller named a unit or the unit is not meters.
+  const shownUnit = length ? (unit || numbers.unit !== 'm' ? numbers.unit : undefined) : unit;
   const sample = xyzSample(values.map((value) => numbers.format(value)));
   // The look of the fields changes with it (letter or not): render again, and so measure again.
   useApp((s) => s.preferences.colouredAxes);

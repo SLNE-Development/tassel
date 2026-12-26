@@ -39,20 +39,26 @@ export function startRecentTracking(): () => void {
   });
 }
 
-/** The files "last documents" opens at start: the newest few, oldest first, so that the newest ends up in front. */
-export const recentForStart = (list: readonly string[]): string[] => list.slice(0, RECENT_AT_START).reverse();
+/** Whether a read failed because the file (or its folder) is not there, as opposed to being unreadable or broken. */
+export function isMissingFile(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  return /os error (2|3)\b|no such file|cannot find the (file|path)|not found/i.test(text);
+}
 
 export interface StartDeps {
-  /** Opens a project file; rejects when it cannot be read (gone, moved). */
+  /** Opens a project file, or shows its tab when it is open; rejects when it cannot be read. */
   open(path: string): Promise<unknown>;
   openNewModelDialog(): void;
-  /** Called for a file that could not be opened. */
-  onMissing(path: string): void;
+  /** Puts the list of recent files back in its order, without the files that are gone. */
+  setList(list: string[]): void;
+  /** A file that failed for another reason (unreadable, broken): told to the user, kept in the list. */
+  onError(path: string, error: unknown): void;
 }
 
 /**
  * What to show at start when no file was handed to Tessel: nothing (an empty document, as always), the new-model
- * dialog, or the last documents that still exist. Resolves with the number of files opened.
+ * dialog, or the last documents: the newest entries that can be opened, older ones taking the place of those that
+ * are gone, until `RECENT_AT_START` are open. The newest ends up as the shown tab. Resolves with the number opened.
  */
 export async function applyStartBehaviour(startup: 'empty' | 'newModel' | 'recent', recentFiles: readonly string[], deps: StartDeps): Promise<number> {
   if (startup === 'newModel') {
@@ -60,14 +66,21 @@ export async function applyStartBehaviour(startup: 'empty' | 'newModel' | 'recen
     return 0;
   }
   if (startup !== 'recent') return 0;
-  let opened = 0;
-  for (const path of recentForStart(recentFiles)) {
+  const opened: string[] = [];
+  const gone: string[] = [];
+  for (const path of recentFiles) {
+    if (opened.length >= RECENT_AT_START) break;
     try {
       await deps.open(path);
-      opened++;
-    } catch {
-      deps.onMissing(path);
+      opened.push(path);
+    } catch (error) {
+      if (isMissingFile(error)) gone.push(path);
+      else deps.onError(path, error);
     }
   }
-  return opened;
+  // Each file opened in its own tab and became the shown one: show the newest again.
+  if (opened.length > 1) await deps.open(opened[0]).catch((error) => deps.onError(opened[0], error));
+  // Opening noted every file as the newest: the list is what it was, without the files that are gone.
+  if (opened.length > 0 || gone.length > 0) deps.setList(recentFiles.filter((path) => !gone.includes(path)));
+  return opened.length;
 }

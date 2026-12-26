@@ -145,7 +145,11 @@ export const settingsDe = {
     imageFolder: 'Ordner für Bilder',
     imageFolderHint: 'Hier beginnen die Dialoge zum Speichern von Bildern und Renderings und zum Wählen eines Skins.',
     startup: 'Beim Start',
-    startupHint: 'Was Tessel zeigt, wenn es ohne Datei startet. „Letzte Dokumente“ öffnet die zuletzt gespeicherten oder geöffneten Projekte, soweit es sie noch gibt.',
+    startupHint: 'Was Tessel zeigt, wenn es ohne Datei startet. „Letzte Dokumente“ öffnet bis zu drei der zuletzt gespeicherten oder geöffneten Projekte, die es noch gibt.',
+    recentFiles: 'Zuletzt verwendete Projekte',
+    recentFilesHint: 'Die Liste, aus der „Letzte Dokumente“ beim Start öffnet. Sie bleibt bei „Alles zurücksetzen“ erhalten und wird nie exportiert.',
+    recentCount: (count: number) => (count === 0 ? 'Leer' : count === 1 ? '1 Projekt' : `${count} Projekte`),
+    clearRecent: 'Liste leeren',
     startups: { empty: 'Leeres Dokument', newModel: 'Neues-Modell-Dialog', recent: 'Letzte Dokumente' },
   },
 
@@ -159,7 +163,7 @@ export const settingsDe = {
   resetAllText:
     'Auf den Standard gehen zurück: alle Einstellungen, Standardordner, Verhalten beim Start, Rückfrage vor dem Löschen, Ordner für GitHub-Projekte und Eltern-Modell beim Öffnen, Update-Kanal und Prüfung beim Start, alle Tastenkürzel samt Vorlage und die Anordnung der Paneele in allen Arbeitsbereichen.',
   keptTitle: 'Das bleibt erhalten:',
-  kept: ['Eigene Farbthemen', 'Gespeicherte Layouts', 'Eigene Befehle und ihre Tasten', 'Kameraperspektiven', 'Display-Presets', 'Minecraft-Assets-Quelle und Skin (gewählte Pfade)'],
+  kept: ['Eigene Farbthemen', 'Gespeicherte Layouts', 'Eigene Befehle und ihre Tasten', 'Kameraperspektiven', 'Display-Presets', 'Minecraft-Assets-Quelle und Skin (gewählte Pfade)', 'Liste der zuletzt gespeicherten und geöffneten Projekte'],
   resetShortcuts: 'Alle Tastenkürzel zurücksetzen',
   resetArrangement: 'Anordnung zurücksetzen',
 

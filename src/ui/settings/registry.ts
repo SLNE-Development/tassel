@@ -43,6 +43,8 @@ export type Control =
   | { type: 'accent' }
   | { type: 'fontName' }
   | { type: 'folder' }
+  /** The list of recent files: its length and a button that clears it. */
+  | { type: 'recent' }
   | { type: 'page'; page: PageId };
 
 export interface Values {
@@ -748,6 +750,18 @@ export const settings: readonly SettingDef[] = [
     store: 'local',
     field: 'startup',
     control: { type: 'segmented', wrap: true, options: startBehaviours.map((value) => ({ value, title: (t: Dictionary) => t.settings.files.startups[value] })) },
+  },
+  {
+    id: 'recentFiles',
+    category: 'files',
+    label: (t) => t.settings.files.recentFiles,
+    hint: (t) => t.settings.files.recentFilesHint,
+    keywords: 'recent last documents projects list clear history zuletzt letzte dokumente projekte liste leeren verlauf',
+    store: 'local',
+    field: 'recentFiles',
+    control: { type: 'recent' },
+    // Remembered data, not a setting: no reset, only "clear list".
+    noReset: true,
   },
   {
     id: 'cloneFolder',

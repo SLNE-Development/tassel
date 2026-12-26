@@ -144,7 +144,11 @@ export const settingsEn: typeof settingsDe = {
     imageFolder: 'Folder for images',
     imageFolderHint: 'The dialogs for saving images and renders and for choosing a skin start here.',
     startup: 'At start',
-    startupHint: 'What Tessel shows when it starts without a file. “Last documents” opens the projects saved or opened last, as far as they still exist.',
+    startupHint: 'What Tessel shows when it starts without a file. “Last documents” opens up to three of the projects saved or opened last that still exist.',
+    recentFiles: 'Recent projects',
+    recentFilesHint: 'The list “Last documents” opens from at start. Reset all keeps it, and it is never exported.',
+    recentCount: (count: number) => (count === 0 ? 'Empty' : count === 1 ? '1 project' : `${count} projects`),
+    clearRecent: 'Clear list',
     startups: { empty: 'Empty document', newModel: 'New model dialog', recent: 'Last documents' },
   },
 
@@ -158,7 +162,7 @@ export const settingsEn: typeof settingsDe = {
   resetAllText:
     'Back to the defaults: all settings, the default folders, what happens at start, asking before deleting, the folder for GitHub projects and the parent model on opening, the update channel and check at start, all keyboard shortcuts with their preset, and the arrangement of the panels in all work areas.',
   keptTitle: 'This is kept:',
-  kept: ['Own colour themes', 'Saved layouts', 'Own commands and their keys', 'Camera angles', 'Display presets', 'Minecraft assets source and skin (chosen paths)'],
+  kept: ['Own colour themes', 'Saved layouts', 'Own commands and their keys', 'Camera angles', 'Display presets', 'Minecraft assets source and skin (chosen paths)', 'The list of recently saved and opened projects'],
   resetShortcuts: 'Reset all shortcuts',
   resetArrangement: 'Reset arrangement',
 

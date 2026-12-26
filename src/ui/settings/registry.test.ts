@@ -34,9 +34,11 @@ describe('the settings registry', () => {
     const local = ['cloneFolder', 'confirmDelete', 'exportFolder', 'imageFolder', 'parentMode', 'projectsFolder', 'recentFiles', 'startup'];
     expect(Object.keys(localSchema.shape).sort()).toEqual(local);
     for (const field of Object.keys(localSchema.shape)) expect(Object.keys(preferencesSchema.shape), `"${field}" is local and a preference`).not.toContain(field);
-    // The recent files are remembered data, not a setting: no row, and reset-all leaves them.
+    // The recent files are remembered data, not a setting: a row that only clears the list, no reset, and reset-all leaves them.
     const used = settings.filter((s) => s.store === 'local').flatMap(fieldsOf);
-    expect(used.sort()).toEqual(local.filter((field) => field !== 'recentFiles'));
+    expect(used.sort()).toEqual(local);
+    expect(settingById('recentFiles')!.noReset).toBe(true);
+    expect(resetPlan([settingById('recentFiles')!]).local).toEqual([]);
     expect(dataFields).toEqual(['recentFiles']);
   });
 
