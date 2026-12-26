@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PolyMesh } from '../types';
-import { hullWork, trianglesOverlap, unwrap } from './uv';
+import { chartTurner, hullWork, trianglesOverlap, unwrap } from './uv';
 import { triangleTree } from './uvGrid';
-import { hashUvs, multiChart, ramp, seeded } from './uvTestMeshes';
+import { bump, hashUvs, multiChart, ramp, seeded, soup } from './fixtures/uvTestMeshes';
 
 /** The work done in the trees made so far: cells reached, triangles found to compare with, faces triangulated. */
 const work = vi.hoisted(() => ({ reached: 0, found: 0, triangulated: 0 }));
@@ -309,3 +309,36 @@ describe('smart unwrap of a fan around one vertex', () => {
     expect(work.reached).toBeLessThan(count * 4);
   });
 });
+
+describe('chartTurner keeps nothing of an earlier chart', () => {
+  const meshes: Record<string, PolyMesh> = { ramp: ramp(12), bump: bump(24), soup: soup(2, 14, 200, false) };
+  const normals: [number, number, number][] = [
+    [0.6, 0.8, 0],
+    [0, 0, 1],
+    [0.36, -0.48, 0.8],
+    [-0.8, 0.1, 0.5909314],
+  ];
+
+  for (const [name, mesh] of Object.entries(meshes)) {
+    it(`projects a chart as a fresh turner does after another chart: ${name}`, () => {
+      const all = mesh.faces.map((_, f) => f);
+      const half = Math.floor(all.length / 2);
+      const charts = [all.slice(0, half), all.slice(half), all.filter((f) => f % 3 === 0), all.slice(Math.floor(half / 2), half + Math.floor(half / 2))];
+      for (const n of normals) {
+        for (const chart of charts) {
+          const turn = chartTurner(mesh);
+          turn(all, [0.6, 0.8, 0]);
+          const got = turn(chart, n);
+          const want = chartTurner(mesh)(chart, n);
+          expect(got.bounds.every((x, i) => Object.is(x, want.bounds[i]))).toBe(true);
+          const vertices = new Set(chart.flatMap((f) => mesh.faces[f]));
+          for (const v of vertices) {
+            expect(Object.is(got.flat[v * 2], want.flat[v * 2])).toBe(true);
+            expect(Object.is(got.flat[v * 2 + 1], want.flat[v * 2 + 1])).toBe(true);
+          }
+        }
+      }
+    });
+  }
+});
+
