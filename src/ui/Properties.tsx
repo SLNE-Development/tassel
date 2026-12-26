@@ -16,8 +16,8 @@ import { ObjectExtras } from './scene/ObjectExtras';
 import { elementCounts } from './StatusBar';
 import { XyzRow } from './XyzRow';
 
-const rows: { key: keyof Transform; unit: string; step: number }[] = [
-  { key: 'position', unit: 'm', step: 0.01 },
+const rows: { key: keyof Transform; unit: string; step: number; length?: true }[] = [
+  { key: 'position', unit: 'm', step: 0.01, length: true },
   { key: 'rotation', unit: '°', step: 0.5 },
   { key: 'scale', unit: '×', step: 0.01 },
 ];
@@ -62,11 +62,12 @@ function TransformRows({ id }: { id: string }) {
   };
   return (
     <div className="flex flex-col gap-1.5">
-      {rows.map(({ key, unit, step }) => (
+      {rows.map(({ key, unit, step, length }) => (
         <XyzRow
           key={key}
           title={t.properties[key]}
           unit={unit}
+          length={length}
           values={transform[key]}
           step={step}
           onCommit={(i, value) => void dispatch('scene.set_transform', params(key, i, value))}

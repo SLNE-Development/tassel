@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../app/store';
 import { useT } from '../i18n';
-import { formatNumber, ScrubField, type Axis } from './ScrubField';
+import { useNumberFormat } from './numberFormat';
+import { ScrubField, type Axis } from './ScrubField';
 import { XYZ_LABEL_WIDTH, xyzMode, xyzSample, type XyzMode } from './xyzLayout';
 
 const axes = [
@@ -21,6 +22,7 @@ const axes = [
 export function XyzRow({
   title,
   unit,
+  length = false,
   values,
   step,
   min,
@@ -31,7 +33,10 @@ export function XyzRow({
   onScrubEnd,
 }: {
   title: string;
+  /** The unit shown beside the title. */
   unit?: string;
+  /** The vector is a length in meters: shown and typed in the unit of the setting `lengthUnit` (free documents), whose symbol replaces `unit`. */
+  length?: boolean;
   values: readonly [number, number, number];
   step: number;
   min?: number;
@@ -48,7 +53,9 @@ export function XyzRow({
   const stacked = mode !== 'row';
   const t = useT();
   // The values as the fields show them: the row has to fit the longest of them (and at least a floor sample).
-  const sample = xyzSample(values.map((value) => formatNumber(value, t.locale)));
+  const numbers = useNumberFormat({ length });
+  const shownUnit = length ? numbers.unit : unit;
+  const sample = xyzSample(values.map((value) => numbers.format(value)));
   // The look of the fields changes with it (letter or not): render again, and so measure again.
   useApp((s) => s.preferences.colouredAxes);
   const [, remeasure] = useReducer((n: number) => n + 1, 0);
@@ -92,11 +99,11 @@ export function XyzRow({
       >
         {/* One line high: a unit that does not fit beside the name wraps out of sight (the tooltip has it), the name itself is cut with an ellipsis. */}
         <div
-          title={unit ? `${title} (${unit})` : title}
+          title={shownUnit ? `${title} (${shownUnit})` : title}
           className={`flex h-[1.35em] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden text-[calc(12px*var(--font-scale))] ${mode === 'stacked' ? 'col-span-3' : ''}`}
         >
           <span className="max-w-full truncate text-dim">{title}</span>
-          {unit && <span className="text-faint">{unit}</span>}
+          {shownUnit && <span className="text-faint">{shownUnit}</span>}
         </div>
         {axes.map(({ axis, label, color }, i) => (
           <ScrubField
@@ -106,6 +113,7 @@ export function XyzRow({
             ariaLabel={`${title} ${label}`}
             color={color}
             value={values[i]}
+            length={length}
             step={step}
             min={min}
             max={max}

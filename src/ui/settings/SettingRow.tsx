@@ -218,13 +218,13 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
     case 'integer':
       return (
         <div className="w-32 shrink-0">
-          <ScrubField wide integer label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={1} min={control.min} max={control.max} onCommit={write} />
+          <ScrubField wide plain integer label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={1} min={control.min} max={control.max} onCommit={write} />
         </div>
       );
     case 'number':
       return (
         <div className="w-32 shrink-0">
-          <ScrubField wide label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={control.step} min={control.min} max={control.max} onCommit={write} />
+          <ScrubField wide plain label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={control.step} min={control.min} max={control.max} onCommit={write} />
         </div>
       );
     case 'select':

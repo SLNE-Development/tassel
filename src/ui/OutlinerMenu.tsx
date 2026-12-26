@@ -5,6 +5,7 @@ import { useRef, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
 import { useT } from '../i18n';
+import { deleteObjects } from './deleteObjects';
 import { dispatch, formatCombo, runAction, shortcutLabel } from './actions';
 import { newEmptyGroup, requestDeleteGroup } from './groupActions';
 import { itemClass, MenuSeparator, popupClass, Submenu } from './menu';
@@ -148,7 +149,7 @@ function Items({ startRename }: { startRename(id: string): void }) {
         {/* Placed assets: open the asset, select or replace its instances (ui/scene). */}
         <AssetContextItems id={id} />
         <MenuSeparator />
-        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => dispatch('scene.delete_objects', { ids })} />
+        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => deleteObjects(ids)} />
       </>
     );
   }

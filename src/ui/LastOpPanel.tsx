@@ -23,6 +23,7 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
       arc: ['innerRadius', 'outerRadius', 'height', 'angle', 'startAngle', 'segments'],
     }[params.type as string] ?? []),
     'position',
+    'smooth',
   ],
   // Bold and italic are styles of an installed font; the built-in one has neither.
   'scene.add_text': (params) => [
@@ -45,6 +46,16 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
   'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],
+};
+
+/** Parameters that are lengths in meters (shown in the unit of the setting `lengthUnit`), by command. */
+export const lengthParams: Record<string, readonly string[]> = {
+  'scene.add_primitive': ['size', 'dimensions', 'radius', 'height', 'minorRadius', 'innerRadius', 'outerRadius', 'position'],
+  'scene.add_text': ['size', 'depth', 'position'],
+  'mesh.extrude': ['distance'],
+  'mesh.inset': ['thickness', 'depth'],
+  'mesh.bevel': ['width'],
+  'mesh.merge_by_distance': ['distance'],
 };
 
 type Field =
@@ -194,6 +205,7 @@ export function LastOpPanel() {
                   ariaLabel={label}
                   color="var(--dim)"
                   value={value as number}
+                  length={lengthParams[op.commandId]?.includes(field.key)}
                   step={field.integer ? 0.1 : 0.01}
                   integer={field.integer}
                   min={field.min}
@@ -254,6 +266,7 @@ export function LastOpPanel() {
               <XyzRow
                 key={field.key}
                 title={label}
+                length={lengthParams[op.commandId]?.includes(field.key)}
                 values={vec as [number, number, number]}
                 step={0.01}
                 className="pt-0.5"

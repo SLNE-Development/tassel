@@ -50,7 +50,7 @@ import type {
   ViewPreset,
 } from '../core/types';
 import { applyTransform, boxCorners, DocScene, selectionBox, Stage, type Entry, type SceneLooks } from './docScene';
-import { snapSteps, type SnapSteps } from './snapping';
+import { gizmoSnap, sameSnap, type GizmoSnap } from './snapping';
 import { AreaOverlay } from './areaOverlay';
 import { EditMaterials, EditView, selectedVertices } from './editMesh';
 import { ElementPicker } from './editPick';
@@ -98,8 +98,6 @@ const gizmoModes: Record<Exclude<Tool, 'select'>, 'translate' | 'rotate' | 'scal
 };
 
 const CLICK_TOLERANCE_PX = 4;
-/** How close (in CSS pixels) a click must be to a vertex or edge to pick it. */
-const PICK_TOLERANCE_PX = 10;
 /** Wheel zoom factor of the orbit controls at zoomSpeed 1. */
 const BASE_ZOOM_SPEED = 1.2;
 
@@ -700,6 +698,7 @@ export class ViewportEngine {
     this.grid.setLayout(layout);
     this.backStage?.grid.setLayout(layout);
     this.gizmo.size = preferences.gizmoSize;
+    this.applySnapping();
     if (`${preferences.selectionColor}|${preferences.outlineWidth}` !== this.selectionLook) this.applyAppearance();
     if (preferences.maxPixelRatio !== this.maxPixelRatio) {
       this.maxPixelRatio = preferences.maxPixelRatio;
@@ -779,19 +778,21 @@ export class ViewportEngine {
 
   /** Whether the displayed document is a Minecraft one: its gizmo snaps to the pixel grid. */
   private minecraft = false;
-  private snapping: SnapSteps | null = null;
+  private snapping: GizmoSnap | null = null;
   private fine = { shift: false, ctrl: false };
 
   /**
    * Minecraft documents snap the gizmo: moving to whole model pixels (1/16 m; a quarter with Shift, a tenth
-   * with Ctrl), rotating in 22.5 degree steps (finer with the same keys). Free documents never snap.
+   * with Ctrl), rotating in 22.5 degree steps (finer with the same keys). Free documents snap to the steps of
+   * the settings when `freeSnap` is on; holding Ctrl does the opposite (see `gizmoSnap`).
    */
   private applySnapping(): void {
-    const next = this.minecraft ? snapSteps(this.fine.shift, this.fine.ctrl) : null;
-    if (next?.translation === this.snapping?.translation && next?.rotation === this.snapping?.rotation) return;
+    const next = gizmoSnap(this.minecraft, (this.preferences ?? useApp.getState().preferences), this.fine);
+    if (sameSnap(next, this.snapping)) return;
     this.snapping = next;
     this.gizmo.setTranslationSnap(next ? next.translation : null);
     this.gizmo.setRotationSnap(next ? MathUtils.degToRad(next.rotation) : null);
+    this.gizmo.setScaleSnap(next ? next.scale : null);
   }
 
   private readonly onModifierKey = (event: KeyboardEvent): void => {
@@ -930,6 +931,8 @@ export class ViewportEngine {
 
   private readonly onDoubleClick = (event: MouseEvent): void => {
     if (event.button !== 0 || this.gizmo.axis !== null || useApp.getState().workspace === 'paint') return;
+    // The setting `doubleClickEdit`: a double click enters edit mode (today's behaviour) or does nothing.
+    if (!(this.preferences ?? useApp.getState().preferences).doubleClickEdit) return;
     this.syncIfNeeded();
     if (this.docState()?.edit) return;
     const id = this.pick(event.clientX, event.clientY);
@@ -946,6 +949,11 @@ export class ViewportEngine {
   }
 
   // ---------------------------------------------------------------- edit mode picking
+
+  /** How close (in CSS pixels) a click must be to a vertex or edge to pick it (the setting `pickTolerance`). */
+  private pickTolerance(): number {
+    return (this.preferences ?? useApp.getState().preferences).pickTolerance;
+  }
 
   /** The edit state, the view that shows it and a picker for the current camera; null if not ready. */
   private editFrame() {
@@ -992,7 +1000,7 @@ export class ViewportEngine {
     const y = event.clientY - rect.top;
 
     if (event.altKey) {
-      const edge = picker.pickEdge(x, y, PICK_TOLERANCE_PX);
+      const edge = picker.pickEdge(x, y, this.pickTolerance());
       const command = event.ctrlKey ? 'mesh.select_ring' : 'mesh.select_loop';
       if (edge) this.select(command, { edge, action: event.shiftKey ? 'add' : 'replace' });
       return;
@@ -1000,10 +1008,10 @@ export class ViewportEngine {
 
     let params: { indices?: number[]; edges?: [number, number][] } | null = null;
     if (edit.elementMode === 'vertex') {
-      const vertex = picker.pickVertex(x, y, PICK_TOLERANCE_PX);
+      const vertex = picker.pickVertex(x, y, this.pickTolerance());
       if (vertex !== null) params = { indices: [vertex] };
     } else if (edit.elementMode === 'edge') {
-      const edge = picker.pickEdge(x, y, PICK_TOLERANCE_PX);
+      const edge = picker.pickEdge(x, y, this.pickTolerance());
       if (edge) params = { edges: [edge] };
     } else {
       const ndc = new Vector2((x / rect.width) * 2 - 1, -(y / rect.height) * 2 + 1);

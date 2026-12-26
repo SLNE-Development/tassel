@@ -46,7 +46,7 @@ const setPrefs = (changes: Partial<import('../../core/preferences').Preferences>
 describe('exporting settings', () => {
   it('writes every part, and no path, folder or token', () => {
     setPrefs({ minecraftAssets: 'C:/Users/someone/client.jar', previewSkin: 'C:/Users/someone/skin.png', showGrid: false });
-    local.setLocal({ cloneFolder: 'D:/clones', parentMode: 'merge' });
+    local.setLocal({ cloneFolder: 'D:/clones', parentMode: 'merge', projectsFolder: 'D:/projects', exportFolder: 'D:/exports', imageFolder: 'D:/images', recentFiles: ['D:/recent.tessel'], startup: 'recent', confirmDelete: true });
     updater.setUpdateSettings({ channel: 'beta', skipped: '9.9.9' });
     own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
     keymap.setActionKeys('edit.undo', ['Ctrl+Alt+Z']);
@@ -57,11 +57,12 @@ describe('exporting settings', () => {
     expect(data.preferences.showGrid).toBe(false);
     expect(data.preferences).not.toHaveProperty('minecraftAssets');
     expect(data.preferences).not.toHaveProperty('previewSkin');
-    expect(data.local).toEqual({ parentMode: 'merge' });
+    // What is a setting travels; folders and the list of recent files do not.
+    expect(data.local).toEqual({ parentMode: 'merge', startup: 'recent', confirmDelete: true });
     expect(data.updates).toEqual({ channel: 'beta', checkOnStart: true });
     expect(data.keymap.keymap['edit.undo']).toEqual(['Ctrl+Alt+Z']);
     expect(data.ownCommands.commands).toEqual([{ title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } }]);
-    expect(text).not.toMatch(/someone|D:\/clones|token|9\.9\.9/i);
+    expect(text).not.toMatch(/someone|D:\/clones|D:\/projects|D:\/exports|D:\/images|recent\.tessel|token|9\.9\.9/i);
   });
 
   it('leaves out own commands that run code or take a path, and the keys of own commands', () => {
@@ -121,17 +122,17 @@ describe('importing settings', () => {
   });
 
   it('does not take paths, unknown fields or the folder of a file', () => {
-    const plan = transfer.planImport(file({ preferences: { minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png', future: 1 }, local: { cloneFolder: 'D:/x' } }));
+    const plan = transfer.planImport(file({ preferences: { minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png', future: 1 }, local: { cloneFolder: 'D:/x', projectsFolder: 'D:/p', exportFolder: 'D:/e', imageFolder: 'D:/i', recentFiles: ['D:/r.tessel'], confirmDelete: true } }));
     const preferences = part(plan, 'preferences');
     expect(preferences.changes).toEqual([]);
     expect(preferences.notes).toEqual([
       { kind: 'ignored', names: ['future'] },
       { kind: 'paths', names: ['minecraftAssets', 'previewSkin'] },
     ]);
-    expect(part(plan, 'local').notes).toEqual([{ kind: 'paths', names: ['cloneFolder'] }]);
+    expect(part(plan, 'local').notes).toEqual([{ kind: 'paths', names: ['cloneFolder', 'projectsFolder', 'exportFolder', 'imageFolder', 'recentFiles'] }]);
     transfer.applyImport(plan);
     expect(store.useApp.getState().preferences.minecraftAssets).toBe('');
-    expect(local.getLocal().cloneFolder).toBe('');
+    expect(local.getLocal()).toMatchObject({ cloneFolder: '', projectsFolder: '', exportFolder: '', imageFolder: '', recentFiles: [], confirmDelete: true });
   });
 
   it('takes only the channel and the start check of the updates', () => {

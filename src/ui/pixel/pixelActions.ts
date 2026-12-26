@@ -5,6 +5,7 @@ import { isMinecraft, MINECRAFT_ONLY } from '../../core/formats';
 import type { PixelRect } from '../../core/pixelOps';
 import type { BlendMode, Texture } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
+import { savePath } from '../../bridge/dialogPaths';
 import { suggestedFileName } from '../../bridge/fileNames';
 import { saveImage } from '../../bridge/files';
 import type { Action } from '../actions';
@@ -153,7 +154,7 @@ export function exportTexture(textureId: string): Promise<void> {
     const stem = out.fileName.replace(/\.[^.\\/]+$/, '');
     if (isTauri() && out.mimeType === 'image/png') {
       // The dialog gives the path; the .mcmeta is written beside it as "<image file>.mcmeta".
-      let path = await save({ defaultPath: suggestedFileName(stem, 'png'), filters: [{ name: 'PNG', extensions: ['png'] }] });
+      let path = await save({ defaultPath: savePath('imageFolder', suggestedFileName(stem, 'png')), filters: [{ name: 'PNG', extensions: ['png'] }] });
       if (!path) return;
       if (!path.toLowerCase().endsWith('.png')) path += '.png';
       await invoke('write_binary_file', { path, base64: out.base64 });
