@@ -3,7 +3,7 @@ import { Bvh } from './bvh';
 import { dilate } from './dilate';
 import { rasterizeTriangle } from './raster';
 import { cosineDirection, hammersley, hash32 } from './sampling';
-import { FLAT_NORMAL, tangentFrame, toByte, toTangentSpace, uvGradients } from './tangent';
+import { FLAT_NORMAL, tangentFrame, toByte, toTangentSpace } from './tangent';
 
 /** Texels the charts are extended by into empty space. */
 export const DILATION = 8;
@@ -32,9 +32,15 @@ export interface NormalJob extends JobBase {
   target: Soup & {
     uvs: Float32Array;
     /**
-     * The normals the target is shaded with where they differ from `normals` (sharp edges, auto smooth, weighted normals
-     * split or reweigh them): the tangent frame is built from these, as the viewport builds it. Same layout as `normals`;
-     * without them `normals` serve for both.
+     * MikkTSpace tangents of the target in world space, four floats per corner (x, y, z, w) in the order of `positions`:
+     * the tangent turned by the object's matrix (not normalised), and the sign w with the mirroring of the matrix taken
+     * in. Computed on the soup with the shading the frame is built from (`frameNormals`, or `normals`).
+     */
+    tangents: Float32Array;
+    /**
+     * The normals the target is shaded with where they differ from `normals` (flat shading, sharp edges, auto smooth,
+     * weighted normals split or reweigh them): the tangent frame is built from these, as the viewport builds it. Same
+     * layout as `normals`; without them `normals` serve for both.
      */
     frameNormals?: Float32Array;
   };
@@ -168,7 +174,7 @@ interface Shader {
 }
 
 function normalShader(job: NormalJob, bvh: Bvh): Shader {
-  const { positions: p, normals: n, uvs, frameNormals } = job.target;
+  const { positions: p, normals: n, tangents, frameNormals } = job.target;
   const sourceNormals = job.scene.normals;
   const sourcePositions = job.scene.positions;
   const maxDistance = job.maxDistance;
@@ -176,15 +182,14 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
   const tMin = -1e-7 * maxDistance;
   // Far enough to leave the surface a ray starts on.
   const skip = 1e-5 * maxDistance;
-  const gradients = new Float64Array(7);
-  const frame = new Float64Array(6);
+  const frame = new Float64Array(9);
   const m = new Float64Array(3);
   let o = 0;
-  let hasFrame = false;
+  let t = 0;
   return {
     begin(triangle) {
       o = triangle * 9;
-      hasFrame = uvGradients(p, o, uvs, triangle * 6, gradients);
+      t = triangle * 12;
       return true;
     },
     texel(b0, b1, b2, _index, out) {
@@ -265,8 +270,13 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
           fz = az / al;
         }
       }
+      // The tangent and its sign, interpolated like a renderer does (it normalises them after the interpolation).
+      const tx = tangents[t] * b0 + tangents[t + 4] * b1 + tangents[t + 8] * b2;
+      const ty = tangents[t + 1] * b0 + tangents[t + 5] * b1 + tangents[t + 9] * b2;
+      const tz = tangents[t + 2] * b0 + tangents[t + 6] * b1 + tangents[t + 10] * b2;
+      const tw = tangents[t + 3] * b0 + tangents[t + 7] * b1 + tangents[t + 11] * b2;
       // A hit without a usable frame still counts as covered by the source; it just stays flat.
-      if (hasFrame && tangentFrame(gradients, fx, fy, fz, frame) && toTangentSpace(frame, fx, fy, fz, sx, sy, sz, m)) {
+      if (tangentFrame(tx, ty, tz, tw, fx, fy, fz, frame) && toTangentSpace(frame, sx, sy, sz, m)) {
         out[0] = toByte(m[0]);
         out[1] = toByte(m[1]);
         out[2] = toByte(m[2]);

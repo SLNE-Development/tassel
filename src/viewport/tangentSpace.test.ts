@@ -109,6 +109,18 @@ describe('the tangent frame node (CPU twin)', () => {
     }
   });
 
+  it('leaves the normal alone where the tangent lies along it (the node\'s guard), instead of a NaN frame', () => {
+    for (const { model, instance } of scenes) {
+      // A tangent along the normal: what a collapsed UV triangle on a face facing +z could have given.
+      const frame = tbnView({ ...input(model, instance), tangent: [0, 0, 1, -1] });
+      for (const m of BEVELS) {
+        const shaded = applyFrame(frame, m);
+        expect(shaded.every(Number.isFinite)).toBe(true);
+        close(shaded, tbnView(input(model, instance)).N);
+      }
+    }
+  });
+
   it('with the sign of a mirrored UV mapping (T = -x, w = -1) a bevel to +u still tilts towards the picture\'s +u', () => {
     // The same quad with u mirrored: the tangent is -x and w is -1; +u points to -x on the surface, +v stays +y.
     const mirroredUvs = { tangent: [-1, 0, 0, -1] as [number, number, number, number], normal: [0, 0, 1] as Vec3 };

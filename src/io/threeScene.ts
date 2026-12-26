@@ -31,8 +31,50 @@ export interface ThreeSceneOptions {
   doubleSided: boolean;
   /** Objects are parented to three.js groups that mirror the document's groups; otherwise they are all children of the scene. */
   groups: boolean;
+  /**
+   * Items whose material has a normal map get a `tangent` attribute (MikkTSpace, the one the viewport has), which the path
+   * tracer reads; items that mirror get it with the sign turned. Needs the world transform in `item.transform`, so no
+   * transforms may sit on `groups`, which they do not. USDZ has no tangents: off there.
+   */
+  tangents?: boolean;
   /** Awaited between objects, so that building a large scene can give the event loop a turn. */
   pause?: () => Promise<void> | void;
+}
+
+/** Cache key parts of a geometry with MikkTSpace tangents, and of its copy with the sign turned for a mirrored object. */
+const TANGENTS = ':t';
+const MIRRORED = ':m';
+
+/**
+ * The cache key of an item's geometry: its shading (`shadingKey`) and, if tangents are asked for and the item's material
+ * has a normal map whose texture exists, `:t` for the geometry with a `tangent` attribute and `:m` after it for an
+ * item that mirrors (the product of its scale is negative). Items without a normal map share what they always shared.
+ */
+export function tangentGeometryKey(state: DocState, item: ExportItem, options: Pick<ThreeSceneOptions, 'tangents'>): string {
+  const key = shadingKey(item.shading);
+  const map = item.material.maps.normal;
+  if (options.tangents !== true || map === undefined || !state.textures[map]) return key;
+  const [x, y, z] = item.transform.scale;
+  return `${key}${TANGENTS}${x * y * z < 0 ? MIRRORED : ''}`;
+}
+
+/**
+ * The same geometry with the sign w of every tangent turned. three-gpu-pathtracer turns the tangent by the object's matrix
+ * and keeps w, but reverses the triangles of an object that mirrors, which turns `cross(N, T) * w` round: the frame of a
+ * mirrored object is right with the opposite sign (the viewport's node does the same with the determinant). The other
+ * attributes are shared with `source`.
+ */
+function withMirroredTangents(source: BufferGeometry): BufferGeometry {
+  const geometry = new BufferGeometry();
+  for (const [name, attribute] of Object.entries(source.attributes)) if (name !== 'tangent') geometry.setAttribute(name, attribute);
+  geometry.setIndex(source.index);
+  const tangent = source.getAttribute('tangent');
+  if (tangent) {
+    const turned = new Float32Array(tangent.array as Float32Array);
+    for (let i = 3; i < turned.length; i += 4) turned[i] = -turned[i];
+    geometry.setAttribute('tangent', new BufferAttribute(turned, 4));
+  }
+  return geometry;
 }
 
 export interface ThreeScene {
@@ -129,23 +171,29 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
     };
 
     // One geometry per mesh and shading, so two objects sharing a mesh but not the angle do not share normals.
+    // `tangents` (see `tangentGeometryKey`): the key of an item that has a normal map, with `:t`, and `:m` for a mirrored one.
     const geometries = new Map<string, Map<PolyMesh, BufferGeometry>>();
-    const geometryOf = (item: ExportItem) => {
-      const key = shadingKey(item.shading);
+    const geometryOf = (item: ExportItem): BufferGeometry => {
+      const key = tangentGeometryKey(state, item, options);
       let cache = geometries.get(key);
       if (!cache) geometries.set(key, (cache = new Map()));
       let geometry = cache.get(item.mesh);
       if (!geometry) {
-        const tris = indexedTriangles(item.mesh, item.shading);
-        geometry = new BufferGeometry();
-        geometry.setAttribute('position', new BufferAttribute(tris.positions, 3));
-        geometry.setAttribute('normal', new BufferAttribute(tris.normals, 3));
-        if (tris.uvs) {
-          const uvs = new Float32Array(tris.uvs);
-          if (options.v === 'down') for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
-          geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
+        if (key.endsWith(MIRRORED)) {
+          geometry = withMirroredTangents(geometryOf({ ...item, transform: { ...item.transform, scale: [1, 1, 1] } }));
+        } else {
+          const tris = indexedTriangles(item.mesh, item.shading, undefined, { tangents: key.endsWith(TANGENTS) });
+          geometry = new BufferGeometry();
+          geometry.setAttribute('position', new BufferAttribute(tris.positions, 3));
+          geometry.setAttribute('normal', new BufferAttribute(tris.normals, 3));
+          if (tris.uvs) {
+            const uvs = new Float32Array(tris.uvs);
+            if (options.v === 'down') for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
+            geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
+          }
+          if (tris.tangents) geometry.setAttribute('tangent', new BufferAttribute(tris.tangents, 4));
+          geometry.setIndex(new BufferAttribute(tris.indices, 1));
         }
-        geometry.setIndex(new BufferAttribute(tris.indices, 1));
         cache.set(item.mesh, geometry);
         disposables.push(geometry);
       }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { shadingOf } from '../core/mesh/normals';
 import { createPrimitive } from '../core/mesh/primitives';
 import type { DocState, SceneObject } from '../core/types';
-import { forceWebGL, tangentsMode } from './devFlags';
+import { forceWebGL, tangentsOverride } from './devFlags';
 import { geometryIsStale, wantsTangents } from './docScene';
 import { GeometryStore } from './geometry';
 
@@ -105,12 +105,7 @@ describe('wantsTangents', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('is off without the dev flag, whatever the material has', () => {
-    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(false);
-  });
-
-  it('with the flag: a normal map whose texture exists, and nothing else', () => {
-    vi.stubGlobal('location', { search: '?tangents' });
+  it('is on for a normal map whose texture exists, and for nothing else', () => {
     expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);
     expect(wantsTangents(state({ normal: 'gone' }), textured)).toBe(false);
     expect(wantsTangents(state({ baseColor: 't' }), textured)).toBe(false);
@@ -118,12 +113,24 @@ describe('wantsTangents', () => {
     expect(wantsTangents(state({ normal: 't' }), object({ materialId: null }))).toBe(false);
   });
 
-  it('the other flag values pick the other frames', () => {
+  it('is on whatever the URL says, except for the dev flag that switches it off', () => {
+    vi.stubGlobal('location', { search: '?tangents' });
+    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);
+    vi.stubGlobal('location', { search: '?tangents=three' });
+    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);
+    vi.stubGlobal('location', { search: '?tangents=off' });
+    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(false);
+  });
+
+  it('the dev flags pick the other frames or the other backend, and are off without them', () => {
     vi.stubGlobal('location', { search: '?tangents=three&webgl2' });
-    expect(tangentsMode()).toBe('three');
-    expect(forceWebGL()).toBe(true);
+    expect([tangentsOverride(), forceWebGL()]).toEqual(['three', true]);
+    vi.stubGlobal('location', { search: '?tangents=off' });
+    expect(tangentsOverride()).toBe('off');
+    vi.stubGlobal('location', { search: '?tangents' });
+    expect(tangentsOverride()).toBeNull();
     vi.stubGlobal('location', { search: '' });
-    expect([tangentsMode(), forceWebGL()]).toEqual(['off', false]);
+    expect([tangentsOverride(), forceWebGL()]).toEqual([null, false]);
   });
 });
 
