@@ -34,7 +34,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEM0RBMTkxNTUyRTE4QzIKUldUQ0dDNVZrYUU5N1dEKzF6TWE5OU9Xc0hBWjdaaFNkdEpkZ2p0Zk52dnIrdzFVNFl4M3dlTy8K",
-      "endpoints": ["https://github.com/slne-development/tassel/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/slne-development/lowpo/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
   },

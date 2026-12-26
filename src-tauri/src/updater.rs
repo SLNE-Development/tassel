@@ -22,8 +22,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::bridge::MAIN_WINDOW;
 
-const REPOSITORY: &str = "slne-development/tassel";
-const STABLE_ENDPOINT: &str = "https://github.com/slne-development/tassel/releases/latest/download/latest.json";
+const REPOSITORY: &str = "slne-development/lowpo";
+const STABLE_ENDPOINT: &str = "https://github.com/slne-development/lowpo/releases/latest/download/latest.json";
 const PROGRESS_EVENT: &str = "update://progress";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest pause between two pieces of an answer.

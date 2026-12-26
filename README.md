@@ -21,7 +21,7 @@ such as Claude can drive the editor while you watch every change happen live.
 ## Install
 
 Download the installer for your system from the
-[latest release](https://github.com/slne-development/tassel/releases/latest):
+[latest release](https://github.com/slne-development/lowpo/releases/latest):
 
 | System  | File                                                     |
 | ------- | -------------------------------------------------------- |
@@ -54,8 +54,8 @@ Requirements:
   Line Tools on macOS, WebKitGTK on Linux)
 
 ```bash
-git clone https://github.com/slne-development/tassel.git
-cd tassel
+git clone https://github.com/slne-development/lowpo.git
+cd lowpo
 npm ci
 npm run app          # run the editor in development mode
 npm run tauri build  # build installers into src-tauri/target/release/bundle
