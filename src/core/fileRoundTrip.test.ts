@@ -108,6 +108,53 @@ describe('limits of commands and file schema (#145)', () => {
     opens();
   });
 
+  describe('transforms and keys past the double range', () => {
+    const save = (): string => serializeProject(activeDoc(app), { compact: true });
+    /** save -> load succeeds, every number of the loaded state is finite, and load -> save -> load -> save is stable. */
+    function savesStably(): DocState {
+      const first = save();
+      const loaded = parseProject(first);
+      const second = serializeProject(createDoc(loaded.name, loaded.state), { compact: true });
+      const again = parseProject(second);
+      expect(serializeProject(createDoc(again.name, again.state), { compact: true })).toBe(second);
+      expect(second).toBe(first);
+      return loaded.state;
+    }
+    const finiteVecs = (values: readonly Vec3[]) => values.every((v) => v.every(Number.isFinite));
+
+    it('scene.set_transform then scene.transform_objects translate 1e308', async () => {
+      const id = await cube();
+      await run('scene.set_transform', { items: [{ id, position: [1e308, 0, 0] }] });
+      await run('scene.transform_objects', { ids: [id], translate: [1e308, 0, 0] });
+      expect(state().objects[id].transform.position[0]).toBe(Infinity);
+      expect(finiteVecs([savesStably().objects[id].transform.position])).toBe(true);
+    });
+
+    it('scene.transform_objects scale 1e200 twice', async () => {
+      const id = await cube();
+      await run('scene.transform_objects', { ids: [id], scale: 1e200 });
+      await run('scene.transform_objects', { ids: [id], scale: 1e200 });
+      expect(state().objects[id].transform.scale[0]).toBe(Infinity);
+      expect(finiteVecs([savesStably().objects[id].transform.scale])).toBe(true);
+    });
+
+    it('anim.add_motion translate 1e308 on position 1e308', async () => {
+      const id = await cube();
+      await run('scene.set_transform', { items: [{ id, position: [1e308, 0, 0] }] });
+      await run('anim.add_motion', { ids: [id], fromFrame: 0, toFrame: 10, translate: [1e308, 0, 0] });
+      const loaded = savesStably();
+      expect(finiteVecs(loaded.animation!.tracks[id].position!.map((k) => k.value))).toBe(true);
+    });
+
+    it('anim.add_motion scale 1e200 on scale 1e200', async () => {
+      const id = await cube();
+      await run('scene.set_transform', { items: [{ id, scale: [1e200, 1, 1] }] });
+      await run('anim.add_motion', { ids: [id], fromFrame: 0, toFrame: 10, scale: 1e200 });
+      const loaded = savesStably();
+      expect(finiteVecs(loaded.animation!.tracks[id].scale!.map((k) => k.value))).toBe(true);
+    });
+  });
+
   it('opens a model that names a texture variable ""', () => {
     const { state: imported } = importJavaModel(JSON.stringify({ textures: { '': 'block/stone' }, elements: [{ from: [0, 0, 0], to: [1, 1, 1], faces: { up: { texture: '#' } } }] }), { fileName: 'x' });
     const loaded = parseProject(serializeProject(createDoc('x', imported), { compact: true })).state;

@@ -234,7 +234,7 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     format: 'tessel',
     version: 1,
     name: doc.name,
-    // Free documents leave the key out, so their files stay exactly as before formats existed.
+    // Free documents leave the key out (it defaults to free).
     ...(doc.state.format && doc.state.format !== 'free' ? { documentFormat: doc.state.format } : {}),
     ...(doc.state.java ? { java: doc.state.java } : {}),
     objects,
@@ -249,7 +249,18 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
-  return JSON.stringify(project);
+  return JSON.stringify(project, finiteNumbers);
+}
+
+/**
+ * JSON.stringify replacer: transforms and animation key values are plain JSON numbers, and commands can push
+ * them past the double range (1e308 + 1e308). JSON would write null for that and the loader refuses null, so
+ * no file may ever carry a non-finite number: infinities clamp to the largest finite double, NaN becomes 0.
+ */
+function finiteNumbers(_key: string, value: unknown): unknown {
+  if (typeof value !== 'number' || Number.isFinite(value)) return value;
+  if (Number.isNaN(value)) return 0;
+  return value > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE;
 }
 
 /**
