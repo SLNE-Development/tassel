@@ -22,7 +22,8 @@ import { useApp } from '../../app/store';
 import { isMinecraft } from '../../core/formats';
 import { modelBox } from '../../core/minecraft/cuboid';
 import { appliedTransform, effectiveSlot, isLeftHand, type DisplaySlot, type DisplayTransform } from '../../core/minecraft/display';
-import type { Preferences } from '../../core/preferences';
+import { mappingOf, tableFor, type ButtonTable } from '../../core/navigation';
+import { defaultPreferences, type Preferences } from '../../core/preferences';
 import { activeDoc } from '../../core/state';
 import type { AppState, DocState, Vec3 } from '../../core/types';
 import { getMinecraftAssets, onMinecraftAssetsChange } from '../../mcassets';
@@ -185,6 +186,7 @@ export class DisplayView {
   private slot: DisplaySlot = 'thirdperson_righthand';
   private kind: SlotKind = 'third';
   private prefs: ViewPrefs | null = null;
+  private navigation = mappingOf(defaultPreferences);
   private dragging = false;
   private mode: GizmoMode = 'rotate';
   private gizmoVisible = true;
@@ -254,6 +256,8 @@ export class DisplayView {
     this.orthoOrbit.mouseButtons = { LEFT: 2, MIDDLE: 1, RIGHT: 2 };
     this.orthoOrbit.addEventListener('change', this.onOrthoChange);
     this.orthoOrbit.enabled = false;
+    // Capture phase on the container: the button tables are set before the controls' listeners on the canvas read them.
+    container.addEventListener('pointerdown', this.onNavigationDown, true);
 
     this.gizmo = new TransformControls(this.perspective, this.canvas);
     this.gizmoHelper = this.gizmo.getHelper();
@@ -308,6 +312,7 @@ export class DisplayView {
     this.unsubscribe();
     this.unsubscribeAssets();
     this.resizeObserver.disconnect();
+    this.container.removeEventListener('pointerdown', this.onNavigationDown, true);
     this.gizmo.dispose();
     this.orbit.dispose();
     this.orthoOrbit.dispose();
@@ -328,6 +333,7 @@ export class DisplayView {
     if (!doc || !isMinecraft(doc.state)) return;
     const prefs = app.preferences;
     this.prefs = prefs;
+    this.applyNavigation(prefs);
     this.slot = prefs.displaySlot;
     this.kind = slotKind(this.slot);
     if (doc.state !== this.docState) {
@@ -338,6 +344,25 @@ export class DisplayView {
     if (this.cameraKey() !== this.lastCameraKey || !this.cameraReady) this.applyCamera();
     this.place();
     this.invalidate();
+  };
+
+  /** The navigation settings of the 3D view apply here too (src/core/navigation.ts). */
+  private applyNavigation(prefs: Preferences): void {
+    this.navigation = mappingOf(prefs);
+    for (const controls of [this.orbit, this.orthoOrbit]) {
+      controls.rotateSpeed = prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1);
+      controls.panSpeed = prefs.panSpeed;
+      // A negative speed makes the controls zoom the other way.
+      controls.zoomSpeed = prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1);
+      controls.zoomToCursor = prefs.zoomToCursor;
+    }
+  }
+
+  /** Tells both controls what this button press does. The display view's left button is the camera's (no selection here). */
+  private readonly onNavigationDown = (event: PointerEvent): void => {
+    tableFor(this.orbit.mouseButtons as unknown as ButtonTable, this.navigation, event, { leftFree: true });
+    // The flat GUI view cannot rotate: orbiting pans there.
+    tableFor(this.orthoOrbit.mouseButtons as unknown as ButtonTable, this.navigation, event, { leftFree: true, flat: true });
   };
 
   private syncDoc(app: AppState, state: DocState): void {

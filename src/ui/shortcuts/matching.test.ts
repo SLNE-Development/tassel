@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultNavigationOwn, mappingOf } from '../../core/navigation';
 import { memoryStorage, press } from './testKit';
 
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
@@ -92,6 +93,28 @@ describe('mouse and wheel triggers', () => {
   it('refuses what the camera uses', () => {
     for (const combo of ['Mouse3', 'Shift+Mouse3', 'MouseRight', 'WheelUp', 'WheelDown']) expect(triggers.refusedTrigger(combo), combo).not.toBeNull();
     for (const combo of ['Mouse4', 'Ctrl+Mouse5', 'Ctrl+WheelUp', 'Alt+WheelDown']) expect(triggers.refusedTrigger(combo), combo).toBeNull();
+  });
+
+  it('refuse what the navigation mapping in effect uses, not more', () => {
+    const blender = mappingOf({ navigationPreset: 'blender', navigationOwn: defaultNavigationOwn });
+    for (const combo of ['Mouse3', 'Shift+Mouse3', 'Ctrl+Mouse3', 'WheelUp']) expect(triggers.refusedTrigger(combo, blender), combo).not.toBeNull();
+    // The right button and Alt+middle are free with Blender's mapping; with Lowpo they are not.
+    for (const combo of ['MouseRight', 'Shift+MouseRight', 'Alt+Mouse3', 'Mouse4']) expect(triggers.refusedTrigger(combo, blender), combo).toBeNull();
+    for (const combo of ['MouseRight', 'Alt+Mouse3']) expect(triggers.refusedTrigger(combo, mappingOf({ navigationPreset: 'lowpo', navigationOwn: defaultNavigationOwn })), combo).not.toBeNull();
+    const own = mappingOf({ navigationPreset: 'own', navigationOwn: { ...defaultNavigationOwn, pan: { button: 'right', modifier: 'alt' } } });
+    expect(triggers.refusedTrigger('Alt+MouseRight', own)).toBe('right');
+    expect(triggers.refusedTrigger('MouseRight', own)).toBeNull();
+  });
+
+  it('read the mapping of the preferences when none is given', () => {
+    expect(triggers.refusedTrigger('MouseRight')).not.toBeNull();
+    useApp.setState((app) => ({ preferences: { ...app.preferences, navigationPreset: 'blender' } }));
+    try {
+      expect(triggers.refusedTrigger('MouseRight')).toBeNull();
+      expect(triggers.refusedTrigger('Mouse3')).toBe('middle');
+    } finally {
+      useApp.setState((app) => ({ preferences: { ...app.preferences, navigationPreset: 'lowpo' } }));
+    }
   });
 
   it('run what they are bound to, but not where the guards hold a key back', () => {

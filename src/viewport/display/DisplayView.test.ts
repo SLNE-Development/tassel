@@ -1,5 +1,6 @@
 // The Display view's renderer in node: three's scene graph and controls are real, only the renderer and the DOM are stubbed.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultPreferences } from '../../core/preferences';
 import { DisplayView } from './DisplayView';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -93,6 +94,40 @@ describe('Display renderer', () => {
   it('ignores a camera reset before the first document sync (a view that was just remounted)', () => {
     make();
     expect(() => view.resetCamera()).not.toThrow();
+  });
+
+  describe('mouse navigation (the mapping of the 3D view)', () => {
+    const ROTATE = 0;
+    const DOLLY = 1;
+    const PAN = 2;
+    const press = (button: number, modifiers: Partial<{ shiftKey: boolean; ctrlKey: boolean; altKey: boolean }> = {}) => {
+      (view as any).onNavigationDown({ button, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...modifiers });
+      return { perspective: (view as any).orbit.mouseButtons, flat: (view as any).orthoOrbit.mouseButtons };
+    };
+
+    it('lets the left button orbit with Lowpo, and the middle and right button too', () => {
+      make();
+      expect(press(0).perspective.LEFT).toBe(ROTATE);
+      expect(press(1).perspective.MIDDLE).toBe(ROTATE);
+      expect(press(2).perspective.RIGHT).toBe(ROTATE);
+      // The flat GUI view pans where the perspective one orbits.
+      expect(press(0).flat.LEFT).toBe(PAN);
+    });
+
+    it('follows the preset', () => {
+      make();
+      (view as any).applyNavigation({ ...defaultPreferences, navigationPreset: 'blender' });
+      expect(press(2).perspective.RIGHT).toBeNull();
+      expect(press(1, { ctrlKey: true }).perspective.MIDDLE).toBe(DOLLY);
+      expect(press(0).perspective.LEFT).toBe(ROTATE);
+    });
+
+    it('takes the speeds and the zoom target of the 3D view', () => {
+      make();
+      (view as any).applyNavigation({ ...defaultPreferences, orbitSpeed: 2, invertOrbit: true, panSpeed: 0.5, zoomSpeed: 2, invertZoom: true, zoomToCursor: true });
+      const orbit = (view as any).orbit;
+      expect([orbit.rotateSpeed, orbit.panSpeed, orbit.zoomSpeed, orbit.zoomToCursor]).toEqual([-2, 0.5, -2, true]);
+    });
   });
 
   it('says nothing about a device that is lost by disposing', () => {

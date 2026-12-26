@@ -31,7 +31,9 @@ import { animatedState, cameraAt } from '../core/animation';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import { showsScene } from '../core/workspace';
-import type { Preferences } from '../core/preferences';
+import { defaultPreferences, type Preferences } from '../core/preferences';
+import { mappingOf, tableFor, type ButtonTable } from '../core/navigation';
+import { selectionColors } from '../core/themes';
 import type {
   AppState,
   CameraPose,
@@ -55,6 +57,7 @@ import { ElementPicker } from './editPick';
 import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
+import { clipPlanesOf, gridLayoutOf } from './viewSettings';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { PreviewController } from './preview/controller';
@@ -209,6 +212,10 @@ export class ViewportEngine {
   private needsSync = true;
   private docId: string | null = null;
   private preferences: Preferences | null = null;
+  private navigation = mappingOf(defaultPreferences);
+  private maxPixelRatio = defaultPreferences.maxPixelRatio;
+  /** What the selection look was last set up from (see applyAppearance), to redo it when a preference changes. */
+  private selectionLook = '';
   private pointerDown: { x: number; y: number; onGizmo: boolean; box: boolean } | null = null;
   private drag: Drag | null = null;
 
@@ -289,8 +296,11 @@ export class ViewportEngine {
     this.camera.position.set(6.5, 4.5, 8);
     this.orbit = new OrbitControls(this.camera, this.canvas);
     this.orbit.enableDamping = false;
-    // Left is reserved for selection. With shift (or ctrl) a rotate drag pans.
+    // Left is reserved for selection. What the other buttons do is set before each press (onNavigationDown) from the
+    // navigation mapping; this is Lowpo's table, for a press that never passes through there.
     this.orbit.mouseButtons = { LEFT: null, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.ROTATE };
+    // Capture phase on the container: the table has to be set before the controls' own listener on the canvas reads it.
+    this.container.addEventListener('pointerdown', this.onNavigationDown, true);
     this.orbit.addEventListener('change', this.invalidate);
     this.orbit.update();
 
@@ -441,6 +451,7 @@ export class ViewportEngine {
     window.removeEventListener('keydown', this.onModifierKey);
     window.removeEventListener('keyup', this.onModifierKey);
     this.resizeObserver.disconnect();
+    this.container.removeEventListener('pointerdown', this.onNavigationDown, true);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
@@ -500,7 +511,8 @@ export class ViewportEngine {
     const distance = (this.previewing ? this.animCamera : this.camera).position.distanceTo(target);
     // An orthographic camera stands further back than the view distance; fog has to start that much later.
     this.preview.beforeDraw(distance, camera.position.distanceTo(target) - distance);
-    this.stage.draw(this.renderer, camera, target, distance, this.docScene.worldBox());
+    // Manual clip planes are for what the user looks at; pictures (screenshot) and renders fit their own.
+    this.stage.draw(this.renderer, camera, target, distance, this.docScene.worldBox(), clipPlanesOf(this.preferences ?? defaultPreferences));
   }
 
   // ---------------------------------------------------------------- studio renderer
@@ -616,7 +628,7 @@ export class ViewportEngine {
     this.animCamera.aspect = width / height;
     this.animCamera.updateProjectionMatrix();
     if (!this.initialised) return;
-    this.renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * cssZoom, 2));
+    this.renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * cssZoom, this.maxPixelRatio));
     this.preview.setPixelRatio(this.renderer.getPixelRatio());
     this.renderer.setSize(width, height, false);
     // Resizing clears the canvas, so draw right away instead of waiting for the next frame.
@@ -628,10 +640,11 @@ export class ViewportEngine {
   /** Colours everything for the current theme and accent. Only material properties and uniforms change. */
   private readonly applyAppearance = (): void => {
     const appearance = getAppearance();
-    const { accentActive } = appearance;
-    const { accent } = appearance.colors;
+    const { selectionColor, outlineWidth } = this.preferences ?? useApp.getState().preferences;
+    this.selectionLook = `${selectionColor}|${outlineWidth}`;
+    const { accent, accentActive, highlight } = selectionColors(appearance, selectionColor);
     const palette = paletteOf(appearance);
-    setSelectionTint(appearance.highlight);
+    setSelectionTint(highlight);
     this.docScene.retintInstances();
     this.container.style.background = palette.background;
     this.stage.setPalette(palette);
@@ -645,7 +658,8 @@ export class ViewportEngine {
       material.emissive.set(accent);
       material.emissiveIntensity = light ? 0 : GLOW[i];
     });
-    for (const material of this.outlineMaterials) material.linewidth = light ? 3 : 2;
+    // 0 = automatic.
+    for (const material of this.outlineMaterials) material.linewidth = outlineWidth > 0 ? outlineWidth : light ? 3 : 2;
     this.clayDim.color.set(palette.clayDim);
     this.wireDim.color.set(palette.wireDim);
     [palette.wire, accent, accentActive].forEach((color, i) => this.wireMaterials[i].color.set(color));
@@ -670,12 +684,24 @@ export class ViewportEngine {
       // The gizmo follows the camera that draws (see updatePreview).
       this.needsSync = true;
     }
-    this.orbit.rotateSpeed = preferences.orbitSpeed;
-    // A negative speed makes the orbit controls zoom the other way.
+    // A negative speed makes the orbit controls turn or zoom the other way.
+    this.orbit.rotateSpeed = preferences.orbitSpeed * (preferences.invertOrbit ? -1 : 1);
+    this.orbit.panSpeed = preferences.panSpeed;
     this.orbit.zoomSpeed = BASE_ZOOM_SPEED * preferences.zoomSpeed * (preferences.invertZoom ? -1 : 1);
+    this.orbit.zoomToCursor = preferences.zoomToCursor;
+    this.navigation = mappingOf(preferences);
     if (this.camera.fov !== preferences.fieldOfView) {
       this.camera.fov = preferences.fieldOfView;
       this.camera.updateProjectionMatrix();
+    }
+    const layout = gridLayoutOf(preferences);
+    this.grid.setLayout(layout);
+    this.backStage?.grid.setLayout(layout);
+    this.gizmo.size = preferences.gizmoSize;
+    if (`${preferences.selectionColor}|${preferences.outlineWidth}` !== this.selectionLook) this.applyAppearance();
+    if (preferences.maxPixelRatio !== this.maxPixelRatio) {
+      this.maxPixelRatio = preferences.maxPixelRatio;
+      this.resize();
     }
     this.invalidate();
   }
@@ -835,6 +861,11 @@ export class ViewportEngine {
   private readonly onMouseDown = (event: MouseEvent): void => {
     // Keeps the browser from starting middle-click autoscroll.
     if (event.button === 1) event.preventDefault();
+  };
+
+  /** Tells the camera controls what this button press does, from the navigation mapping (src/core/navigation.ts). */
+  private readonly onNavigationDown = (event: PointerEvent): void => {
+    tableFor(this.orbit.mouseButtons as unknown as ButtonTable, this.navigation, event);
   };
 
   private docState(): DocState | undefined {
@@ -1331,8 +1362,9 @@ export class ViewportEngine {
   private backgroundStage(): Stage {
     const stage = (this.backStage ??= new Stage());
     stage.setPalette(paletteOf(getAppearance()));
-    const { showGrid, showAxes } = useApp.getState().preferences;
-    stage.grid.setVisible(showGrid, showAxes);
+    const preferences = useApp.getState().preferences;
+    stage.grid.setVisible(preferences.showGrid, preferences.showAxes);
+    stage.grid.setLayout(gridLayoutOf(preferences));
     return stage;
   }
 

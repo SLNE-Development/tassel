@@ -31,6 +31,12 @@ import { GroundGrid } from './grid';
 import type { SurfaceMaterials } from './surfaces';
 import type { ViewportPalette } from './theme';
 
+/** Fixed clip planes of the live view (the `clipMode: "manual"` preference). */
+export interface ClipPlanes {
+  near: number;
+  far: number;
+}
+
 /** 0 = not selected, 1 = selected, 2 = active. */
 export type Highlight = 0 | 1 | 2;
 
@@ -461,9 +467,16 @@ export class Stage {
    * Renders the scene from `camera`, which looks at `target`. An orthographic camera sets its own clip
    * planes and passes the viewing `distance` it stands for (it is pulled back further than that).
    */
-  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number, bounds?: Box3 | null): void {
+  draw(renderer: WebGPURenderer, camera: PerspectiveCamera | OrthographicCamera, target: Vector3, viewDistance?: number, bounds?: Box3 | null, clip?: ClipPlanes | null): void {
     const distance = viewDistance ?? camera.position.distanceTo(target);
-    if (camera instanceof PerspectiveCamera) fitClipPlanes(camera, distance, bounds ?? null, renderer.reversedDepthBuffer === true);
+    // `clip` (the user's manual planes) is only ever passed for the live view; pictures and renders always fit their own.
+    if (camera instanceof PerspectiveCamera) {
+      if (clip) {
+        camera.near = clip.near;
+        camera.far = clip.far;
+        camera.updateProjectionMatrix();
+      } else fitClipPlanes(camera, distance, bounds ?? null, renderer.reversedDepthBuffer === true);
+    }
     this.grid.update(target, distance);
     // Fog is measured from the camera, which an orthographic one stands further back than `distance`.
     const pulledBack = camera.position.distanceTo(target) - distance;

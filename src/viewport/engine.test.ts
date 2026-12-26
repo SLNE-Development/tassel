@@ -1,5 +1,6 @@
 // The engine itself in node: three's controls and scene graph are real, only what needs a GPU or a DOM is stubbed.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { MOUSE } from 'three/webgpu';
 import { execute, useApp } from '../app/store';
 import { activeDoc, createAppState } from '../core/state';
 import type { DocState } from '../core/types';
@@ -485,5 +486,89 @@ describe('a picture of the studio view during a drag', () => {
     expect(drawn).toHaveLength(1);
     expect(inside.clay).not.toContain(drawn[0]);
     await release();
+  });
+});
+
+const setPreferences = (changes: Partial<ReturnType<typeof useApp.getState>['preferences']>) => useApp.setState((app) => ({ preferences: { ...app.preferences, ...changes } }));
+
+describe('the viewport preferences', () => {
+  it('set the camera controls, the gizmo and the grid', () => {
+    setPreferences({ orbitSpeed: 2, invertOrbit: true, panSpeed: 1.5, zoomSpeed: 2, invertZoom: true, zoomToCursor: true, gizmoSize: 1.5, gridMode: 'fixed', gridSize: 0.5, gridMajorEvery: 4 });
+    expect(inside.orbit.rotateSpeed).toBe(-2);
+    expect(inside.orbit.panSpeed).toBe(1.5);
+    expect(inside.orbit.zoomSpeed).toBeLessThan(0);
+    expect(inside.orbit.zoomToCursor).toBe(true);
+    expect(inside.gizmo.size).toBe(1.5);
+    expect(inside.grid.layout).toEqual({ mode: 'fixed', size: 0.5, majorEvery: 4 });
+  });
+
+  it('set the width and the colour of the selection outline', () => {
+    const automatic = inside.outlineMaterials[0].linewidth;
+    expect([2, 3]).toContain(automatic);
+    setPreferences({ outlineWidth: 5, selectionColor: '#33aa55' });
+    expect(inside.outlineMaterials[0].linewidth).toBe(5);
+    expect(inside.outlineMaterials[0].color.getHexString()).toBe('33aa55');
+    setPreferences({ outlineWidth: 0, selectionColor: '' });
+    expect(inside.outlineMaterials[0].linewidth).toBe(automatic);
+    expect(inside.outlineMaterials[0].color.getHexString()).not.toBe('33aa55');
+  });
+
+  it('limit the resolution', () => {
+    (globalThis as any).window.devicePixelRatio = 3;
+    try {
+      setPreferences({ maxPixelRatio: 1.5 });
+      expect(inside.renderer.getPixelRatio()).toBe(1.5);
+      setPreferences({ maxPixelRatio: 4 });
+      expect(inside.renderer.getPixelRatio()).toBe(3);
+    } finally {
+      (globalThis as any).window.devicePixelRatio = 1;
+    }
+  });
+
+  it('give the live view manual clip planes, but never a picture', async () => {
+    setPreferences({ clipMode: 'manual', clipNear: 0.5, clipFar: 300 });
+    inside.renderNow();
+    expect([inside.camera.near, inside.camera.far]).toEqual([0.5, 300]);
+
+    const cameras: any[] = [];
+    // The picture has a camera of its own; the live view draws again afterwards, with its own planes.
+    inside.renderer.render.mockImplementation((_scene: unknown, camera: any) => camera !== inside.camera && cameras.push({ near: camera.near, far: camera.far }));
+    await engine.service.screenshot({ width: 64, height: 64, view: 'current', fit: false });
+    expect(cameras.length).toBeGreaterThan(0);
+    for (const camera of cameras) expect([camera.near, camera.far]).not.toEqual([0.5, 300]);
+
+    // Back to automatic: the live view fits its planes again.
+    setPreferences({ clipMode: 'auto' });
+    inside.renderNow();
+    expect(inside.camera.far).not.toBe(300);
+  });
+});
+
+describe('the mouse navigation of the viewport', () => {
+  const press = (button: number, modifiers: Partial<{ shiftKey: boolean; ctrlKey: boolean; altKey: boolean }> = {}) => {
+    inside.onNavigationDown({ button, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...modifiers });
+    return inside.orbit.mouseButtons;
+  };
+
+  it('is Lowpo by default: left is never the camera, middle and right orbit, Shift pans', () => {
+    expect(press(0).LEFT).toBeNull();
+    expect(press(1).MIDDLE).toBe(MOUSE.ROTATE);
+    expect(press(2).RIGHT).toBe(MOUSE.ROTATE);
+    // Held Shift three swaps rotate and pan; ROTATE is what pans then.
+    expect(press(2, { shiftKey: true }).RIGHT).toBe(MOUSE.ROTATE);
+  });
+
+  it('follows the preset: with Blender the right button is free and Ctrl+middle zooms', () => {
+    setPreferences({ navigationPreset: 'blender' });
+    expect(press(2).RIGHT).toBeNull();
+    expect(press(1, { ctrlKey: true }).MIDDLE).toBe(MOUSE.DOLLY);
+    expect(press(1).MIDDLE).toBe(MOUSE.ROTATE);
+  });
+
+  it('follows an own mapping', () => {
+    setPreferences({ navigationPreset: 'own', navigationOwn: { orbit: { button: 'right', modifier: 'none' }, pan: { button: 'right', modifier: 'alt' }, zoom: { button: 'middle', modifier: 'none' } } });
+    expect(press(2).RIGHT).toBe(MOUSE.ROTATE);
+    expect(press(2, { altKey: true }).RIGHT).toBe(MOUSE.PAN);
+    expect(press(1).MIDDLE).toBe(MOUSE.DOLLY);
   });
 });

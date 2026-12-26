@@ -4,8 +4,8 @@
 export const shortcutsDe = {
   triggers: { Mouse3: 'Mitteltaste', MouseRight: 'Rechte Maustaste', Mouse4: 'Maus 4', Mouse5: 'Maus 5', WheelUp: 'Mausrad hoch', WheelDown: 'Mausrad runter' } as Record<string, string>,
   refused: {
-    middle: 'Die mittlere Maustaste dreht die Kamera.',
-    right: 'Die rechte Maustaste dreht die Kamera und öffnet Menüs.',
+    middle: 'Die mittlere Maustaste steuert die Kamera (Einstellungen: Navigation).',
+    right: 'Die rechte Maustaste steuert die Kamera (Einstellungen: Navigation).',
     wheel: 'Das Mausrad zoomt. Halte Strg, Umschalt oder Alt dazu.',
   },
   hint: '+ drücken, dann Tasten, Maustaste 4/5 oder Rad mit Strg/Alt; Esc bricht ab.',

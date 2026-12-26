@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { displayPreferenceFields, MAX_DISPLAY_PRESETS } from './minecraft/display';
 import { MAX_CAMERA_ANGLES, previewPreferenceFields } from './preview';
 import { appearancePreferenceFields } from './appearance';
+import { defaultNavigationOwn, navigationOwnSchema, navigationPresets } from './navigation';
 import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice, themeSchema } from './themes';
 
 // App-wide preferences: not part of any document, not undoable, persisted between launches.
@@ -9,6 +10,9 @@ import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice
 
 export const languages = ['de', 'en'] as const;
 export type Language = (typeof languages)[number];
+
+export const gridModes = ['auto', 'fixed'] as const;
+export const clipModes = ['auto', 'manual'] as const;
 
 export const toolRailPositions = ['left', 'top', 'right'] as const;
 export type ToolRailPosition = (typeof toolRailPositions)[number];
@@ -50,9 +54,39 @@ export const preferencesSchema = z.object({
   showGrid: z.boolean().default(true).describe('Show the ground grid in the viewport.'),
   showAxes: z.boolean().default(true).describe('Show the X / Z axis lines in the viewport.'),
   fieldOfView: z.number().min(20).max(100).default(40).describe('Vertical field of view of the viewport camera in degrees.'),
+  gridMode: z
+    .enum(gridModes)
+    .default('auto')
+    .describe('Cell size of the ground grid: "auto" rescales by powers of ten with the camera distance, "fixed" always uses gridSize.'),
+  gridSize: z.number().min(0.01).max(100).default(1).describe('Cell size of the ground grid in world units (1 = one block), used when gridMode is "fixed".'),
+  gridMajorEvery: z.number().int().min(2).max(20).default(10).describe('Every n-th grid line is drawn as a major line.'),
+  gizmoSize: z.number().min(0.5).max(2).default(1).describe('Size of the move / rotate / scale gizmo (1 = default).'),
+  outlineWidth: z.number().min(0).max(6).default(0).describe('Width in pixels of the outline around selected objects; 0 = automatic (2 on dark themes, 3 on light ones).'),
+  selectionColor: z
+    .string()
+    .regex(/^(#[0-9a-fA-F]{6})?$/)
+    .default('')
+    .describe('Colour of selections in the viewport (outline, glow, edit-mode highlights) as #rrggbb, or "" for the theme\'s accent.'),
+  maxPixelRatio: z.number().min(1).max(4).default(2).describe('Upper limit of the viewport resolution relative to the screen (1 = never sharper than CSS pixels; lower is faster).'),
+  clipMode: z
+    .enum(clipModes)
+    .default('auto')
+    .describe('Near and far clip planes of the viewport camera: "auto" follows the camera distance and the scene, "manual" uses clipNear and clipFar. Only the live perspective view uses manual planes, never pictures or renders.'),
+  clipNear: z.number().min(0.001).max(100).default(0.1).describe('Near clip plane in world units, used when clipMode is "manual".'),
+  clipFar: z.number().min(1).max(100000).default(1000).describe('Far clip plane in world units, used when clipMode is "manual".'),
   orbitSpeed: z.number().min(0.25).max(3).default(1).describe('Orbit sensitivity of the viewport camera.'),
+  panSpeed: z.number().min(0.25).max(3).default(1).describe('Pan sensitivity of the viewport camera.'),
   zoomSpeed: z.number().min(0.25).max(3).default(1).describe('Zoom sensitivity of the viewport camera.'),
   invertZoom: z.boolean().default(false).describe('Reverse the mouse-wheel zoom direction.'),
+  invertOrbit: z.boolean().default(false).describe('Reverse the orbit direction of the viewport camera.'),
+  zoomToCursor: z.boolean().default(false).describe('Zoom towards the mouse pointer instead of the orbit centre.'),
+  navigationPreset: z
+    .enum(navigationPresets)
+    .default('lowpo')
+    .describe('Mouse navigation of the 3D view and the display view: "lowpo" (middle or right button orbits, with Shift or Ctrl it pans), "blender" (middle button orbits, Shift pans, Ctrl zooms) or "own" (navigationOwn). The wheel always zooms; the left button stays with selection.'),
+  navigationOwn: navigationOwnSchema
+    .default(defaultNavigationOwn)
+    .describe('The mapping used by navigationPreset "own": for orbit, pan and zoom a drag button (middle or right) and a modifier (none, shift, ctrl, alt).'),
   undoSteps: z.number().int().min(10).max(1000).default(200).describe('Undo steps kept per document.'),
   // Viewport preview options and the Minecraft assets source (src/core/preview.ts).
   ...previewPreferenceFields,
