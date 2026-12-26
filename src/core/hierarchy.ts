@@ -300,7 +300,7 @@ export function followingPlaces(state: Pick<DocState, 'objects'>, moved: Readonl
 
 /** The object without its parent link. */
 export function withoutParent(obj: SceneObject): SceneObject {
-  const { parentId: _parentId, inheritScale: _inheritScale, ...rest } = obj;
+  const { parentId: _parentId, inheritScale: _inheritScale, parentBone: _parentBone, ...rest } = obj;
   return rest;
 }
 
@@ -314,7 +314,7 @@ export function repairParents(objects: Objects): Objects {
     const at = (key: string) => own(fixed ?? objects, key);
     const obj = objects[id];
     if (obj.parentId === undefined) {
-      if (obj.inheritScale !== undefined) (fixed ??= { ...objects })[id] = withoutParent(obj);
+      if (obj.inheritScale !== undefined || obj.parentBone !== undefined) (fixed ??= { ...objects })[id] = withoutParent(obj);
       continue;
     }
     const seen = new Set([id]);

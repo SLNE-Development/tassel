@@ -4,7 +4,7 @@ import { defaultMaterial } from '../core/materials';
 import { newell, triangulate } from '../core/mesh/polymesh';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { posedMesh } from '../core/rig/skinning';
 import { cuboidFaces, type Cuboid, type DocState, type Material, type PolyMesh, type Texture, type Transform } from '../core/types';
 
 export interface ExportItem {
@@ -68,7 +68,8 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
   for (const id of state.order) {
     const obj = state.objects[id];
     if (!obj || !obj.visible || (only && !only.has(id))) continue;
-    const mesh = evaluateObject(state, id).mesh;
+    // Bound meshes in their static pose: the exporters and the path tracer write what is shown.
+    const mesh = posedMesh(state, id);
     if (mesh.faces.length === 0) continue;
     const item = { id, name: obj.name, smooth: obj.smooth, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {

@@ -32,6 +32,10 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
       const shown = gltf && animations ? shownLaterInClips(source, sourceIds, pickClips(source, clips)) : [];
       const state = shown.length > 0 ? withShown(exported, source, shown) : exported;
       const items = collectItems(state, ids);
+      // Skins are not written yet: bound meshes are written as they stand in the static pose, without bones and weights.
+      if (gltf && items.some((item) => state.objects[item.id]?.skin !== undefined && state.objects[item.id].skin?.enabled !== false)) {
+        warnings.push('Skins are not exported yet: meshes bound to an armature are written as they stand in the static pose, without bones and weights, and the animation of their armature is not written.');
+      }
       if (!gltf && format !== 'json') {
         const warning = animationNotWritten(source, format);
         if (warning) warnings.push(warning);

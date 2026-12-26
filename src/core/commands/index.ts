@@ -8,6 +8,9 @@ import { bakeCommands } from './bake';
 import { clipboardCommands } from './clipboard';
 import { clipCommands } from './clip';
 import { parentingCommands } from './parenting';
+import { armatureCommands } from './armature';
+import { poseCommands } from './pose';
+import { skinCommands } from './skin';
 import { cuboidCommands } from './cuboid';
 import { displayCommands } from './display';
 import { documentCommands } from './document';
@@ -52,6 +55,9 @@ export const commands: readonly AnyCommand[] = [
   ...sceneCommands,
   ...sceneOpsCommands,
   ...parentingCommands,
+  ...armatureCommands,
+  ...poseCommands,
+  ...skinCommands,
   ...shapeCommands,
   ...cuboidCommands,
   ...minecraftCommands,

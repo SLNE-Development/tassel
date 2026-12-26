@@ -7,6 +7,8 @@ export interface ObjectIndex {
   readonly linked: readonly string[];
   /** Ids of the instance sets with instance tracks. */
   readonly animatedSets: readonly string[];
+  /** Ids of the objects with a `skin`, a `parentBone` or skin weights, whether or not what they point to exists. */
+  readonly rigged: readonly string[];
 }
 
 const indexes = new WeakMap<object, ObjectIndex>();
@@ -16,12 +18,14 @@ export function objectIndex(objects: Readonly<Record<string, SceneObject>>): Obj
   if (known) return known;
   const linked: string[] = [];
   const animatedSets: string[] = [];
+  const rigged: string[] = [];
   for (const id of Object.keys(objects)) {
     const obj = objects[id];
     if (obj.parentId !== undefined) linked.push(id);
+    if (obj.skin !== undefined || obj.parentBone !== undefined || obj.mesh?.weights !== undefined) rigged.push(id);
     if (obj.instances?.tracks && Object.keys(obj.instances.tracks).length > 0) animatedSets.push(id);
   }
-  const index = { linked, animatedSets };
+  const index = { linked, animatedSets, rigged };
   indexes.set(objects, index);
   return index;
 }

@@ -6,7 +6,8 @@
 //              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
-import type { Edge, InstanceItem, PolyMesh } from './types';
+import { repairWeights } from './rig/weights';
+import type { Edge, InstanceItem, MeshWeights, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
 
@@ -89,7 +90,68 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
   if (mesh.uvs) out.uv = floats(mesh.uvs.flat());
   if (mesh.seams) out.se = packIndices(mesh.seams.flat(), wide);
   if (mesh.sharp) out.sh = packIndices(mesh.sharp.flat(), wide);
+  if (mesh.weights) out.w = encodeWeights(mesh.weights);
   return out;
+}
+
+// Skin weights: { "b": [bone ids], "n": <uint8 influences per vertex>, "i": <uint16 bone indices>, "w": <float32 weights> }.
+// Read leniently and outside the strict mesh schema (see `readWeights`): bad weights never reject a file.
+
+/** The compact form of skin weights: bone ids, the number of influences per vertex (uint8), their bone indices (uint16) and weights (float32). */
+export function encodeWeights(weights: MeshWeights): Record<string, unknown> {
+  const counts: number[] = [];
+  const bones: number[] = [];
+  const values: number[] = [];
+  for (const list of weights.vertices) {
+    counts.push(list.length >> 1);
+    for (let k = 0; k + 1 < list.length; k += 2) {
+      bones.push(list[k]);
+      values.push(list[k + 1]);
+    }
+  }
+  return { b: [...weights.bones], n: toBase64(Uint8Array.from(counts)), i: toBase64(Uint16Array.from(bones)), w: floats(values) };
+}
+
+/** The weights of an untrusted object of a project file: the compact `w` of its mesh, or the plain `weights`. Nothing else is looked at. */
+export function rawWeights(object: unknown): unknown {
+  const mesh = typeof object === 'object' && object !== null ? (object as Record<string, unknown>).mesh : undefined;
+  if (typeof mesh !== 'object' || mesh === null) return undefined;
+  const m = mesh as Record<string, unknown>;
+  return m.w !== undefined ? { compact: m.w } : m.weights !== undefined ? { plain: m.weights } : undefined;
+}
+
+/**
+ * The weights of a mesh with `vertexCount` vertices from an untrusted file (`rawWeights`). Never throws: data of the wrong
+ * length is dropped (undefined), influences with a bone index out of range are removed and the vertex is normalised again.
+ */
+export function readWeights(raw: unknown, vertexCount: number): MeshWeights | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { compact, plain } = raw as { compact?: unknown; plain?: unknown };
+  try {
+    if (compact !== undefined) {
+      if (typeof compact !== 'object' || compact === null) return undefined;
+      const c = compact as Record<string, unknown>;
+      const counts = fromBase64(c.n, (b) => new Uint8Array(b), 1, 'weight counts');
+      const indices = fromBase64(c.i, (b) => new Uint16Array(b), 2, 'weight bones');
+      const values = fromBase64(c.w, (b) => new Float32Array(b), 4, 'weights');
+      if (counts.length !== vertexCount) return undefined;
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      if (indices.length !== total || values.length !== total) return undefined;
+      const lists: number[][] = [];
+      let at = 0;
+      for (const n of counts) {
+        const list: number[] = [];
+        for (let k = 0; k < n; k++, at++) list.push(indices[at], tidy(values[at]));
+        lists.push(list);
+      }
+      return repairWeights(c.b, lists, vertexCount);
+    }
+    if (typeof plain !== 'object' || plain === null) return undefined;
+    const p = plain as Record<string, unknown>;
+    return Array.isArray(p.vertices) ? repairWeights(p.bones, p.vertices, vertexCount) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */

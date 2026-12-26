@@ -21,8 +21,10 @@ import {
 } from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { isMarker } from '../core/rig/model';
+import { posedMesh } from '../core/rig/skinning';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import { armatureMarker } from './bones';
 import { addPartGroups, createInstancedMesh, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { emptyMarker } from './empties';
@@ -124,8 +126,12 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
   return box.isEmpty() ? null : box;
 }
 
-/** What is drawn for an object: its evaluated mesh, or the marker of an empty. */
-const shownMesh = (state: DocState, obj: SceneObject): PolyMesh => (obj.empty ? emptyMarker(obj.empty) : evaluateObject(state, obj.id).mesh);
+/** What is drawn for an armature without bones, so that it can still be seen and picked. */
+const NO_BONES = { display: 'axes', size: 0.1 } as const;
+
+/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty or an armature. */
+const shownMesh = (state: DocState, obj: SceneObject): PolyMesh =>
+  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : posedMesh(state, obj.id);
 
 /**
  * The objects of one document as three.js content: `sync` mirrors a `DocState` into `content`, diffing
@@ -218,7 +224,7 @@ export class DocScene {
     // Instance sets: the box around all instances, not one copy at the origin.
     const result = worldBoxOf(
       Array.from(this.entries.values(), (entry) => ({
-        visible: entry.obj.visible && (empties || !entry.obj.empty),
+        visible: entry.obj.visible && (empties || !isMarker(entry.obj)),
         group: entry.group,
         solid: entry.solid,
         geometry: entry.solid.geometry,
@@ -323,7 +329,7 @@ export class DocScene {
     // Instance sets have no edge overlays (they would show one copy only); they stay solid in wireframe shading.
     const instanced = entry.solid instanceof InstancedMesh;
     // Empties are always drawn as lines, in the colours of the wireframe; their faces only catch clicks.
-    const wireframe = (shading === 'wireframe' || entry.obj.empty !== undefined) && !instanced;
+    const wireframe = (shading === 'wireframe' || isMarker(entry.obj)) && !instanced;
     if (dim) highlight = 0;
     entry.solid.visible = !wireframe;
     // `surface`: the object's PBR material or the UV checker instead of the clay (see surfaces.ts).
@@ -348,7 +354,7 @@ export class DocScene {
     }
 
     // Wide lines along borders and creases of selected objects.
-    const outlineGeometry = highlight > 0 && !entry.obj.empty ? entry.geometry.outline : null;
+    const outlineGeometry = highlight > 0 && !isMarker(entry.obj) ? entry.geometry.outline : null;
     if (outlineGeometry) {
       const material = looks.outlineMaterials[highlight - 1];
       if (!entry.outline) {

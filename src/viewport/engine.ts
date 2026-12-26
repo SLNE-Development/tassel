@@ -29,6 +29,7 @@ import { StudioRenderer } from '../studio/StudioRenderer';
 import { animatedState, cameraAt } from '../core/animation';
 import { followingPlaces, movedDescendants, parentedIds } from '../core/hierarchy';
 import { isAnimated } from '../core/parentKeys';
+import { isMarker } from '../core/rig/model';
 import { describeCamera, fitDistance as fitShot, screenshotViews, sheetLayout, viewLabel, type Rect } from '../core/screenshotViews';
 import { isMinecraft } from '../core/formats';
 import type { Preferences } from '../core/preferences';
@@ -336,9 +337,9 @@ export class ViewportEngine {
       sync: () => this.syncIfNeeded(),
       target: (id) => {
         const entry = this.entries.get(id);
-        return entry && !entry.edit && entry.obj.visible && !entry.obj.empty ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
+        return entry && !entry.edit && entry.obj.visible && !isMarker(entry.obj) ? { solid: entry.solid, mesh: entry.geometry.mesh } : null;
       },
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !entry.obj.empty).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
       refresh: () => {
         this.needsSync = true;
         this.invalidate();
@@ -352,7 +353,7 @@ export class ViewportEngine {
       raycaster: this.raycaster,
       sync: () => this.syncIfNeeded(),
       target: () => null,
-      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !entry.obj.empty).map((entry) => entry.solid),
+      solids: () => [...this.entries.values()].filter((entry) => entry.obj.visible && !entry.edit && !isMarker(entry.obj)).map((entry) => entry.solid),
       objectIdOf: (solid) => {
         for (const [id, entry] of this.entries) if (entry.solid === solid) return id;
         return null;
@@ -539,7 +540,7 @@ export class ViewportEngine {
     // The gizmo is drawn in the studio scene (its materials ignore depth, so it stays on top).
     const overlays = this.gizmo.object && this.gizmoHelper.visible ? [this.gizmoHelper] : [];
     // A rendered look: without the markers of empties.
-    const empties = [...this.entries.values()].filter((entry) => entry.obj.empty && entry.group.visible);
+    const empties = [...this.entries.values()].filter((entry) => isMarker(entry.obj) && entry.group.visible);
     for (const entry of empties) entry.group.visible = false;
     try {
       studio.draw(this.docScene.content, camera, target, { settings, bounds: this.docScene.renderedBox(), accumulate: 1, overlays });
@@ -1005,7 +1006,7 @@ export class ViewportEngine {
     if (rect.width === 0 || rect.height === 0) return null;
     const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const targets: Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.obj.visible && !entry.obj.empty) targets.push(entry.solid);
+    for (const entry of this.entries.values()) if (entry.obj.visible && !isMarker(entry.obj)) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
@@ -1032,7 +1033,7 @@ export class ViewportEngine {
     this.raycaster.setFromCamera(ndc, this.viewCamera);
     if (onObjects) {
       const targets: Mesh[] = [];
-      for (const entry of this.entries.values()) if (entry.obj.visible && !entry.obj.empty) targets.push(entry.solid);
+      for (const entry of this.entries.values()) if (entry.obj.visible && !isMarker(entry.obj)) targets.push(entry.solid);
       const hit = this.raycaster.intersectObjects(targets, false)[0];
       if (hit) return [hit.point.x, hit.point.y, hit.point.z];
     }
@@ -1065,7 +1066,7 @@ export class ViewportEngine {
     const targets: Mesh[] = [];
     // The studio renderer does not show empties, so there they cannot be clicked either.
     const empties = !this.studioOnScreen();
-    for (const entry of this.entries.values()) if (entry.obj.visible && (empties || !entry.obj.empty)) targets.push(entry.solid);
+    for (const entry of this.entries.values()) if (entry.obj.visible && (empties || !isMarker(entry.obj))) targets.push(entry.solid);
     this.scene.updateMatrixWorld();
     // Objects are picked where they are displayed (the animated pose), through the camera that displays them.
     this.viewCamera.updateMatrixWorld();
@@ -1505,7 +1506,7 @@ export class ViewportEngine {
       for (const [id, entry] of scene.entries) {
         if (!entry.obj.visible) continue;
         // Empties are helpers of the editor, not part of a picture.
-        const show = !entry.obj.empty && !hide.has(id) && (!only || only.has(id));
+        const show = !isMarker(entry.obj) && !hide.has(id) && (!only || only.has(id));
         entry.group.visible = show;
         if (show) shown.push(entry);
       }
