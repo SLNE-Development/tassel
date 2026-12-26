@@ -65,6 +65,7 @@ import { ElementPicker } from './editPick';
 import { EditTools } from './editTools';
 import { DEFAULT_SPHERE, fitDistance, poseOrthographic, viewDirection } from './framing';
 import { GeometryStore } from './geometry';
+import { forceWebGL } from './devFlags';
 import { PaintView } from './paintView';
 import { PixelPaintView } from './pixelPaintView';
 import { WeightPaintView } from './weightPaintView';
@@ -246,7 +247,7 @@ export class ViewportEngine {
     private readonly onUnavailable?: (state: Unavailable) => void,
   ) {
     // A reversed floating-point depth buffer: surfaces millimetres apart stay apart at any distance (see core/clipPlanes.ts).
-    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
+    this.renderer = new WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', reversedDepthBuffer: true, forceWebGL: forceWebGL() });
     // three.js stops drawing for good after a lost device; keep its own handling and tell the viewport.
     const threeHandler = this.renderer.onDeviceLost;
     this.renderer.onDeviceLost = (info) => {
