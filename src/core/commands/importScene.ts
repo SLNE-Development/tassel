@@ -3,6 +3,7 @@
 // and the whole model placed as a unit. Pure functions, so a command gets one undo step out of them.
 import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, alphaFields, materialAlpha, materialFields, textureDataProblem, withoutAlphaDefaults } from '../materials';
 import { worldBounds } from '../bounds';
+import { shadingFields } from '../mesh/normals';
 import { freeName } from '../minecraft/cuboid';
 import { usedVariables } from '../minecraft/textures';
 import { bakeWorldOffsets, carryWorldOffsets } from '../modifiers/worldOffsets';
@@ -241,6 +242,7 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
           ? bakeWorldOffsets(source.modifiers, placement)
           : carryWorldOffsets(source.modifiers, source.transform, placed.transform),
       smooth: source.smooth,
+      ...shadingFields(source),
       groupId: (source.group !== null && groupIds.get(source.group)) || top,
       materialId: (source.material !== null && assets.materialIds[source.material]) || null,
     };
@@ -326,6 +328,7 @@ export function projectToScene(state: DocState): ImportedScene {
       mesh: object.mesh,
       transform: object.transform,
       smooth: object.smooth,
+      ...shadingFields(object),
       visible: object.visible,
       modifiers: object.modifiers,
       key: id,

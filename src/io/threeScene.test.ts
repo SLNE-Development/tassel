@@ -10,7 +10,7 @@ const material = (extra: Partial<Material> = {}): Material => ({
   id: 'm', name: 'Glass', baseColor: '#ffffff', metallic: 0, roughness: 0.5, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {}, ...extra,
 });
 const item = (extra: Partial<Material> = {}, pixelated?: boolean): ExportItem => ({
-  name: 'Cube', mesh: createPrimitive('cube'), smooth: false, material: material(extra), groupId: null, pixelated,
+  name: 'Cube', mesh: createPrimitive('cube'), shading: { smooth: false }, material: material(extra), groupId: null, pixelated,
   transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
 } as ExportItem);
 

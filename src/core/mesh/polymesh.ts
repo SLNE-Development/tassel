@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PolyMesh, Vec3 } from '../types';
+import { asShading, cornerNormals, needsCornerNormals, newell, vertexNormals as oldVertexNormals, type NormalShading } from './normals';
 import { markedEdges } from './topology';
 
 /** Validates untrusted mesh data (project files, MCP input). */
@@ -68,20 +69,7 @@ export interface TriangleSoup {
   uvs?: Float32Array;
 }
 
-/** Newell vector of a face: its direction is the face normal, its length twice the face area. */
-export function newell(p: readonly number[], face: readonly number[]): Vec3 {
-  let nx = 0;
-  let ny = 0;
-  let nz = 0;
-  for (let i = 0; i < face.length; i++) {
-    const a = face[i] * 3;
-    const b = face[(i + 1) % face.length] * 3;
-    nx += (p[a + 1] - p[b + 1]) * (p[a + 2] + p[b + 2]);
-    ny += (p[a + 2] - p[b + 2]) * (p[a] + p[b]);
-    nz += (p[a] - p[b]) * (p[a + 1] + p[b + 1]);
-  }
-  return [nx, ny, nz];
-}
+export { newell };
 
 /** Twice the signed area of triangle (a, b, c) seen against the direction n. */
 function signedArea(p: readonly number[], a: number, b: number, c: number, n: Vec3): number {
@@ -187,9 +175,12 @@ export function triangulateFace(mesh: PolyMesh, face: readonly number[], out: nu
 
 /**
  * Triangulates all faces (also concave ones). Triangles keep the winding of their face.
- * `smooth` = area-weighted averaged vertex normals instead of flat per-face normals.
+ * `shading` (a boolean means `{ smooth }`): flat per-face normals, or smooth ones. Smooth normals are per
+ * vertex (area weighted) as long as the mesh has no sharp edges and the shading no angle or weighting;
+ * otherwise they are per corner group (see `cornerNormals`).
  */
-export function triangulate(mesh: PolyMesh, smooth = false): TriangleSoup {
+export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = false): TriangleSoup {
+  const mode = asShading(shading);
   let triCount = 0;
   for (const f of mesh.faces) triCount += f.length - 2;
   const positions = new Float32Array(triCount * 9);
@@ -198,32 +189,16 @@ export function triangulate(mesh: PolyMesh, smooth = false): TriangleSoup {
   const uvs = mesh.uvs ? new Float32Array(triCount * 6) : undefined;
   const p = mesh.positions;
 
-  let vertexNormals: Float64Array | null = null;
-  if (smooth) {
-    // The Newell vector's length is twice the face area, so summing it weights by area.
-    vertexNormals = new Float64Array(p.length);
-    for (const face of mesh.faces) {
-      const n = newell(p, face);
-      for (const v of face) {
-        vertexNormals[v * 3] += n[0];
-        vertexNormals[v * 3 + 1] += n[1];
-        vertexNormals[v * 3 + 2] += n[2];
-      }
-    }
-    for (let i = 0; i < vertexNormals.length; i += 3) {
-      const len = Math.hypot(vertexNormals[i], vertexNormals[i + 1], vertexNormals[i + 2]) || 1;
-      vertexNormals[i] /= len;
-      vertexNormals[i + 1] /= len;
-      vertexNormals[i + 2] /= len;
-    }
-  }
+  const grouped = mode.smooth && needsCornerNormals(mesh, mode) ? cornerNormals(mesh, mode) : null;
+  const vertexNormals = mode.smooth && !grouped ? oldVertexNormals(mesh) : null;
+  let cornerStart = 0;
 
   let t = 0;
   const corners: number[] = [];
   mesh.faces.forEach((face, fi) => {
     corners.length = 0;
     triangulateFaceCorners(mesh, face, corners);
-    const n = vertexNormals ? null : faceNormal(mesh, face);
+    const n = vertexNormals || grouped ? null : faceNormal(mesh, face);
     const uv = uvs && mesh.uvs![fi];
     for (let c = 0; c < corners.length; c++) {
       const src = face[corners[c]] * 3;
@@ -235,11 +210,19 @@ export function triangulate(mesh: PolyMesh, smooth = false): TriangleSoup {
       positions[dst] = p[src];
       positions[dst + 1] = p[src + 1];
       positions[dst + 2] = p[src + 2];
-      normals[dst] = n ? n[0] : vertexNormals![src];
-      normals[dst + 1] = n ? n[1] : vertexNormals![src + 1];
-      normals[dst + 2] = n ? n[2] : vertexNormals![src + 2];
+      if (grouped) {
+        const g = grouped.corner[cornerStart + corners[c]] * 3;
+        normals[dst] = grouped.normals[g];
+        normals[dst + 1] = grouped.normals[g + 1];
+        normals[dst + 2] = grouped.normals[g + 2];
+      } else {
+        normals[dst] = n ? n[0] : vertexNormals![src];
+        normals[dst + 1] = n ? n[1] : vertexNormals![src + 1];
+        normals[dst + 2] = n ? n[2] : vertexNormals![src + 2];
+      }
       if (c % 3 === 2) triToFace[t++] = fi;
     }
+    cornerStart += face.length;
   });
   return uvs ? { positions, normals, triToFace, uvs } : { positions, normals, triToFace };
 }

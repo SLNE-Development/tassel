@@ -794,7 +794,7 @@ export const meshCommands = [
     'mesh.mark_sharp',
     'Scharfe Kante markieren',
     'sharp edges',
-    'Sharp edges are meant to keep a crease in smooth shading; they are stored on the mesh and carried through edits, they do not change how the object is shaded yet.',
+    'Sharp edges keep a crease in smooth shading: the faces on both sides of a marked edge get their own normals there (split smooth normals), in the viewport, renders, exports and bakes. They only act while the object is smooth (scene.set_smooth); they are stored on the mesh and carried through edits.',
   ),
 
   defineCommand({

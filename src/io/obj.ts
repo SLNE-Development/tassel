@@ -1,12 +1,13 @@
 // Wavefront OBJ (+ MTL). Hand-written: polygons stay polygons and UVs stay per face corner, which
 // three's OBJ classes would turn into triangle soup.
 import { defaultMaterial, materialAlpha } from '../core/materials';
+import { cornerNormals, needsCornerNormals, vertexNormals } from '../core/mesh/normals';
 import { faceNormal } from '../core/mesh/polymesh';
 import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot } from '../core/types';
 import { FileError } from './bytes';
 import type { ImageOps } from './imageOps';
 import { sanitizeFileName, uniqueFileName } from './names';
-import { fallbackMaterial, hexToRgb, vertexNormals, worldMesh, type ExportItem } from './scene';
+import { fallbackMaterial, hexToRgb, worldMesh, type ExportItem } from './scene';
 
 /** Up to six decimals (a micrometre), without trailing zeros or "-0". */
 const num = (x: number) => String(Number(x.toFixed(6)) || 0);
@@ -76,16 +77,27 @@ export async function writeObj(
       }
       return i;
     };
-    const smoothNormals = item.smooth ? vertexNormals(mesh) : null;
+    // Smooth normals are per vertex, or per corner group where sharp edges or an angle split them (the
+    // angle is tested on the world-space mesh here, the viewport uses the local one: they differ under
+    // non-uniform scale, as plain smooth normals already do).
+    const grouped = needsCornerNormals(mesh, item.shading) ? cornerNormals(mesh, item.shading) : null;
+    const smoothNormals = item.shading.smooth && !grouped ? vertexNormals(mesh) : null;
+    let cornerStart = 0;
     const faceLines = mesh.faces.map((face, f) => {
-      const flat = smoothNormals ? null : faceNormal(mesh, face);
+      const flat = smoothNormals || grouped ? null : faceNormal(mesh, face);
       const flatIndex = flat && intern(vnIndex, vnLines, `vn ${num(flat[0])} ${num(flat[1])} ${num(flat[2])}`);
       const uv = mesh.uvs?.[f];
+      const start = cornerStart;
+      cornerStart += face.length;
       const corners = face.map((v, c) => {
         const vt = uv ? String(vtBase + intern(vtIndex, vtLines, `vt ${num(uv[c * 2])} ${num(uv[c * 2 + 1])}`)) : '';
-        const vn =
-          flatIndex ??
-          intern(vnIndex, vnLines, `vn ${num(smoothNormals![v * 3])} ${num(smoothNormals![v * 3 + 1])} ${num(smoothNormals![v * 3 + 2])}`);
+        let vn = flatIndex;
+        if (vn === null) {
+          const [x, y, z] = grouped
+            ? [grouped.normals[grouped.corner[start + c] * 3], grouped.normals[grouped.corner[start + c] * 3 + 1], grouped.normals[grouped.corner[start + c] * 3 + 2]]
+            : [smoothNormals![v * 3], smoothNormals![v * 3 + 1], smoothNormals![v * 3 + 2]];
+          vn = intern(vnIndex, vnLines, `vn ${num(x)} ${num(y)} ${num(z)}`);
+        }
         return `${vBase + v}/${vt}/${vnBase + vn}`;
       });
       return `f ${corners.join(' ')}`;
@@ -99,7 +111,7 @@ export async function writeObj(
       noted.add(item.material);
       out.push(item.material === fallbackMaterial ? `# tessel:no-material ${nameOf(item.material)}` : `# tessel:material ${nameOf(item.material)} ${oneLine(item.material.name)}`);
     }
-    out.push(`usemtl ${nameOf(item.material)}`, `s ${item.smooth ? '1' : 'off'}`);
+    out.push(`usemtl ${nameOf(item.material)}`, `s ${item.shading.smooth ? '1' : 'off'}`);
     for (const line of faceLines) out.push(line);
     vBase += p.length / 3;
     vtBase += vtLines.length;

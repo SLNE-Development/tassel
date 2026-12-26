@@ -3,6 +3,7 @@
 // texture images are decoded with createImageBitmap.
 import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DoubleSide, FrontSide, Group, Mesh, MeshStandardMaterial, NearestFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Scene, Texture as ThreeTexture } from 'three';
 import { alphaTestFor, materialAlpha } from '../core/materials';
+import { shadingKey } from '../core/mesh/normals';
 import type { DocState, Material, PolyMesh, TextureSlot } from '../core/types';
 import { fromBase64 } from './bytes';
 import { indexedTriangles, type ExportItem } from './scene';
@@ -127,12 +128,15 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
       return m;
     };
 
-    const geometries = [new Map<PolyMesh, BufferGeometry>(), new Map<PolyMesh, BufferGeometry>()];
+    // One geometry per mesh and shading, so two objects sharing a mesh but not the angle do not share normals.
+    const geometries = new Map<string, Map<PolyMesh, BufferGeometry>>();
     const geometryOf = (item: ExportItem) => {
-      const cache = geometries[item.smooth ? 1 : 0];
+      const key = shadingKey(item.shading);
+      let cache = geometries.get(key);
+      if (!cache) geometries.set(key, (cache = new Map()));
       let geometry = cache.get(item.mesh);
       if (!geometry) {
-        const tris = indexedTriangles(item.mesh, item.smooth);
+        const tris = indexedTriangles(item.mesh, item.shading);
         geometry = new BufferGeometry();
         geometry.setAttribute('position', new BufferAttribute(tris.positions, 3));
         geometry.setAttribute('normal', new BufferAttribute(tris.normals, 3));

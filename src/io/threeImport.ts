@@ -60,6 +60,23 @@ export interface TreeOptions {
   polygons?(node: Mesh): unknown;
   /** The seams and sharp edges the file notes for a mesh (see edgeMarks.ts), as read: untrusted. */
   edgeMarks?(node: Mesh): unknown;
+  /** The auto smooth angle and weighting the file notes for a mesh (`extras.tessel.shading`), as read: untrusted. */
+  shading?(node: Mesh): unknown;
+}
+
+type ShadingNote = { autoSmooth?: number; weightedNormals?: true };
+
+/**
+ * The fields of a `shading` note that make sense (an angle is clamped to 0..180), or null if there are none. The note
+ * is only written for smooth objects, so a mesh that has one is smooth whatever its normals look like.
+ */
+export function readShadingNote(note: unknown): ShadingNote | null {
+  if (typeof note !== 'object' || note === null || Array.isArray(note)) return null;
+  const { autoSmooth, weightedNormals } = note as Record<string, unknown>;
+  const out: ShadingNote = {};
+  if (typeof autoSmooth === 'number' && Number.isFinite(autoSmooth)) out.autoSmooth = Math.min(180, Math.max(0, autoSmooth));
+  if (weightedNormals === true) out.weightedNormals = true;
+  return out.autoSmooth !== undefined || out.weightedNormals ? out : null;
 }
 
 /**
@@ -86,7 +103,6 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
 
   // Meshes that share a geometry and need no baking share the converted mesh.
   const shared = new Map<BufferGeometry, { mesh: PolyMesh; smooth: boolean }>();
-
   function addMesh(node: Mesh, group: number | null) {
     const geometry = node.geometry;
     const transform = decomposeMatrix(node.matrixWorld);
@@ -104,10 +120,11 @@ export function convertTree(root: Object3D, options: TreeOptions): Pick<Imported
       }
     }
     const name = nameOf(node);
+    const note = readShadingNote(options.shading?.(node));
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const push = (mesh: PolyMesh, isSmooth: boolean, material: ThreeMaterial | undefined) => {
       if (mesh.faces.length === 0) return;
-      objects.push({ name, mesh, transform: transform ?? IDENTITY, smooth: isSmooth, material: material ? options.material(material) : null, group });
+      objects.push({ name, mesh, transform: transform ?? IDENTITY, smooth: isSmooth || note !== null, ...(note ?? {}), material: material ? options.material(material) : null, group });
     };
 
     if (byMaterial.size <= 1) {

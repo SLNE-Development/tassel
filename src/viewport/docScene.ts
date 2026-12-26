@@ -22,6 +22,7 @@ import {
 } from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
+import { shadingKey, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
 import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances, worldBoxOf } from './instancing';
@@ -95,6 +96,11 @@ export function applyTransform(group: Group, t: Transform): void {
  */
 export function releaseObjects(root: Object3D): void {
   root.traverse((object) => object.dispatchEvent({ type: 'dispose' } as never));
+}
+
+/** Whether an object's geometry has to be swapped: its evaluated mesh changed, or the shading it is built with (flat, smooth, angle, weighting). */
+export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, mesh: PolyMesh, obj: SceneObject): boolean {
+  return geometry.mesh !== mesh || geometry.key !== shadingKey(shadingOf(obj));
 }
 
 /**
@@ -205,7 +211,7 @@ export class DocScene {
 
       this.disposeEdit(entry);
       const mesh = evaluateObject(state, id).mesh;
-      if (entry.geometry.mesh !== mesh || entry.geometry.smooth !== obj.smooth) this.swapGeometry(entry, mesh, obj.smooth);
+      if (geometryIsStale(entry.geometry, mesh, obj)) this.swapGeometry(entry, mesh, shadingOf(obj));
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
       const highlight: Highlight = app.workspace === 'paint' ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
       // Cuboid elements show their faces' own textures: one material per face (see `addFaceGroups`).
@@ -284,7 +290,7 @@ export class DocScene {
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 
   private createEntry(state: DocState, obj: SceneObject): Entry {
-    const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, obj.smooth);
+    const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, shadingOf(obj));
     const group = new Group();
     applyTransform(group, obj.transform);
     const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
@@ -315,8 +321,8 @@ export class DocScene {
     this.entries.delete(id);
   }
 
-  private swapGeometry(entry: Entry, mesh: PolyMesh, smooth: boolean): void {
-    const next = this.looks.geometries.acquire(mesh, smooth);
+  private swapGeometry(entry: Entry, mesh: PolyMesh, shading: NormalShading): void {
+    const next = this.looks.geometries.acquire(mesh, shading);
     this.looks.geometries.release(entry.geometry);
     entry.geometry = next;
     entry.solid.geometry = next.solid;

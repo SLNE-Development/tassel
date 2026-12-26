@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_KEY_FRAME, animationForFile, animationSchema, repairAnimation } from './animation';
 import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
+import { shadingFields, withoutShadingFields, type ShadingFields } from './mesh/normals';
 import { polyMeshSchema } from './mesh/polymesh';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
@@ -144,6 +145,9 @@ const instanceSetSchema = z
       ...(selected && selected.length > 0 ? { selected: selected.filter((id) => ids.has(id)) } : {}),
     } as InstanceSet;
   });
+// Auto smooth angle and weighted normals (core/mesh/normals.ts), set only when used. Read as they are and tidied by
+// `shadingFields` after parsing: an angle out of range is clamped rather than refusing the file, `false` is dropped.
+const shadingSchema = { autoSmooth: z.number().finite().optional(), weightedNormals: z.boolean().optional() };
 const assetSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -151,6 +155,7 @@ const assetSchema = z.object({
   tags: z.array(z.string()).default([]),
   mesh: polyMeshSchema,
   smooth: z.boolean().default(false),
+  ...shadingSchema,
   parts: z
     .array(z.object({ name: z.string(), faceStart: z.number().int().min(0), faceCount: z.number().int().min(0), materialId: z.string().nullable().default(null) }))
     .default([]),
@@ -187,6 +192,7 @@ const projectSchema = z.object({
       // Added after the first version of the format; older files simply lack them.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
+      ...shadingSchema,
       groupId: z.string().nullable().default(null),
       materialId: z.string().nullable().default(null),
       // Minecraft cuboid elements; the mesh is derived from it again on load.
@@ -358,7 +364,7 @@ function parseAssets(list: z.infer<typeof assetSchema>[] | undefined): Record<st
     const parts = asset.parts
       .map((p) => ({ ...p, faceStart: Math.min(p.faceStart, faces), faceCount: Math.max(0, Math.min(p.faceCount, faces - Math.min(p.faceStart, faces))) }))
       .filter((p) => p.faceCount > 0);
-    assets[asset.id] = { ...asset, parts: parts.length > 0 ? parts : [{ name: asset.name, faceStart: 0, faceCount: faces, materialId: null }] };
+    assets[asset.id] = { ...withoutShadingFields(asset), ...shadingFields(asset), parts: parts.length > 0 ? parts : [{ name: asset.name, faceStart: 0, faceCount: faces, materialId: null }] };
   }
   return assets;
 }
@@ -368,16 +374,19 @@ function parseAssets(list: z.infer<typeof assetSchema>[] | undefined): Record<st
  * object for all instances); a reference to an asset that is not in the file is dropped, and an object left
  * without any mesh gets an empty one.
  */
-function linkObject<T extends { mesh?: PolyMesh; asset?: AssetRef; smooth: boolean; materialId: string | null }>(raw: T, assets: Record<string, AssetDef>): Omit<T, 'mesh'> & { mesh: PolyMesh } {
+function linkObject<T extends { mesh?: PolyMesh; asset?: AssetRef; smooth: boolean; materialId: string | null; autoSmooth?: number; weightedNormals?: boolean }>(
+  raw: T,
+  assets: Record<string, AssetDef>,
+): Omit<T, 'mesh' | 'autoSmooth' | 'weightedNormals'> & { mesh: PolyMesh } & ShadingFields {
   const asset = raw.asset && Object.hasOwn(assets, raw.asset.id) ? assets[raw.asset.id] : undefined;
   if (asset) {
     const first = asset.parts[0];
     const overrides = raw.asset!.overrides;
     const materialId = first ? (overrides?.[first.name] ?? overrides?.['*'] ?? first.materialId) : null;
-    return { ...raw, mesh: asset.mesh, smooth: asset.smooth, materialId };
+    return { ...withoutShadingFields(raw), mesh: asset.mesh, smooth: asset.smooth, ...shadingFields(asset), materialId } as Omit<T, 'mesh' | 'autoSmooth' | 'weightedNormals'> & { mesh: PolyMesh } & ShadingFields;
   }
-  const { asset: _dropped, ...rest } = raw;
-  return { ...(rest as T), mesh: raw.mesh ?? { positions: [], faces: [] } } as Omit<T, 'mesh'> & { mesh: PolyMesh };
+  const { asset: _dropped, ...rest } = withoutShadingFields(raw);
+  return { ...(rest as T), ...shadingFields(raw), mesh: raw.mesh ?? { positions: [], faces: [] } } as Omit<T, 'mesh' | 'autoSmooth' | 'weightedNormals'> & { mesh: PolyMesh } & ShadingFields;
 }
 
 /** Drops a particle reference to a texture that is not in the document. */

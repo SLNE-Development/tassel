@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { animationWarning, evaluateTrack } from '../animation';
 import { assertOwnMesh } from '../assets/refs';
+import { shadingFields } from '../mesh/normals';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
 import { itemTransform } from '../instances/model';
@@ -482,6 +483,8 @@ export const sceneOpsCommands = [
       groupId: z.string().nullable().default(null).describe('Group (id or name) to add the object to. Default: top level.'),
       materialId: z.string().nullable().default(null).describe('Material (id or name) of the object. Default: none.'),
       smooth: z.boolean().default(false).describe('Smooth shading (averaged vertex normals) instead of flat.'),
+      autoSmooth: z.number().finite().min(0).max(180).optional().describe('Smooth shading only: faces meeting at a sharper angle (degrees, 0-180) keep their own normals. Default: none.'),
+      weightedNormals: z.boolean().optional().describe('Smooth shading only: weight each face by area times corner angle instead of area. Default: off.'),
     }),
     run(ctx, p) {
       const state = docState(ctx);
@@ -510,6 +513,7 @@ export const sceneOpsCommands = [
         mesh,
         modifiers: [],
         smooth: p.smooth,
+        ...shadingFields(p),
         groupId,
         materialId,
       };
