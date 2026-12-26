@@ -144,7 +144,7 @@ export function restoreDocuments(
   close?: ReadonlySet<string>,
   only?: ReadonlySet<string>,
   batchClosed?: ReadonlySet<string>,
-):{ app: AppState; summary: Restored } {
+): { app: AppState; summary: Restored } {
   const summary: Restored = { restored: 0, closed: 0, notRestored: [] };
   for (const id of new Set([...(only ?? []), ...(batchClosed ?? [])])) {
     if (Object.hasOwn(before.docs, id) && !Object.hasOwn(app.docs, id)) summary.notRestored.push({ id, name: before.docs[id].name, closedBy: batchClosed?.has(id) ? 'batch' : 'other' });

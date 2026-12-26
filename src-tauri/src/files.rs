@@ -164,12 +164,28 @@ fn read_with_retry(mut read: impl FnMut() -> std::io::Result<Vec<u8>>, delays_ms
   read()
 }
 
+/// How many `.damaged.<n>` copies of one file `keep_damaged` keeps before it gives up.
+const MAX_DAMAGED_COPIES: u32 = 100;
+
 /// Renames a file whose content cannot be understood to `<name>.damaged`, so that the next save does
-/// not overwrite it. An error means the file is still there.
+/// not overwrite it. An earlier `.damaged` file is kept: the first free of `.damaged.1`, `.damaged.2`, ...
+/// is used then. An error means the file is still there.
 pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) -> std::io::Result<()> {
-  let mut aside = file.as_os_str().to_owned();
-  aside.push(".damaged");
+  let with_suffix = |suffix: &str| {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+  };
   log::warn!("\"{}\" is damaged: {error}", file.display());
+  // Anything in the way (also a folder) counts as taken, so it is never renamed over.
+  let aside = std::iter::once(with_suffix(".damaged"))
+    .chain((1..=MAX_DAMAGED_COPIES).map(|number| with_suffix(&format!(".damaged.{number}"))))
+    .find(|candidate| candidate.symlink_metadata().is_err());
+  let Some(aside) = aside else {
+    let error = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "too many damaged copies are already kept");
+    log::warn!("It could not be kept aside: {error}");
+    return Err(error);
+  };
   std::fs::rename(file, &aside).inspect_err(|error| log::warn!("It could not be kept aside: {error}"))
 }
 
@@ -646,11 +662,30 @@ mod tests {
     let dir = TempDir::new("load-json-damaged-stuck");
     let file = dir.0.join("s.json");
     std::fs::write(&file, b"{ not json").unwrap();
-    // A folder in the way: the rename to `.damaged` fails.
+    // Every name for a damaged copy is taken: it cannot be moved aside.
     std::fs::create_dir(dir.0.join("s.json.damaged")).unwrap();
+    for number in 1..=MAX_DAMAGED_COPIES {
+      std::fs::create_dir(dir.0.join(format!("s.json.damaged.{number}"))).unwrap();
+    }
     let loaded = load_json::<Sample>(&file);
     assert!(loaded.unreadable.is_some_and(|reason| reason.contains("could not be kept aside")));
     assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
+  }
+
+  #[test]
+  fn a_second_damaged_file_does_not_replace_the_first() {
+    let dir = TempDir::new("load-json-damaged-twice");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, b"{ first").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    std::fs::write(&file, b"{ second").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    std::fs::write(&file, b"{ third").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged")).unwrap(), b"{ first");
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged.1")).unwrap(), b"{ second");
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged.2")).unwrap(), b"{ third");
   }
 
   #[test]
