@@ -127,12 +127,29 @@ export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, me
  */
 export function wantsTangents(state: DocState, obj: SceneObject): boolean {
   if (import.meta.env.DEV && tangentsOverride() === 'off') return false;
-  for (const id of materialsOf(state, obj)) {
-    const texture = state.materials[id]?.maps.normal;
-    if (texture !== undefined && state.textures[texture]) return true;
+  // Memoised per materials object and object: the answer only depends on those, the textures and the assets (all immutable),
+  // and a skinned mesh or an animation asks again for every frame.
+  let entry = tangentAnswers.get(state.materials);
+  if (!entry || entry.textures !== state.textures || entry.assets !== state.assets) {
+    entry = { textures: state.textures, assets: state.assets, byObject: new WeakMap() };
+    tangentAnswers.set(state.materials, entry);
   }
-  return false;
+  let answer = entry.byObject.get(obj);
+  if (answer === undefined) {
+    answer = false;
+    for (const id of materialsOf(state, obj)) {
+      const texture = state.materials[id]?.maps.normal;
+      if (texture !== undefined && state.textures[texture]) {
+        answer = true;
+        break;
+      }
+    }
+    entry.byObject.set(obj, answer);
+  }
+  return answer;
 }
+
+const tangentAnswers = new WeakMap<object, { textures: DocState['textures']; assets: DocState['assets']; byObject: WeakMap<SceneObject, boolean> }>();
 
 /**
  * A cuboid's mesh is six quads in `cuboidFaces` order, which `triangulate` turns into six triangle pairs:

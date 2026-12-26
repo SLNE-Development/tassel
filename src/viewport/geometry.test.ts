@@ -113,6 +113,25 @@ describe('wantsTangents', () => {
     expect(wantsTangents(state({ normal: 't' }), object({ materialId: null }))).toBe(false);
   });
 
+  it('is not recomputed for an unchanged materials object, and is when it, the textures or the object change', () => {
+    let reads = 0;
+    const counted = (materials: object) => new Proxy(materials, { get: (target, key, receiver) => (reads++, Reflect.get(target, key, receiver)) });
+    const base = state({ normal: 't' });
+    const shared = { ...base, materials: counted(base.materials) } as DocState;
+    expect(wantsTangents(shared, textured)).toBe(true);
+    const first = reads;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 5; i++) expect(wantsTangents(shared, textured)).toBe(true);
+    expect(reads).toBe(first);
+    // Another object, new textures or a new materials object ask again.
+    wantsTangents(shared, object({ materialId: 'other' }));
+    expect(reads).toBeGreaterThan(first);
+    const afterOther = reads;
+    expect(wantsTangents({ ...shared, textures: {} } as DocState, textured)).toBe(false);
+    expect(reads).toBeGreaterThan(afterOther);
+    expect(wantsTangents({ ...shared, materials: counted(base.materials) } as DocState, textured)).toBe(true);
+  });
+
   it('is on whatever the URL says, except for the dev flag that switches it off', () => {
     vi.stubGlobal('location', { search: '?tangents' });
     expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);
