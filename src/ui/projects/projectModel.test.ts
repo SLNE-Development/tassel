@@ -29,6 +29,23 @@ describe('project paths', () => {
     expect(relativeTo('/home/me/survival', '/home/me/Survival/a.tessel')).toBeNull();
   });
 
+  it('recognises a file under another spelling of its path', () => {
+    const root = 'C:\\Teams\\survival';
+    for (const path of [
+      'C:\\Teams\\survival\\models\\..\\models\\chair.tessel',
+      'C:\\Teams\\survival\\\\models\\.\\chair.tessel',
+      '\\\\?\\C:\\Teams\\survival\\models\\chair.tessel',
+      '\\\\.\\C:\\Teams\\survival\\models\\chair.tessel',
+      'C:/Teams/other/../survival/models/chair.tessel',
+    ]) {
+      expect(relativeTo(root, path), path).toBe('models/chair.tessel');
+      expect(samePath(path, `${root}\\models\\chair.tessel`), path).toBe(true);
+    }
+    expect(relativeTo(root, `${root}\\..\\chair.tessel`)).toBeNull();
+    expect(relativeTo('\\\\host\\share\\p', '\\\\?\\UNC\\HOST\\share\\p\\a.tessel')).toBe('a.tessel');
+    expect(relativeTo('C:\\', 'c:\\a.tessel')).toBe('a.tessel');
+  });
+
   it('follows renamed folders', () => {
     expect(movedPath('models/props/chair.tessel', 'models/props', 'models/furniture')).toBe('models/furniture/chair.tessel');
     expect(movedPath('models/props', 'models/props', 'models/furniture')).toBe('models/furniture');

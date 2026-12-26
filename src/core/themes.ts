@@ -200,6 +200,17 @@ export function resolveTheme(choice: ThemeChoice, systemDark: boolean): Resolved
   return resolveColors(findTheme(name, choice.customThemes, system && !systemDark ? 'light' : 'dark'), choice.accentColor);
 }
 
+/**
+ * The colours the 3D view marks selections with: the theme's accent, or `override` (#rrggbb) in its place. The override is
+ * used as chosen (it sits on the viewport, not on a surface that needs readable text); the active object's colour is
+ * derived from it the way the theme derives its own.
+ */
+export function selectionColors(theme: ResolvedTheme, override: string): { accent: string; accentActive: string; highlight: string } {
+  if (!override) return { accent: theme.colors.accent, accentActive: theme.accentActive, highlight: theme.highlight };
+  const towards: Rgb = theme.base === 'dark' ? [255, 255, 255] : [0, 0, 0];
+  return { accent: override, accentActive: toHex(mix(toRgb(override), towards, theme.base === 'dark' ? 0.6 : 0.45)), highlight: override };
+}
+
 // ---------------------------------------------------------------- contrast
 
 export interface ContrastIssue {

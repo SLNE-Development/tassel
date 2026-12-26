@@ -16,7 +16,7 @@ const names = { combo: (c: string) => c.replace('Ctrl', 'Strg'), context: (id: s
 
 /** A row with the fields a test cares about. */
 function row(partial: Partial<Row> & { id: string }): Row {
-  const base: Row = { id: partial.id, title: partial.id, kind: 'action', contexts: ['object'], section: 'object', keys: [], changed: false, conflicts: [], also: [], search: '' };
+  const base: Row = { id: partial.id, title: partial.id, kind: 'action', contexts: ['object'], section: 'object', keys: [], changed: false, conflicts: [], also: [], dead: [], search: '' };
   const made = { ...base, ...partial };
   return { ...made, search: partial.search ?? `${made.title} ${made.keys.map(names.combo).join(' ')}`.toLowerCase() };
 }
@@ -158,6 +158,12 @@ describe('the rows of the real list', () => {
     const rows = build();
     expect(model.filterRows(rows, { ...model.noQuery, key: 'Ctrl+C' }).map((r) => r.id)).toContain('edit.copy');
     expect(model.filterRows(rows, { ...model.noQuery, text: 'strg+c' }).map((r) => r.id)).toContain('edit.copy');
+  });
+
+  it('marks keys the camera uses under the navigation in effect as having no effect', () => {
+    const rows = build({ 'edit.copy': ['Ctrl+C', 'MouseRight', 'Mouse4'] });
+    expect(rows.find((r) => r.id === 'edit.copy')!.dead).toEqual(['MouseRight']);
+    expect(rows.find((r) => r.id === 'edit.paste')!.dead).toEqual([]);
   });
 
   it('shows the keys of the user instead of the defaults, and none for an emptied action', () => {

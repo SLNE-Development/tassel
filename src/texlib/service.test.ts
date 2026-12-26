@@ -155,6 +155,15 @@ describe('moving a texture in a large project', () => {
     expect(new Set(rewritten).size).toBe(paths.length);
     expect(paths.every((p) => fake.files.get(p)!.includes('ns:block/stone'))).toBe(true);
   });
+
+  it('carries what the documents know of the file to its new location', async () => {
+    const { textureLibrary } = await load();
+    textureLibrary.memory.learn('d', 'ns:block/rock', 'old');
+    textureLibrary.memory.wrote('d', 'ns:block/rock', 'mine');
+    await textureLibrary.move({ namespace: 'ns', path: 'block/rock' }, { namespace: 'ns', path: 'block/stone' });
+    expect(textureLibrary.memory.knows('d', 'ns:block/stone', 'old')).toBe(true);
+    expect(textureLibrary.memory.written('d', 'ns:block/stone')).toBe('mine');
+  });
 });
 
 describe('vanilla textures', () => {
@@ -184,21 +193,17 @@ describe('vanilla textures', () => {
   });
 });
 
-describe('outdated textures', () => {
-  it('remembers marks per document and texture until cleared, and tells of new ones only', async () => {
-    const { textureLibrary, onOutdatedMark, onLibraryChange } = await load();
-    const marks: string[] = [];
+describe('what the documents know of the files', () => {
+  it('keeps it per document and location and tells the listeners of changes', async () => {
+    const { textureLibrary, onLibraryChange } = await load();
     let changes = 0;
-    onOutdatedMark((documentId, textureId, data) => marks.push(`${documentId}/${textureId}/${data}`));
     onLibraryChange(() => changes++);
-    textureLibrary.markOutdated('d', 't', 'old');
-    textureLibrary.markOutdated('d', 't', 'old');
-    textureLibrary.markOutdated('d', 't', 'older');
-    expect(marks).toEqual(['d/t/old', 'd/t/older']);
-    expect(textureLibrary.isMarkedOutdated('d', 't', 'old')).toBe(true);
-    expect(textureLibrary.isMarkedOutdated('other', 't', 'old')).toBe(false);
-    textureLibrary.clearOutdated('d', 't');
-    expect(textureLibrary.isMarkedOutdated('d', 't', 'older')).toBe(false);
-    expect(changes).toBe(3);
+    textureLibrary.memory.learn('d', 'ns:block/rock', 'old');
+    expect(textureLibrary.memory.knows('d', 'ns:block/rock', 'old')).toBe(true);
+    expect(textureLibrary.memory.knows('other', 'ns:block/rock', 'old')).toBe(false);
+    expect(changes).toBe(1);
+    // A moved file keeps what the documents knew of it.
+    textureLibrary.memory.move('ns:block/rock', 'ns:block/stone');
+    expect(textureLibrary.memory.knows('d', 'ns:block/stone', 'old')).toBe(true);
   });
 });

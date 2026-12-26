@@ -4,6 +4,10 @@ import { base64ImageSize } from './imageInfo';
 import { alphaModes, textureSlots } from './types';
 import type { AlphaMode, Material, SceneObject, Texture, TextureSlot } from './types';
 
+/** A 16 x 16 magenta and black checker PNG, for textures whose image is not available. */
+export const MISSING_TEXTURE_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAI0lEQVR42mP4wfDjPz7MwMCAH48aMCwMIKSACAtGDRj6BgAA9VT3EP8L2v4AAAAASUVORK5CYII=';
+
 export const defaultMaterial: Omit<Material, 'id' | 'name'> = {
   baseColor: '#b9b5ae',
   metallic: 0,
@@ -150,6 +154,80 @@ export function textureSizeProblem(data: string, width: number, height: number):
   const same = header.width === width && header.height === height;
   const rotated = header.width === height && header.height === width;
   return same || rotated ? null : header;
+}
+
+/** The size a texture should state for its image: the header's where the given one contradicts it. */
+export function imageDimensions(data: string, width: number, height: number): { width: number; height: number } {
+  const header = textureSizeProblem(data, width, height);
+  return header && header !== 'unreadable' ? header : { width, height };
+}
+
+/**
+ * Why a file cannot hold this texture, or null. The one rule for opening a file and for what a command
+ * stores, so that nothing is stored that does not open again. Of the images only the headers are decoded.
+ */
+export function textureProblem(texture: Omit<Texture, 'id' | 'name' | 'java' | 'link'>, before?: Omit<Texture, 'id' | 'name' | 'java' | 'link'>): string | null {
+  const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
+  if (!validSize(texture.width) || !validSize(texture.height)) return `width and height must be integers from 1 to ${MAX_TEXTURE_SIZE}`;
+  // `before` is the same texture as it was when it last passed this check: what it still has unchanged is not scanned again.
+  const sameSize = before?.width === texture.width && before.height === texture.height;
+  const sameImage = sameSize && before.mimeType === texture.mimeType && before.data === texture.data;
+  if (!sameImage) {
+    const problem = textureDataProblem(texture.mimeType, texture.data);
+    if (problem === 'empty') return 'has no image data';
+    if (problem === 'tooLarge') return `image data is larger than ${MAX_TEXTURE_BASE64 / (1024 * 1024)} MB`;
+    if (problem === 'notBase64') return 'image data is not valid base64';
+    if (problem === 'signature') return `image data is not an image of type ${texture.mimeType}`;
+    // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
+    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
+    const header = textureSizeProblem(texture.data, texture.width, texture.height);
+    if (header && header !== 'unreadable') return `is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`;
+  }
+  if (texture.animation && texture.height % texture.width !== 0) return `is animated, so its height (${texture.height}) must be a whole number of square frames of its width (${texture.width})`;
+  const { layers } = texture;
+  if (!layers) return null;
+  // Layers are PNGs of exactly the texture's size, and the texture's own image is then the flattened PNG.
+  if (layers.length === 0) return 'has an empty list of paint layers';
+  if (texture.mimeType !== 'image/png') return 'has paint layers but its image is not a PNG';
+  if (new Set(layers.map((layer) => layer.id)).size !== layers.length) return 'has two paint layers with the same id';
+  const earlier = sameSize ? new Map((before?.layers ?? []).map((layer) => [layer.id, layer.data])) : new Map<string, string>();
+  for (const layer of layers) {
+    if (earlier.get(layer.id) === layer.data) continue;
+    const problem = textureDataProblem('image/png', layer.data);
+    if (problem === 'tooLarge') return `paint layer "${layer.name}" is larger than ${MAX_TEXTURE_BASE64 / (1024 * 1024)} MB`;
+    const size = problem ? null : base64ImageSize(layer.data);
+    if (!size) return `paint layer "${layer.name}" is not a valid PNG image`;
+    if (size.width !== texture.width || size.height !== texture.height) return `paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`;
+  }
+  return null;
+}
+
+/**
+ * Textures taken from foreign files: a size that contradicts the image header is corrected, and an image
+ * that no file could hold becomes the placeholder (named in `warnings`). Good textures stay the same objects.
+ */
+export function repairForeignImages(textures: Readonly<Record<string, Texture>>, warnings: string[]): Record<string, Texture> {
+  const sized = Object.fromEntries(
+    Object.entries(textures).map(([id, texture]) => {
+      if (textureDataProblem(texture.mimeType, texture.data)) return [id, texture];
+      const size = imageDimensions(texture.data, texture.width, texture.height);
+      return [id, size.width === texture.width && size.height === texture.height ? texture : { ...texture, ...size }];
+    }),
+  );
+  return replaceUnusableImages(sized, warnings);
+}
+
+/** A model's images that no file could hold become the placeholder, so that the rest of the model still opens. */
+export function replaceUnusableImages(textures: Readonly<Record<string, Texture>>, warnings: string[]): Record<string, Texture> {
+  return Object.fromEntries(
+    Object.entries(textures).map(([id, texture]) => {
+      const problem = textureProblem(texture);
+      if (!problem) return [id, texture];
+      warnings.push(`Texture "${texture.name}": ${problem}; a placeholder is shown instead`);
+      const { layers: _layers, animation: _animation, ...rest } = texture;
+      return [id, { ...rest, mimeType: 'image/png', data: MISSING_TEXTURE_PNG, width: 16, height: 16 }];
+    }),
+  );
 }
 
 /** Size of the encoded image file in bytes. */

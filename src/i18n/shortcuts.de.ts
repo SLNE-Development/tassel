@@ -4,8 +4,8 @@
 export const shortcutsDe = {
   triggers: { Mouse3: 'Mitteltaste', MouseRight: 'Rechte Maustaste', Mouse4: 'Maus 4', Mouse5: 'Maus 5', WheelUp: 'Mausrad hoch', WheelDown: 'Mausrad runter' } as Record<string, string>,
   refused: {
-    middle: 'Die mittlere Maustaste dreht die Kamera.',
-    right: 'Die rechte Maustaste dreht die Kamera und öffnet Menüs.',
+    middle: 'Die mittlere Maustaste steuert die Kamera (Einstellungen: Navigation).',
+    right: 'Die rechte Maustaste steuert die Kamera (Einstellungen: Navigation).',
     wheel: 'Das Mausrad zoomt. Halte Strg, Umschalt oder Alt dazu.',
   },
   hint: '+ drücken, dann Tasten, Maustaste 4/5 oder Rad mit Strg/Alt; Esc bricht ab.',
@@ -115,6 +115,8 @@ export const shortcutsDe = {
   presets: { lowpo: 'Lowpo', blender: 'Wie Blender' },
   alsoUsed: (list: string) => `Auch belegt von: ${list}`,
   alsoUsedShort: 'auch anderswo',
+  deadShort: 'wirkungslos',
+  deadKeys: (keys: string) => `${keys}: Die Kamera nutzt diese Maustaste mit der gewählten Maussteuerung; die Belegung tut nichts.`,
   ownGroup: 'Eigene Befehle',
   disabled: (title: string) => `„${title}“ ist noch nicht freigegeben`,
   disabledHint: 'Gib den importierten Befehl in der Liste der Tastenkürzel frei.',

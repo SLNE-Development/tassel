@@ -6,12 +6,33 @@ use base64::Engine;
 
 use crate::shares;
 
+mod atomic;
+
+/// The most text a project or other text file may hold, on disk and unpacked. Tessel cannot write
+/// more: a project is saved from one JavaScript string, at most 2^29 characters (1.5 GB as UTF-8) in
+/// WebView2 and 2^31 in WebKit, whose project files are nearly all one byte per character.
+pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn too_large(max: u64) -> String {
+  format!("its content is larger than {} MB, the most Tessel can open", max / (1024 * 1024))
+}
+
 pub async fn read_text(path: &str) -> Result<String, String> {
+  read_text_capped(path, MAX_TEXT_BYTES).await
+}
+
+async fn read_text_capped(path: &str, max: u64) -> Result<String, String> {
+  let meta = tokio::fs::metadata(path)
+    .await
+    .map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  if meta.len() > max {
+    return Err(format!("Could not read \"{path}\": {}", too_large(max)));
+  }
   let bytes = tokio::fs::read(path)
     .await
     .map_err(|e| format!("Could not read \"{path}\": {e}"))?;
   // Large project files are stored gzip-compressed (see `encode_project`).
-  let bytes = gunzip_if_compressed(&bytes).map_err(|e| format!("Could not read \"{path}\": {e}"))?;
+  let bytes = gunzip_if_compressed(&bytes, max).map_err(|e| format!("Could not read \"{path}\": {e}"))?;
   String::from_utf8(bytes.into_owned()).map_err(|_| format!("Could not read \"{path}\": it is not valid UTF-8 text"))
 }
 
@@ -30,31 +51,147 @@ pub fn encode_project(text: &str) -> Vec<u8> {
   encoder.finish().expect("gzip into memory")
 }
 
-/// The bytes unpacked if they are gzip data (magic 1f 8b), else the bytes themselves.
-pub fn gunzip_if_compressed(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+/// The bytes unpacked if they are gzip data (magic 1f 8b), else the bytes themselves. Unpacking stops
+/// with an error above `max` bytes.
+fn gunzip_if_compressed(bytes: &[u8], max: u64) -> Result<std::borrow::Cow<'_, [u8]>, String> {
   if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
     return Ok(std::borrow::Cow::Borrowed(bytes));
   }
   use std::io::Read;
-  let mut out = Vec::with_capacity(bytes.len() * 4);
+  // A guess only; the buffer grows as needed.
+  let mut out = Vec::with_capacity(bytes.len().saturating_mul(4).min(64 * 1024 * 1024));
   flate2::read::MultiGzDecoder::new(bytes)
+    .take(max + 1)
     .read_to_end(&mut out)
     .map_err(|e| format!("the compressed data is damaged ({e})"))?;
+  if out.len() as u64 > max {
+    return Err(too_large(max));
+  }
   Ok(std::borrow::Cow::Owned(out))
 }
 
-/// Writes a file, creating parent directories as needed.
+/// Writes a file, creating parent directories as needed. The file then holds the complete new content,
+/// or still the old one if writing failed (see `atomic` for the exceptions). Dropping the future does
+/// not stop a write that has started.
 pub async fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
-  if let Some(parent) = Path::new(path).parent()
+  let (path, bytes) = (path.to_string(), bytes.to_vec());
+  tokio::task::spawn_blocking(move || {
+    write_bytes_blocking(Path::new(&path), &bytes)
+  })
+  .await
+  .map_err(|e| format!("Could not write the file: {e}"))?
+}
+
+/// `write_bytes` for callers that are not async. Blocks.
+pub fn write_bytes_blocking(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  if let Some(parent) = path.parent()
     && !parent.as_os_str().is_empty()
   {
-    tokio::fs::create_dir_all(parent)
-      .await
-      .map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder \"{}\": {e}", parent.display()))?;
   }
-  tokio::fs::write(path, bytes)
-    .await
-    .map_err(|e| format!("Could not write \"{path}\": {e}"))
+  atomic::write(path, bytes).map_err(|e| format!("Could not write \"{}\": {e}", path.display()))
+}
+
+/// Like `write_bytes_blocking`, but never replaces a file: an existing one is an error of kind
+/// `AlreadyExists`. The file appears complete or not at all.
+pub fn write_new_bytes_blocking(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+  if let Some(parent) = path.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    std::fs::create_dir_all(parent)?;
+  }
+  atomic::write_new(path, bytes)
+}
+
+/// Tries and pauses between them when a settings file cannot be read (a scanner or sync client holds it).
+const READ_RETRY_DELAYS_MS: [u64; 5] = [100, 100, 100, 100, 100];
+
+/// A settings file loaded at startup: its value, and why it must not be saved over.
+pub struct LoadedJson<T> {
+  pub value: T,
+  /// Set if the file exists but could not be read. The value is then only a default, and a save would
+  /// destroy the real file, so the owner must refuse to save.
+  pub unreadable: Option<String>,
+}
+
+/// The error a save returns instead of overwriting a file that could not be read at startup.
+pub fn refuse_if_unreadable(unreadable: &Option<String>, what: &str) -> Result<(), String> {
+  match unreadable {
+    Some(reason) => Err(format!("The {what} could not be read at startup ({reason}), so it is not overwritten. Restart Tessel once the file is readable.")),
+    None => Ok(()),
+  }
+}
+
+/// Loads a JSON settings file. Only a missing file (`NotFound`) means "nothing stored yet"; any other
+/// read error is retried briefly and, if it stays, reported in `unreadable`. A file that is not valid
+/// JSON of the expected shape is kept aside as `<name>.damaged` (see `keep_damaged`).
+pub fn load_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> LoadedJson<T> {
+  load_json_with(file, || std::fs::read(file), &READ_RETRY_DELAYS_MS)
+}
+
+fn load_json_with<T: serde::de::DeserializeOwned + Default>(
+  file: &Path,
+  read: impl FnMut() -> std::io::Result<Vec<u8>>,
+  delays_ms: &[u64],
+) -> LoadedJson<T> {
+  match read_with_retry(read, delays_ms) {
+    Ok(bytes) => match serde_json::from_slice(&bytes) {
+      Ok(value) => LoadedJson { value, unreadable: None },
+      Err(error) => {
+        // If it cannot be moved aside either, a save would destroy it: refuse like for an unreadable file.
+        let unreadable = keep_damaged(file, &error)
+          .err()
+          .map(|e| format!("it is damaged and could not be kept aside: {e}"));
+        LoadedJson { value: T::default(), unreadable }
+      }
+    },
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => LoadedJson { value: T::default(), unreadable: None },
+    Err(e) => {
+      log::warn!("\"{}\" could not be read and is left alone: {e}", file.display());
+      LoadedJson { value: T::default(), unreadable: Some(e.to_string()) }
+    }
+  }
+}
+
+/// Runs `read` again after each pause while it fails with anything but `NotFound`.
+fn read_with_retry(mut read: impl FnMut() -> std::io::Result<Vec<u8>>, delays_ms: &[u64]) -> std::io::Result<Vec<u8>> {
+  for delay in delays_ms {
+    match read() {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(*delay)),
+      result => return result,
+    }
+  }
+  read()
+}
+
+/// How many `.damaged.<n>` copies of one file `keep_damaged` keeps before it gives up.
+const MAX_DAMAGED_COPIES: u32 = 100;
+
+/// Renames a file whose content cannot be understood to `<name>.damaged`, so that the next save does
+/// not overwrite it. An earlier `.damaged` file is kept: the first free of `.damaged.1`, `.damaged.2`, ...
+/// is used then. An error means the file is still there.
+pub fn keep_damaged(file: &Path, error: &dyn std::fmt::Display) -> std::io::Result<()> {
+  let with_suffix = |suffix: &str| {
+    let mut name = file.as_os_str().to_owned();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+  };
+  log::warn!("\"{}\" is damaged: {error}", file.display());
+  // Anything in the way (also a folder) counts as taken, so it is never renamed over.
+  let aside = std::iter::once(with_suffix(".damaged"))
+    .chain((1..=MAX_DAMAGED_COPIES).map(|number| with_suffix(&format!(".damaged.{number}"))))
+    .find(|candidate| candidate.symlink_metadata().is_err());
+  let Some(aside) = aside else {
+    let error = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "too many damaged copies are already kept");
+    log::warn!("It could not be kept aside: {error}");
+    return Err(error);
+  };
+  std::fs::rename(file, &aside).inspect_err(|error| log::warn!("It could not be kept aside: {error}"))
+}
+
+/// Whether `name` is that of a temporary file of `write_bytes`.
+pub fn is_temporary_file(name: &str) -> bool {
+  atomic::is_temp(name)
 }
 
 pub fn decode_base64(data: &str) -> Result<Vec<u8>, String> {
@@ -131,11 +268,20 @@ pub async fn read_bytes_capped(path: &str, max: u64, purpose: &str) -> Result<Ve
 /// Text of a file an AI client or a script wrote: UTF-8 with or without a byte order mark, or
 /// UTF-16 with one (what Windows PowerShell 5 writes by default).
 pub fn decode_text(bytes: &[u8]) -> Result<String, String> {
+  decode_text_capped(bytes, MAX_TEXT_BYTES)
+}
+
+/// `decode_text` for a caller with its own limit: compressed data is unpacked up to `max` bytes.
+pub fn decode_text_capped(bytes: &[u8], max: u64) -> Result<String, String> {
   // A compressed project file (see `encode_project`).
+  // Unpacked once only, so data packed over and over cannot recurse without end.
   if bytes.starts_with(&[0x1f, 0x8b]) {
-    let plain = gunzip_if_compressed(bytes)?;
-    return decode_text(&plain);
+    return decode_plain_text(&gunzip_if_compressed(bytes, max)?);
   }
+  decode_plain_text(bytes)
+}
+
+fn decode_plain_text(bytes: &[u8]) -> Result<String, String> {
   let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
     let (pairs, rest) = bytes.as_chunks::<2>();
     if !rest.is_empty() {
@@ -332,7 +478,7 @@ pub async fn read_java_model(path: &str) -> Result<serde_json::Value, String> {
     return Err(format!("\"{path}\" is the machine data of a factory model, which Tessel no longer supports. Open the model \"{model}\" instead."));
   }
   let bytes = read_bytes_capped(path, MAX_JAVA_MODEL_BYTES, "open").await?;
-  let json = decode_text(&bytes).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
+  let json = decode_text_capped(&bytes, MAX_JAVA_MODEL_BYTES).map_err(|e| format!("\"{path}\" cannot be read: {e}"))?;
   let model: serde_json::Value =
     serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| format!("\"{path}\" is not valid JSON: {e}"))?;
   let mut images = serde_json::Map::new();
@@ -469,9 +615,116 @@ pub async fn write_obj_export(
 }
 
 #[cfg(test)]
+mod size_limit_tests;
+
+#[cfg(test)]
 mod tests {
   use super::*;
-  use crate::testing::refused_spelling;
+  use crate::testing::{TempDir, refused_spelling};
+
+  #[derive(Debug, Default, PartialEq, serde::Deserialize)]
+  struct Sample {
+    #[serde(default)]
+    value: u32,
+  }
+
+  #[test]
+  fn a_missing_settings_file_loads_as_the_default() {
+    let dir = TempDir::new("load-json-missing");
+    let loaded = load_json::<Sample>(&dir.0.join("none.json"));
+    assert_eq!(loaded.value, Sample::default());
+    assert_eq!(loaded.unreadable, None);
+  }
+
+  #[test]
+  fn a_readable_settings_file_is_loaded() {
+    let dir = TempDir::new("load-json-ok");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, br#"{ "value": 7 }"#).unwrap();
+    assert_eq!(load_json::<Sample>(&file).value, Sample { value: 7 });
+  }
+
+  #[test]
+  fn a_file_that_cannot_be_read_is_not_an_empty_one() {
+    let dir = TempDir::new("load-json-unreadable");
+    // A folder in place of the file: reading fails with something other than NotFound.
+    let file = dir.0.join("s.json");
+    std::fs::create_dir(&file).unwrap();
+    let loaded = load_json_with::<Sample>(&file, || std::fs::read(&file), &[1, 1]);
+    assert!(loaded.unreadable.is_some());
+    assert!(refuse_if_unreadable(&loaded.unreadable, "settings file").unwrap_err().contains("not overwritten"));
+    assert!(refuse_if_unreadable(&None, "settings file").is_ok());
+    assert!(file.is_dir(), "the unreadable file is left alone");
+  }
+
+  #[test]
+  fn a_damaged_file_that_cannot_be_kept_aside_is_not_overwritten() {
+    let dir = TempDir::new("load-json-damaged-stuck");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, b"{ not json").unwrap();
+    // Every name for a damaged copy is taken: it cannot be moved aside.
+    std::fs::create_dir(dir.0.join("s.json.damaged")).unwrap();
+    for number in 1..=MAX_DAMAGED_COPIES {
+      std::fs::create_dir(dir.0.join(format!("s.json.damaged.{number}"))).unwrap();
+    }
+    let loaded = load_json::<Sample>(&file);
+    assert!(loaded.unreadable.is_some_and(|reason| reason.contains("could not be kept aside")));
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
+  }
+
+  #[test]
+  fn a_second_damaged_file_does_not_replace_the_first() {
+    let dir = TempDir::new("load-json-damaged-twice");
+    let file = dir.0.join("s.json");
+    std::fs::write(&file, b"{ first").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    std::fs::write(&file, b"{ second").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    std::fs::write(&file, b"{ third").unwrap();
+    assert_eq!(load_json::<Sample>(&file).unreadable, None);
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged")).unwrap(), b"{ first");
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged.1")).unwrap(), b"{ second");
+    assert_eq!(std::fs::read(dir.0.join("s.json.damaged.2")).unwrap(), b"{ third");
+  }
+
+  #[test]
+  fn a_transient_read_error_is_retried() {
+    let dir = TempDir::new("load-json-retry");
+    let file = dir.0.join("s.json");
+    let mut failures = 2;
+    let read = || {
+      if failures > 0 {
+        failures -= 1;
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+      }
+      Ok(br#"{ "value": 3 }"#.to_vec())
+    };
+    let loaded = load_json_with::<Sample>(&file, read, &[1, 1, 1]);
+    assert_eq!((loaded.value, loaded.unreadable), (Sample { value: 3 }, None));
+  }
+
+  #[test]
+  fn a_missing_file_is_not_retried() {
+    let dir = TempDir::new("load-json-no-retry");
+    let mut calls = 0;
+    let read = || {
+      calls += 1;
+      Err::<Vec<u8>, _>(std::io::Error::from(std::io::ErrorKind::NotFound))
+    };
+    let loaded = load_json_with::<Sample>(&dir.0.join("s.json"), read, &[1, 1, 1]);
+    assert_eq!(loaded.unreadable, None);
+    assert_eq!(calls, 1);
+  }
+
+  #[test]
+  fn new_bytes_are_written_without_replacing() {
+    let dir = TempDir::new("write-new-blocking");
+    let path = dir.0.join("sub").join("a.bin");
+    write_new_bytes_blocking(&path, b"one").unwrap();
+    assert_eq!(write_new_bytes_blocking(&path, b"two").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"one");
+  }
 
   #[test]
   fn large_project_files_are_gzipped_and_read_back() {

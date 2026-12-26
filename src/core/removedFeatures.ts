@@ -1,3 +1,5 @@
+import type { Repairs } from './fileRepair';
+
 // The one place that knows what this version of Tessel no longer reads from .tessel files (untrusted input).
 
 /** Removed `documentFormat` values with their English display names. */
@@ -47,7 +49,18 @@ function hasWorldData(world: unknown): boolean {
 export type DroppedData =
   | { kind: 'factory_model' | 'zoom_chain' | 'world' }
   | { kind: 'shot_list' | 'set_shots' | 'figures'; count: number }
-  | { kind: 'objects'; object: 'particle' | 'set'; removed: boolean; count: number; names: readonly (string | null)[] };
+  | { kind: 'objects'; object: 'particle' | 'set'; removed: boolean; count: number; names: readonly (string | null)[] }
+  // Not a removed feature: values of the file that had to be changed to open it (core/fileRepair.ts).
+  | { kind: 'repaired'; what: keyof Repairs; count: number; names?: readonly string[] };
+
+/** The entries for what was repaired, one per kind that occurred. */
+export function repairedData(repairs: Repairs): DroppedData[] {
+  return (Object.keys(repairs) as (keyof Repairs)[]).flatMap((what): DroppedData[] => {
+    const value = repairs[what];
+    if (typeof value === 'number') return value > 0 ? [{ kind: 'repaired', what, count: value }] : [];
+    return value.length > 0 ? [{ kind: 'repaired', what, count: value.length, names: value.slice(0, MAX_NAMES) }] : [];
+  });
+}
 
 /** Most object names one warning lists. */
 const MAX_NAMES = 5;
@@ -60,6 +73,20 @@ const objectName = (object: Record<string, unknown>) => (typeof object.name === 
 export function describeDropped(entry: DroppedData): string {
   const shots = (count: number) => (count === 1 ? '1 shot' : `${count} shots`);
   switch (entry.kind) {
+    case 'repaired': {
+      const n = entry.count;
+      return {
+        numbers: `${n} ${n === 1 ? 'number that was' : 'numbers that were'} not finite became 0 (1 for scales).`,
+        instance_keys: `${n} instance ${n === 1 ? 'key' : 'keys'} beyond the last frame ${n === 1 ? 'was' : 'were'} moved to it or dropped.`,
+        flipbooks: `${n} texture ${n === 1 ? 'animation was' : 'animations were'} dropped: the image is no strip of square frames.`,
+        image_sizes: `${n} texture ${n === 1 ? 'size was' : 'sizes were'} corrected to the size of the image.`,
+        image_types: `${n} texture image ${n === 1 ? 'type was' : 'types were'} corrected to what the data is.`,
+        rebuilt_images: `${n} texture ${n === 1 ? 'image was' : 'images were'} taken from the topmost visible paint layer (the other layers are not blended in), as the stored image could not be used.`,
+        lost_layers: `${n} paint ${n === 1 ? 'layer was' : 'layers were'} dropped: unreadable or of another size than the texture.`,
+        placeholders: `${n} texture ${n === 1 ? 'image' : 'images'} could not be read and became a placeholder (${(entry.names ?? []).map((name) => `"${name}"`).join(', ')}${n > (entry.names?.length ?? 0) ? ` and ${n - (entry.names?.length ?? 0)} more` : ''}).`,
+        texts: `${n} too long ${n === 1 ? 'text' : 'texts'} of the change log ${n === 1 ? 'was' : 'were'} shortened.`,
+      }[entry.what];
+    }
     case 'factory_model':
       return 'This file is a Minecraft factory model. It was opened as a plain Minecraft Java model; the machine data (ports, footprint, facings) was dropped: Tessel no longer supports factory models.';
     case 'shot_list':

@@ -54,11 +54,18 @@ export function ShortcutRow({
       onFocus={() => onFocusRow(row.id)}
       aria-label={`${row.title}. ${chipText}. ${p.keysOf(keysText)}${conflictText ? `. ${conflictText}` : ''}`}
       aria-describedby={noteId}
+      data-dead={row.dead.length > 0 ? '' : undefined}
       className="scroll-mt-10 grid min-h-9 items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_2.25rem] [grid-template-areas:'title_keys'_'chip_keys'] grid-cols-[minmax(0,1fr)_auto] hover:bg-raised/60 focus-visible:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @3xl/page:[grid-template-areas:'title_chip_keys'] @3xl/page:grid-cols-[minmax(0,1fr)_11rem_minmax(0,22rem)]"
     >
       <span className="min-w-0 [grid-area:title]">
         <span className="block min-w-0 truncate text-[calc(13px*var(--font-scale))] text-text" title={row.id}>
           {row.title}
+          {row.dead.length > 0 && (
+            <span className="ml-2 inline-flex items-center gap-1 text-[calc(11.5px*var(--font-scale))] text-danger" title={t.shortcuts.deadKeys(row.dead.map(formatCombo).join(', '))}>
+              <TriangleAlert size={11} aria-hidden />
+              {t.shortcuts.deadShort}
+            </span>
+          )}
           {own?.disabled && <span className="ml-2 text-[calc(11.5px*var(--font-scale))] text-danger">{t.shortcuts.disabledShort}</span>}
           {own?.broken && <span className="ml-2 text-[calc(11.5px*var(--font-scale))] text-danger">{t.shortcuts.brokenShort}</span>}
         </span>

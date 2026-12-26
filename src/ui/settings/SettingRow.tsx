@@ -9,7 +9,8 @@ import { inkOn } from '../../core/themes';
 import type { Preferences } from '../../core/preferences';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
-import { Segmented, Switch } from '../controls';
+import { PickMenu, Segmented, Switch } from '../controls';
+import { NavigationControl } from './NavigationControl';
 import { FontPicker } from '../FontPicker';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
@@ -83,6 +84,42 @@ function AccentPicker({ value }: { value: string }) {
           onChange={(event) => setPreference({ accentColor: event.currentTarget.value })}
         />
       </label>
+    </div>
+  );
+}
+
+/** A colour field: the swatch opens the system colour picker; with `empty` a button next to it goes back to the theme's colour. */
+function ColourField({ label, value, empty, fallback, onChange }: { label: string; value: string; empty?: string; fallback: string; onChange(colour: string): void }) {
+  const t = useT().settings.viewport;
+  const own = value !== '';
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {empty !== undefined && (
+        <div role="radiogroup" aria-label={label} className="flex shrink-0">
+          <button
+            role="radio"
+            aria-checked={!own}
+            className={`h-6 rounded-full px-2.5 text-[calc(12px*var(--font-scale))] ring-1 ring-inset ${!own ? 'bg-raised text-text ring-accent' : 'text-dim ring-line hover:text-text'}`}
+            onClick={() => own && onChange('')}
+          >
+            {empty}
+          </button>
+        </div>
+      )}
+      <label
+        title={t.chooseColour}
+        className={`relative size-6 shrink-0 cursor-pointer rounded-full ring-1 ring-black/20 ring-inset focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${empty !== undefined && !own ? 'opacity-50' : ''}`}
+        style={{ background: value || fallback }}
+      >
+        <input
+          type="color"
+          aria-label={empty !== undefined ? `${label}: ${t.chooseColour}` : label}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
+          value={value || fallback}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+      </label>
+      {own && <span className="tnum text-[calc(12px*var(--font-scale))] text-dim">{value}</span>}
     </div>
   );
 }
@@ -184,6 +221,28 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
           <ScrubField wide integer label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={1} min={control.min} max={control.max} onCommit={write} />
         </div>
       );
+    case 'number':
+      return (
+        <div className="w-32 shrink-0">
+          <ScrubField wide label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={control.step} min={control.min} max={control.max} onCommit={write} />
+        </div>
+      );
+    case 'select':
+      return (
+        <div className="min-w-0 flex-1">
+          <PickMenu
+            label={label}
+            value={value as string}
+            options={control.options.map((option) => ({ value: String(option.value), title: option.title(t) }))}
+            placeholder={label}
+            onChange={write}
+          />
+        </div>
+      );
+    case 'colour':
+      return <ColourField label={label} value={value as string} empty={control.empty?.(t)} fallback={getAppearance().colors.accent} onChange={write} />;
+    case 'navigation':
+      return <NavigationControl label={label} />;
     case 'accent':
       return <AccentPicker value={value as string} />;
     case 'fontName':

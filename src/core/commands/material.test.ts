@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_TEXTURE_BASE64, textureBytes, textureDataProblem } from '../materials';
-import { flattenAssets } from '../assets/model';
+import { flattenAssets, materialsOf } from '../assets/model';
 import { parseProject, serializeProject } from '../project';
 import { activeDoc, createAppState } from '../state';
 import { textureSlots } from '../types';
@@ -543,6 +543,63 @@ describe('materials of placed assets', () => {
     for (const mat of mats) expect(list.find((m) => m.id === mat)!.objectIds).toEqual([id]);
   });
 
+  it('materialsOf: plain object, part materials, "*" override, part override and instance set', async () => {
+    const plain = await add();
+    expect(materialsOf(state(), state().objects[plain])).toEqual(new Set());
+    const m = await material({ name: 'Eins' });
+    await run('material.assign', { ids: [plain], materialId: m });
+    expect(materialsOf(state(), state().objects[plain])).toEqual(new Set([m]));
+
+    const { asset, id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const set = (await run('instances.add', { asset, items: [{ position: [2, 0, 0] }] })).id;
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([wood, glass]));
+    expect(materialsOf(state(), state().objects[set])).toEqual(new Set([wood, glass]));
+    const red = await material({ name: 'Rot' });
+    await run('asset.set_overrides', { ids: [id], overrides: { Holz: red } });
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([red, glass]));
+    await run('asset.set_overrides', { ids: [id, set], overrides: { '*': red } });
+    expect(materialsOf(state(), state().objects[id])).toEqual(new Set([red]));
+    expect(materialsOf(state(), state().objects[set])).toEqual(new Set([red]));
+  });
+
+  it('scene.select_by and scene.query by material see the parts and overrides of placed assets', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const [wood, glass] = mats as string[];
+    const bare = await add({ name: 'Bare' });
+    const red = await material({ name: 'Rot' });
+    await run('asset.set_overrides', { ids: [id], overrides: { Holz: red } });
+    const ids = async (materialId: string | null) => (await run('scene.select_by', { materialId })).matched as string[];
+    expect(await ids(red)).toEqual([id]);
+    expect(await ids(glass)).toEqual([id]);
+    expect(await ids(wood)).toEqual([]);
+    expect(await ids(null)).toEqual([bare]);
+    const queried = async (materialId: string) => ((await run('scene.query', { where: { materialId } })).objects as { id: string }[]).map((o) => o.id);
+    expect(await queried(red)).toEqual([id]);
+    expect(await queried(glass)).toEqual([id]);
+    expect(await queried(wood)).toEqual([]);
+  });
+
+  it('scene.query and scene.list report the materials of every part of a placed asset', async () => {
+    const { id, mats } = await placed('Holz', 'Glas');
+    const plain = await add({ name: 'Plain' });
+    const queried = (await run('scene.query', { fields: ['id', 'material'] })).objects as { id: string; materials?: { id: string }[] }[];
+    expect(queried.find((o) => o.id === id)!.materials!.map((m) => m.id)).toEqual(mats);
+    expect(queried.find((o) => o.id === plain)).not.toHaveProperty('materials');
+    const listed = (await run('scene.list_objects')).objects as { id: string; materials?: string[] }[];
+    expect(listed.find((o) => o.id === id)!.materials).toEqual(mats);
+    expect(listed.find((o) => o.id === plain)).not.toHaveProperty('materials');
+  });
+
+  it('delete reports objects that only have the material in a shadowed override', async () => {
+    const { id } = await placed('Holz', 'Glas');
+    const red = await material({ name: 'Rot' });
+    const blue = await material({ name: 'Blau' });
+    await run('asset.set_overrides', { ids: [id], overrides: { '*': blue, Holz: blue, Glas: blue } });
+    await run('asset.set_overrides', { ids: [id], overrides: { '*': red, Holz: blue, Glas: blue } });
+    expect(await run('material.delete', { id: red })).toEqual({ deleted: red, unassigned: [id] });
+  });
+
   it('a library texture assigned to a placed asset reaches every part', async () => {
     const { id, mats } = await placed('Holz', null);
     const tex = await texture({ name: 'Rinde' });
@@ -1003,15 +1060,7 @@ describe('project files', () => {
 
   it('rejects invalid textures with a readable message', () => {
     const load = (overrides: Record<string, unknown>) => () => parseProject(project({ textures: [fileTexture('t', { name: 'Holz', ...overrides })] }));
-    expect(load({ data: JPEG })).toThrow('Not a valid Tessel file: texture "Holz": image data is not an image of type image/png');
-    expect(load({ mimeType: 'image/webp' })).toThrow('texture "Holz": image data is not an image of type image/webp');
-    expect(load({ data: 'kein base64!' })).toThrow('Not a valid Tessel file: texture "Holz": image data is not valid base64');
-    expect(load({ data: '' })).toThrow('Not a valid Tessel file: texture "Holz": has no image data');
-    for (const size of [0, -4, 1.5, 16385]) {
-      const message = 'Not a valid Tessel file: texture "Holz": width and height must be integers from 1 to 16384';
-      expect(load({ width: size }), String(size)).toThrow(message);
-      expect(load({ height: size }), String(size)).toThrow(message);
-    }
+    // What earlier versions could save is repaired instead (fileImages.test.ts).
     const invalid = /^Not a valid Tessel file: /;
     expect(load({ mimeType: 'image/gif' })).toThrow(invalid);
     expect(load({ data: undefined })).toThrow(invalid);

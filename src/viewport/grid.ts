@@ -11,7 +11,20 @@ import {
 import type { ViewportPalette } from './theme';
 
 const HALF_CELLS = 200;
-const MAJOR_EVERY = 10;
+
+export interface GridLayout {
+  /** "auto": a power of ten that follows the camera distance; "fixed": always `size`. */
+  mode: 'auto' | 'fixed';
+  /** Cell size in world units ("fixed" only). */
+  size: number;
+  /** Every n-th line is a major line. */
+  majorEvery: number;
+}
+
+export const defaultGridLayout: GridLayout = { mode: 'auto', size: 1, majorEvery: 10 };
+
+/** The cell size of the automatic grid at this camera distance. */
+export const gridStep = (distance: number): number => 10 ** Math.floor(Math.log10(distance / 4));
 
 /**
  * Ground grid that feels infinite: a fixed line grid that follows the point of interest, rescales
@@ -25,6 +38,8 @@ export class GroundGrid {
   private readonly grid: LineSegments;
   private readonly axisX: LineSegments;
   private readonly axisZ: LineSegments;
+  private layout: GridLayout = defaultGridLayout;
+  private palette: ViewportPalette | null = null;
 
   constructor() {
     const positions: number[] = [];
@@ -47,17 +62,32 @@ export class GroundGrid {
   }
 
   setPalette(palette: ViewportPalette): void {
+    this.palette = palette;
     this.fog.color.set(palette.background);
-    const minor = new Color(palette.gridMinor);
-    const major = new Color(palette.gridMajor);
+    this.colourLines();
+    (this.axisX.material as LineBasicMaterial).color.set(palette.axisX);
+    (this.axisZ.material as LineBasicMaterial).color.set(palette.axisZ);
+  }
+
+  private colourLines(): void {
+    if (!this.palette) return;
+    const minor = new Color(this.palette.gridMinor);
+    const major = new Color(this.palette.gridMajor);
     const colors = this.grid.geometry.getAttribute('color');
     for (let i = -HALF_CELLS, n = 0; i <= HALF_CELLS; i++) {
-      const c = i % MAJOR_EVERY === 0 ? major : minor;
+      const c = i % this.layout.majorEvery === 0 ? major : minor;
       for (let k = 0; k < 4; k++) colors.setXYZ(n++, c.r, c.g, c.b);
     }
     colors.needsUpdate = true;
-    (this.axisX.material as LineBasicMaterial).color.set(palette.axisX);
-    (this.axisZ.material as LineBasicMaterial).color.set(palette.axisZ);
+  }
+
+  /** How the cells are sized and which lines are major ones. Returns whether something changed (the caller draws again). */
+  setLayout(layout: GridLayout): boolean {
+    const old = this.layout;
+    if (layout.mode === old.mode && layout.size === old.size && layout.majorEvery === old.majorEvery) return false;
+    this.layout = layout;
+    if (layout.majorEvery !== old.majorEvery) this.colourLines();
+    return true;
   }
 
   setVisible(grid: boolean, axes: boolean): void {
@@ -69,8 +99,8 @@ export class GroundGrid {
   /** Adapts cell size, position and fade to the current point of interest and camera distance. */
   update(target: Vector3, distance: number): void {
     const d = Math.max(distance, 1e-6);
-    const step = 10 ** Math.floor(Math.log10(d / 4));
-    const snap = step * MAJOR_EVERY;
+    const step = this.layout.mode === 'fixed' ? this.layout.size : gridStep(d);
+    const snap = step * this.layout.majorEvery;
     const cx = Math.round(target.x / snap) * snap;
     const cz = Math.round(target.z / snap) * snap;
     this.grid.scale.setScalar(step);

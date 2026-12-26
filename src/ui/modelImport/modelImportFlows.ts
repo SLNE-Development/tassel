@@ -4,10 +4,12 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { getLocal, setLocal } from '../../app/localSettings';
-import { execute, services } from '../../app/store';
+import { execute, services, useApp } from '../../app/store';
+import { openOrActivate } from '../../bridge/openFile';
 import type { ParentMode } from '../../core/minecraft/openModel';
 import { factorySidecarByName, modelFileKind } from '../../core/modelFiles';
 import { getT } from '../../i18n';
+import { linkAllTextures } from '../library/libraryUi';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 
 /** The remembered answer to the parent question (a setting, `tessel.parentMode`), or null to ask. */
@@ -20,13 +22,39 @@ export function rememberParentMode(mode: ParentMode | null): void {
   setLocal({ parentMode: mode ?? 'ask' });
 }
 
+export interface ParentQuestion {
+  /** The document the question is about; it need not be the active one when it is answered. */
+  docId: string;
+  parent: string;
+}
+
 interface ImportUi {
-  /** The document whose parent question is open. */
-  parentPrompt: { docId: string; parent: string } | null;
+  /** The parent question that is open. */
+  parentPrompt: ParentQuestion | null;
+  /** Questions about further documents, asked one after the other. */
+  parentQueue: ParentQuestion[];
   folderOpen: boolean;
 }
 
-export const useModelImport = create<ImportUi>(() => ({ parentPrompt: null, folderOpen: false }));
+export const useModelImport = create<ImportUi>(() => ({ parentPrompt: null, parentQueue: [], folderOpen: false }));
+
+/** Asks what to do with a document's parent; an open question stays and this one follows it. */
+export function askParent(docId: string, parent: string): void {
+  // It may have been closed while the model was still being opened.
+  if (!isOpen(docId)) return;
+  useModelImport.setState((ui) => (ui.parentPrompt ? { parentQueue: [...ui.parentQueue, { docId, parent }] } : { parentPrompt: { docId, parent } }));
+}
+
+const isOpen = (docId: string) => Object.hasOwn(useApp.getState().docs, docId);
+
+// Questions about closed documents are dropped.
+useApp.subscribe((app, previous) => {
+  if (app.docs === previous.docs) return;
+  const { parentPrompt, parentQueue } = useModelImport.getState();
+  const all = parentPrompt ? [parentPrompt, ...parentQueue] : parentQueue;
+  const left = all.filter((q) => Object.hasOwn(app.docs, q.docId));
+  if (left.length < all.length) useModelImport.setState({ parentPrompt: left[0] ?? null, parentQueue: left.slice(1) });
+});
 
 interface OpenedResult {
   id: string;
@@ -37,8 +65,8 @@ interface OpenedResult {
 }
 
 /** Textures that live in the texture library are linked to their files instead of staying copies. */
-async function linkLibrary(): Promise<void> {
-  if (services.textureLibrary) await execute('library.link_all', {}).catch(() => undefined);
+async function linkLibrary(documentId: string): Promise<void> {
+  if (services.textureLibrary) await linkAllTextures(documentId).catch(() => undefined);
 }
 
 /** Notes, and for Java models with inherited elements the parent question. */
@@ -50,7 +78,7 @@ function afterOpen(result: OpenedResult, asked: boolean): void {
   if (notes.length > 0) notifyInfo(t.files.importNotes(notes.length), notes.join(' '));
   const parent = result.parent;
   if (asked && parent && parent.elements > 0 && !parent.elementsOverridden) {
-    useModelImport.setState({ parentPrompt: { docId: result.id, parent: parent.chain[0] ?? '' } });
+    askParent(result.id, parent.chain[0] ?? '');
   }
 }
 
@@ -60,9 +88,8 @@ export async function openModelPaths(paths: readonly string[]): Promise<void> {
   for (const path of paths) {
     try {
       if (path.toLowerCase().endsWith('.tessel')) {
-        const json = await invoke<string>('read_text_file', { path });
         const name = path.split(/[\\/]/).pop()!.replace(/\.tessel$/i, '');
-        await execute('document.load', { json, filePath: path, name });
+        await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name });
         continue;
       }
       if (!modelFileKind(path)) {
@@ -70,7 +97,7 @@ export async function openModelPaths(paths: readonly string[]): Promise<void> {
         continue;
       }
       const result = (await execute('document.open_model_file', { path, parent: mode ?? 'show' })) as OpenedResult;
-      await linkLibrary();
+      await linkLibrary(result.id);
       afterOpen(result, mode === null && paths.length === 1);
     } catch (error) {
       notifyError(error);
@@ -111,7 +138,7 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
           ? await execute('document.import_bbmodel', { text, name: stem })
           : await execute('document.import_java', { json: text, name: stem, fileName: stem, parent: mode ?? 'show' })
       ) as OpenedResult;
-      await linkLibrary();
+      await linkLibrary(result.id);
       afterOpen(result, mode === null && files.length === 1);
     } catch (error) {
       notifyError(error);
@@ -119,19 +146,35 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
   }
 }
 
-/** The answer to the parent question for the document it was asked about (which is then the active one). */
-export async function answerParentPrompt(mode: ParentMode, remember: boolean): Promise<void> {
-  useModelImport.setState({ parentPrompt: null });
+/**
+ * The answer to a parent question. It acts on the document the question was asked about, whichever
+ * tab is visible. `asked` is the question the user saw: one that is no longer open is not answered again.
+ */
+export async function answerParentPrompt(mode: ParentMode, remember: boolean, asked = useModelImport.getState().parentPrompt): Promise<void> {
+  const { parentPrompt, parentQueue } = useModelImport.getState();
+  if (!asked || asked !== parentPrompt) return;
+  // "Do not ask again" answers the waiting questions as well.
+  const answered = remember ? [parentPrompt, ...parentQueue] : [parentPrompt];
+  const waiting = remember ? [] : parentQueue;
+  useModelImport.setState({ parentPrompt: waiting[0] ?? null, parentQueue: waiting.slice(1) });
   if (remember) rememberParentMode(mode);
   if (mode === 'show') return;
+  for (const { docId } of answered) await applyParentMode(mode, docId);
+}
+
+async function applyParentMode(mode: 'merge' | 'reference', documentId: string): Promise<void> {
+  if (!isOpen(documentId)) return;
+  // The tab may be in the background: the messages say which model they mean.
+  const { name } = useApp.getState().docs[documentId];
   try {
-    if (mode === 'reference') await execute('minecraft.hide_parent');
+    if (mode === 'reference') await execute('minecraft.hide_parent', {}, { documentId });
     else {
-      const merged = (await execute('minecraft.merge_parent')) as { elements: number; textures: number };
-      notifySuccess(getT().modelImport.parent.merged(merged.elements, merged.textures));
+      const merged = (await execute('minecraft.merge_parent', {}, { documentId })) as { elements: number; textures: number };
+      notifySuccess(getT().modelImport.parent.merged(merged.elements, merged.textures), name);
     }
   } catch (error) {
-    notifyError(error);
+    // Closed while the command waited or ran: there is nothing left to tell.
+    if (isOpen(documentId)) notifyError(`${name}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

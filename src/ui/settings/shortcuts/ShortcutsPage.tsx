@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useT } from '../../../i18n';
+import { useApp } from '../../../app/store';
 import { formatCombo } from '../../actions';
 import { PickMenu, Segmented } from '../../controls';
 import { setActionKeys, setPreset, useKeymap } from '../../keymap';
@@ -86,7 +87,9 @@ export function ShortcutsPage() {
 
   const names = useMemo(() => ({ combo: formatCombo, context: (id: SectionId) => p.contexts[id] }), [p]);
   // `overrides` is a new object after a preset change too; the titles and keys follow the language (`t`).
-  const rows = useMemo(() => buildRows({ list: bindables(), overrides, ownCommands, names }), [overrides, ownCommands, names, preset]);
+  // Which keys the camera keeps depends on the navigation in effect.
+  const navigation = useApp((a) => `${a.preferences.navigationPreset}${JSON.stringify(a.preferences.navigationOwn)}`);
+  const rows = useMemo(() => buildRows({ list: bindables(), overrides, ownCommands, names }), [overrides, ownCommands, names, preset, navigation]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(() => countsOf(rows), [rows]);
   const shown = useMemo(() => filterRows(rows, { filter, text, key: byKey ? searchKey : null }), [rows, filter, text, byKey, searchKey]);
   const sections = useMemo(() => {

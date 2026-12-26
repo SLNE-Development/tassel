@@ -5,6 +5,7 @@ import type { Bindable } from '../../shortcuts/bindables';
 import { clashesOf } from '../../shortcuts/conflicts';
 import { contextsOf, type ContextId } from '../../shortcuts/contexts';
 import type { OwnCommand } from '../../shortcuts/ownCommands';
+import { refusedTrigger } from '../../shortcuts/triggers';
 
 /** The sections of the page: the contexts in the order a person looks for them, then the two lists of commands. */
 export const sectionOrder = ['object', 'edit', 'mesh_tool', 'scene_tool', 'pixel', 'paint', 'uv', 'display', 'everywhere', 'commands', 'own'] as const;
@@ -27,6 +28,8 @@ export interface Row {
   conflicts: readonly string[];
   /** Titles of the others that use a trigger at another rank, a quiet note. */
   also: readonly string[];
+  /** Keys the camera uses under the navigation in effect (a binding made under another preset): they do nothing. */
+  dead: readonly string[];
   /** A plain command: an own command can be made from it. */
   commandId?: string;
   own?: { command: string; params: Record<string, unknown>; disabled: boolean; broken: boolean };
@@ -82,6 +85,7 @@ export function buildRows({ list, overrides, ownCommands, names }: RowInput): Ro
       changed: Object.hasOwn(overrides, b.id),
       conflicts: titles(clash?.conflicts),
       also: titles(clash?.also),
+      dead: keys.filter((k) => refusedTrigger(k)),
       commandId: b.kind === 'command' ? b.command : undefined,
       own: own && { command: own.command, params: own.params, disabled: !!own.disabled, broken: !!b.broken },
       search: [

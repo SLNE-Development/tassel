@@ -1,6 +1,7 @@
 import { densities, densityLimits, densityPresets, densityValues, fontFamilies, motions, type DensityValues } from '../../core/appearance';
 import { defaultLocal, parentModes, type LocalField, type LocalSettings } from '../../app/localSettings';
-import { defaultPreferences, languages, timelineRowModes, toolRailPositions, type Preferences } from '../../core/preferences';
+import { clipModes, defaultPreferences, gridModes, languages, timelineRowModes, toolRailPositions, type Preferences } from '../../core/preferences';
+import { previewBackgrounds, previewScenes, projections } from '../../core/preview';
 import type { Dictionary } from '../../i18n';
 import { de } from '../../i18n/de';
 import { en } from '../../i18n/en';
@@ -32,6 +33,12 @@ export type Control =
   | { type: 'segmented'; options: readonly Choice[]; /** Moves below the label when it does not fit beside it. */ wrap?: boolean; /** The value in words next to the choices (the options show bare numbers). */ readout?: (value: string | number) => string }
   | { type: 'slider'; min: number; max: number; step: number; unit: 'px' | 'percent' | 'degrees' | 'times'; /** Writes on every move; else once on release. */ live?: boolean }
   | { type: 'integer'; min: number; max: number; /** The small label inside the field. */ unit: Text }
+  | { type: 'number'; min: number; max: number; step: number; /** The small label inside the field. */ unit: Text }
+  | { type: 'select'; options: readonly Choice[] }
+  /** A colour; with `empty`, "" is a choice of its own (named so) and means "from the theme". */
+  | { type: 'colour'; empty?: Text }
+  /** The own mouse mapping: a button and a modifier per camera movement. */
+  | { type: 'navigation' }
   | { type: 'accent' }
   | { type: 'fontName' }
   | { type: 'folder' }
@@ -259,6 +266,37 @@ export const settings: readonly SettingDef[] = [
     control: { type: 'switch' },
   },
   {
+    id: 'gridMode',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.gridMode,
+    hint: (t) => t.settings.viewport.gridModeHint,
+    keywords: 'grid cell size spacing automatic fixed raster zellgröße zellgrösse zellgroesse abstand automatisch fest',
+    store: 'preferences',
+    field: 'gridMode',
+    control: { type: 'segmented', options: gridModes.map((value) => ({ value, title: (t: Dictionary) => t.settings.viewport.gridModes[value] })) },
+  },
+  {
+    id: 'gridSize',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.gridSize,
+    hint: (t) => t.settings.viewport.gridSizeHint,
+    keywords: 'grid cell size spacing raster zellgröße zellgrösse zellgroesse abstand',
+    store: 'preferences',
+    field: 'gridSize',
+    control: { type: 'number', min: 0.01, max: 100, step: 0.01, unit: (t) => t.settings.viewport.gridSizeUnit },
+    when: (v) => v.preferences.gridMode === 'fixed',
+  },
+  {
+    id: 'gridMajorEvery',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.gridMajorEvery,
+    hint: (t) => t.settings.viewport.gridMajorEveryHint,
+    keywords: 'grid major lines bright raster hauptlinien hell',
+    store: 'preferences',
+    field: 'gridMajorEvery',
+    control: { type: 'integer', min: 2, max: 20, unit: (t) => t.settings.viewport.gridMajorEveryUnit },
+  },
+  {
     id: 'fieldOfView',
     category: 'viewport',
     label: (t) => t.preferences.fieldOfView,
@@ -267,8 +305,149 @@ export const settings: readonly SettingDef[] = [
     field: 'fieldOfView',
     control: { type: 'slider', min: 20, max: 100, step: 1, unit: 'degrees', live: true },
   },
+  {
+    id: 'viewportProjection',
+    category: 'viewport',
+    label: (t) => t.preview.projection,
+    hint: (t) => t.settings.viewport.projectionHint,
+    keywords: 'projection perspective orthographic isometric camera projektion orthogonal kamera',
+    store: 'preferences',
+    field: 'viewportProjection',
+    control: { type: 'segmented', options: projections.map((value) => ({ value, title: (t: Dictionary) => t.preview.projections[value] })) },
+  },
+  {
+    id: 'clipMode',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.clipMode,
+    hint: (t) => t.settings.viewport.clipModeHint,
+    keywords: 'clip planes near far clipping depth cut off ebenen nah fern abschneiden',
+    store: 'preferences',
+    field: 'clipMode',
+    control: { type: 'segmented', options: clipModes.map((value) => ({ value, title: (t: Dictionary) => t.settings.viewport.clipModes[value] })) },
+  },
+  {
+    id: 'clipNear',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.clipNear,
+    keywords: 'clip near plane clipping nahebene nah',
+    store: 'preferences',
+    field: 'clipNear',
+    control: { type: 'number', min: 0.001, max: 100, step: 0.01, unit: (t) => t.settings.viewport.clipUnit },
+    when: (v) => v.preferences.clipMode === 'manual',
+  },
+  {
+    id: 'clipFar',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.clipFar,
+    keywords: 'clip far plane clipping fernebene fern',
+    store: 'preferences',
+    field: 'clipFar',
+    control: { type: 'number', min: 1, max: 100000, step: 1, unit: (t) => t.settings.viewport.clipUnit },
+    when: (v) => v.preferences.clipMode === 'manual',
+  },
+  {
+    id: 'gizmoSize',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.gizmoSize,
+    hint: (t) => t.settings.viewport.gizmoSizeHint,
+    keywords: 'gizmo handle manipulator transform move rotate scale size handle griff größe grösse groesse',
+    store: 'preferences',
+    field: 'gizmoSize',
+    control: { type: 'slider', min: 0.5, max: 2, step: 0.05, unit: 'times', live: true },
+  },
+  {
+    id: 'outlineWidth',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.outlineWidth,
+    hint: (t) => t.settings.viewport.outlineWidthHint,
+    keywords: 'outline selection width thickness line umriss auswahl breite dicke',
+    store: 'preferences',
+    field: 'outlineWidth',
+    control: { type: 'slider', min: 0, max: 6, step: 0.5, unit: 'px', live: true },
+  },
+  {
+    id: 'selectionColor',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.selectionColor,
+    hint: (t) => t.settings.viewport.selectionColorHint,
+    keywords: 'selection colour color highlight outline glow auswahl farbe hervorhebung',
+    store: 'preferences',
+    field: 'selectionColor',
+    control: { type: 'colour', empty: (t) => t.settings.viewport.themeColour },
+  },
+  {
+    id: 'maxPixelRatio',
+    category: 'viewport',
+    label: (t) => t.settings.viewport.maxPixelRatio,
+    hint: (t) => t.settings.viewport.maxPixelRatioHint,
+    keywords: 'resolution pixel ratio sharpness performance retina hidpi scale auflösung aufloesung schärfe schaerfe leistung',
+    store: 'preferences',
+    field: 'maxPixelRatio',
+    // Any value of the schema's range can be set over MCP, so the control covers the range too.
+    control: { type: 'slider', min: 1, max: 4, step: 0.25, unit: 'times', live: true },
+  },
+  {
+    id: 'previewScene',
+    category: 'viewport',
+    label: (t) => t.preview.scene,
+    keywords: 'preview scene environment landscape sky studio space world vorschau szene umgebung landschaft himmel',
+    store: 'preferences',
+    field: 'previewScene',
+    control: { type: 'select', options: previewScenes.map((value) => ({ value, title: (t: Dictionary) => t.preview.scenes[value] })) },
+  },
+  {
+    id: 'previewBackground',
+    category: 'viewport',
+    label: (t) => t.preview.background,
+    hint: (t) => t.settings.viewport.previewBackgroundHint,
+    keywords: 'background backdrop checkerboard solid colour color hintergrund schachbrett einfarbig farbe',
+    store: 'preferences',
+    field: 'previewBackground',
+    control: { type: 'segmented', wrap: true, options: previewBackgrounds.map((value) => ({ value, title: (t: Dictionary) => t.preview.backgrounds[value] })) },
+  },
+  {
+    id: 'previewBackgroundColor',
+    category: 'viewport',
+    label: (t) => t.preview.backgroundColor,
+    keywords: 'background backdrop colour color custom hintergrund farbe eigene',
+    store: 'preferences',
+    field: 'previewBackgroundColor',
+    control: { type: 'colour' },
+    when: (v) => v.preferences.previewBackground === 'custom',
+  },
+  {
+    id: 'previewGround',
+    category: 'viewport',
+    label: (t) => t.preview.ground,
+    keywords: 'ground plane floor boden ebene',
+    store: 'preferences',
+    field: 'previewGround',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'previewPixelGrid',
+    category: 'viewport',
+    label: (t) => t.preview.pixelGrid,
+    keywords: 'pixel grid block sixteenth raster pixelraster sechzehntel',
+    store: 'preferences',
+    field: 'previewPixelGrid',
+    control: { type: 'switch' },
+  },
 
   // ---- navigation
+  {
+    id: 'navigationPreset',
+    category: 'navigation',
+    label: (t) => t.settings.navigation.preset,
+    hint: (t) => t.settings.navigation.presetHint,
+    keywords: 'navigation mouse buttons preset blender orbit pan zoom camera maus tasten vorlage kamera steuerung drehen verschieben',
+    store: 'preferences',
+    field: 'navigationPreset',
+    fields: ['navigationOwn'],
+    control: { type: 'navigation' },
+    // The own mapping is an object: compared by value.
+    changed: (v) => v.preferences.navigationPreset !== defaultPreferences.navigationPreset || JSON.stringify(v.preferences.navigationOwn) !== JSON.stringify(defaultPreferences.navigationOwn),
+  },
   {
     id: 'orbitSpeed',
     category: 'navigation',
@@ -276,6 +455,15 @@ export const settings: readonly SettingDef[] = [
     keywords: 'orbit rotate camera sensitivity speed drehen kamera empfindlichkeit',
     store: 'preferences',
     field: 'orbitSpeed',
+    control: { type: 'slider', min: 0.25, max: 3, step: 0.05, unit: 'times', live: true },
+  },
+  {
+    id: 'panSpeed',
+    category: 'navigation',
+    label: (t) => t.settings.navigation.panSpeed,
+    keywords: 'pan move shift camera sensitivity speed verschieben kamera empfindlichkeit',
+    store: 'preferences',
+    field: 'panSpeed',
     control: { type: 'slider', min: 0.25, max: 3, step: 0.05, unit: 'times', live: true },
   },
   {
@@ -294,6 +482,25 @@ export const settings: readonly SettingDef[] = [
     keywords: 'invert reverse zoom wheel direction umkehren mausrad richtung',
     store: 'preferences',
     field: 'invertZoom',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'invertOrbit',
+    category: 'navigation',
+    label: (t) => t.settings.navigation.invertOrbit,
+    keywords: 'invert reverse orbit rotate direction umkehren drehen richtung',
+    store: 'preferences',
+    field: 'invertOrbit',
+    control: { type: 'switch' },
+  },
+  {
+    id: 'zoomToCursor',
+    category: 'navigation',
+    label: (t) => t.settings.navigation.zoomToCursor,
+    hint: (t) => t.settings.navigation.zoomToCursorHint,
+    keywords: 'zoom cursor pointer mouse wheel towards mauszeiger mausrad',
+    store: 'preferences',
+    field: 'zoomToCursor',
     control: { type: 'switch' },
   },
 
@@ -463,12 +670,6 @@ export const exemptFields: Readonly<Record<string, string>> = {
   customThemes: 'content, made and edited on the themes page; kept by every reset',
   cameraAngles: 'content, saved from the viewport; kept by every reset',
   displayPresets: 'content, saved in the display work area; kept by every reset',
-  viewportProjection: 'later PR: viewport',
-  previewBackground: 'later PR: viewport',
-  previewBackgroundColor: 'later PR: viewport',
-  previewScene: 'later PR: viewport',
-  previewGround: 'later PR: viewport',
-  previewPixelGrid: 'later PR: viewport',
   previewPlayer: 'later PR: minecraft',
   previewCraftingTable: 'later PR: minecraft',
   previewSkin: 'later PR: minecraft (a path, never exported)',

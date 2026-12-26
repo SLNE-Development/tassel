@@ -264,7 +264,7 @@ fn unpacked_text(path: &str, bytes: Vec<u8>) -> Result<String, String> {
   } else {
     bytes
   };
-  files::decode_text(&bytes).map_err(|problem| format!("\"{shown}\" cannot be read as text: {problem}"))
+  files::decode_text_capped(&bytes, MAX_UNPACKED_BYTES).map_err(|problem| format!("\"{shown}\" cannot be read as text: {problem}"))
 }
 
 /// The kind of commands file by its name: JSON (array or { commands }) or NDJSON (one command per line).
@@ -936,6 +936,11 @@ async fn transaction_call<F: Frontend>(frontend: &F, command: &str, options: &Op
   frontend.call(command, Value::Object(params), crate::bridge::UNLIMITED).await
 }
 
+/// The documents a rollback could not put back because they were closed, by the batch or by somebody else (`notRestored` of its reply, each with `closedBy`), if any.
+fn not_restored_of(reply: &Value) -> Option<Value> {
+  reply.get("notRestored").filter(|list| list.as_array().is_some_and(|list| !list.is_empty())).cloned()
+}
+
 async fn execute<F: Frontend>(
   frontend: &F,
   options: &Options,
@@ -1086,10 +1091,22 @@ async fn execute<F: Frontend>(
 
   // All or nothing: a transaction with any failure (or a cancellation) is undone completely.
   let failed_any = cancelled.is_some() || slots.iter().any(|slot| matches!(slot, Slot::Failed(_)));
+  // Documents the batch changed that someone closed before the rollback: whatever was done to them is not undone.
+  let mut not_restored: Option<Value> = None;
   let transaction_outcome = if options.transaction {
     let command = if failed_any { "history.rollback_transaction" } else { "history.commit_transaction" };
     Some(match transaction_call(frontend, command, options).await {
-      Ok(_) if failed_any => json!("rolledBack"),
+      // The documents may be gone, e.g. reloaded by a pull or closed by the user: then nothing was undone or recorded.
+      Ok(reply) if reply["rolledBack"] == false || reply["committed"] == false => {
+        let done = if failed_any { "not rolled back" } else { "not committed" };
+        not_restored = not_restored_of(&reply);
+        json!(format!("{done}: {}", reply["reason"].as_str().unwrap_or("no reason given")))
+      }
+      // Rolled back, but not every document: the closed ones are named.
+      Ok(reply) if failed_any => {
+        not_restored = not_restored_of(&reply);
+        json!("rolledBack")
+      }
       Ok(_) => json!("committed"),
       Err(message) => json!(format!("error: {message}")),
     })
@@ -1156,6 +1173,9 @@ async fn execute<F: Frontend>(
   }
   if let Some(outcome) = &transaction_outcome {
     value.insert("transaction".into(), outcome.clone());
+  }
+  if let Some(documents) = not_restored {
+    value.insert("transactionNotRestored".into(), documents);
   }
   if let Some(next) = resume_at.filter(|_| !options.transaction) {
     // Without a checkpoint nothing says which later commands succeeded, so resuming would repeat them.
