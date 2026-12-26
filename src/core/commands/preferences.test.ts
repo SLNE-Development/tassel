@@ -19,6 +19,24 @@ function setup() {
   return { run, app: () => app };
 }
 
+describe('the own navigation mapping', () => {
+  it('is merged by preferences.set: only what is given changes', async () => {
+    const { run, app } = setup();
+    await run('preferences.set', { navigationOwn: { pan: { button: 'right' } } });
+    expect(app().preferences.navigationOwn).toEqual({ ...defaultPreferences.navigationOwn, pan: { button: 'right', modifier: 'shift' } });
+    await run('preferences.set', { navigationOwn: { zoom: { modifier: 'alt' } } });
+    expect(app().preferences.navigationOwn).toEqual({
+      orbit: { button: 'middle', modifier: 'none' },
+      pan: { button: 'right', modifier: 'shift' },
+      zoom: { button: 'middle', modifier: 'alt' },
+    });
+    // Without it nothing changes, and an invalid part is refused.
+    await run('preferences.set', { fieldOfView: 50 });
+    expect(app().preferences.navigationOwn.pan.button).toBe('right');
+    await expect(run('preferences.set', { navigationOwn: { pan: { button: 'left' } } })).rejects.toThrow();
+  });
+});
+
 describe('preferences', () => {
   it('starts with the defaults', async () => {
     const { run } = setup();

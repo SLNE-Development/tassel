@@ -105,13 +105,17 @@ describe('Display renderer', () => {
       return { perspective: (view as any).orbit.mouseButtons, flat: (view as any).orthoOrbit.mouseButtons };
     };
 
-    it('lets the left button orbit with Lowpo, and the middle and right button too', () => {
+    it('keeps the display view\'s own buttons with Lowpo, on every press, whatever the tables were before', () => {
       make();
-      expect(press(0).perspective.LEFT).toBe(ROTATE);
-      expect(press(1).perspective.MIDDLE).toBe(ROTATE);
-      expect(press(2).perspective.RIGHT).toBe(ROTATE);
-      // The flat GUI view pans where the perspective one orbits.
-      expect(press(0).flat.LEFT).toBe(PAN);
+      const own = { perspective: { LEFT: ROTATE, MIDDLE: DOLLY, RIGHT: PAN }, flat: { LEFT: PAN, MIDDLE: DOLLY, RIGHT: PAN } };
+      for (const modifiers of [{}, { shiftKey: true }, { ctrlKey: true }, { altKey: true }]) {
+        for (const button of [0, 1, 2]) expect(press(button, modifiers), `${button} ${JSON.stringify(modifiers)}`).toEqual(own);
+      }
+      // After another preset, back to Lowpo: the tables come back too.
+      (view as any).applyNavigation({ ...defaultPreferences, navigationPreset: 'blender' });
+      press(2);
+      (view as any).applyNavigation({ ...defaultPreferences, navigationPreset: 'lowpo' });
+      expect(press(2, { shiftKey: true })).toEqual(own);
     });
 
     it('follows the preset', () => {

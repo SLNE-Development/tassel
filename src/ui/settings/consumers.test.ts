@@ -8,25 +8,25 @@ import { fieldsOf, settings } from './registry';
 const consumers: Record<string, readonly string[]> = {
   showGrid: ['src/viewport/engine.ts'],
   showAxes: ['src/viewport/engine.ts'],
-  gridMode: ['src/viewport/viewSettings.ts'],
-  gridSize: ['src/viewport/viewSettings.ts'],
-  gridMajorEvery: ['src/viewport/viewSettings.ts'],
+  gridMode: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#gridLayoutOf('],
+  gridSize: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#gridLayoutOf('],
+  gridMajorEvery: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#gridLayoutOf('],
   fieldOfView: ['src/viewport/engine.ts'],
   viewportProjection: ['src/viewport/engine.ts'],
   gizmoSize: ['src/viewport/engine.ts'],
   outlineWidth: ['src/viewport/engine.ts'],
   selectionColor: ['src/viewport/engine.ts'],
   maxPixelRatio: ['src/viewport/engine.ts'],
-  clipMode: ['src/viewport/viewSettings.ts'],
-  clipNear: ['src/viewport/viewSettings.ts'],
-  clipFar: ['src/viewport/viewSettings.ts'],
+  clipMode: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#clipPlanesOf('],
+  clipNear: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#clipPlanesOf('],
+  clipFar: ['src/viewport/viewSettings.ts', 'src/viewport/engine.ts#clipPlanesOf('],
   previewScene: ['src/viewport/preview/controller.ts'],
   previewBackground: ['src/viewport/preview/controller.ts'],
   previewBackgroundColor: ['src/viewport/preview/controller.ts'],
   previewGround: ['src/viewport/preview/controller.ts'],
   previewPixelGrid: ['src/viewport/preview/controller.ts'],
-  navigationPreset: ['src/core/navigation.ts'],
-  navigationOwn: ['src/core/navigation.ts'],
+  navigationPreset: ['src/core/navigation.ts', 'src/viewport/engine.ts#mappingOf(', 'src/viewport/display/DisplayView.ts#mappingOf('],
+  navigationOwn: ['src/core/navigation.ts', 'src/viewport/engine.ts#mappingOf(', 'src/viewport/display/DisplayView.ts#mappingOf('],
   orbitSpeed: ['src/viewport/engine.ts', 'src/viewport/display/DisplayView.ts'],
   panSpeed: ['src/viewport/engine.ts', 'src/viewport/display/DisplayView.ts'],
   zoomSpeed: ['src/viewport/engine.ts', 'src/viewport/display/DisplayView.ts'],
@@ -45,9 +45,12 @@ describe('the viewport and navigation settings', () => {
 
   it('are each read by the module the table names', () => {
     for (const [field, files] of Object.entries(consumers)) {
-      for (const file of files) {
+      for (const entry of files) {
+        // "file": reads the field by name; "file#token": calls the helper that reads it.
+        const [file, token] = entry.split('#');
         const source = readFileSync(file, 'utf8');
-        expect(new RegExp(`\\b${field}\\b`).test(source), `${file} does not read ${field}`).toBe(true);
+        if (token) expect(source.includes(token), `${file} does not call ${token}`).toBe(true);
+        else expect(new RegExp(`\\b${field}\\b`).test(source), `${file} does not read ${field}`).toBe(true);
       }
     }
   });

@@ -46,15 +46,15 @@ export const settingsDe = {
   viewport: {
     gridMode: 'Rasterweite',
     gridModes: { auto: 'Automatisch', fixed: 'Fest' },
-    gridModeHint: 'Automatisch passt die Zellgrösse in Zehnerschritten an den Kameraabstand an.',
-    gridSize: 'Zellgrösse',
+    gridModeHint: 'Automatisch passt die Zellgröße in Zehnerschritten an den Kameraabstand an.',
+    gridSize: 'Zellgröße',
     gridSizeHint: 'In Welteinheiten (1 = ein Block).',
     gridSizeUnit: 'Einh.',
     gridMajorEvery: 'Hauptlinie alle',
     gridMajorEveryHint: 'Jede n-te Rasterlinie ist heller.',
     gridMajorEveryUnit: 'Zellen',
     projectionHint: 'Die Kamera der 3D-Ansicht.',
-    gizmoSize: 'Grösse des Gizmos',
+    gizmoSize: 'Größe des Gizmos',
     gizmoSizeHint: 'Verschieben, Drehen und Skalieren.',
     outlineWidth: 'Umrissbreite',
     outlineWidthHint: 'Umriss um ausgewählte Objekte. 0 = automatisch (2 px dunkel, 3 px hell).',
@@ -66,7 +66,7 @@ export const settingsDe = {
     maxPixelRatioHint: 'Mehr Pixel pro Bildschirmpunkt sind schärfer, aber langsamer. 1 = nie schärfer als der Bildschirm.',
     clipMode: 'Clip-Ebenen',
     clipModes: { auto: 'Automatisch', manual: 'Manuell' },
-    clipModeHint: 'Wie nah und wie weit die Kamera sieht. Manuelle Werte gelten nur für die 3D-Ansicht in Perspektive, nie für Bilder und Renderings.',
+    clipModeHint: 'Wie nah und wie weit die Kamera sieht. Manuelle Werte gelten nur für die Live-Ansicht des Editors in Perspektive (nicht für den Studio-Renderer, nicht orthogonal), nie für Bilder und Renderings.',
     clipNear: 'Nahebene',
     clipFar: 'Fernebene',
     clipUnit: 'Einh.',
@@ -75,7 +75,7 @@ export const settingsDe = {
 
   navigation: {
     preset: 'Maussteuerung',
-    presetHint: 'Gilt für die 3D-Ansicht und die Anzeige-Ansicht. Die linke Taste bleibt bei der Auswahl, das Mausrad zoomt immer.',
+    presetHint: 'Gilt für die 3D-Ansicht und die Anzeige-Ansicht. In der 3D-Ansicht bleibt die linke Taste bei der Auswahl, das Mausrad zoomt immer. Lowpo behält die eigenen Tasten der Anzeige-Ansicht.',
     presets: { lowpo: 'Lowpo', blender: 'Wie Blender', own: 'Eigene' },
     presetText: {
       lowpo: 'Mittel- oder Rechtstaste dreht, mit Umschalt oder Strg verschiebt sie.',

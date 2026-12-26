@@ -65,7 +65,7 @@ export const settingsEn: typeof settingsDe = {
     maxPixelRatioHint: 'More pixels per screen point look sharper but draw slower. 1 = never sharper than the screen.',
     clipMode: 'Clip planes',
     clipModes: { auto: 'Automatic', manual: 'Manual' },
-    clipModeHint: 'How near and how far the camera sees. Manual values only apply to the live perspective view, never to pictures and renders.',
+    clipModeHint: 'How near and how far the camera sees. Manual values only apply to the live editor view in perspective (not the studio renderer, not orthographic), never to pictures and renders.',
     clipNear: 'Near plane',
     clipFar: 'Far plane',
     clipUnit: 'units',
@@ -74,7 +74,7 @@ export const settingsEn: typeof settingsDe = {
 
   navigation: {
     preset: 'Mouse navigation',
-    presetHint: 'Applies to the 3D view and the display view. The left button stays with selection; the wheel always zooms.',
+    presetHint: 'Applies to the 3D view and the display view. In the 3D view the left button stays with selection; the wheel always zooms. Lowpo keeps the display view\'s own buttons.',
     presets: { lowpo: 'Lowpo', blender: 'Like Blender', own: 'Own' },
     presetText: {
       lowpo: 'Middle or right button orbits; with Shift or Ctrl it pans.',

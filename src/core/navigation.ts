@@ -23,6 +23,18 @@ const ownBinding = (button: (typeof navButtons)[number], modifier: NavModifier) 
 export const navigationOwnSchema = z.object({ orbit: ownBinding('middle', 'none'), pan: ownBinding('middle', 'shift'), zoom: ownBinding('middle', 'ctrl') });
 export type NavigationOwn = z.infer<typeof navigationOwnSchema>;
 
+const bindingPatch = z.object({ button: z.enum(navButtons).optional(), modifier: z.enum(navModifiers).optional() });
+/** What `preferences.set` takes for `navigationOwn`: any part of it; what is left out keeps its value. */
+export const navigationOwnPatchSchema = z
+  .object({ orbit: bindingPatch.optional(), pan: bindingPatch.optional(), zoom: bindingPatch.optional() })
+  .describe('Only the movements and the parts (button, modifier) given change; the rest of the own mapping stays as it is.');
+
+/** `own` with the parts of `patch` that are given put in. */
+export function mergeNavigationOwn(own: NavigationOwn, patch: z.infer<typeof navigationOwnPatchSchema>): NavigationOwn {
+  const merge = (action: NavAction) => ({ ...own[action], ...Object.fromEntries(Object.entries(patch[action] ?? {}).filter(([, value]) => value !== undefined)) });
+  return { orbit: merge('orbit'), pan: merge('pan'), zoom: merge('zoom') };
+}
+
 /** The own mapping starts as the Blender one. */
 export const defaultNavigationOwn: NavigationOwn = navigationOwnSchema.parse({});
 
@@ -157,6 +169,28 @@ export interface DragOptions {
   leftFree?: boolean;
   /** The view cannot rotate (the display view's flat GUI slot): orbit pans there. */
   flat?: boolean;
+}
+
+/**
+ * What the display view's two controls were set up with before there was a mapping: the perspective view orbits on the left,
+ * zooms on the middle and pans on the right button; the flat GUI view pans on the left and right and zooms on the middle.
+ * With Lowpo the display view keeps exactly this (three's own Shift/Ctrl swap included).
+ */
+export const displayLowpoTables: { perspective: ButtonTable; flat: ButtonTable } = {
+  perspective: { LEFT: ROTATE, MIDDLE: DOLLY, RIGHT: PAN },
+  flat: { LEFT: PAN, MIDDLE: DOLLY, RIGHT: PAN },
+};
+
+/** Sets both tables of the display view for the press `event`: Lowpo restores its own, the other presets use the mapping. */
+export function setDisplayTables(tables: { perspective: ButtonTable; flat: ButtonTable }, preset: NavigationPreset, mapping: NavMapping, event: Modifiers & { button: number }): void {
+  if (preset === 'lowpo') {
+    Object.assign(tables.perspective, displayLowpoTables.perspective);
+    Object.assign(tables.flat, displayLowpoTables.flat);
+    return;
+  }
+  tableFor(tables.perspective, mapping, event, { leftFree: true });
+  // The flat GUI view cannot rotate: orbiting pans there.
+  tableFor(tables.flat, mapping, event, { leftFree: true, flat: true });
 }
 
 /** Sets `table` for the mouse event `event` that is about to reach the controls. */

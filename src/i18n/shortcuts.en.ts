@@ -13,6 +13,8 @@ export const shortcutsEn: typeof shortcutsDe = {
   presets: { lowpo: 'Lowpo', blender: 'Like Blender' },
   alsoUsed: (list: string) => `Also used by: ${list}`,
   alsoUsedShort: 'also elsewhere',
+  deadShort: 'has no effect',
+  deadKeys: (keys: string) => `${keys}: the camera uses this mouse button with the chosen mouse navigation, so this binding does nothing.`,
   ownGroup: 'Own commands',
   disabled: (title: string) => `“${title}” is not enabled yet`,
   disabledHint: 'Enable the imported command in the list of keyboard shortcuts.',

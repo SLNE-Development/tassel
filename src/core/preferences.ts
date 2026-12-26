@@ -71,7 +71,7 @@ export const preferencesSchema = z.object({
   clipMode: z
     .enum(clipModes)
     .default('auto')
-    .describe('Near and far clip planes of the viewport camera: "auto" follows the camera distance and the scene, "manual" uses clipNear and clipFar. Only the live perspective view uses manual planes, never pictures or renders.'),
+    .describe('Near and far clip planes of the viewport camera: "auto" follows the camera distance and the scene, "manual" uses clipNear and clipFar. Only the live editor view in perspective uses manual planes (not the studio renderer, not orthographic), never pictures or renders.'),
   clipNear: z.number().min(0.001).max(100).default(0.1).describe('Near clip plane in world units, used when clipMode is "manual".'),
   clipFar: z.number().min(1).max(100000).default(1000).describe('Far clip plane in world units, used when clipMode is "manual".'),
   orbitSpeed: z.number().min(0.25).max(3).default(1).describe('Orbit sensitivity of the viewport camera.'),
@@ -86,7 +86,7 @@ export const preferencesSchema = z.object({
     .describe('Mouse navigation of the 3D view and the display view: "lowpo" (middle or right button orbits, with Shift or Ctrl it pans), "blender" (middle button orbits, Shift pans, Ctrl zooms) or "own" (navigationOwn). The wheel always zooms; the left button stays with selection.'),
   navigationOwn: navigationOwnSchema
     .default(defaultNavigationOwn)
-    .describe('The mapping used by navigationPreset "own": for orbit, pan and zoom a drag button (middle or right) and a modifier (none, shift, ctrl, alt).'),
+    .describe('The mapping used by navigationPreset "own": for orbit, pan and zoom a drag button (middle or right) and a modifier (none, shift, ctrl, alt). preferences_set merges: only the movements and parts given change.'),
   undoSteps: z.number().int().min(10).max(1000).default(200).describe('Undo steps kept per document.'),
   // Viewport preview options and the Minecraft assets source (src/core/preview.ts).
   ...previewPreferenceFields,

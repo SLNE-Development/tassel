@@ -13,6 +13,8 @@ export const shortcutsDe = {
   presets: { lowpo: 'Lowpo', blender: 'Wie Blender' },
   alsoUsed: (list: string) => `Auch belegt von: ${list}`,
   alsoUsedShort: 'auch anderswo',
+  deadShort: 'wirkungslos',
+  deadKeys: (keys: string) => `${keys}: Die Kamera nutzt diese Maustaste mit der gewählten Maussteuerung; die Belegung tut nichts.`,
   ownGroup: 'Eigene Befehle',
   disabled: (title: string) => `„${title}“ ist noch nicht freigegeben`,
   disabledHint: 'Gib den importierten Befehl in der Liste der Tastenkürzel frei.',

@@ -22,7 +22,7 @@ import { useApp } from '../../app/store';
 import { isMinecraft } from '../../core/formats';
 import { modelBox } from '../../core/minecraft/cuboid';
 import { appliedTransform, effectiveSlot, isLeftHand, type DisplaySlot, type DisplayTransform } from '../../core/minecraft/display';
-import { mappingOf, tableFor, type ButtonTable } from '../../core/navigation';
+import { mappingOf, setDisplayTables, type ButtonTable, type NavigationPreset } from '../../core/navigation';
 import { defaultPreferences, type Preferences } from '../../core/preferences';
 import { activeDoc } from '../../core/state';
 import type { AppState, DocState, Vec3 } from '../../core/types';
@@ -187,6 +187,7 @@ export class DisplayView {
   private kind: SlotKind = 'third';
   private prefs: ViewPrefs | null = null;
   private navigation = mappingOf(defaultPreferences);
+  private preset: NavigationPreset = defaultPreferences.navigationPreset;
   private dragging = false;
   private mode: GizmoMode = 'rotate';
   private gizmoVisible = true;
@@ -349,6 +350,7 @@ export class DisplayView {
   /** The navigation settings of the 3D view apply here too (src/core/navigation.ts). */
   private applyNavigation(prefs: Preferences): void {
     this.navigation = mappingOf(prefs);
+    this.preset = prefs.navigationPreset;
     for (const controls of [this.orbit, this.orthoOrbit]) {
       controls.rotateSpeed = prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1);
       controls.panSpeed = prefs.panSpeed;
@@ -358,11 +360,12 @@ export class DisplayView {
     }
   }
 
-  /** Tells both controls what this button press does. The display view's left button is the camera's (no selection here). */
+  /**
+   * Tells both controls what this button press does. The display view's left button is the camera's (no selection here).
+   * Lowpo keeps the display view's own buttons; the other presets use the mapping, as the 3D view does.
+   */
   private readonly onNavigationDown = (event: PointerEvent): void => {
-    tableFor(this.orbit.mouseButtons as unknown as ButtonTable, this.navigation, event, { leftFree: true });
-    // The flat GUI view cannot rotate: orbiting pans there.
-    tableFor(this.orthoOrbit.mouseButtons as unknown as ButtonTable, this.navigation, event, { leftFree: true, flat: true });
+    setDisplayTables({ perspective: this.orbit.mouseButtons as unknown as ButtonTable, flat: this.orthoOrbit.mouseButtons as unknown as ButtonTable }, this.preset, this.navigation, event);
   };
 
   private syncDoc(app: AppState, state: DocState): void {

@@ -1,5 +1,6 @@
 import { Check, CopyPlus, Plus, RotateCcw, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useApp } from '../../app/store';
 import { useT } from '../../i18n';
 import { formatCombo } from '../actions';
 import { comboFromEvent, effectiveKeys, setActionKeys, setPreset, useKeymap } from '../keymap';
@@ -50,6 +51,9 @@ function ActionRow({
   const t = dictionary.keymap;
   const s = dictionary.shortcuts;
   const [refused, setRefused] = useState<string | null>(null);
+  // Keys the camera uses under the navigation in effect do nothing (a binding made under another preset): say so.
+  const navigation = useApp((a) => `${a.preferences.navigationPreset}${JSON.stringify(a.preferences.navigationOwn)}`);
+  const dead = useMemo(() => keys.filter((k) => refusedTrigger(k)), [keys, navigation]); // eslint-disable-line react-hooks/exhaustive-deps
   const [enabling, setEnabling] = useState(false);
   const setRecording = useCallback((on: boolean) => onRecording(id, on), [onRecording, id]);
 
@@ -122,6 +126,12 @@ function ActionRow({
           </span>
         )}
         {(own?.disabled || own?.broken) && <span className="ml-1.5 text-[calc(11px*var(--font-scale))] text-danger">{own.disabled ? s.disabledShort : s.brokenShort}</span>}
+        {dead.length > 0 && (
+          <span className="ml-1.5 inline-flex items-center gap-1 text-[calc(11px*var(--font-scale))] text-danger" title={s.deadKeys(dead.map(formatCombo).join(', '))}>
+            <TriangleAlert size={11} />
+            {s.deadShort}
+          </span>
+        )}
         {refused && (
           <span role="alert" className="block text-[calc(11px*var(--font-scale))] whitespace-normal text-danger">
             {refused}

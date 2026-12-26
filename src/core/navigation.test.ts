@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conflicts, defaultNavigationOwn, mappingOf, resolveDrag, tableFor, type ButtonTable, type Modifiers, type NavigationOwn, type NavigationPreset } from './navigation';
+import { conflicts, defaultNavigationOwn, displayLowpoTables, mappingOf, mergeNavigationOwn, resolveDrag, setDisplayTables, tableFor, type ButtonTable, type Modifiers, type NavigationOwn, type NavigationPreset } from './navigation';
 import { defaultPreferences, parsePreferences } from './preferences';
 
 const none: Modifiers = { shiftKey: false, ctrlKey: false, metaKey: false, altKey: false };
@@ -137,6 +137,32 @@ describe('the left button of the display view', () => {
     tableFor(table, mapping('lowpo'), { ...mods('shift'), button: LEFT }, { leftFree: true, flat: true });
     // Held Shift swaps in three: ROTATE is what pans.
     expect(table.LEFT).toBe(ROTATE);
+  });
+});
+
+describe('the display view tables', () => {
+  const fresh = () => ({ perspective: { LEFT: null, MIDDLE: null, RIGHT: null } as ButtonTable, flat: { LEFT: null, MIDDLE: null, RIGHT: null } as ButtonTable });
+
+  it('are the old ones under Lowpo, whatever the event', () => {
+    const tables = fresh();
+    setDisplayTables(tables, 'lowpo', mapping('lowpo'), { ...mods('shift'), button: RIGHT });
+    expect(tables).toEqual(displayLowpoTables);
+    expect(displayLowpoTables.perspective).toEqual({ LEFT: ROTATE, MIDDLE: DOLLY, RIGHT: PAN });
+    expect(displayLowpoTables.flat).toEqual({ LEFT: PAN, MIDDLE: DOLLY, RIGHT: PAN });
+  });
+
+  it('follow the mapping under the other presets', () => {
+    const tables = fresh();
+    setDisplayTables(tables, 'blender', mapping('blender'), { ...none, button: MIDDLE });
+    expect(tables.perspective.MIDDLE).toBe(ROTATE);
+    expect(tables.flat.MIDDLE).toBe(PAN);
+  });
+});
+
+describe('merging an own mapping', () => {
+  it('changes only what the patch gives', () => {
+    expect(mergeNavigationOwn(defaultNavigationOwn, { pan: { modifier: 'alt' } })).toEqual({ ...defaultNavigationOwn, pan: { button: 'middle', modifier: 'alt' } });
+    expect(mergeNavigationOwn(defaultNavigationOwn, {})).toEqual(defaultNavigationOwn);
   });
 });
 
