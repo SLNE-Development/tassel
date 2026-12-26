@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Edge, PolyMesh } from '../types';
 import { ramp, seeded } from './fixtures/uvTestMeshes';
 import { flattenPart, lscmParts, lscmWork, type LscmPart } from './lscm';
+import { clearLscmCache } from './lscmCache';
 import { triangulate, triangulateFaceCorners } from './polymesh';
 import { createPrimitive } from './primitives';
 import { makeEdge } from './topology';
@@ -9,6 +10,9 @@ import { createTube } from './tube';
 import { unwrap, uvSeamEdges } from './uv';
 
 // ---- Helpers -----------------------------------------------------------------------------------
+
+// Every test solves for itself: the kept flattening of the one before must not stand in for a run.
+beforeEach(() => clearLscmCache());
 
 const sqrt = Math.sqrt;
 
@@ -562,7 +566,10 @@ describe('unwrap with lscm', () => {
 
   it('is deterministic: two runs, and the faces in another order, give identical UVs', () => {
     const half = withSeamEdges(upperHalf(createPrimitive('uv_sphere', { segments: 20, rings: 10 })), [[1, 21], [21, 41]]);
-    const [a, b] = [unwrap(half, { method: 'lscm' }), unwrap(half, { method: 'lscm' })];
+    const a = unwrap(half, { method: 'lscm' });
+    clearLscmCache();
+    const b = unwrap(half, { method: 'lscm' });
+    clearLscmCache();
     const reversed = unwrap(half, { method: 'lscm', faces: half.faces.map((_, f) => f).reverse() });
     a.mesh.uvs!.forEach((uv, f) =>
       uv.forEach((x, i) => {
@@ -581,6 +588,70 @@ describe('unwrap with lscm', () => {
     expect(result.mesh.uvs).toHaveLength(spiral.faces.length);
     // A smooth surface of the same size without that curvature does not.
     expect(unwrap(ramp(1), { method: 'lscm' }).overlapping).toBe(0);
+  });
+});
+
+// ---- The kept flattening (margin changes only pack again) --------------------------------------
+
+describe('margin cache', () => {
+  const grid = planarGrid(20, 0.3, false);
+  const solves = () => lscmWork.factorEntries;
+
+  it('a new margin on the same mesh and faces packs again without solving, and gives what a full run gives', () => {
+    const first = unwrap(grid, { method: 'lscm', margin: 0.02 });
+    const afterFirst = { ...lscmWork };
+    expect(afterFirst.triangles).toBeGreaterThan(0);
+
+    const wide = unwrap(grid, { method: 'lscm', margin: 0.08 });
+    // The solver was not called again.
+    expect({ ...lscmWork }).toEqual(afterFirst);
+    expect(wide.margin).toBeGreaterThan(first.margin!);
+
+    clearLscmCache();
+    const full = unwrap(grid, { method: 'lscm', margin: 0.08 });
+    expect(solves()).toBeGreaterThan(afterFirst.factorEntries);
+    expect(wide.mesh.uvs).toEqual(full.mesh.uvs);
+    expect(wide).toEqual(full);
+  });
+
+  it('is used again by a mesh object that shares its geometry (the UVs are no part of the key)', () => {
+    unwrap(grid, { method: 'lscm' });
+    const before = solves();
+    const moved = unwrap({ ...grid, uvs: grid.faces.map((face) => new Array<number>(face.length * 2).fill(0.5)) }, { method: 'lscm', margin: 0.05 });
+    expect(solves()).toBe(before);
+    expect(moved.charts).toBe(1);
+  });
+
+  it('solves again for other faces, other seams, other geometry, and for the other mesh after it', () => {
+    unwrap(grid, { method: 'lscm' });
+    let before = solves();
+    unwrap(grid, { method: 'lscm', faces: [0, 1, 2, 3, 4, 5] });
+    expect(solves()).toBeGreaterThan(before);
+
+    // The single entry is now that of the six faces; the whole grid is solved anew.
+    before = solves();
+    unwrap(grid, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+
+    // A seam across the grid (a new seams list): not the same mesh.
+    before = solves();
+    const cut = withSeamEdges(grid, [[2, 3]]);
+    unwrap(cut, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+
+    before = solves();
+    unwrap({ ...cut, positions: [...cut.positions] }, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+  });
+
+  it('keeps nothing when the unwrap is refused', () => {
+    const sphere = createPrimitive('ico_sphere', { subdivisions: 0 });
+    unwrap(grid, { method: 'lscm' });
+    expect(() => unwrap(sphere, { method: 'lscm' })).toThrow(/closed/);
+    const before = solves();
+    unwrap(grid, { method: 'lscm', margin: 0.1 });
+    // The grid is still the kept one.
+    expect(solves()).toBe(before);
   });
 });
 

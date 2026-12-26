@@ -56,6 +56,35 @@ export interface LscmPartition {
   cutEdges: number;
 }
 
+/** The faces cut into parts and checked: nothing in it refuses the unwrap any more (see `planLscm` in uv.ts). */
+export interface LscmPlan {
+  /** The faces that are flattened, ascending. */
+  readonly faces: readonly number[];
+  readonly parts: readonly LscmPart[];
+  readonly cutEdges: number;
+  /** What there is to say about the parts before flattening them (parts with holes). */
+  readonly notes: readonly string[];
+}
+
+/** What flattening a plan found (see `solveLscm` in uv.ts); the expensive part of an unwrap. */
+export interface LscmSolved {
+  /** u and v of every class of every part, unpacked (in the scale of `flattenPart`); null for a part without any area. */
+  readonly flats: readonly (Float64Array | null)[];
+  /** Triangles left out for having no area. */
+  readonly degenerate: number;
+  /** Triangles that came out turned the other way round than their part. */
+  readonly flipped: number;
+  /** Parts in which triangles cover each other. */
+  readonly overlapping: number;
+}
+
+/** The triangles of all parts of a plan. */
+export function lscmTriangleCount(plan: LscmPlan): number {
+  let sum = 0;
+  for (const part of plan.parts) sum += part.triangles.length / 3;
+  return sum;
+}
+
 /** Union-find over 0..n-1 where the lower root always wins, so the result does not depend on the order of the unions. */
 class Dsu {
   readonly parent: Int32Array;
