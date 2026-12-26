@@ -6,6 +6,7 @@ import { discardAutoWeights, stashAutoWeights, type AutoWeightsMeshResult, type 
 import type { JobHandle, JobInit } from '../core/jobs';
 import type { AutoWeightsService } from '../core/types';
 import type { AutoWeightsWorkerMessage, AutoWeightsWorkerRequest } from './autoWeightsWorker';
+import { takeJobOrigin } from './jobOrigin';
 import { startJob } from './jobs';
 import { execute } from './store';
 
@@ -46,8 +47,14 @@ export function computeInWorker(input: AutoWeightsInput, onProgress: (fraction: 
       end();
       reject(new Error(`Automatic weights failed: ${event.message || 'the worker could not be started'}`));
     };
+    worker.onmessageerror = () => {
+      end();
+      reject(new Error('Automatic weights failed: the worker\'s answer could not be read'));
+    };
     const request: AutoWeightsWorkerRequest = { input };
-    worker.postMessage(request);
+    // The worker takes over the big buffers instead of copying them (the request is not used for anything else afterwards).
+    const transfer = [input.positions, input.triangles].flatMap((a) => (ArrayBuffer.isView(a) ? [a.buffer as ArrayBuffer] : []));
+    worker.postMessage(request, transfer);
   });
 }
 
@@ -66,6 +73,7 @@ export function createAutoWeightsService(deps: AutoWeightsDeps = defaults): Auto
         title: 'skin.auto_weights',
         detail: request.meshes.map((m) => m.name).join(', '),
         documentId: request.documentId,
+        origin: takeJobOrigin(),
         total: request.meshes.length * 100,
         cancel: () => abort.abort(),
       });

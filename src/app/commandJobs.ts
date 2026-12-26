@@ -1,6 +1,7 @@
 // Turns long commands into entries of the activity list (src/app/jobs.ts) without the commands knowing:
 // renders show up while they run, with their progress, and can be cancelled from the list.
 import { cancelRender, onInteractiveDrop, RENDER_CANCELLED, RENDER_SUPERSEDED, useRenderStatus } from '../render';
+import { noteJobOrigin } from './jobOrigin';
 import { startJob } from './jobs';
 import { setLastRender } from './lastRender';
 import { setJobWrapper, useApp, type ExecuteOptions } from './store';
@@ -134,6 +135,8 @@ async function imageJob(params: unknown, options: ExecuteOptions | undefined, ru
 /** Installs the wrapper into `execute`. */
 export function installCommandJobs(): void {
   setJobWrapper((id, params, options, run) => {
+    // Commands that start a job of their own: they ask who called them.
+    if (id === 'skin.auto_weights' || id === 'skin.bind') noteJobOrigin(options?.origin);
     if (id !== 'render.image') return null;
     setLastRender({ params, documentId: options?.documentId });
     return imageJob(params, options, run);

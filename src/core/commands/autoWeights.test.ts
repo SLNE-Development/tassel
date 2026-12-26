@@ -313,3 +313,74 @@ describe('the mirror modifier and bone names', () => {
     expect(namesOf(armature, result.weights!.vertices[count], result.weights!)).toEqual([`hand${b}`]);
   });
 });
+
+describe('automatic weights on meshes with modifiers, and a changed or other document', () => {
+  const sided = async () => {
+    const { id } = await run('armature.create', {
+      name: 'Paar',
+      bones: [
+        { name: 'A.L', head: [0, 0, 0], tail: [0, 1.5, 0] },
+        { name: 'A.R', head: [0, 1.5, 0], tail: [0, 3, 0] },
+      ],
+    });
+    return id as string;
+  };
+  const boneNames = (armature: string, weights: { bones: readonly string[]; vertices: readonly (readonly number[])[] }, v: number) =>
+    weights.vertices[v].filter((_, i) => i % 2 === 0).map((b) => state().objects[armature].armature!.bones.find((x) => x.id === weights.bones[b])!.name);
+
+  it('weighs the base vertices of a mirrored mesh (seam welded) and the mirrored half gets the other side\'s bones', async () => {
+    const armature = await sided();
+    const mesh = await cylinder(3);
+    await run('modifier.add', { objectId: mesh, type: 'mirror', axes: { x: true, y: false, z: false }, mergeDistance: 0.001 });
+    await run('skin.bind', { ids: [mesh], armatureId: armature, weights: 'empty' });
+    const { jobId } = await run('skin.auto_weights', { ids: [mesh] });
+    expect((await finished(jobId)).status).toBe('done');
+    const base = state().objects[mesh].mesh;
+    expect(base.weights!.vertices).toHaveLength(base.positions.length / 3);
+    for (const list of base.weights!.vertices) expect(sum(list)).toBeCloseTo(1, 9);
+    // The bottom vertex at x = +r belongs to A.L; its mirror image (x = -r) is a copy with A.R.
+    const at = (mesh: { positions: readonly number[] }, x: number, y: number, z: number) =>
+      Array.from({ length: mesh.positions.length / 3 }, (_, v) => v).filter((v) => Math.abs(mesh.positions[v * 3] - x) < 1e-6 && Math.abs(mesh.positions[v * 3 + 1] - y) < 1e-6 && Math.abs(mesh.positions[v * 3 + 2] - z) < 1e-6);
+    const original = at(base, 0.25, -1.5, 0)[0];
+    expect(boneNames(armature, base.weights!, original)[0]).toBe('A.L');
+    const evaluated = evaluateObject(state(), mesh).mesh;
+    // (The tube straddles the plane, so the base mesh has a vertex there as well: the copy is the later one.)
+    const copy = at(evaluated, -0.25, -1.5, 0).pop()!;
+    expect(copy).toBeGreaterThanOrEqual(vertexCount(mesh));
+    expect(boneNames(armature, evaluated.weights!, copy)[0]).toBe('A.R');
+  });
+
+  it('weighs the cage of a subdivided mesh: one entry per base vertex', async () => {
+    const armature = await sided();
+    const mesh = await cylinder(2);
+    await run('modifier.add', { objectId: mesh, type: 'subdivision', levels: 1 });
+    await run('skin.bind', { ids: [mesh], armatureId: armature, weights: 'empty' });
+    const { jobId } = await run('skin.auto_weights', { ids: [mesh] });
+    expect((await finished(jobId)).status).toBe('done');
+    const weights = state().objects[mesh].mesh.weights!;
+    expect(weights.vertices).toHaveLength(vertexCount(mesh));
+    expect(weights.vertices.every((list) => list.length > 0)).toBe(true);
+    expect(evaluateObject(state(), mesh).mesh.weights!.vertices.length).toBeGreaterThan(vertexCount(mesh));
+  });
+
+  it('puts nothing in when a bone was deleted while the job ran', async () => {
+    const armature = await sided();
+    const mesh = await cylinder(2);
+    await run('skin.bind', { ids: [mesh], armatureId: armature, weights: 'empty' });
+    const gated = closedGate();
+    const { jobId } = await run('skin.auto_weights', { ids: [mesh] });
+    await run('armature.delete_bones', { armatureId: armature, bones: ['A.R'] });
+    gated.release();
+    const job = await finished(jobId);
+    expect((job.result as { warnings: string[] }).warnings.join(' ')).toMatch(/bones of the armature were changed/);
+    expect(weightedCount(mesh)).toBe(0);
+  });
+
+  it('refuses to apply the weights of a job to another document and keeps them', async () => {
+    const { stashAutoWeights, peekAutoWeights } = await import('../rig/autoWeightsJob');
+    stashAutoWeights('job-elsewhere', { documentId: 'not-this-one', meshes: [] }, []);
+    await expect(run('skin.apply_auto_weights', { jobId: 'job-elsewhere' })).rejects.toThrow(/another document/);
+    expect(peekAutoWeights('job-elsewhere')).toBeDefined();
+  });
+});
+

@@ -1,12 +1,14 @@
 // Automatic skin weights by heat diffusion, as Blender does it: for every bone the heat w that spreads over the surface
 // from the vertices that bone is nearest to, with `(L + H) w = H p`. L is the cotangent Laplacian (per unit of vertex area),
 // H the diagonal "heat source" c / d^2 from the distance d of a vertex to the nearest bone segment it can see, p is 1 where
-// that bone is the nearest visible one. Solved with a Jacobi preconditioned conjugate gradient; all bones share the matrix.
+// that bone is the nearest visible one. The matrix is factored once (sparse LDL^T, nested dissection order, see sparseLdl.ts)
+// and every bone only costs two triangular solves.
 // Islands that no bone sees get inverse-distance weights and are reported. Pure and DOM-free: it runs in a worker
 // (src/app/autoWeightsWorker.ts), the tests call it directly.
 import { Bvh } from '../../bake/bvh';
 import { MAX_INFLUENCES } from '../mesh/attributes';
 import type { MeshWeights, Vec3 } from '../types';
+import { dissectionOrder, Ldl } from './sparseLdl';
 import { packInfluences } from './weights';
 
 /** What the computation accepts: more would take too long to wait for (the target is 50,000 vertices with 100 bones in 15 s). */
@@ -32,16 +34,21 @@ export interface AutoWeightsInput {
 }
 
 export interface AutoWeightsReport {
-  /** Pieces of the mesh (connected surfaces) that no bone could see. They got inverse-distance weights. */
+  /** Pieces of the mesh (connected surfaces with faces) that no bone could see. They got inverse-distance weights. */
   readonly islands: number;
-  /** Vertices in those pieces, and vertices not on any face. */
+  /** Vertices in those pieces. */
   readonly fallbackVertices: number;
-  /** Vertices of seen pieces that no bone sees themselves: they took the nearest bone. */
+  /** Vertices that are on no face: they got inverse-distance weights too. */
+  readonly looseVertices: number;
+  /** Vertices of seen pieces that no bone sees themselves: they get no heat of their own, the heat reaches them by diffusion. */
   readonly hiddenVertices: number;
   /** Bones that moved at least one vertex. */
   readonly bonesUsed: number;
-  /** Conjugate gradient iterations over all bones. */
-  readonly iterations: number;
+  /** Entries of the sparse Cholesky factor (all bones share it). */
+  readonly factorEntries: number;
+  /** The worst relative residual of the solves, and how many were above 1e-6 (0 normally). */
+  readonly maxResidual: number;
+  readonly inaccurateSolves: number;
 }
 
 export interface AutoWeightsResult {
@@ -59,9 +66,8 @@ export interface AutoWeightsOptions {
 
 /** Strength of the heat sources: H = HEAT / d^2. */
 const HEAT = 1;
-/** Relative tolerance and iteration limit of the conjugate gradient. */
-const TOLERANCE = 1e-5;
-const MAX_ITERATIONS = 400;
+/** A solution whose relative residual is above this is reported as inaccurate. */
+const ACCURACY = 1e-6;
 
 function segmentDistance(px: number, py: number, pz: number, a: Vec3, b: Vec3): number {
   const abx = b[0] - a[0];
@@ -198,61 +204,18 @@ function buildLaplacian(m: number, triangles: Int32Array, positions: Float64Arra
   return { rowStart, column: column.subarray(0, out), weight: weight.subarray(0, out), degree, area };
 }
 
-/** The result of a Jacobi preconditioned CG run on `(C + diag(h)) x = b`, `x` being updated from zero. */
-function solve(
-  lap: Laplacian,
-  h: Float64Array,
-  inverse: Float64Array,
-  b: Float64Array,
-  x: Float64Array,
-  work: { r: Float64Array; z: Float64Array; p: Float64Array; q: Float64Array },
-  shouldCancel: (() => boolean) | undefined,
-): number {
-  const m = x.length;
-  const { r, z, p, q } = work;
-  const { rowStart, column, weight, degree } = lap;
-  x.fill(0);
-  let bNorm = 0;
-  for (let i = 0; i < m; i++) {
-    r[i] = b[i];
-    bNorm += b[i] * b[i];
+/** The relative residual |A x - b| / |b| of `(C + diag(diagonal)) x = b` (0 for b = 0). */
+function relativeResidual(lap: Laplacian, diagonal: Float64Array, b: Float64Array, x: Float64Array): number {
+  const { rowStart, column, weight } = lap;
+  let rr = 0;
+  let bb = 0;
+  for (let i = 0; i < x.length; i++) {
+    let sum = diagonal[i] * x[i];
+    for (let k = rowStart[i]; k < rowStart[i + 1]; k++) sum -= weight[k] * x[column[k]];
+    rr += (sum - b[i]) ** 2;
+    bb += b[i] * b[i];
   }
-  if (bNorm === 0) return 0;
-  let rz = 0;
-  for (let i = 0; i < m; i++) {
-    z[i] = inverse[i] * r[i];
-    p[i] = z[i];
-    rz += r[i] * z[i];
-  }
-  const target = TOLERANCE * TOLERANCE * bNorm;
-  let iteration = 0;
-  while (iteration < MAX_ITERATIONS) {
-    let pq = 0;
-    for (let i = 0; i < m; i++) {
-      let sum = (degree[i] + h[i]) * p[i];
-      for (let k = rowStart[i]; k < rowStart[i + 1]; k++) sum -= weight[k] * p[column[k]];
-      q[i] = sum;
-      pq += p[i] * sum;
-    }
-    if (!(pq > 0)) break;
-    const alpha = rz / pq;
-    let rr = 0;
-    let rzNext = 0;
-    for (let i = 0; i < m; i++) {
-      x[i] += alpha * p[i];
-      r[i] -= alpha * q[i];
-      rr += r[i] * r[i];
-      z[i] = inverse[i] * r[i];
-      rzNext += r[i] * z[i];
-    }
-    iteration++;
-    if (rr <= target) break;
-    const beta = rzNext / rz;
-    rz = rzNext;
-    for (let i = 0; i < m; i++) p[i] = z[i] + beta * p[i];
-    if ((iteration & 15) === 0 && shouldCancel?.()) throw new Error(AUTO_WEIGHTS_CANCELLED);
-  }
-  return iteration;
+  return bb > 0 ? Math.sqrt(rr / bb) : 0;
 }
 
 /**
@@ -406,27 +369,29 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
     }
   }
 
-  // The system: H only where the piece is seen, so a piece nobody sees stays at zero.
-  const h = new Float64Array(m);
-  const dMin = diagonal * 1e-4;
-  const inverse = new Float64Array(m);
+  // The system: H only where a bone is seen. A piece nobody sees is pinned to zero (its right-hand sides are 0, so are its
+  // solutions); a vertex hidden from every bone gets a negligible H, so that the matrix stays positive definite.
   const heat = new Float64Array(m);
+  const dMin = diagonal * 1e-4;
+  const solver = new Float64Array(m);
   for (let i = 0; i < m; i++) {
-    if (!active[i]) continue;
-    const d = Math.max(distance[i], dMin);
-    h[i] = (HEAT / (d * d)) * lap.area[i];
-    heat[i] = h[i];
+    if (!active[i]) solver[i] = lap.degree[i] + 1;
+    else if (visible[i]) {
+      const d = Math.max(distance[i], dMin);
+      heat[i] = (HEAT / (d * d)) * lap.area[i];
+      solver[i] = lap.degree[i] + heat[i];
+    } else solver[i] = lap.degree[i] + (1e-9 * lap.area[i]) / (diagonal * diagonal);
   }
-  for (let i = 0; i < m; i++) {
-    const diag = lap.degree[i] + h[i];
-    inverse[i] = diag > 0 ? 1 / diag : 0;
-  }
+  progress(0.2, 'factorisation');
+  const matrix = { rowStart: lap.rowStart, column: lap.column, value: lap.weight.map((w) => -w), diagonal: solver };
+  const factor = Ldl.factor(matrix, dissectionOrder(matrix, point, cancelled), cancelled);
+  progress(0.5, 'diffusion');
 
   // The vertices of every bone.
   const owned: number[][] = Array.from({ length: count }, () => []);
   const share = new Float64Array(m).fill(1);
   for (let i = 0; i < m; i++) {
-    if (!active[i]) continue;
+    if (!active[i] || !visible[i]) continue;
     owned[nearest[i]].push(i);
     const tied = ties[i];
     if (!tied) continue;
@@ -437,20 +402,24 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
 
   const topBone = new Int16Array(m * MAX_INFLUENCES).fill(-1);
   const topWeight = new Float64Array(m * MAX_INFLUENCES);
-  const work = { r: new Float64Array(m), z: new Float64Array(m), p: new Float64Array(m), q: new Float64Array(m) };
+  const work = new Float64Array(m);
   const rhs = new Float64Array(m);
   const x = new Float64Array(m);
-  let iterations = 0;
+  let maxResidual = 0;
+  let inaccurateSolves = 0;
   let solved = 0;
   const used = new Set<number>();
   for (let j = 0; j < count; j++) {
     const list = owned[j];
     if (list.length === 0) continue;
     cancelled();
-    progress(0.2 + 0.78 * (solved / solves), 'diffusion');
+    progress(0.5 + 0.48 * (solved / solves), 'diffusion');
     rhs.fill(0);
     for (const i of list) rhs[i] = heat[i] * share[i];
-    iterations += solve(lap, h, inverse, rhs, x, work, options.shouldCancel);
+    factor.solve(rhs, x, work);
+    const residual = relativeResidual(lap, solver, rhs, x);
+    maxResidual = Math.max(maxResidual, residual);
+    if (!(residual <= ACCURACY)) inaccurateSolves++;
     solved++;
     used.add(j);
     for (let i = 0; i < m; i++) {
@@ -487,6 +456,7 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
   };
   const vertices: number[][] = new Array<number[]>(n);
   let fallbackVertices = 0;
+  let looseVertices = 0;
   const fallbackPieces = new Set<number>();
   const inverseDistance = (px: number, py: number, pz: number): number[] => {
     const pairs: [number, number][] = [];
@@ -506,14 +476,16 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
       // Nothing came out (numerically): the bone it is nearest to.
       vertices[v] = pairs.length > 0 ? packInfluences(pairs) : [slot(nearest[i]), 1];
     } else {
-      fallbackVertices++;
-      fallbackPieces.add(i >= 0 ? find(i) : -1 - v);
+      if (i >= 0) {
+        fallbackVertices++;
+        fallbackPieces.add(find(i));
+      } else looseVertices++;
       vertices[v] = inverseDistance(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
     }
   }
   progress(1, 'done');
   return {
     weights: { bones: boneIds, vertices },
-    report: { islands: fallbackPieces.size, fallbackVertices, hiddenVertices, bonesUsed: used.size, iterations },
+    report: { islands: fallbackPieces.size, fallbackVertices, looseVertices, hiddenVertices, bonesUsed: used.size, factorEntries: factor.entries, maxResidual, inaccurateSolves },
   };
 }

@@ -18,6 +18,8 @@ describe('counterpartName', () => {
     ['L_Hand', 'R_Hand'],
     ['upperarmL', 'upperarmR'],
     ['Leg.L.001', 'Leg.R.001'],
+    ['Left.L', 'Left.R'],
+    ['L_Hand_R', 'L_Hand_L'],
   ])('%s -> %s', (name, other) => expect(counterpartName(name)).toBe(other));
 
   it.each(['Spine', 'Root', 'Leg', 'Rib', 'shelf', 'Chest', 'Leftover', 'Head.001', 'ARM', 'Bone_Alt'])('%s has no side', (name) => expect(counterpartName(name)).toBeNull());

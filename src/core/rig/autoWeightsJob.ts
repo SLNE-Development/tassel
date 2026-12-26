@@ -17,6 +17,8 @@ export interface AutoWeightsMesh {
   /** The geometry the request was made from: the weights are only put on a mesh that still has it. */
   readonly positions: PolyMesh['positions'];
   readonly faces: PolyMesh['faces'];
+  /** The bones the request was made for (the list as it was: renaming, moving, deleting or switching off a bone changes it). */
+  readonly armatureBones: Armature['bones'];
   /** Vertex of the base mesh -> vertex of `input` (they differ when modifiers add vertices); null = the same numbers. */
   readonly vertexMap: Int32Array | null;
   readonly input: { positions: Float64Array; triangles: Uint32Array; bones: AutoWeightsBone[] };
@@ -73,7 +75,15 @@ function mapBaseVertices(base: PolyMesh, evaluated: PolyMesh): Int32Array | null
   }
   const map = new Int32Array(count);
   const limit = Math.ceil(cells) + 2;
+  // Most base vertices are in the result at exactly the same place: found by their position, the grid is for the others.
+  const exact = new Map<string, number>();
+  for (let v = other - 1; v >= 0; v--) exact.set(`${evaluated.positions[v * 3]},${evaluated.positions[v * 3 + 1]},${evaluated.positions[v * 3 + 2]}`, v);
   for (let v = 0; v < count; v++) {
+    const same = exact.get(`${base.positions[v * 3]},${base.positions[v * 3 + 1]},${base.positions[v * 3 + 2]}`);
+    if (same !== undefined) {
+      map[v] = same;
+      continue;
+    }
     const p = [base.positions[v * 3], base.positions[v * 3 + 1], base.positions[v * 3 + 2]];
     const c = [cell(p[0], 0), cell(p[1], 1), cell(p[2], 2)];
     let best = 0;
@@ -134,6 +144,7 @@ export function prepareAutoWeights(state: DocState, id: string, armatureId: stri
     armatureId,
     positions: obj.mesh.positions,
     faces: obj.mesh.faces,
+    armatureBones: armatureObject.armature.bones,
     vertexMap: mapBaseVertices(obj.mesh, evaluated),
     input: { positions, triangles: Uint32Array.from(corners), bones },
   };
@@ -153,7 +164,9 @@ export function reportNotes(name: string, report: AutoWeightsReport): string[] {
   if (report.islands > 0) {
     notes.push(`${name}: ${report.islands} separate piece(s) of the mesh (${report.fallbackVertices} vertices) are not seen by any bone, so they got weights by inverse distance to the nearest bones instead of heat diffusion. Move the bones closer or add one inside, and run skin.auto_weights again if that looks wrong.`);
   }
-  if (report.hiddenVertices > 0) notes.push(`${name}: ${report.hiddenVertices} vertices are hidden from every bone by the mesh itself and took the nearest bone's heat.`);
+  if (report.looseVertices > 0) notes.push(`${name}: ${report.looseVertices} vertices are on no face; they got weights by inverse distance to the nearest bones.`);
+  if (report.hiddenVertices > 0) notes.push(`${name}: ${report.hiddenVertices} vertices are hidden from every bone by the mesh itself; they got their weights only by diffusion from their surroundings.`);
+  if (report.inaccurateSolves > 0) notes.push(`${name}: ${report.inaccurateSolves} bone(s) were solved less accurately than intended (worst relative residual ${report.maxResidual.toExponential(1)}); the weights may be slightly off.`);
   return notes;
 }
 
@@ -165,6 +178,11 @@ const finished = new Map<string, { request: AutoWeightsRequest; results: AutoWei
 /** Called by the job when all meshes are done. */
 export function stashAutoWeights(jobId: string, request: AutoWeightsRequest, results: AutoWeightsMeshResult[]): void {
   finished.set(jobId, { request, results });
+}
+
+/** What `stashAutoWeights` kept for `jobId`, without taking it. */
+export function peekAutoWeights(jobId: string): { request: AutoWeightsRequest; results: AutoWeightsMeshResult[] } | undefined {
+  return finished.get(jobId);
 }
 
 /** What `stashAutoWeights` kept for `jobId`, once. */

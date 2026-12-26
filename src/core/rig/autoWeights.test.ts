@@ -114,7 +114,8 @@ describe('computeAutoWeights', () => {
     const mesh = tube(path, 6, 6, 0.3);
     const loose = [...mesh.positions, 0.2, 0.2, 0.2];
     const { weights, report } = computeAutoWeights({ positions: loose, triangles: mesh.triangles, bones });
-    expect(report.fallbackVertices).toBe(1);
+    expect(report.looseVertices).toBe(1);
+    expect(report.islands).toBe(0);
     expect(weightOf(weights, loose.length / 3 - 1, 'upper')).toBeGreaterThan(0.8);
   });
 
@@ -143,13 +144,52 @@ describe('computeAutoWeights', () => {
     expect(() => computeAutoWeights({ ...input, triangles: [] })).toThrow(/no faces/);
   });
 
+  it('solves a closed blob, where the heat of every bone spreads over the whole surface, accurately', () => {
+    // An ellipsoid of about 12,000 vertices with 20 bones along its axis inside.
+    const segments = 80;
+    const rings = 150;
+    const positions: number[] = [0, 0, 0];
+    for (let r = 1; r <= rings; r++) {
+      const phi = (r / (rings + 1)) * Math.PI;
+      for (let s = 0; s < segments; s++) {
+        const angle = (s / segments) * Math.PI * 2;
+        positions.push(Math.cos(angle) * Math.sin(phi) * 3, 10 * (1 - Math.cos(phi)), Math.sin(angle) * Math.sin(phi) * 3);
+      }
+    }
+    positions.push(0, 20, 0);
+    const last = positions.length / 3 - 1;
+    const triangles: number[] = [];
+    for (let s = 0; s < segments; s++) triangles.push(0, 1 + ((s + 1) % segments), 1 + s, last, 1 + (rings - 1) * segments + s, 1 + (rings - 1) * segments + ((s + 1) % segments));
+    for (let r = 0; r + 1 < rings; r++) {
+      for (let s = 0; s < segments; s++) {
+        const a = 1 + r * segments + s;
+        const b = 1 + r * segments + ((s + 1) % segments);
+        triangles.push(a, b, a + segments, b, b + segments, a + segments);
+      }
+    }
+    const axis = Array.from({ length: 20 }, (_, i) => bone(`b${i}`, [0, i, 0], [0, i + 1, 0]));
+    const { weights, report } = computeAutoWeights({ positions, triangles, bones: axis });
+    expect(report.inaccurateSolves).toBe(0);
+    expect(report.maxResidual).toBeLessThan(1e-8);
+    expect(report.bonesUsed).toBe(20);
+    for (const list of weights.vertices) {
+      let sum = 0;
+      for (let k = 0; k < list.length; k += 2) sum += list[k + 1];
+      expect(sum).toBeCloseTo(1, 9);
+    }
+  }, 60_000);
+
   it('handles 20,000 vertices with 30 bones in a generous time', () => {
     const mesh = tube([[0, 0, 0], [0, 30, 0]], 200, 100, 0.5);
     const many = Array.from({ length: 30 }, (_, i) => bone(`b${i}`, [0, i, 0], [0, i + 1, 0]));
     const started = performance.now();
-    const { weights } = computeAutoWeights({ positions: mesh.positions, triangles: mesh.triangles, bones: many });
+    const { weights, report } = computeAutoWeights({ positions: mesh.positions, triangles: mesh.triangles, bones: many });
     const seconds = (performance.now() - started) / 1000;
     expect(weights.vertices).toHaveLength(20_000);
+    // Deterministic guards: every solve is accurate and the factor stays small (nested dissection: about 10 entries per vertex per level).
+    expect(report.inaccurateSolves).toBe(0);
+    expect(report.maxResidual).toBeLessThan(1e-8);
+    expect(report.factorEntries).toBeLessThan(20_000 * 150);
     expect(seconds).toBeLessThan(20);
     // The middle bone dominates the middle of the tube.
     expect(weights.bones[weights.vertices[100 * 100][0]]).toBe('b15');
