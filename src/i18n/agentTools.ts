@@ -31,7 +31,7 @@ export const agentToolsDe = {
     done: (commands: number, objects: number, ms: number) => `Fertig: ${numDe(commands)} Befehle, ${numDe(objects)} Objekte, ${numDe(ms)} ms`,
     failed: 'Skript fehlgeschlagen',
     result: 'Ergebnis',
-    help: 'JavaScript läuft abgeschottet in Tessel (tessel.execute, tessel.addMesh, tessel.state). Python läuft als eigener Prozess und gibt Befehle als JSON-Zeilen aus.',
+    help: 'JavaScript läuft abgeschottet in Lowpo (lowpo.execute, lowpo.addMesh, lowpo.state). Python läuft als eigener Prozess und gibt Befehle als JSON-Zeilen aus.',
   },
   checks: {
     title: 'Szenenprüfung',
@@ -85,7 +85,7 @@ export const agentToolsDe = {
     regenerateConfirm: 'Neuen Token erzeugen? Verbundene KI-Clients brauchen danach den neuen Token.',
     regenerated: 'Neuer Token erzeugt',
     unavailable: 'Nur in der Desktop-App',
-    hint: 'KI-Clients senden den Token als „Authorization: Bearer …“. Der Token gilt für diese Tessel-Installation.',
+    hint: 'KI-Clients senden den Token als „Authorization: Bearer …“. Der Token gilt für diese Lowpo-Installation.',
   },
 } as const;
 
@@ -115,7 +115,7 @@ export const agentToolsEn: Dictionary['agentTools'] = {
     done: (commands, objects, ms) => `Done: ${numEn(commands)} commands, ${numEn(objects)} objects, ${numEn(ms)} ms`,
     failed: 'Script failed',
     result: 'Result',
-    help: 'JavaScript runs sandboxed inside Tessel (tessel.execute, tessel.addMesh, tessel.state). Python runs as its own process and prints commands as JSON lines.',
+    help: 'JavaScript runs sandboxed inside Lowpo (lowpo.execute, lowpo.addMesh, lowpo.state). Python runs as its own process and prints commands as JSON lines.',
   },
   checks: {
     title: 'Scene Check',
@@ -169,7 +169,7 @@ export const agentToolsEn: Dictionary['agentTools'] = {
     regenerateConfirm: 'Create a new token? Connected AI clients need the new token afterwards.',
     regenerated: 'New token created',
     unavailable: 'Desktop app only',
-    hint: 'AI clients send the token as "Authorization: Bearer …". The token belongs to this Tessel installation.',
+    hint: 'AI clients send the token as "Authorization: Bearer …". The token belongs to this Lowpo installation.',
   },
 };
 

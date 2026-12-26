@@ -810,7 +810,7 @@ describe('project files with paint layers', () => {
   it('rejects layered textures whose layers are invalid', async () => {
     await painted();
     const other = Buffer.from(await encodePng(new Uint8ClampedArray(16 * 32 * 4), 16, 32)).toString('base64');
-    const invalid = 'Not a valid Tessel file: ';
+    const invalid = 'Not a valid Lowpo file: ';
     expect(parse(() => {})).not.toThrow();
     expect(parse((t) => (t.layers[1].data = other))).toThrow(`${invalid}texture "Skin": paint layer "Details" is 16 x 32 pixels, but the texture is`);
     expect(parse((t) => (t.layers[1].id = t.layers[0].id))).toThrow(`${invalid}texture "Skin": has two paint layers with the same id`);

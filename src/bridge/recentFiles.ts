@@ -56,7 +56,7 @@ export interface StartDeps {
 }
 
 /**
- * What to show at start when no file was handed to Tessel: nothing (an empty document, as always), the new-model
+ * What to show at start when no file was handed to Lowpo: nothing (an empty document, as always), the new-model
  * dialog, or the last documents: the newest entries that can be opened, older ones taking the place of those that
  * are gone, until `RECENT_AT_START` are open. The newest ends up as the shown tab. Resolves with the number opened.
  */

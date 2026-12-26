@@ -197,7 +197,7 @@ describe('world-space array offsets move rigidly with their object', () => {
     arrayOf(leg).offset.forEach((v, i) => expect(v).toBeCloseTo([0, 0, -1][i], 8));
   });
 
-  it('placing a .tessel model with rotation and scale turns its world-offset arrays with it', async () => {
+  it('placing a .lowpo model with rotation and scale turns its world-offset arrays with it', async () => {
     const leg = await addLeg({ rotation: [0, 20, 0] });
     const sourceWorld = worldVertices(leg);
     const text = serializeProject(doc());
@@ -210,7 +210,7 @@ describe('world-space array offsets move rigidly with their object', () => {
     ];
     for (const { baked, ...placement } of cases) {
       await run('document.new', {});
-      const result = await run('import.file', { format: 'tessel', name: 'conveyor.tessel', text, ...placement });
+      const result = await run('import.file', { format: 'lowpo', name: 'conveyor.lowpo', text, ...placement });
       const placed = result.objects[0].id as string;
       const scale: Vec3 = typeof placement.scale === 'number' ? [placement.scale, placement.scale, placement.scale] : placement.scale;
       expect(obj(placed).transform.rotation.every((a) => a === 0) && obj(placed).transform.scale.every((s) => s === 1)).toBe(baked);
@@ -225,7 +225,7 @@ describe('world-space array offsets move rigidly with their object', () => {
 
     // Without a placement nothing is touched.
     await run('document.new', {});
-    const plain = (await run('import.file', { format: 'tessel', name: 'conveyor.tessel', text })).objects[0].id as string;
+    const plain = (await run('import.file', { format: 'lowpo', name: 'conveyor.lowpo', text })).objects[0].id as string;
     expect(arrayOf(plain).offset).toEqual([1, 0, 0]);
     expectSame(worldVertices(plain), sourceWorld, 1e-12);
   });

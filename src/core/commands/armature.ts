@@ -159,7 +159,7 @@ export const armatureCommands = [
     title: 'Root-Knochen setzen',
     description:
       'Set the ROOT BONE of an armature, or clear it with `bone: null`: the bone whose horizontal movement counts as root motion for clips with `rootMotion: "remove"` (clip.update). ' +
-      'In a glTF export such a clip takes the movement of this bone in X and Z, in ARMATURE space (its translation relative to the armature object, since frame 0), out of its keys, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.tessel.rootMotion. ' +
+      'In a glTF export such a clip takes the movement of this bone in X and Z, in ARMATURE space (its translation relative to the armature object, since frame 0), out of its keys, so the character stays in place while height and rotation stay; the removed movement is written into the animation as extras.lowpo.rootMotion. ' +
       'It must be a bone without a parent bone and replaces the root object (scene.set_root) while it is set. Example: { armatureId: "Armature", bone: "Root" }. Returns `root` (the bone name or null). One undo step.',
     params: z.object({ armatureId: armatureRef, bone: z.string().nullable().describe('The bone (name or id), or null for none.') }),
     run(ctx, p) {

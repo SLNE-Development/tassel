@@ -16,7 +16,7 @@ export function modelFileKind(path: string): ModelFileKind | null {
 const MODEL_KEYS = ['parent', 'elements', 'textures', 'display', 'texture_size', 'ambientocclusion', 'gui_light', 'model'];
 
 /** Why a Minecraft item definition (assets/<ns>/items/<id>.json) is not opened, and what to open instead. */
-export const ITEM_DEFINITION_REASON = 'a Minecraft item definition, which Tessel does not support';
+export const ITEM_DEFINITION_REASON = 'a Minecraft item definition, which Lowpo does not support';
 export const ITEM_DEFINITION_HINT = 'Open the model it names (in assets/<namespace>/models) instead.';
 
 /**
@@ -41,7 +41,7 @@ export interface ModelFileService extends JavaModelSourceService {
   readJava(path: string): Promise<{ json: string; images: Record<string, JavaImage> }>;
   /** A Blockbench project with the images of textures that are not embedded but found on disk (keyed by texture index). */
   readBbmodel(path: string): Promise<{ text: string; images: Record<number, JavaImage> }>;
-  /** Writes a .tessel or .json file; refuses to replace an existing file unless `overwrite`. */
+  /** Writes a .lowpo or .json file; refuses to replace an existing file unless `overwrite`. */
   write(path: string, text: string, overwrite: boolean): Promise<void>;
 }
 

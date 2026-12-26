@@ -122,7 +122,7 @@ export class PaintView {
         if (app.workspace !== previous.workspace) this.ringFrame.request();
       }),
     ];
-    if (import.meta.env.DEV) (window as unknown as { __tesselPaint: unknown }).__tesselPaint = { view: this, session: paintSession };
+    if (import.meta.env.DEV) (window as unknown as { __lowpoPaint: unknown }).__lowpoPaint = { view: this, session: paintSession };
   }
 
   dispose(): void {

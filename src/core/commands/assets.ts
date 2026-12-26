@@ -1,4 +1,4 @@
-// Asset (prefab) commands: define a model once (from a .tessel file or from objects), place it by reference,
+// Asset (prefab) commands: define a model once (from a .lowpo file or from objects), place it by reference,
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
@@ -182,24 +182,24 @@ export const assetCommands = [
     title: 'Asset definieren',
     description:
       'Define an asset (prefab): a model kept ONCE in the document and placed any number of times by reference (asset.place, instances.add, scatter). Instances store only the reference, a transform and optional material overrides, so a city of thousands of windows stays small, and changing the asset changes every instance. ' +
-      'From a file: `path` = absolute path of a .tessel project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
+      'From a file: `path` = absolute path of a .lowpo project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
       'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. If all of them are below the same parent (scene.set_parent) the instance is attached to it, and other objects attached to a replaced one are attached to the instance; otherwise those go to their nearest remaining parent. ' +
       'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
       'Returns the asset summary (id, name, parts, vertices, faces, bounds).',
     params: z.object({
       name: z.string().min(1).optional().describe('Asset name; default: the file name, or the name of the first object that becomes part of the asset.'),
-      path: z.string().min(1).optional().describe('Absolute path of a .tessel file.'),
+      path: z.string().min(1).optional().describe('Absolute path of a .lowpo file.'),
       fromIds: z.array(z.string()).optional().describe(`Objects to make the asset of: ${REFS_HINT}.`),
       replace: z.boolean().default(false).describe('With fromIds: replace the objects by one instance of the new asset.'),
       tags: z.array(z.string().min(1)).default([]).describe('Tags for the asset browser, e.g. ["baum", "natur"].'),
     }),
     async run(ctx, p) {
-      if ((p.path === undefined) === (p.fromIds === undefined)) throw new Error('Give exactly one of path (a .tessel file) or fromIds (objects of this document)');
+      if ((p.path === undefined) === (p.fromIds === undefined)) throw new Error('Give exactly one of path (a .lowpo file) or fromIds (objects of this document)');
       const before = docState(ctx);
       const taken = Object.values(before.assets ?? {}).map((a) => a.name);
       const id = newId();
       if (p.path !== undefined) {
-        if (!/\.tessel$/i.test(p.path)) throw new Error(`"${p.path}" is not a Tessel project file: the path must end in .tessel`);
+        if (!/\.lowpo$/i.test(p.path)) throw new Error(`"${p.path}" is not a Lowpo project file: the path must end in .lowpo`);
         const same = Object.values(before.assets ?? {}).find((a) => a.path === p.path);
         if (same) throw new Error(`The file is already the asset "${same.name}" (${same.id}); use asset.reload to read it again`);
         const text = await readAssetFile(ctx, p.path);
@@ -307,7 +307,7 @@ export const assetCommands = [
     id: 'asset.reload',
     title: 'Asset neu laden',
     description:
-      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay, except those for parts the asset no longer has or materials that no longer exist, which are dropped). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it).',
+      'Read an asset\'s .lowpo file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay, except those for parts the asset no longer has or materials that no longer exist, which are dropped). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it).',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const asset = resolveAsset(docState(ctx), p.asset);
@@ -573,7 +573,7 @@ export const assetCommands = [
     id: 'asset.open',
     title: 'Asset öffnen',
     description:
-      'Open an asset for editing in a new document tab: its .tessel file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document.',
+      'Open an asset for editing in a new document tab: its .lowpo file (save it there, then asset.reload or let the desktop app reload it), or for an asset made from objects a new document with its geometry. Returns { id, name } of the new document.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const state = docState(ctx);

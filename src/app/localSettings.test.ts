@@ -24,18 +24,18 @@ describe('the local settings', () => {
   });
 
   it('read the stored values and ignore one that does not fit', async () => {
-    storage.setItem('tessel.local', JSON.stringify({ parentMode: 'sideways', cloneFolder: 'D:/clones' }));
+    storage.setItem('lowpo.local', JSON.stringify({ parentMode: 'sideways', cloneFolder: 'D:/clones' }));
     const { getLocal } = await load();
     expect(getLocal()).toMatchObject({ parentMode: 'ask', cloneFolder: 'D:/clones' });
   });
 
   it('store the fields as one JSON text, only what differs from the default, and refuse what does not fit', async () => {
     const { getLocal, setLocal } = await load();
-    setLocal({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
-    expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
+    setLocal({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.lowpo'] });
+    expect(JSON.parse(storage.getItem('lowpo.local')!)).toEqual({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.lowpo'] });
     setLocal({ startup: 'sideways' as never, recentFiles: 'x' as never, confirmDelete: false });
-    expect(getLocal()).toMatchObject({ startup: 'recent', recentFiles: ['D:/a.tessel'], confirmDelete: false });
-    expect(JSON.parse(storage.getItem('tessel.local')!)).not.toHaveProperty('confirmDelete');
+    expect(getLocal()).toMatchObject({ startup: 'recent', recentFiles: ['D:/a.lowpo'], confirmDelete: false });
+    expect(JSON.parse(storage.getItem('lowpo.local')!)).not.toHaveProperty('confirmDelete');
   });
 
   it('keep the paths and the recent files out of what an export carries', async () => {
@@ -54,12 +54,12 @@ describe('the local settings', () => {
   it('are not reachable by any command', async () => {
     const { commands } = await import('../core/commands');
     const text = commands.map((c) => `${c.id} ${c.description}`).join(' ');
-    for (const key of ['tessel.local']) expect(text).not.toContain(key);
+    for (const key of ['lowpo.local']) expect(text).not.toContain(key);
     // No module of core (where the commands are) or of app (the stores the commands run against) reads the store or its keys.
     const { readdirSync, readFileSync } = await import('node:fs');
     for (const dir of ['src/core', 'src/app']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'localSettings.ts');
-      for (const file of files) expect(readFileSync(`${dir}/${file}`, 'utf8'), `${dir}/${file}`).not.toMatch(/localSettings|tessel\.local/);
+      for (const file of files) expect(readFileSync(`${dir}/${file}`, 'utf8'), `${dir}/${file}`).not.toMatch(/localSettings|lowpo\.local/);
     }
   });
 });

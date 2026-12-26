@@ -238,7 +238,7 @@ export class SurfaceMaterials {
 
   /** `onLoad` is called when a texture has been decoded and the scene should be drawn again. */
   constructor(private readonly onLoad: () => void) {
-    if (import.meta.env.DEV) (window as unknown as { __tesselSurfaces: unknown }).__tesselSurfaces = this;
+    if (import.meta.env.DEV) (window as unknown as { __lowpoSurfaces: unknown }).__lowpoSurfaces = this;
   }
 
   /** Builds the image-based lighting; `applyLighting` switches it on. Needs an initialised renderer. */

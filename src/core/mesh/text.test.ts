@@ -87,8 +87,8 @@ describe('createText', () => {
     expect(b.max.map((v) => +v.toFixed(5))).toEqual([+(2.45 / 6.9).toFixed(5), 1, 0.1]);
   });
 
-  it('"Tessel": one watertight solid per letter', () => {
-    const { mesh, skipped } = createText('Tessel', { size: 0.5, depth: 0.05 });
+  it('"Lessee": one watertight solid per letter', () => {
+    const { mesh, skipped } = createText('Lessee', { size: 0.5, depth: 0.05 });
     expect(skipped).toEqual([]);
     expectSolid(mesh, 0.05);
     expect(pieces(mesh)).toBe(6);
@@ -96,8 +96,8 @@ describe('createText', () => {
     expect(b.min[1]).toBeCloseTo(0, 6);
     expect(b.max[1]).toBeCloseTo(0.5, 6);
     expect(b.min[0]).toBeCloseTo(-b.max[0], 6);
-    // T 4, e 3, s 2.6, s 2.6, e 3, l 0 wide, plus the stroke around each letter and five gaps.
-    expect(b.max[0] - b.min[0]).toBeCloseTo(((15.2 + 6 * 0.9 + 5) / 6.9) * 0.5, 5);
+    // L 3.5, e 3, s 2.6, s 2.6, e 3, e 3 wide, plus the stroke around each letter and five gaps.
+    expect(b.max[0] - b.min[0]).toBeCloseTo(((17.7 + 6 * 0.9 + 5) / 6.9) * 0.5, 5);
     // Letters with several parts are one solid per part.
     expect(pieces(createText('i').mesh)).toBe(2);
     expect(pieces(createText('%').mesh)).toBe(3);
@@ -105,8 +105,8 @@ describe('createText', () => {
   });
 
   it('scales with size and depth', () => {
-    const one = createText('Tessel 3D', { size: 1, depth: 1 }).mesh;
-    const big = createText('Tessel 3D', { size: 3, depth: 0.5 }).mesh;
+    const one = createText('Lessee 3D', { size: 1, depth: 1 }).mesh;
+    const big = createText('Lessee 3D', { size: 3, depth: 0.5 }).mesh;
     expect(big.faces).toEqual(one.faces);
     expect(volume(big)).toBeCloseTo(volume(one) * 9 * 0.5, 4);
     expectSolid(big, 0.5);

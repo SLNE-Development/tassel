@@ -22,7 +22,7 @@ fn place_model_checks_the_path_and_params_before_reading() {
   assert!(run(json!({ "path": "..\\..\\chair.glb" })).contains("not an absolute path"));
   assert!(run(json!({ "path": dir.path("chair") })).contains("has no file extension"));
   let wrong = run(json!({ "path": dir.path("chair.exe") }));
-  assert!(wrong.contains("Cannot place .exe files") && wrong.contains(".tessel"), "{wrong}");
+  assert!(wrong.contains("Cannot place .exe files") && wrong.contains(".lowpo"), "{wrong}");
   assert!(run(json!({ "path": dir.path("chair.usdz") })).contains("Cannot place .usdz files"));
   assert!(run(json!({ "path": dir.path("wood.png") })).contains("Use file_import to add an image"));
   assert!(run(json!({ "path": dir.path("missing.glb") })).contains("Could not read"));
@@ -105,27 +105,27 @@ fn place_model_forwards_the_file_and_the_placement() {
 
 #[test]
 fn place_model_reads_projects_as_text() {
-  let dir = TempDir::new("place-tessel");
+  let dir = TempDir::new("place-lowpo");
   let mock = Mock::new();
   // With a byte order mark, as an editor on Windows may write it.
-  let project = dir.file("table.tessel", [&[0xef, 0xbb, 0xbf][..], "{\"name\":\"T\u{e4}st\"}".as_bytes()].concat());
+  let project = dir.file("table.lowpo", [&[0xef, 0xbb, 0xbf][..], "{\"name\":\"T\u{e4}st\"}".as_bytes()].concat());
   let output = call(&mock, "scene_place_model", json!({ "path": project, "position": [0, 0, 1] }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(
     params_of(&mock, "import.file"),
-    json!({ "format": "tessel", "name": "table.tessel", "text": "{\"name\":\"T\u{e4}st\"}", "groupName": "table", "position": [0, 0, 1] })
+    json!({ "format": "lowpo", "name": "table.lowpo", "text": "{\"name\":\"T\u{e4}st\"}", "groupName": "table", "position": [0, 0, 1] })
   );
-  assert_eq!(output.value["format"], "tessel");
+  assert_eq!(output.value["format"], "lowpo");
 
-  let binary = dir.file("broken.tessel", [0xc3u8, 0x28]);
-  assert!(error_of(&call(&mock, "scene_place_model", json!({ "path": binary }))).contains("is not a Tessel project file"));
+  let binary = dir.file("broken.lowpo", [0xc3u8, 0x28]);
+  assert!(error_of(&call(&mock, "scene_place_model", json!({ "path": binary }))).contains("is not a Lowpo project file"));
 
   // What the editor says is passed on, and its fields never replace the tool's own.
   let failing = Mock::with(|command, _| (command == "import.file").then(|| Err("The file contains no meshes".into())));
   assert_eq!(error_of(&call(&failing, "scene_place_model", json!({ "path": project }))), "The file contains no meshes");
   let old = Mock::with(|command, _| (command == "import.file").then(|| Ok(json!({ "objects": [], "format": "x", "id": 5 }))));
   let output = call(&old, "scene_place_model", json!({ "path": project }));
-  assert_eq!(output.value["format"], "tessel");
+  assert_eq!(output.value["format"], "lowpo");
   assert_eq!(output.value["id"], 5);
 }
 
@@ -133,15 +133,15 @@ fn place_model_reads_projects_as_text() {
 fn material_import_checks_and_forwards() {
   let dir = TempDir::new("material-import");
   let mock = Mock::new();
-  let project = dir.file("library.tessel", "{\"materials\":[]}");
+  let project = dir.file("library.lowpo", "{\"materials\":[]}");
   let run = |args: Value| error_of(&call(&mock, "material_import", args));
 
   assert!(run(json!({})).contains("\"path\" is required"));
-  assert!(run(json!({ "path": "library.tessel" })).contains("not an absolute path"));
-  assert!(run(json!({ "path": dir.path("library.glb") })).contains("must end in .tessel"));
-  assert!(run(json!({ "path": dir.path("library") })).contains("must end in .tessel"));
-  assert!(run(json!({ "path": dir.path("missing.tessel") })).contains("Could not read"));
-  assert!(run(json!({ "path": dir.file("empty.tessel", " ") })).contains("is empty"));
+  assert!(run(json!({ "path": "library.lowpo" })).contains("not an absolute path"));
+  assert!(run(json!({ "path": dir.path("library.glb") })).contains("must end in .lowpo"));
+  assert!(run(json!({ "path": dir.path("library") })).contains("must end in .lowpo"));
+  assert!(run(json!({ "path": dir.path("missing.lowpo") })).contains("Could not read"));
+  assert!(run(json!({ "path": dir.file("empty.lowpo", " ") })).contains("is empty"));
   assert!(run(json!({ "path": project, "names": "Oak" })).contains("\"names\" must be an array of material names"));
   assert!(run(json!({ "path": project, "names": ["Oak", 5] })).contains("\"names\" must be an array of material names"));
   assert!(run(json!({ "path": project, "names": [""] })).contains("\"names\" must be an array of material names"));
@@ -175,24 +175,24 @@ fn material_import_checks_and_forwards() {
 fn file_save_reports_the_rename_and_the_object_count() {
   let dir = TempDir::new("file-save");
   let mock = Mock::new();
-  let path = dir.0.join("sub").join("Chair.tessel").to_string_lossy().into_owned();
+  let path = dir.0.join("sub").join("Chair.lowpo").to_string_lossy().into_owned();
   let output = call(&mock, "file_save", json!({ "path": path }));
   assert!(!output.is_error, "{}", output.value);
   assert_eq!(
     output.value,
-    json!({ "saved": true, "path": path, "name": "Chair", "bytes": 12, "id": "doc1", "renamedFrom": "Model", "objectCount": 7 })
+    json!({ "saved": true, "path": path, "name": "Chair", "bytes": 11, "id": "doc1", "renamedFrom": "Model", "objectCount": 7 })
   );
-  assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"tessel\":1}");
+  assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"lowpo\":1}");
   assert_eq!(params_of(&mock, "document.serialize"), json!({ "compact": true }));
   assert_eq!(params_of(&mock, "document.mark_saved"), json!({ "id": "doc1", "filePath": path, "name": "Chair" }));
 
   // Saving under the name the document already has is not a rename; documentId picks the document.
   let mock = Mock::new();
-  let same = dir.path("Model.tessel");
+  let same = dir.path("Model.lowpo");
   let output = call(&mock, "file_save", json!({ "path": same, "documentId": "doc2" }));
   assert_eq!(
     output.value,
-    json!({ "saved": true, "path": same, "name": "Model", "bytes": 12, "id": "doc2", "objectCount": 3 })
+    json!({ "saved": true, "path": same, "name": "Model", "bytes": 11, "id": "doc2", "objectCount": 3 })
   );
   assert_eq!(params_of(&mock, "document.serialize"), json!({ "id": "doc2", "compact": true }));
   assert_eq!(params_of(&mock, "document.mark_saved")["id"], "doc2");
@@ -237,12 +237,12 @@ fn file_save_reports_the_rename_and_the_object_count() {
   let foreign = Mock::with(move |command, _| {
     (command == "document.serialize").then(|| Ok(json!({ "id": "doc1", "name": "Model", "filePath": own_model, "json": "{}" })))
   });
-  assert!(error_of(&call(&foreign, "file_save", json!({}))).contains("must end in .tessel"));
+  assert!(error_of(&call(&foreign, "file_save", json!({}))).contains("must end in .lowpo"));
   assert_eq!(std::fs::read_to_string(&model).unwrap(), "model");
 
   let run = |args: Value| error_of(&call(&mock, "file_save", args));
-  assert!(run(json!({ "path": "Chair.tessel" })).contains("not an absolute path"));
-  assert!(run(json!({ "path": dir.path("Chair.json") })).contains("must end in .tessel"));
+  assert!(run(json!({ "path": "Chair.lowpo" })).contains("not an absolute path"));
+  assert!(run(json!({ "path": dir.path("Chair.json") })).contains("must end in .lowpo"));
   assert!(run(json!({ "path": 5 })).contains("\"path\" must be a non-empty string"));
   assert!(run(json!({ "file": same })).contains("Unknown parameter \"file\" for file_save"));
   assert!(error_of(&call(&Mock::new(), "file_save", json!({}))).contains("has never been saved"));
@@ -426,10 +426,10 @@ fn file_import_and_open_forward_the_document() {
   let message = error_of(&call(&mock, "file_import", json!({ "path": nodes, "hierarchy": "bones" })));
   assert!(message.contains("\"hierarchy\" must be"), "{message}");
 
-  let message = error_of(&call(&mock, "file_import", json!({ "path": dir.path("a.tessel") })));
+  let message = error_of(&call(&mock, "file_import", json!({ "path": dir.path("a.lowpo") })));
   assert!(message.contains("file_open") && message.contains("scene_place_model"), "{message}");
 
-  let project = dir.file("a.tessel", "{}");
+  let project = dir.file("a.lowpo", "{}");
   let output = call(&mock, "file_open", json!({ "path": project }));
   assert_eq!(output.value, json!({ "opened": true, "path": project, "id": "doc9", "name": "a" }));
   assert_eq!(params_of(&mock, "files.open_project"), json!({ "json": "{}", "path": project, "name": "a" }));
@@ -520,7 +520,7 @@ fn text_files_are_decoded() {
 #[test]
 fn file_open_reports_a_project_that_was_open_already() {
   let dir = TempDir::new("open-activated");
-  let file = dir.file("a.tessel", "{}");
+  let file = dir.file("a.lowpo", "{}");
   let mock = Mock::with(|command, _| {
     (command == "files.open_project")
       .then(|| Ok(json!({ "id": "doc3", "name": "a", "active": true, "activated": true, "changedOnDisk": true })))
@@ -541,7 +541,7 @@ fn file_open_reports_a_project_that_was_open_already() {
 #[test]
 fn file_save_warns_when_the_editor_could_not_note_the_time() {
   let dir = TempDir::new("save-note");
-  let path = dir.path("Model.tessel");
+  let path = dir.path("Model.lowpo");
   let mock = Mock::with(|command, _| (command == "files.saved").then(|| Err("boom".to_string())));
   let output = call(&mock, "file_save", json!({ "path": path }));
   assert!(!output.is_error, "{}", output.value);
@@ -553,7 +553,7 @@ fn file_save_warns_when_the_editor_could_not_note_the_time() {
 #[test]
 fn file_save_refuses_a_file_that_changed_on_disk_unless_told_to_overwrite() {
   let dir = TempDir::new("save-changed");
-  let path = dir.path("Model.tessel");
+  let path = dir.path("Model.lowpo");
   let refusing = || {
     Mock::with(|command, _| (command == "files.before_save").then(|| Err("Nothing was written: the file changed on disk".to_string())))
   };
@@ -571,7 +571,7 @@ fn file_save_refuses_a_file_that_changed_on_disk_unless_told_to_overwrite() {
   let output = call(&mock, "file_save", json!({ "path": path, "overwrite": true }));
   assert!(!output.is_error, "{}", output.value);
   assert!(mock.calls_of("files.before_save").is_empty());
-  assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"tessel\":1}");
+  assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"lowpo\":1}");
 
   let message = error_of(&call(&Mock::new(), "file_save", json!({ "path": path, "overwrite": "yes" })));
   assert!(message.contains("overwrite") && message.contains("true or false"), "{message}");

@@ -967,7 +967,7 @@ describe('project files', () => {
     ...overrides,
   });
   const project = (parts: { objects?: unknown[]; materials?: unknown; textures?: unknown }) =>
-    JSON.stringify({ format: 'tessel', version: 1, name: 'Test', objects: [], ...parts });
+    JSON.stringify({ format: 'lowpo', version: 1, name: 'Test', objects: [], ...parts });
 
   it('round trips materials, textures and assignments', async () => {
     const a = await add();
@@ -1060,7 +1060,7 @@ describe('project files', () => {
 
   it('rejects invalid textures with a readable message', () => {
     const load = (overrides: Record<string, unknown>) => () => parseProject(project({ textures: [fileTexture('t', { name: 'Holz', ...overrides })] }));
-    const invalid = /^Not a valid Tessel file: /;
+    const invalid = /^Not a valid Lowpo file: /;
     expect(load({ mimeType: 'image/gif' })).toThrow(invalid);
     expect(load({ data: undefined })).toThrow(invalid);
     expect(load({ width: '1' })).toThrow(invalid);
@@ -1071,12 +1071,12 @@ describe('project files', () => {
   it('rejects textures above the size limit', () => {
     const data = PNG.slice(0, 16) + 'A'.repeat(MAX_TEXTURE_BASE64);
     expect(() => parseProject(project({ textures: [fileTexture('t', { data })] }))).toThrow(
-      'Not a valid Tessel file: texture "t": image data is larger than 64 MB',
+      'Not a valid Lowpo file: texture "t": image data is larger than 64 MB',
     );
   });
 
   it('rejects malformed material data', () => {
-    const invalid = /^Not a valid Tessel file: /;
+    const invalid = /^Not a valid Lowpo file: /;
     const load = (overrides: Record<string, unknown>) => () => parseProject(project({ materials: [fileMaterial('m', overrides)] }));
     expect(load({ baseColor: 'red' })).toThrow(invalid);
     expect(load({ emissive: undefined })).toThrow(invalid);

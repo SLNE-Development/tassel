@@ -744,7 +744,7 @@ fn validate_only_reports_structure_and_schema_errors() {
       { "tool": "scene_transform", "params": { "id": "$later" } },
       { "tool": "scene_place_model", "params": { "path": "chair.glb" } },
       { "tool": "scene_place_model", "params": { "path": dir.path("chair.glb"), "position": "$seat.position" } },
-      { "tool": "file_save", "params": { "path": dir.path("out.tessel"), "documentId": "$seat" } }
+      { "tool": "file_save", "params": { "path": dir.path("out.lowpo"), "documentId": "$seat" } }
     ] }),
   );
   assert!(output.is_error);
@@ -809,7 +809,7 @@ fn validate_only_says_when_params_cannot_be_validated() {
 
   // Only native tools: nothing to ask the editor.
   let native = Mock::new();
-  let path = TempDir::new("batch-validate-native").path("a.tessel");
+  let path = TempDir::new("batch-validate-native").path("a.lowpo");
   let output = batch(&native, json!({ "validateOnly": true, "commands": [{ "tool": "file_save", "params": { "path": path } }] }));
   assert_eq!(output.value, json!({ "valid": true, "commands": 1, "errors": [], "paramsValidated": true }));
   assert!(native.calls().is_empty());
@@ -1092,7 +1092,7 @@ fn a_transaction_labels_its_commands_so_the_editor_can_tell_them_from_other_edit
 fn a_native_tool_in_a_transaction_labels_every_call_it_makes() {
   let mock = Mock::new();
   let dir = TempDir::new("batch-tx-native");
-  let path = dir.path("Chair.tessel");
+  let path = dir.path("Chair.lowpo");
   let done = batch(&mock, json!({ "transaction": true, "commands": [{ "tool": "file_save", "params": { "path": path } }] }));
   assert!(!done.is_error, "{}", done.value);
   let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();

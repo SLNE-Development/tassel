@@ -36,16 +36,16 @@ beforeEach(() => {
 
 describe('scene.add_text with an installed font', () => {
   it('sets the text in the font and reports what was used', async () => {
-    const result = await run('scene.add_text', { text: 'Tessel', font: 'arial', size: 0.5, depth: 0.04, align: 'left', position: [1, 2, 3] });
-    expect(result).toMatchObject({ name: 'Tessel', skipped: [], font: { family: 'Arial', style: 'regular', weight: 400 } });
-    expect(fonts.calls).toEqual([{ family: 'arial', bold: false, italic: false, text: 'Tessel' }]);
+    const result = await run('scene.add_text', { text: 'Lessee', font: 'arial', size: 0.5, depth: 0.04, align: 'left', position: [1, 2, 3] });
+    expect(result).toMatchObject({ name: 'Lessee', skipped: [], font: { family: 'Arial', style: 'regular', weight: 400 } });
+    expect(fonts.calls).toEqual([{ family: 'arial', bold: false, italic: false, text: 'Lessee' }]);
     const obj = state().objects[result.id];
     expect(isClosedManifold(obj.mesh)).toBe(true);
     expect(obj.smooth).toBe(false);
     expect(obj.transform.position).toEqual([1, 2, 3]);
     expect(state().selection).toEqual([result.id]);
     expect(result.localBounds).toEqual(boundingBox(obj.mesh));
-    // Cap height = size ("T" and "l" are flat on top; "l" is an ascender, slightly taller in Arial).
+    // Cap height = size ("L" is flat on top; the lowercase letters stay below it).
     expect(result.localBounds.min[1]).toBeLessThan(0);
     expect(result.localBounds.min[1]).toBeGreaterThan(-0.02);
     expect(result.localBounds.max[1]).toBeCloseTo(0.5, 2);
@@ -56,7 +56,7 @@ describe('scene.add_text with an installed font', () => {
     expect(result.vertices).toBe(obj.mesh.positions.length / 3);
     expect(result.faces).toBe(obj.mesh.faces.length);
     // The letters are Arial's, not the built-in font's.
-    const builtin = await run('scene.add_text', { text: 'Tessel', size: 0.5, depth: 0.04, align: 'left' });
+    const builtin = await run('scene.add_text', { text: 'Lessee', size: 0.5, depth: 0.04, align: 'left' });
     expect(builtin.vertices).not.toBe(result.vertices);
   });
 

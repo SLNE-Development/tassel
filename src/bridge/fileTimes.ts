@@ -15,9 +15,9 @@ export interface Remembered {
 
 const remembered = new Map<string, Remembered>();
 
-/** The modification time of a .tessel file, or null if it cannot be told. Never throws. */
+/** The modification time of a .lowpo file, or null if it cannot be told. Never throws. */
 export async function diskTime(path: string): Promise<number | null> {
-  if (!path.toLowerCase().endsWith('.tessel')) return null;
+  if (!path.toLowerCase().endsWith('.lowpo')) return null;
   try {
     const times = await invoke<(number | null)[]>('project_file_times', { paths: [path] });
     const time = Array.isArray(times) ? times[0] : null;

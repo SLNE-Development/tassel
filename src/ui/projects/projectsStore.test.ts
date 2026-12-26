@@ -117,7 +117,7 @@ const doc = () => useApp.getState().docs[useApp.getState().activeDocId];
 
 beforeEach(async () => {
   useApp.setState(createAppState(), true);
-  files = { 'models/chair.tessel': '' };
+  files = { 'models/chair.lowpo': '' };
   calls = [];
   times = {};
   writeError = null;
@@ -130,7 +130,7 @@ beforeEach(async () => {
   onList = () => undefined;
   useProjects.setState({ projects: [], activeId: null, entries: {}, expanded: new Set(), selected: null, status: null, busy: null, replace: null, unsaved: null });
   // A real document file, so that opening it works.
-  files['models/chair.tessel'] = ((await execute('document.serialize', {})) as { json: string }).json;
+  files['models/chair.lowpo'] = ((await execute('document.serialize', {})) as { json: string }).json;
   await store.loadProjects();
 });
 
@@ -146,7 +146,7 @@ async function remoteVersion(): Promise<string> {
   return json;
 }
 async function openChair(edit: boolean): Promise<string> {
-  await store.openEntry('models/chair.tessel');
+  await store.openEntry('models/chair.lowpo');
   if (edit) await execute('scene.add_primitive', { type: 'cube' });
   return doc().id;
 }
@@ -178,19 +178,19 @@ describe('git operations and open documents', () => {
   it('unlinks an unsaved document whose file the pull changed, so saving cannot overwrite it', async () => {
     const id = await openChair(true);
     const remote = await remoteVersion();
-    onGit = () => (files['models/chair.tessel'] = remote);
+    onGit = () => (files['models/chair.lowpo'] = remote);
     await store.pull();
     await store.continueGit();
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
     expect(objects(id)).toBe(1);
-    expect(files['models/chair.tessel']).toBe(remote);
+    expect(files['models/chair.lowpo']).toBe(remote);
     expect(unlinkNotices()).toHaveLength(1);
     expect(unlinkNotices()[0]!.description).toContain('chair');
   });
 
   it('unlinks an unsaved document whose file is gone on the other branch', async () => {
     const id = await openChair(true);
-    onGit = () => delete files['models/chair.tessel'];
+    onGit = () => delete files['models/chair.lowpo'];
     await store.switchBranch('other');
     await store.continueGit();
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
@@ -200,28 +200,28 @@ describe('git operations and open documents', () => {
     const id = await openChair(true);
     await store.pull();
     await store.continueGit();
-    expect(useApp.getState().docs[id]).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: true });
+    expect(useApp.getState().docs[id]).toMatchObject({ filePath: `${ROOT}\\models\\chair.lowpo`, dirty: true });
     expect(unlinkNotices()).toEqual([]);
   });
 
   it('reloads a document without unsaved changes', async () => {
     const id = await openChair(false);
     const remote = await remoteVersion();
-    onGit = () => (files['models/chair.tessel'] = remote);
+    onGit = () => (files['models/chair.lowpo'] = remote);
     await store.pull();
     expect(useApp.getState().docs[id]).toBeUndefined();
-    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\chair.lowpo`, dirty: false });
   });
 
   it('keeps the remembered time of a reloaded document current, so saving it later does not ask', async () => {
     const { changedOnDisk } = await import('../../bridge/fileTimes');
-    const path = `${ROOT}\\models\\chair.tessel`;
+    const path = `${ROOT}\\models\\chair.lowpo`;
     times[path] = 100;
     const id = await openChair(false);
     expect(await changedOnDisk(id, path)).toBe(false);
     const remote = await remoteVersion();
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       times[path] = 200;
     };
     await store.pull();
@@ -234,8 +234,8 @@ describe('git operations and open documents', () => {
 
   const ITEM = 'items/sword.json';
   for (const [name, path, content] of [
-    ['is not a .tessel project', ITEM, '{"model":{}}'],
-    ['can no longer be loaded', 'models/chair.tessel', '<<<<<<< conflict'],
+    ['is not a .lowpo project', ITEM, '{"model":{}}'],
+    ['can no longer be loaded', 'models/chair.lowpo', '<<<<<<< conflict'],
   ] as const) {
     it(`detaches a saved document whose changed file ${name}`, async () => {
       const id = await openChair(false);
@@ -257,14 +257,14 @@ describe('git operations and open documents', () => {
   });
 
   it('detaches unsaved documents before it reloads any other', async () => {
-    files['models/table.tessel'] = files['models/chair.tessel']!;
-    await store.openEntry('models/table.tessel');
+    files['models/table.lowpo'] = files['models/chair.lowpo']!;
+    await store.openEntry('models/table.lowpo');
     const id = await openChair(true);
     const remote = await remoteVersion();
     let pathWhileLoading: string | null | undefined;
     onGit = () => {
-      files['models/chair.tessel'] = remote;
-      files['models/table.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
+      files['models/table.lowpo'] = remote;
       const count = Object.keys(useApp.getState().docs).length;
       const stop = useApp.subscribe((app) => {
         if (Object.keys(app.docs).length === count) return;
@@ -281,7 +281,7 @@ describe('git operations and open documents', () => {
     const id = await openChair(false);
     const remote = await remoteVersion();
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       // The next read is the one after the pull: the user edits while it runs.
       onRead = async () => {
         onRead = () => undefined;
@@ -297,7 +297,7 @@ describe('git operations and open documents', () => {
     const id = await openChair(false);
     const remote = await remoteVersion();
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       const count = Object.keys(useApp.getState().docs).length;
       const stop = useApp.subscribe((app) => {
         if (Object.keys(app.docs).length === count) return;
@@ -313,7 +313,7 @@ describe('git operations and open documents', () => {
     const id = await openChair(true);
     const remote = await remoteVersion();
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       throw 'merge failed';
     };
     await store.pull();
@@ -336,7 +336,7 @@ describe('git operations and open documents', () => {
 describe('git and file tools of AI clients', () => {
   // The project as the backend names it: it need not be the one the panel shows.
   const target = { id: 'p1', name: 'Survival', path: ROOT };
-  const CHAIR = `${ROOT}\\models\\chair.tessel`;
+  const CHAIR = `${ROOT}\\models\\chair.lowpo`;
   let notices: { title?: unknown; description?: unknown }[];
   beforeEach(() => {
     notices = [];
@@ -345,7 +345,7 @@ describe('git and file tools of AI clients', () => {
     useProjects.setState({ projects: [], activeId: null, entries: {}, status: null });
   });
   const openDocument = async (edit: boolean) => {
-    const json = files['models/chair.tessel']!;
+    const json = files['models/chair.lowpo']!;
     const opened = (await execute('document.load', { json, filePath: CHAIR, name: 'chair' })) as { id: string };
     if (edit) await execute('scene.add_primitive', { type: 'cube' });
     return opened.id;
@@ -364,7 +364,7 @@ describe('git and file tools of AI clients', () => {
   it('pulls on request with unsaved documents, keeping their content detached, with the notices of the panel', async () => {
     const id = await openDocument(true);
     const remote = await remoteVersion();
-    onGit = () => (files['models/chair.tessel'] = remote);
+    onGit = () => (files['models/chair.lowpo'] = remote);
     const answer = await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
     expect(answer).toMatchObject({ result: { result: 'fast-forward' }, documents: { reloaded: [], detached: [{ id, name: 'chair' }] } });
     expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
@@ -377,7 +377,7 @@ describe('git and file tools of AI clients', () => {
     const id = await openDocument(false);
     await execute('document.lock', { id });
     const remote = await remoteVersion();
-    onGit = () => (files['models/chair.tessel'] = remote);
+    onGit = () => (files['models/chair.lowpo'] = remote);
     const answer = await store.agentGit({ project: target, action: 'branch', branch: 'other' });
     const fresh = useApp.getState().activeDocId;
     expect(fresh).not.toBe(id);
@@ -389,7 +389,7 @@ describe('git and file tools of AI clients', () => {
     await openDocument(true);
     const remote = await remoteVersion();
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       throw 'merge failed';
     };
     await expect(store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true })).rejects.toThrow(/merge failed.*chair/);
@@ -402,14 +402,14 @@ describe('git and file tools of AI clients', () => {
     expect(buildManifest().map((entry) => entry.id)).not.toContain('projects.agent_git');
   });
 
-  for (const spelled of ['models\\..\\models\\chair.tessel', '\\models\\chair.tessel']) {
+  for (const spelled of ['models\\..\\models\\chair.lowpo', '\\models\\chair.lowpo']) {
     for (const [prefix, label] of [['', spelled], ['\\\\?\\', `verbatim ${spelled}`]]) {
       it(`follows a document opened as ${label}`, async () => {
         const id = await openDocument(true);
         useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[id]!, filePath: `${prefix}${ROOT}\\${spelled}` }));
         await expect(store.agentGit({ project: target, action: 'pull' })).rejects.toThrow(/unsaved changes: chair/);
         const remote = await remoteVersion();
-        onGit = () => (files['models/chair.tessel'] = remote);
+        onGit = () => (files['models/chair.lowpo'] = remote);
         await store.agentGit({ project: target, action: 'pull', continueWithUnsaved: true });
         expect(useApp.getState().docs[id]).toMatchObject({ filePath: null, dirty: true });
       });
@@ -421,7 +421,7 @@ describe('git and file tools of AI clients', () => {
     const remote = await remoteVersion();
     let edit: Promise<unknown> | undefined;
     onGit = () => {
-      files['models/chair.tessel'] = remote;
+      files['models/chair.lowpo'] = remote;
       const count = Object.keys(useApp.getState().docs).length;
       const stop = useApp.subscribe((app) => {
         if (Object.keys(app.docs).length === count) return;
@@ -445,7 +445,7 @@ describe('git and file tools of AI clients', () => {
 
   it('does not let anything be saved into a project while its files are being rewritten', async () => {
     const id = await openDocument(false);
-    const written = `${ROOT}\\models\\chair.tessel`;
+    const written = `${ROOT}\\models\\chair.lowpo`;
     let during: unknown[] = [];
     onGit = () => {
       const attempt = (run: () => unknown) => {
@@ -459,7 +459,7 @@ describe('git and file tools of AI clients', () => {
       during = [
         attempt(() => store.assertNotRewriting([written])),
         attempt(() => store.agentBeforeWrite({ paths: [`\\\\?\\${written}`] })),
-        attempt(() => store.assertNotRewriting(['C:\\elsewhere\\chair.tessel'])),
+        attempt(() => store.assertNotRewriting(['C:\\elsewhere\\chair.lowpo'])),
       ];
     };
     await store.agentGit({ project: target, action: 'pull' });
@@ -469,7 +469,7 @@ describe('git and file tools of AI clients', () => {
   });
 
   describe('the download of a pull', () => {
-    const written = () => `${ROOT}\\models\\chair.tessel`;
+    const written = () => `${ROOT}\\models\\chair.lowpo`;
     const refused = () => {
       try {
         store.assertNotRewriting([written()]);
@@ -552,7 +552,7 @@ describe('git and file tools of AI clients', () => {
     await execute('document.new', {});
     const writer = useApp.getState().activeDocId;
     useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[writer]!, filePath: CHAIR }));
-    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.tessel`], writerId: writer });
+    const answer = store.agentFilesReplaced({ paths: [`${ROOT}\\Models\\chair.lowpo`], writerId: writer });
     expect(answer).toEqual({ detached: [{ id: other, name: 'chair' }] });
     expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
     expect(useApp.getState().docs[writer]!.filePath).toBe(CHAIR);
@@ -563,16 +563,16 @@ describe('git and file tools of AI clients', () => {
 describe('projects panel', () => {
   it('marks the tree from one git status per refresh, also in folders opened later', async () => {
     const mark = (dir: string, path: string) => useProjects.getState().entries[dir]!.find((e) => e.path === path)?.git;
-    changed = [{ path: 'models/chair.tessel', status: 'new', staged: false }];
+    changed = [{ path: 'models/chair.lowpo', status: 'new', staged: false }];
     calls = [];
     await store.refreshTree();
     expect(mark('', 'models')).toBe('new');
     await store.toggleDir('models');
-    expect(mark('models', 'models/chair.tessel')).toBe('new');
+    expect(mark('models', 'models/chair.lowpo')).toBe('new');
     expect(calls.filter((c) => c.command === 'git_status')).toHaveLength(1);
     changed = [];
     await store.refreshTree();
-    expect([mark('', 'models'), mark('models', 'models/chair.tessel')]).toEqual([undefined, undefined]);
+    expect([mark('', 'models'), mark('models', 'models/chair.lowpo')]).toEqual([undefined, undefined]);
   });
 
   it('keeps why the GitHub account could not be loaded, until it loads', async () => {
@@ -632,7 +632,7 @@ describe('projects panel', () => {
     const spy = vi.spyOn(toastManager, 'add').mockImplementation((toast) => (toasts.push(toast), ''));
     try {
       const { id } = (await execute('texture.add_from_library', { location })) as { id: string };
-      await execute('document.mark_saved', { filePath: `${ROOT}\\models\\Lamp.tessel` });
+      await execute('document.mark_saved', { filePath: `${ROOT}\\models\\Lamp.lowpo` });
       lib.put(location, png(16, 16, 5));
       useApp.setState((app) => {
         const current = app.docs[app.activeDocId];
@@ -654,8 +654,8 @@ describe('projects panel', () => {
   it('saves the active document into the project and keeps it tied to the file', async () => {
     await execute('scene.add_primitive', { type: 'cube' });
     expect(await store.saveIntoProject('models/props', 'Lamp')).toBe(true);
-    expect(JSON.parse(files['models/props/Lamp.tessel']!)).toBeTruthy();
-    expect(doc().filePath).toBe(`${ROOT}\\models\\props\\Lamp.tessel`);
+    expect(JSON.parse(files['models/props/Lamp.lowpo']!)).toBeTruthy();
+    expect(doc().filePath).toBe(`${ROOT}\\models\\props\\Lamp.lowpo`);
     expect(doc().name).toBe('Lamp');
     expect(doc().dirty).toBe(false);
     expect(useProjects.getState().expanded.has('models/props')).toBe(true);
@@ -680,17 +680,17 @@ describe('projects panel', () => {
   });
 
   it('asks before replacing an existing file and writes the document it asked about', async () => {
-    const before = files['models/chair.tessel'];
+    const before = files['models/chair.lowpo'];
     await execute('scene.add_primitive', { type: 'cube' });
     const asked = doc().id;
     expect(await store.saveIntoProject('models', 'chair')).toBe(false);
-    expect(files['models/chair.tessel']).toBe(before);
-    expect(useProjects.getState().replace).toMatchObject({ path: 'models/chair.tessel', docId: asked });
+    expect(files['models/chair.lowpo']).toBe(before);
+    expect(useProjects.getState().replace).toMatchObject({ path: 'models/chair.lowpo', docId: asked });
 
     await execute('document.new', {});
     await store.confirmReplace();
-    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
-    expect(useApp.getState().docs[asked]).toMatchObject({ filePath: `${ROOT}\\models\\chair.tessel`, dirty: false });
+    expect(JSON.parse(files['models/chair.lowpo']!).objects).toHaveLength(1);
+    expect(useApp.getState().docs[asked]).toMatchObject({ filePath: `${ROOT}\\models\\chair.lowpo`, dirty: false });
     expect(useProjects.getState().replace).toBeNull();
   });
 
@@ -703,12 +703,12 @@ describe('projects panel', () => {
       await execute('scene.add_primitive', { type: 'uv_sphere' });
       const written = doc().id;
       // Another letter case: the same file on Windows.
-      useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[other]!, filePath: `${ROOT}\\Models\\Chair.tessel` }));
+      useApp.setState(withDoc(useApp.getState(), { ...useApp.getState().docs[other]!, filePath: `${ROOT}\\Models\\Chair.lowpo` }));
       expect(await store.saveIntoProject('models', 'chair')).toBe(false);
       await store.confirmReplace();
       expect(useApp.getState().docs[other]).toMatchObject({ filePath: null, dirty: true });
       expect(notices.map((n) => n.description)).toContain(getT().projects.replacedText(['chair']));
-      await store.openEntry('models/chair.tessel');
+      await store.openEntry('models/chair.lowpo');
       expect(useApp.getState().activeDocId).toBe(written);
       spy.mockRestore();
     });
@@ -730,34 +730,34 @@ describe('projects panel', () => {
   });
 
   it('saves over the file of the document itself without asking', async () => {
-    await store.openEntry('models/chair.tessel');
+    await store.openEntry('models/chair.lowpo');
     await execute('scene.add_primitive', { type: 'cube' });
     expect(await store.saveIntoProject('models', 'chair')).toBe(true);
     expect(useProjects.getState().replace).toBeNull();
-    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+    expect(JSON.parse(files['models/chair.lowpo']!).objects).toHaveLength(1);
   });
 
   it('asks before it saves over the own file that changed on disk, and remembers the time it wrote', async () => {
     const { answerDiskChange, registerDiskDialog, usePendingDiskChange } = await import('../../bridge/saveGuard');
     const unregister = registerDiskDialog();
     const { changedOnDisk } = await import('../../bridge/fileTimes');
-    const path = `${ROOT}\\models\\chair.tessel`;
+    const path = `${ROOT}\\models\\chair.lowpo`;
     times[path] = 100;
     const id = await openChair(true);
-    const original = files['models/chair.tessel'];
+    const original = files['models/chair.lowpo'];
     times[path] = 200;
 
     let saving = store.saveIntoProject('models', 'chair');
     await vi.waitFor(() => expect(usePendingDiskChange.getState().name).not.toBeNull());
     answerDiskChange('cancel');
     expect(await saving).toBe(false);
-    expect(files['models/chair.tessel']).toBe(original);
+    expect(files['models/chair.lowpo']).toBe(original);
 
     saving = store.saveIntoProject('models', 'chair');
     await vi.waitFor(() => expect(usePendingDiskChange.getState().name).not.toBeNull());
     answerDiskChange('overwrite');
     expect(await saving).toBe(true);
-    expect(JSON.parse(files['models/chair.tessel']!).objects).toHaveLength(1);
+    expect(JSON.parse(files['models/chair.lowpo']!).objects).toHaveLength(1);
     // The file now has the time the save left on it.
     times[path] = 250;
     expect(await changedOnDisk(id, path)).toBe(true);
@@ -768,7 +768,7 @@ describe('projects panel', () => {
 
   it('remembers the time of a file an AI client wrote for the document, and refuses to save over a changed one', async () => {
     const { agentBeforeSave, agentRememberTime } = await import('../../bridge/saveGuard');
-    const path = `${ROOT}\\models\\chair.tessel`;
+    const path = `${ROOT}\\models\\chair.lowpo`;
     times[path] = 100;
     const id = await openChair(false);
     times[path] = 150;
@@ -784,12 +784,12 @@ describe('projects panel', () => {
   });
 
   it('opens a document once and switches to it the second time', async () => {
-    await store.openEntry('models/chair.tessel');
+    await store.openEntry('models/chair.lowpo');
     const opened = doc();
-    expect(opened.filePath).toBe(`${ROOT}\\models\\chair.tessel`);
+    expect(opened.filePath).toBe(`${ROOT}\\models\\chair.lowpo`);
     const count = Object.keys(useApp.getState().docs).length;
     await execute('document.new', {});
-    await store.openEntry('models/chair.tessel');
+    await store.openEntry('models/chair.lowpo');
     expect(useApp.getState().activeDocId).toBe(opened.id);
     expect(Object.keys(useApp.getState().docs).length).toBe(count + 1);
   });
@@ -814,47 +814,47 @@ describe('projects panel', () => {
     const before = Object.keys(useApp.getState().docs);
     await store.openEntry('assets/survival/items/gear.json');
     expect(Object.keys(useApp.getState().docs)).toEqual(before);
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', description: expect.stringContaining('is a Minecraft item definition, which Tessel does not support.') }));
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', description: expect.stringContaining('is a Minecraft item definition, which Lowpo does not support.') }));
     add.mockRestore();
   });
 
   it('moves open documents along with a renamed folder', async () => {
-    await store.openEntry('models/chair.tessel');
+    await store.openEntry('models/chair.lowpo');
     await store.renameEntry('models', 'furniture', true);
-    expect(files['furniture/chair.tessel']).toBeDefined();
-    expect(doc().filePath).toBe(`${ROOT}\\furniture\\chair.tessel`);
+    expect(files['furniture/chair.lowpo']).toBeDefined();
+    expect(doc().filePath).toBe(`${ROOT}\\furniture\\chair.lowpo`);
   });
 
   it('keeps unsaved changes unsaved when a file or its folder is renamed', async () => {
-    await store.openEntry('models/chair.tessel');
+    await store.openEntry('models/chair.lowpo');
     await execute('scene.add_primitive', { type: 'cube' });
     await store.renameEntry('models', 'furniture', true);
-    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\chair.tessel`, dirty: true });
-    await store.renameEntry('furniture/chair.tessel', 'stool', false);
-    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\stool.tessel`, name: 'stool', dirty: true });
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\chair.lowpo`, dirty: true });
+    await store.renameEntry('furniture/chair.lowpo', 'stool', false);
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\furniture\\stool.lowpo`, name: 'stool', dirty: true });
     expect(calls.map((c) => c.command)).not.toContain('project_write_text');
   });
 
   it('keeps a saved document saved when its file is renamed', async () => {
-    await store.openEntry('models/chair.tessel');
-    await store.renameEntry('models/chair.tessel', 'stool', false);
-    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\stool.tessel`, name: 'stool', dirty: false });
+    await store.openEntry('models/chair.lowpo');
+    await store.renameEntry('models/chair.lowpo', 'stool', false);
+    expect(doc()).toMatchObject({ filePath: `${ROOT}\\models\\stool.lowpo`, name: 'stool', dirty: false });
   });
 
   it('keeps the extension when a file is renamed without one', async () => {
-    await store.renameEntry('models/chair.tessel', 'stool', false);
-    expect(calls.find((c) => c.command === 'project_move')!.args).toMatchObject({ from: 'models/chair.tessel', to: 'models/stool.tessel' });
+    await store.renameEntry('models/chair.lowpo', 'stool', false);
+    expect(calls.find((c) => c.command === 'project_move')!.args).toMatchObject({ from: 'models/chair.lowpo', to: 'models/stool.lowpo' });
   });
 
   it('commits exactly the files of the list, also when it holds every known change', async () => {
-    changed = [{ path: 'models/chair.tessel', status: 'modified', staged: false }];
+    changed = [{ path: 'models/chair.lowpo', status: 'modified', staged: false }];
     await store.refreshTree();
     const shown = filesForCommit(useProjects.getState().status!.files);
     // Another program writes a file after the list was shown.
     changed = [...changed, { path: 'secret.json', status: 'new', staged: false }];
     await store.commit('Everything', shown, false);
     const commits = calls.filter((c) => c.command === 'git_commit').map((c) => c.args);
-    expect(commits).toEqual([{ projectId: 'p1', message: 'Everything', files: ['models/chair.tessel'] }]);
+    expect(commits).toEqual([{ projectId: 'p1', message: 'Everything', files: ['models/chair.lowpo'] }]);
   });
 
   it('never sends or receives a token', () => {

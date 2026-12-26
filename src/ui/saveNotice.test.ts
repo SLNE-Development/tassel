@@ -9,7 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (command: string) => (command === 'project_file_times' ? [diskTime] : void (await duringWrite())),
   isTauri: () => true,
 }));
-let savePath = 'C:/a/b.tessel';
+let savePath = 'C:/a/b.lowpo';
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: async () => savePath, open: vi.fn() }));
 const toasts = vi.hoisted(() => ({ notifyInfo: vi.fn(), notifySuccess: vi.fn(), notifyError: vi.fn() }));
 vi.mock('./toast', () => toasts);
@@ -99,7 +99,7 @@ describe('saveActiveDoc', () => {
     // Nobody is mounted to ask (as on the crash screen), so a changed file is saved as a copy.
     diskTime = 2;
     // The save dialog offers a copy: the changed file itself is never taken.
-    savePath = 'C:/a/b (copy).tessel';
+    savePath = 'C:/a/b (copy).lowpo';
     const notWritten = vi.fn();
     await actions.saveActiveDoc(false, notWritten);
     expect(notWritten).toHaveBeenCalledWith(['Rock']);

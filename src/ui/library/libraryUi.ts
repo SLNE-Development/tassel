@@ -12,7 +12,7 @@ import { notifyError, notifyInfo } from '../toast';
 // UI state of the Textures library panel, thumbnails, link status and drag and drop of library textures.
 
 /** The drag data type of a library texture: `location\nsource`. */
-export const TEXTURE_DRAG_TYPE = 'application/x-tessel-texture';
+export const TEXTURE_DRAG_TYPE = 'application/x-lowpo-texture';
 
 export interface DraggedTexture {
   location: string;

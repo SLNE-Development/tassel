@@ -25,7 +25,7 @@ import { ancestorsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, loca
 import type { RootBone } from '../core/rig/model';
 import { own } from '../core/state';
 import type { Animation, DocState, ExportFormat, InstanceItem, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
-import type { NodeOptions, NodePlan, TesselNode } from './gltfNodes';
+import type { NodeOptions, NodePlan, LowpoNode } from './gltfNodes';
 import { boneLocals } from './gltfSkin';
 import { removeHorizontalMotion, type RemovedMotion } from './gltfRootMotion';
 
@@ -304,9 +304,9 @@ export function writeAnimation(
   const jobs: Job[] = [];
 
   const staticOf = (index: number): Static => {
-    const node = plan.nodes[index] as { translation?: Vec3; rotation?: Quat; scale?: Vec3; extras?: { tessel?: TesselNode } };
+    const node = plan.nodes[index] as { translation?: Vec3; rotation?: Quat; scale?: Vec3; extras?: { lowpo?: LowpoNode } };
     const scale = node.scale ?? UNIT;
-    return { position: node.translation ?? [0, 0, 0], rotation: node.rotation ?? [0, 0, 0, 1], scale, shown: node.extras?.tessel?.showScale ?? scale };
+    return { position: node.translation ?? [0, 0, 0], rotation: node.rotation ?? [0, 0, 0, 1], scale, shown: node.extras?.lowpo?.showScale ?? scale };
   };
   const chainOf = (id: string) => [id, ...ancestorsOf(source, id).map((o) => o.id)];
   const chainHas = (chain: readonly string[], channels: readonly Channel[]) => chain.some((at) => channels.some((channel) => (own(tracks, at)?.[channel]?.length ?? 0) > 0));
@@ -644,7 +644,7 @@ export function writeAnimation(
     if (Object.keys(tracks).length > 0) warnings.push('The animation has keys, but nothing in it moves a visible object, so no animation was written.');
     return null;
   }
-  const extras = removed ? { extras: { tessel: { rootMotion: { object: removed.object, ...(removed.bone !== undefined ? { bone: removed.bone } : {}), node: removed.node, axes: 'xz', interpolation: removed.channel.interpolation, times: rootTimes, offsets: rootOffsets } } } } : {};
+  const extras = removed ? { extras: { lowpo: { rootMotion: { object: removed.object, ...(removed.bone !== undefined ? { bone: removed.bone } : {}), node: removed.node, axes: 'xz', interpolation: removed.channel.interpolation, times: rootTimes, offsets: rootOffsets } } } } : {};
   return { name, samplers, channels, ...extras };
 }
 

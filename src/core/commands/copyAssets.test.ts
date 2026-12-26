@@ -65,17 +65,17 @@ function look(from: DocState, assetId: string) {
 beforeEach(async () => {
   app = createAppState();
   setObjectClipboard(null);
-  files['C:/a.tessel'] = await steelFile(1);
-  files['C:/b.tessel'] = await steelFile(2);
+  files['C:/a.lowpo'] = await steelFile(1);
+  files['C:/b.lowpo'] = await steelFile(2);
 });
 
 /** A document with asset B placed (the source) and, active, one with asset A placed (the target). */
 async function twoDocuments() {
   const source = doc().id;
-  const b = (await run('asset.define', { path: 'C:/b.tessel' })).id;
+  const b = (await run('asset.define', { path: 'C:/b.lowpo' })).id;
   const placed = (await run('asset.place', { asset: b })).id;
   await run('document.new', {});
-  const a = (await run('asset.define', { path: 'C:/a.tessel' })).id;
+  const a = (await run('asset.define', { path: 'C:/a.lowpo' })).id;
   await run('asset.place', { asset: a });
   return { source, b, placed, a };
 }
@@ -84,18 +84,18 @@ describe('assets that arrive own their materials and textures', () => {
   it.each(['paste', 'import'])('%s: reloading another asset leaves them alone, also after saving', async (way) => {
     const { source, placed, a } = await twoDocuments();
     if (way === 'paste') await run('scene.paste_from', { fromDocumentId: source, ids: [placed] });
-    else await run('import.file', { format: 'tessel', name: 'b.tessel', text: serializeProject(app.docs[source]) });
+    else await run('import.file', { format: 'lowpo', name: 'b.lowpo', text: serializeProject(app.docs[source]) });
     const b = Object.keys(state().assets!).find((id) => id !== a)!;
     const before = look(state(), b);
     expect(before.id.startsWith(`${b}~`)).toBe(true);
     expect(before.texture.startsWith(`${b}~`)).toBe(true);
 
-    files['C:/a.tessel'] = changed(files['C:/a.tessel']);
+    files['C:/a.lowpo'] = changed(files['C:/a.lowpo']);
     await run('asset.reload', { asset: a });
     expect(look(state(), a).color).toBe('#ff0000');
     expect(look(state(), b)).toEqual(before);
 
-    files['C:/a.tessel'] = changed(files['C:/a.tessel'], true);
+    files['C:/a.lowpo'] = changed(files['C:/a.lowpo'], true);
     await run('asset.reload', { asset: a });
     expect(look(state(), b)).toEqual(before);
     expect(look(parseProject(serializeProject(doc())).state, b)).toEqual(before);
@@ -108,14 +108,14 @@ describe('assets that arrive own their materials and textures', () => {
     await run('material.update', { id: steel, maps: { roughness: texture } });
     const cube = (await run('scene.add_primitive', { type: 'cube', materialId: steel })).id;
     await run('document.new', {});
-    const a = (await run('asset.define', { path: 'C:/a.tessel' })).id;
+    const a = (await run('asset.define', { path: 'C:/a.lowpo' })).id;
     const result = await run('scene.paste_from', { fromDocumentId: source, ids: [cube] });
     const material = () => state().materials[state().objects[result.objects[0].id].materialId!];
     expect(material().id).not.toContain('~');
     expect(material().maps.roughness).not.toContain('~');
 
     const before = material();
-    files['C:/a.tessel'] = changed(files['C:/a.tessel'], true);
+    files['C:/a.lowpo'] = changed(files['C:/a.lowpo'], true);
     await run('asset.reload', { asset: a });
     expect(material()).toEqual(before);
     expect(state().textures[before.maps.roughness!].data).toBe(PNG);
@@ -123,7 +123,7 @@ describe('assets that arrive own their materials and textures', () => {
   });
 
   it('keeps the very same material within a document, and uses the placed asset\'s own for an override', async () => {
-    const a = (await run('asset.define', { path: 'C:/a.tessel' })).id;
+    const a = (await run('asset.define', { path: 'C:/a.lowpo' })).id;
     const own = state().assets![a].parts[0].materialId!;
     const cube = (await run('scene.add_primitive', { type: 'cube', materialId: own })).id;
     const count = Object.keys(state().materials).length;
@@ -133,7 +133,7 @@ describe('assets that arrive own their materials and textures', () => {
     const placed = (await run('asset.place', { asset: a, overrides: { '*': own } })).id;
     const source = doc().id;
     await run('document.new', {});
-    await run('asset.define', { path: 'C:/a.tessel' });
+    await run('asset.define', { path: 'C:/a.lowpo' });
     const pasted = await run('scene.paste_from', { fromDocumentId: source, ids: [placed] });
     const copy = state().objects[pasted.objects[0].id];
     expect(copy.asset!.overrides!['*']).toBe(state().assets![copy.asset!.id].parts[0].materialId);
@@ -143,21 +143,21 @@ describe('assets that arrive own their materials and textures', () => {
 
 describe('which asset definition is reused', () => {
   it.each([
-    ['another file', 'C:/a.tessel'],
+    ['another file', 'C:/a.lowpo'],
     ['no file', null],
   ])('does not merge a linked asset into an identical one of %s', async (_name, path) => {
-    files['C:/y.tessel'] = files['C:/a.tessel'];
+    files['C:/y.lowpo'] = files['C:/a.lowpo'];
     const source = doc().id;
-    await run('asset.define', { path: 'C:/y.tessel', name: 'Y' });
+    await run('asset.define', { path: 'C:/y.lowpo', name: 'Y' });
     const placed = (await run('asset.place', { asset: 'Y' })).id;
     await run('document.new', {});
-    await run('asset.define', { path: 'C:/a.tessel', name: 'X' });
+    await run('asset.define', { path: 'C:/a.lowpo', name: 'X' });
     if (path === null) {
       const only = Object.values(state().assets!)[0];
       ctx.set((s) => ({ ...s, docs: { ...s.docs, [s.activeDocId]: { ...doc(), state: { ...state(), assets: { [only.id]: { ...only, path: null } } } } } }));
     }
     await run('scene.paste_from', { fromDocumentId: source, ids: [placed] });
-    expect(Object.values(state().assets!).map((x) => x.path).sort()).toEqual([path, 'C:/y.tessel'].sort());
+    expect(Object.values(state().assets!).map((x) => x.path).sort()).toEqual([path, 'C:/y.lowpo'].sort());
   });
 });
 

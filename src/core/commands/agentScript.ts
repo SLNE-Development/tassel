@@ -17,15 +17,15 @@ export const scriptTimings = { settleMs: 10_000 };
 
 export const JS_API_HINT =
   'JAVASCRIPT runs in a sandboxed Web Worker (no DOM, no network: fetch / XMLHttpRequest / WebSocket / importScripts are removed; killed after timeoutMs) as the body of an async function with these globals: ' +
-  '`args` (the "args" value), `console.log / warn / error` (output is returned and shown in the script console), and `tessel`: ' +
-  '`await tessel.execute(commandIdOrToolName, params)` runs any editor command and returns its result (e.g. tessel.execute("scene_add_primitive", { type: "cube" })); ' +
-  '`tessel.addMesh(spec)` queues one mesh (the params of scene_add_mesh) and `await tessel.flush()` adds all queued meshes in ONE step (also done automatically at the end and before every execute); `await tessel.addMeshes([spec, ...])` adds a list at once and returns the ids - use these for bulk content, they avoid per-object work: 1,000 houses take well under a second; ' +
-  '`await tessel.state()` returns { objects: [{ id, name, groupId, materialId, visible, position, rotation, scale, vertexCount, faceCount, meta }], groups, materials } (no meshes); `await tessel.getObject(idOrName)` returns one object with its mesh; ' +
-  'helpers `tessel.box(w, h, d)` and `tessel.prism(points2d, height)` return { positions, faces } for quick geometry. The value the script returns (JSON) is the "result".';
+  '`args` (the "args" value), `console.log / warn / error` (output is returned and shown in the script console), and `lowpo`: ' +
+  '`await lowpo.execute(commandIdOrToolName, params)` runs any editor command and returns its result (e.g. lowpo.execute("scene_add_primitive", { type: "cube" })); ' +
+  '`lowpo.addMesh(spec)` queues one mesh (the params of scene_add_mesh) and `await lowpo.flush()` adds all queued meshes in ONE step (also done automatically at the end and before every execute); `await lowpo.addMeshes([spec, ...])` adds a list at once and returns the ids - use these for bulk content, they avoid per-object work: 1,000 houses take well under a second; ' +
+  '`await lowpo.state()` returns { objects: [{ id, name, groupId, materialId, visible, position, rotation, scale, vertexCount, faceCount, meta }], groups, materials } (no meshes); `await lowpo.getObject(idOrName)` returns one object with its mesh; ' +
+  'helpers `lowpo.box(w, h, d)` and `lowpo.prism(points2d, height)` return { positions, faces } for quick geometry. The value the script returns (JSON) is the "result".';
 
 export const PYTHON_HINT =
-  'PYTHON runs as a subprocess of the desktop app (python / python3 / py from PATH; check app_capabilities). It talks to Tessel by printing NDJSON lines {"tool": "scene_add_mesh", "params": {...}} to stdout, which Tessel runs in order while the script is running; other output is console text. ' +
-  '`import tessel` gives `tessel.args`, `tessel.call(tool, **params)`, `tessel.add_meshes(items)` (one bulk step) and `tessel.log(...)`. It is one-way: Python cannot read results or the scene (use JavaScript for that).';
+  'PYTHON runs as a subprocess of the desktop app (python / python3 / py from PATH; check app_capabilities). It talks to Lowpo by printing NDJSON lines {"tool": "scene_add_mesh", "params": {...}} to stdout, which Lowpo runs in order while the script is running; other output is console text. ' +
+  '`import lowpo` gives `lowpo.args`, `lowpo.call(tool, **params)`, `lowpo.add_meshes(items)` (one bulk step) and `lowpo.log(...)`. It is one-way: Python cannot read results or the scene (use JavaScript for that).';
 
 function service(ctx: CommandContext): AgentToolsService {
   if (!ctx.services.agent) throw new Error('Scripts need the desktop editor (the agent tools service is not available)');
@@ -49,7 +49,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
       id: 'script.run',
       title: 'Skript ausführen',
       description:
-        'Run a script inside Tessel with access to the scene - generate thousands of objects without sending every vertex through MCP, or build parametric models. ' +
+        'Run a script inside Lowpo with access to the scene - generate thousands of objects without sending every vertex through MCP, or build parametric models. ' +
         '`language` "js" (default) or "python"; the script is `code`, or `file` (an absolute path to a .js / .mjs / .py file). `args` is any JSON value handed to the script. ' +
         JS_API_HINT +
         ' ' +
@@ -86,9 +86,9 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
             result = await agent.runJs(code, p.args ?? null, host, p.timeoutMs);
           } else {
             const python = agent.python;
-            if (!python) throw new Error('Python scripts need the desktop app: Tessel runs them as a python subprocess. Use language "js" instead (it runs inside Tessel).');
+            if (!python) throw new Error('Python scripts need the desktop app: Lowpo runs them as a python subprocess. Use language "js" instead (it runs inside Lowpo).');
             const info = await python.info();
-            if (!info.available) throw new Error('No Python found: Tessel looks for "python", "python3" and "py" on the PATH. Install Python 3 or use language "js" (it runs inside Tessel, no installation needed).');
+            if (!info.available) throw new Error('No Python found: Lowpo looks for "python", "python3" and "py" on the PATH. Install Python 3 or use language "js" (it runs inside Lowpo, no installation needed).');
             if (p.file !== undefined && !/\.py$/i.test(p.file)) throw new Error('A Python file must end in .py');
             // Lines arrive while the script runs; they are run strictly in order.
             let queue: Promise<void> = Promise.resolve();
@@ -152,7 +152,7 @@ export function createScriptCommands(all: () => readonly AnyCommand[]) {
       id: 'app.capabilities',
       title: 'Fähigkeiten abfragen',
       description:
-        'What this Tessel can do, to check before a task that the tools it needs exist: { version, tools (every MCP tool name: editor commands and native tools), toolCount, features: { feature: true/false }, documentFormats }. ' +
+        'What this Lowpo can do, to check before a task that the tools it needs exist: { version, tools (every MCP tool name: editor commands and native tools), toolCount, features: { feature: true/false }, documentFormats }. ' +
         'Features: viewport, contactSheets, saveTo, survey, scriptJs, scriptPython (a python executable was found), pythonVersion, renderer (path tracer), fonts, bake, meta, groupSync, sceneCheck, visibleObjects, validateReferences. Changes nothing.',
       params: z.object({}),
       history: false,

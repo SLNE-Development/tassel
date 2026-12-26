@@ -2,7 +2,7 @@
 //
 // A model may name a parent ("block/cube_all", "mymod:item/base", "item/generated"); the game merges the
 // chain: texture variables (children win), elements of the nearest model that has any, display per context.
-// Tessel keeps the parent as a reference (exported unchanged) and can additionally take a snapshot of what
+// Lowpo keeps the parent as a reference (exported unchanged) and can additionally take a snapshot of what
 // the chain provides (`JavaModelSettings.inherited`), which the viewport shows read-only and which
 // `mergeInherited` turns into the model's own elements and textures.
 //

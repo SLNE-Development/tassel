@@ -856,7 +856,7 @@ fn saved_result(result: &Value, whole: bool, budget: &mut usize) -> Option<Value
 
 async fn write_checkpoint(path: &str, total: usize, next: usize, reached: usize, failed: &BTreeSet<usize>, results: &Map<String, Value>) {
   let content = json!({
-    "note": "Written by Tessel while a batch runs. Run the batch again with resumeFrom to continue; commands that succeeded are not repeated, and references to earlier commands use these results.",
+    "note": "Written by Lowpo while a batch runs. Run the batch again with resumeFrom to continue; commands that succeeded are not repeated, and references to earlier commands use these results.",
     "total": total,
     "resumeFrom": next,
     "reached": reached,

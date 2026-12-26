@@ -234,8 +234,8 @@ describe('execute with documentId', () => {
     expect((await run('document.serialize', { id: visible }, background)).id).toBe(visible);
     await run('scene.add_primitive', { type: 'cube' }, background);
     expect(docOf(background).dirty).toBe(true);
-    await run('document.mark_saved', { filePath: 'C:/x/back.tessel' }, background);
-    expect(docOf(background)).toMatchObject({ dirty: false, filePath: 'C:/x/back.tessel' });
+    await run('document.mark_saved', { filePath: 'C:/x/back.lowpo' }, background);
+    expect(docOf(background)).toMatchObject({ dirty: false, filePath: 'C:/x/back.lowpo' });
     expect(docOf(visible).filePath).toBeNull();
     await run('document.rename', { name: 'Renamed' }, background);
     expect(docOf(background).name).toBe('Renamed');
@@ -429,11 +429,11 @@ describe('app.get_state with documentId', () => {
 
 describe('app.get_state and document.list', () => {
   it('describe every open document', async () => {
-    await run('document.mark_saved', { id: background, filePath: 'C:/x/back.tessel' });
+    await run('document.mark_saved', { id: background, filePath: 'C:/x/back.lowpo' });
     await run('scene.add_primitive', { type: 'cube' }, background);
     await run('group.create', { ids: [], name: 'Empty group' }, background);
     const expected = [
-      { id: background, name: 'Background', format: 'free', objectCount: 1, dirty: true, filePath: 'C:/x/back.tessel', active: false },
+      { id: background, name: 'Background', format: 'free', objectCount: 1, dirty: true, filePath: 'C:/x/back.lowpo', active: false },
       { id: visible, name: 'Visible', format: 'free', objectCount: 1, dirty: true, filePath: null, active: true },
     ];
     const state = await run('app.get_state');

@@ -83,7 +83,7 @@ export function deleteMaterial(id: string): void {
 
 // ---- dragging a material onto an object --------------------------------------------------------------
 
-export const MATERIAL_MIME = 'application/x-tessel-material';
+export const MATERIAL_MIME = 'application/x-lowpo-material';
 
 export const isMaterialDrag = (event: { dataTransfer: DataTransfer | null }): boolean => !!event.dataTransfer && Array.from(event.dataTransfer.types).includes(MATERIAL_MIME);
 

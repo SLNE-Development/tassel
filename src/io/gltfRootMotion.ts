@@ -1,6 +1,6 @@
 // Root motion of a clip with `rootMotion: 'remove'`: the horizontal movement (X and Z) of the root object since frame 0 is
 // taken out of its translation channel, so the node stays where it is at frame 0 while height (Y) is as animated. What was
-// taken out is returned for `extras.tessel.rootMotion` of the glTF animation, so an engine can read it on its own.
+// taken out is returned for `extras.lowpo.rootMotion` of the glTF animation, so an engine can read it on its own.
 // Only knows one channel: the caller (gltfAnimation.ts) finds the channel of the root node. Pure.
 
 /** The numbers of a translation channel as `writeAnimation` collects them. */

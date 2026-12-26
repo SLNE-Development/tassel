@@ -65,7 +65,7 @@ async function load(params: Record<string, unknown> = {}): Promise<Loaded> {
   return { base64, json, scene: gltf.scene, node: (index) => byIndex.get(index)! };
 }
 
-const documentName = (node: any): string => node.extras?.tessel?.name ?? node.name;
+const documentName = (node: any): string => node.extras?.lowpo?.name ?? node.name;
 function same(a: Matrix4, b: Matrix4, what: string) {
   const size = Math.max(1, ...b.elements.map(Math.abs));
   a.elements.forEach((v, i) => expect(Math.abs(v - b.elements[i]) / size, `${what} [${i}]`).toBeLessThan(1e-6));
@@ -77,14 +77,14 @@ function compareNodes(file: Loaded, s: DocState) {
   const objects = new Map(Object.values(s.objects).map((o) => [o.name, o]));
   const seen = new Set<string>();
   file.json.nodes.forEach((node: any, index: number) => {
-    const kind = node.extras?.tessel?.kind;
+    const kind = node.extras?.lowpo?.kind;
     const { matrixWorld } = file.node(index);
     const name = documentName(node);
     if (kind === 'group') return same(matrixWorld, new Matrix4(), name);
     const obj = objects.get(name);
     if (!obj) return same(matrixWorld, transformMatrix(pieces.get(name)!.transform), name);
     seen.add(name);
-    const split = kind !== 'mesh' && (node.extras?.tessel?.scale || node.children?.some((c: number) => file.json.nodes[c].extras?.tessel?.kind === 'mesh'));
+    const split = kind !== 'mesh' && (node.extras?.lowpo?.scale || node.children?.some((c: number) => file.json.nodes[c].extras?.lowpo?.kind === 'mesh'));
     same(matrixWorld, transformMatrix(split ? { ...obj.transform, scale: [1, 1, 1] } : obj.transform), name);
     // No loader sees a shear: nothing hangs below a scale that is not uniform.
     if (node.children) expect(isUniformScale(node.scale ?? [1, 1, 1]), name).toBe(true);
@@ -144,7 +144,7 @@ describe('parents in glTF files', () => {
     const before = state();
     const file = await load();
     expect(compareNodes(file, before).size).toBe(3);
-    expect(file.json.asset.extras).toEqual({ tessel: { hierarchy: true } });
+    expect(file.json.asset.extras).toEqual({ lowpo: { hierarchy: true } });
     // Group, then the chain; the file has no other nodes.
     expect(file.json.nodes.map((n: any) => [n.name, n.children?.length ?? 0])).toEqual([['Fahrzeuge', 1], ['Panzer', 1], ['Turm', 1], ['Rohr', 0]]);
     expect(file.json.nodes[2].translation).toEqual([0, 2, 0]);
@@ -168,7 +168,7 @@ describe('parents in glTF files', () => {
     compareNodes(file, before);
     expect(file.json.nodes.map((n: any) => n.name).sort()).toEqual(['Kasten', 'Kasten_mesh', 'Rad', 'Schraube']);
     const inner = file.json.nodes.find((n: any) => n.name === 'Kasten_mesh');
-    expect(inner).toMatchObject({ scale: [4, 1, -2], extras: { tessel: { kind: 'mesh', name: 'Kasten' } } });
+    expect(inner).toMatchObject({ scale: [4, 1, -2], extras: { lowpo: { kind: 'mesh', name: 'Kasten' } } });
     const { s } = await reimport(file.base64);
     expect(facts(s)).toEqual(facts(before));
     compareTransforms(before, s);
@@ -224,7 +224,7 @@ describe('parents in glTF files', () => {
     for (const id of ids.slice(1, 4)) await parent(id, ids[0]);
     const before = state();
     const file = await load();
-    const extras = Object.fromEntries(file.json.nodes.map((n: any) => [n.name, n.extras?.tessel]));
+    const extras = Object.fromEntries(file.json.nodes.map((n: any) => [n.name, n.extras?.lowpo]));
     expect(extras).toEqual({ Aussen: { kind: 'group' }, Innen: { kind: 'group' }, 'Nur Kinder': { kind: 'group' }, A: undefined, B: undefined, C: { group: ['Aussen', 'Nur Kinder'] }, D: { group: null }, E: undefined });
     const { s } = await reimport(file.base64);
     expect(facts(s)).toEqual(facts(before));
@@ -391,10 +391,10 @@ describe('names in glTF files', () => {
     expect(file.scene.name).toBe('Scene');
     for (const mesh of file.json.meshes) expect(file.json.meshes.filter((m: any) => m.name === mesh.name)).toHaveLength(1);
     // Objects come before groups, and numbers start at 1 as in three.
-    const objects = file.json.nodes.filter((n: any) => !['group', 'mesh'].includes(n.extras?.tessel?.kind));
+    const objects = file.json.nodes.filter((n: any) => !['group', 'mesh'].includes(n.extras?.lowpo?.kind));
     expect(objects.map(documentName).sort()).toEqual([...odd, 'Kasten'].sort());
     // Names that are unique anyway are not touched.
-    expect(objects.find((n: any) => n.name === 'A_1').extras.tessel.name).toBeUndefined();
+    expect(objects.find((n: any) => n.name === 'A_1').extras.lowpo.name).toBeUndefined();
 
     const scene = await createImporter().import({ format: 'glb', name: 'x.glb', base64: file.base64 });
     expect(scene.objects.map((o) => o.name).sort()).toEqual([...odd, 'Kasten'].sort());
@@ -406,7 +406,7 @@ describe('names in glTF files', () => {
     await run('group.create', { ids: [a], name: '1. Halle' });
     expect(b).toBeTruthy();
     const { json } = await load();
-    expect(json.asset).toEqual({ version: '2.0', generator: 'Tessel' });
+    expect(json.asset).toEqual({ version: '2.0', generator: 'Lowpo' });
     expect(json.scenes).toEqual([{ name: 'Scene', nodes: [0, 2] }]);
     expect(json.nodes).toEqual([
       { name: '1. Halle', children: [1] },
@@ -434,7 +434,7 @@ describe('names in glTF files', () => {
   });
 
   it('believes only names the exporter can have written', () => {
-    const noted = (written: string, name: string, kind?: string) => notedName({ name: written, extras: { tessel: { name, kind } } });
+    const noted = (written: string, name: string, kind?: string) => notedName({ name: written, extras: { lowpo: { name, kind } } });
     expect(['A_1', 'A_23', 'A'].map((written) => noted(written, 'A'))).toEqual(['A', 'A', 'A']);
     expect(['Anker', 'A_b', 'A_1x', 'A_mesh', 'A_'].map((written) => noted(written, 'A'))).toEqual(['', '', '', '', '']);
     expect(['A_mesh', 'A_mesh_1', 'A_mesh1'].map((written) => noted(written, 'A', 'mesh'))).toEqual(['A', 'A', '']);
@@ -446,7 +446,7 @@ describe('names in glTF files', () => {
     expect(a).toBeTruthy();
     const { json } = await load();
     const text = (await run('export.file', { format: 'gltf' })).text;
-    expect(json.nodes[1]).toMatchObject({ name: 'A_1', extras: { tessel: { name: 'A' } } });
+    expect(json.nodes[1]).toMatchObject({ name: 'A_1', extras: { lowpo: { name: 'A' } } });
     const renamed = JSON.parse(text);
     renamed.nodes[1].name = 'Tor';
     const scene = await createImporter().import({ format: 'gltf', name: 'x.gltf', text: JSON.stringify(renamed) });
@@ -536,7 +536,7 @@ describe('import.file hierarchy', () => {
     expect(s.order.filter((id) => s.objects[id].parentId === byName('Teile').id)).toHaveLength(2);
   });
 
-  it('reads a Tessel file with parents as groups on request, with the names of the document', async () => {
+  it('reads a Lowpo file with parents as groups on request, with the names of the document', async () => {
     const [a, b] = [await cube('A', t([0, 0, 0], [0, 0, 0], [1, 2, 1])), await cube('B', t([0, 3, 0]))];
     await parent(b, a);
     const { base64 } = await load();
@@ -576,7 +576,7 @@ describe('import.file hierarchy', () => {
   it('keeps huge scales out of the document, so that it can be saved and opened', async () => {
     const huge = [
       [{ name: 'A', mesh: 0, scale: [1e200, 1e200, 1e200], children: [1] }, { name: 'B', mesh: 0, translation: [1, 0, 0] }],
-      [{ name: 'A', scale: [1e10, 1e10, 1e10], children: [1], extras: { tessel: { scale: [1e308, 1, 1] } } }, { name: 'B', mesh: 0 }],
+      [{ name: 'A', scale: [1e10, 1e10, 1e10], children: [1], extras: { lowpo: { scale: [1e308, 1, 1] } } }, { name: 'B', mesh: 0 }],
       [{ name: 'A', scale: [1e200, 1e200, 1e200], children: [1] }, { name: 'B', mesh: 0, scale: [1e200, 1, 1], translation: [1e200, 0, 0] }, { name: 'C', mesh: 0 }],
     ];
     for (const nodes of huge) {
@@ -589,7 +589,7 @@ describe('import.file hierarchy', () => {
   });
 
   it('keeps the mesh of a node that is marked as a group', async () => {
-    const nodes = [{ name: 'G', mesh: 0, children: [1], extras: { tessel: { kind: 'group' } } }, { name: 'K', mesh: 0 }];
+    const nodes = [{ name: 'G', mesh: 0, children: [1], extras: { lowpo: { kind: 'group' } } }, { name: 'K', mesh: 0 }];
     expect(facts((await importText(foreign(nodes), { hierarchy: 'objects' })).s)).toMatchObject({ G: { faces: 1, group: '' }, K: { faces: 1, parent: 'G' } });
   });
 
@@ -600,7 +600,7 @@ describe('import.file hierarchy', () => {
     delete json.asset.extras;
     expect(facts((await importText(JSON.stringify(json))).s).Kind.parent).toBe('Griff');
     // Changed names alone say nothing about parents.
-    const renamed = foreign([{ name: 'A_1', children: [1], extras: { tessel: { name: 'A' } } }, { name: 'B', mesh: 0 }]);
+    const renamed = foreign([{ name: 'A_1', children: [1], extras: { lowpo: { name: 'A' } } }, { name: 'B', mesh: 0 }]);
     expect((await importText(renamed)).result.groups.map((g: any) => g.name)).toEqual(['A']);
   });
 
@@ -641,7 +641,7 @@ describe('import.file hierarchy', () => {
   });
 
   it('ignores broken notes', async () => {
-    const note = (tessel: unknown) => ({ extras: { tessel } });
+    const note = (lowpo: unknown) => ({ extras: { lowpo } });
     const text = foreign(
       [
         { name: 'P', children: [1, 2, 3], ...note({ kind: 'mesh', scale: [1, 'x', 1], empty: { display: 'kugel', size: -1 } }) },
@@ -649,7 +649,7 @@ describe('import.file hierarchy', () => {
         { name: 'L', mesh: 0, ...note('text') },
         { name: 'M', mesh: 0, ...note({ kind: 'group', group: [] }) },
       ],
-      { asset: { version: '2.0', extras: { tessel: { hierarchy: true } } } },
+      { asset: { version: '2.0', extras: { lowpo: { hierarchy: true } } } },
     );
     const { s } = await importText(text);
     expect(facts(s)).toMatchObject({ P: { empty: { display: 'axes', size: 1 }, parent: null }, K: { parent: 'P', inheritScale: undefined, group: '' }, L: { parent: 'P' }, M: { parent: 'P' } });

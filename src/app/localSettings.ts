@@ -3,14 +3,14 @@ import { z } from 'zod';
 
 // Settings of this installation that are NOT preferences: no command reads or writes them, so neither an MCP
 // client nor a script can reach them (the preferences are in core/preferences.ts and are). They live in
-// localStorage under `tessel.local`.
+// localStorage under `lowpo.local`.
 
-export const LOCAL_KEY = 'tessel.local';
+export const LOCAL_KEY = 'lowpo.local';
 
 export const parentModes = ['ask', 'show', 'merge', 'reference'] as const;
 export type ParentModeSetting = (typeof parentModes)[number];
 
-/** What Tessel shows when it starts without a file handed to it: an empty document, the new-model dialog, or the last project files. */
+/** What Lowpo shows when it starts without a file handed to it: an empty document, the new-model dialog, or the last project files. */
 export const startBehaviours = ['empty', 'newModel', 'recent'] as const;
 export type StartBehaviour = (typeof startBehaviours)[number];
 
@@ -84,7 +84,7 @@ export const useLocal = create<LocalSettings>(() => load());
 
 export const getLocal = (): LocalSettings => useLocal.getState();
 
-/** Writes the fields as one JSON text under `tessel.local`; no entry means the default. */
+/** Writes the fields as one JSON text under `lowpo.local`; no entry means the default. */
 function save(values: LocalSettings): void {
   const own: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(values)) {

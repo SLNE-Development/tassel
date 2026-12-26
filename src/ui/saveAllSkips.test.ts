@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
   },
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => 'C:/a/b.tessel' }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => 'C:/a/b.lowpo' }));
 vi.mock('./toast', () => ({ notifyInfo: vi.fn(), notifySuccess: vi.fn(), notifyError: vi.fn() }));
 
 const { execute, services, useApp } = await import('../app/store');
@@ -45,7 +45,7 @@ beforeEach(() => {
 async function paintedOverNewerFile() {
   const id = (await execute('texture.add_from_library', { location })) as { id: string };
   const doc = activeDoc(useApp.getState());
-  await execute('document.mark_saved', { id: doc.id, filePath: 'C:/a/b.tessel' });
+  await execute('document.mark_saved', { id: doc.id, filePath: 'C:/a/b.lowpo' });
   lib.put(location, NEW);
   useApp.setState((app) => {
     const current = app.docs[doc.id];
@@ -90,7 +90,7 @@ describe('saveAllDocuments with a skipped library painting', () => {
   it('saves a document that changed while saving once more, as before', async () => {
     await execute('scene.add_primitive', { type: 'cube' });
     const id = activeDoc(useApp.getState()).id;
-    await execute('document.mark_saved', { id, filePath: 'C:/a/b.tessel' });
+    await execute('document.mark_saved', { id, filePath: 'C:/a/b.lowpo' });
     await execute('scene.add_primitive', { type: 'cube' });
     expect(useApp.getState().docs[id].dirty).toBe(true);
     let changed = false;

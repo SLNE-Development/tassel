@@ -130,11 +130,11 @@ export const modelImportCommands = [
     id: 'document.convert_models',
     title: 'Modellordner konvertieren',
     description:
-      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "tessel" writes Tessel projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. Sources are taken in path order, and no two of them write the same output in one run: when a later one would (rock.bbmodel and rock.json both become rock.tessel; names that differ only in case count as the same), it is listed under skipped with a reason naming the first source, also with overwrite. .json files that are not models (blockstates, item definitions, lang files) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
+      'Convert every Minecraft Java model (.json) and Blockbench project (.bbmodel) in a folder (with subfolders when recursive) without opening them: target "lowpo" writes Lowpo projects, target "json" writes Minecraft Java model JSON (Blockbench projects that are not Java Block/Item models are skipped). Files go to output (default: next to the source) with the same subfolder structure; existing files are skipped unless overwrite; a source file is never replaced. Sources are taken in path order, and no two of them write the same output in one run: when a later one would (rock.bbmodel and rock.json both become rock.lowpo; names that differ only in case count as the same), it is listed under skipped with a reason naming the first source, also with overwrite. .json files that are not models (blockstates, item definitions, lang files) are skipped. parent: what Java models do with their parent chain (default "reference"; "merge" makes inherited elements their own). Returns { converted: [{ source, output, warnings }], skipped: [{ source, reason }], failed: [{ source, error }] }.',
     params: z.object({
       folder: z.string().min(1),
       output: z.string().min(1).optional(),
-      target: z.enum(['tessel', 'json']).default('tessel'),
+      target: z.enum(['lowpo', 'json']).default('lowpo'),
       recursive: z.boolean().default(true),
       overwrite: z.boolean().default(false),
       parent: z.enum(parentModes).default('reference'),

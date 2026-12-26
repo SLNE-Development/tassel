@@ -1,4 +1,4 @@
-// Blockbench project (.bbmodel, plain JSON) -> a Tessel document. Written from the public description of the
+// Blockbench project (.bbmodel, plain JSON) -> a Lowpo document. Written from the public description of the
 // JSON layout only. java_block projects become Minecraft Java documents (through the Java model importer);
 // every other model format becomes a free document with the group rotations baked into the objects.
 import { defaultMaterial, imageDimensions, replaceUnusableImages } from '../materials';

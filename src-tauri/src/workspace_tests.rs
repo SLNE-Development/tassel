@@ -12,7 +12,7 @@ fn setup(name: &str, identity: bool) -> (TempDir, TempDir, Workspace) {
   let (user_name, email) = if identity { ("Tester", "tester@example.com") } else { ("", "") };
   git_config.set_str("user.name", user_name).unwrap();
   git_config.set_str("user.email", email).unwrap();
-  std::fs::write(project.0.join("chair.tessel"), "{}").unwrap();
+  std::fs::write(project.0.join("chair.lowpo"), "{}").unwrap();
   let store = MemoryStore::default();
   store.set("gho_secret").unwrap();
   let ws = Workspace::new(&config.0, Box::new(store));

@@ -7,7 +7,7 @@ struct Temp(PathBuf);
 
 impl Temp {
   fn new(name: &str) -> Self {
-    let dir = std::env::temp_dir().join(format!("tessel-mcassets-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-mcassets-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     Temp(dir)

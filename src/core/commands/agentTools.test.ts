@@ -212,10 +212,10 @@ describe('script.run', () => {
       code: `
         for (let i = 0; i < 1000; i++) {
           const h = 6 + (i % 4) * 3;
-          tessel.addMesh({ name: 'Haus ' + i, ...tessel.prism([[0, 0], [0, 8], [10, 8], [10, 0]], h), position: [(i % 40) * 14, 0, Math.floor(i / 40) * 12], meta: { kind: 'building' } });
+          lowpo.addMesh({ name: 'Haus ' + i, ...lowpo.prism([[0, 0], [0, 8], [10, 8], [10, 0]], h), position: [(i % 40) * 14, 0, Math.floor(i / 40) * 12], meta: { kind: 'building' } });
         }
         console.log('queued');
-        const s = await tessel.state();
+        const s = await lowpo.state();
         return s.objects.length;
       `,
     });
@@ -228,20 +228,20 @@ describe('script.run', () => {
 
   it('runs commands and reads results', async () => {
     const result = await run('script.run', {
-      code: `const cube = await tessel.execute('scene_add_primitive', { type: 'cube', name: args.name }); const o = await tessel.getObject(cube.id); return o.name;`,
+      code: `const cube = await lowpo.execute('scene_add_primitive', { type: 'cube', name: args.name }); const o = await lowpo.getObject(cube.id); return o.name;`,
       args: { name: 'Würfel' },
     });
     expect(result.result).toBe('Würfel');
   });
 
   it('rolls everything back when the script fails', async () => {
-    await expect(run('script.run', { code: `tessel.addMesh({ name: 'x', ...tessel.box(1, 1, 1) }); await tessel.flush(); console.log('before'); throw new Error('boom');` })).rejects.toThrow(
+    await expect(run('script.run', { code: `lowpo.addMesh({ name: 'x', ...lowpo.box(1, 1, 1) }); await lowpo.flush(); console.log('before'); throw new Error('boom');` })).rejects.toThrow(
       /changes were undone: boom[\s\S]*before/,
     );
     expect(state().order).toHaveLength(0);
     expect(doc().past).toHaveLength(0);
-    await expect(run('script.run', { code: `await tessel.execute('history.undo')` })).rejects.toThrow(/cannot be run from a script/);
-    await expect(run('script.run', { code: `await tessel.execute('script.run', { code: '' })` })).rejects.toThrow(/cannot be run from a script/);
+    await expect(run('script.run', { code: `await lowpo.execute('history.undo')` })).rejects.toThrow(/cannot be run from a script/);
+    await expect(run('script.run', { code: `await lowpo.execute('script.run', { code: '' })` })).rejects.toThrow(/cannot be run from a script/);
   });
 
   it('shadows the global scope', async () => {

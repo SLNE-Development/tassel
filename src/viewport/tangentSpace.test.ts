@@ -6,7 +6,7 @@ const rotation = (x: number, y: number, z: number) => new Matrix4().makeRotation
 const scaling = (x: number, y: number, z: number) => new Matrix4().makeScale(x, y, z);
 const place = (...matrices: Matrix4[]) => matrices.reduce((all, m) => all.multiply(m), new Matrix4());
 
-// A point of a quad facing +z with Tessel's v-up UVs: T = +x (+u), B = +y (+v), w = +1, the normal +z.
+// A point of a quad facing +z with Lowpo's v-up UVs: T = +x (+u), B = +y (+v), w = +1, the normal +z.
 const LOCAL = { tangent: [1, 0, 0, 1], normal: [0, 0, 1] } as const;
 // A view looking at the scene from an angle, so that the check is not an identity in disguise.
 const VIEW = place(rotation(20, -35, 10), new Matrix4().makeTranslation(0.3, -0.2, -4));

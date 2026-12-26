@@ -31,9 +31,9 @@ beforeEach(() => {
 });
 
 /** The hashes of the writer before the animation export: [plain groups, parents and empties, assets and sets]. */
-const BEFORE = ['8bbcbef55134c162', '08a9edc0e2012ed9', 'bded21a430ef8a11'];
+const BEFORE = ['c651e928e356aa32', 'bea5fb33790072f0', '2dd9bf16d7b7aa92'];
 /** The hash of the animated document of `animated()` (glb) as written by the code before bones had keys. */
-const ANIMATED = ['9651e96d8adf154c'];
+const ANIMATED = ['e2c3a0ea06adddf2'];
 
 describe('files without an animation', () => {
   it('writes groups and plain objects as before', async () => {

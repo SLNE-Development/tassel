@@ -67,7 +67,7 @@ export interface AgentToolsService {
   /** Writes a PNG (base64) to an absolute path, creating folders. Rejects with a clear English message. */
   writePng(path: string, base64: string): Promise<void>;
   /**
-   * Runs JavaScript in a sandboxed worker (no DOM, no network) with the `tessel` API (core/agent/script.ts).
+   * Runs JavaScript in a sandboxed worker (no DOM, no network) with the `lowpo` API (core/agent/script.ts).
    * Resolves with the value the script returned; rejects on an error or after `timeoutMs` (the worker is killed).
    */
   runJs?(code: string, args: unknown, handler: ScriptHandler, timeoutMs: number): Promise<unknown>;

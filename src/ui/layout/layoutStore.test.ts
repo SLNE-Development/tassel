@@ -88,12 +88,12 @@ describe('layout store', () => {
   });
 
   it('falls back to the default layout when the stored one is unreadable', async () => {
-    storage.setItem('tessel.layout.v2', '{not json');
+    storage.setItem('lowpo.layout.v2', '{not json');
     const { registerPanel, initLayout, useLayout, model } = await load();
     registerPanel(panel('outliner'));
     initLayout();
     expect(model.isPanelOpen(useLayout.getState().layout, 'outliner')).toBe(true);
-    expect(storage.getItem('tessel.layout.v2.broken')).toBe('{not json');
+    expect(storage.getItem('lowpo.layout.v2.broken')).toBe('{not json');
   });
 
   it('places a panel registered after start-up at its default place', async () => {
@@ -189,7 +189,7 @@ describe('stored layouts', () => {
 });
 
 describe('saving before the window goes', () => {
-  const stored = () => JSON.parse(storage.getItem('tessel.layout.v2') ?? 'null');
+  const stored = () => JSON.parse(storage.getItem('lowpo.layout.v2') ?? 'null');
 
   async function start() {
     const s = await load();
@@ -308,7 +308,7 @@ describe('work areas', () => {
     s.openPanel('history');
     s.showArea('modeling');
     settle();
-    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas)).toEqual(['paint']);
+    expect(Object.keys(JSON.parse(storage.getItem('lowpo.layout.v2')!).areas)).toEqual(['paint']);
   });
 
   it('resets, saves and applies on the area on screen only', async () => {

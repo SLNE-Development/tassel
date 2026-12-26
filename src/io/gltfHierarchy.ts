@@ -1,6 +1,6 @@
 // Reading the nodes of a glTF file as objects with parents, the counterpart of gltfNodes.ts: a node with a mesh
-// becomes an object, a node without one an empty, and nodes below a node its children. Files written by Tessel say in
-// `extras.tessel` which nodes are groups, which only carry the mesh of the node above, and what else a node cannot hold.
+// becomes an object, a node without one an empty, and nodes below a node its children. Files written by Lowpo say in
+// `extras.lowpo` which nodes are groups, which only carry the mesh of the node above, and what else a node cannot hold.
 import { Euler, Matrix4, Quaternion, Vector3, type Mesh, type Object3D } from 'three';
 import { emptyDisplays, type EmptyDisplay, type ImportHierarchy, type ImportedScene, type Transform, type Vec3 } from '../core/types';
 import type { Rig, RigArmature } from './gltfSkinRead';
@@ -16,19 +16,19 @@ const list = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 /** Whether the nodes of the file become objects with parents (true) or groups. */
 export function readsObjects(json: Json, hierarchy: ImportHierarchy = 'auto'): boolean {
   if (hierarchy !== 'auto') return hierarchy === 'objects';
-  if (json.asset?.extras?.tessel?.hierarchy === true || list(json.skins).length > 0 || list(json.animations).length > 0) return true;
+  if (json.asset?.extras?.lowpo?.hierarchy === true || list(json.skins).length > 0 || list(json.animations).length > 0) return true;
   // Other programs may drop what is noted on the file, but keep the notes on nodes. Changed names say nothing about parents.
   return list(json.nodes).some((node) => {
-    const note = node?.extras?.tessel;
+    const note = node?.extras?.lowpo;
     return typeof note === 'object' && note !== null && ['kind', 'empty', 'scale', 'showScale', 'inheritScale', 'group', 'armature', 'bone', 'skinMesh'].some((key) => key in note);
   });
 }
 
 /** The name in the document of a node whose written name had to be changed, unless another application renamed it since. */
 export function notedName(node: Json | undefined): string {
-  const { name, kind } = node?.extras?.tessel ?? {};
+  const { name, kind } = node?.extras?.lowpo ?? {};
   if (typeof name !== 'string' || typeof node?.name !== 'string' || !node.name.startsWith(name)) return '';
-  // Only what the exporter adds, see `TesselNode`.
+  // Only what the exporter adds, see `LowpoNode`.
   return (kind === 'mesh' ? /^_mesh(_\d+)?$/ : /^(_\d+)?$/).test(node.name.slice(name.length)) ? name : '';
 }
 
@@ -70,7 +70,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
   const joints = new Set(list(json.skins).flatMap((skin) => list(skin?.joints) as unknown as number[]));
   const defOf = (node: Object3D): Json => nodes[indexOf(node) ?? -1] ?? {};
   const noteOf = (node: Object3D): Json => {
-    const note = defOf(node).extras?.tessel;
+    const note = defOf(node).extras?.lowpo;
     return typeof note === 'object' && note !== null ? note : {};
   };
 

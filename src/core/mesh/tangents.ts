@@ -7,7 +7,7 @@ import type { TriangleSoup } from './polymesh';
  *
  * Convention (the one glTF and three's attribute path use, checked against the port in three):
  * `xyz` is the unit tangent, the direction of +u; the bitangent is `cross(normal, xyz) * w`, and `w` is
- * +1 or -1. With Tessel's UVs (v up) that bitangent points towards +v, so a normal map's green channel
+ * +1 or -1. With Lowpo's UVs (v up) that bitangent points towards +v, so a normal map's green channel
  * (OpenGL convention, green = up) needs no flip. `w` is the raw sign of the port: three's
  * `computeMikkTSpaceTangents` negates it by default for glTF's v-down UVs, which would give -v here.
  *

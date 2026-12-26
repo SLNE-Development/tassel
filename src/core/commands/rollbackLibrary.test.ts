@@ -46,7 +46,7 @@ describe('saving after a batch changed the library file', () => {
 
   it('does not write the old pixels back after a script failed and its changes were undone', async () => {
     const { t, id } = await open();
-    const code = `await tessel.execute('library.import', { name: 'rock', data: ${JSON.stringify(NEW)}, overwrite: true }); throw new Error('boom');`;
+    const code = `await lowpo.execute('library.import', { name: 'rock', data: ${JSON.stringify(NEW)}, overwrite: true }); throw new Error('boom');`;
     await expect(t.run('script.run', { code })).rejects.toThrow(/boom/);
     expect(file()).toBe(NEW);
     expect(t.state().textures[id].data).toBe(ROCK);

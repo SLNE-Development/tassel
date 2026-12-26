@@ -33,7 +33,7 @@
 }
 
 /*
- * Tessel design tokens. The colours of the current theme (src/core/themes.ts), the density and the font
+ * Lowpo design tokens. The colours of the current theme (src/core/themes.ts), the density and the font
  * are set on <html> from the preferences (src/app/preferences.ts); the values here are those of the
  * Schiefer theme at normal density and only apply until then. --ink is the recessed base (wells, tracks),
  * --panel the shell, --raised hovered and active controls, --overlay menus and dialogs. Scrim and shadow

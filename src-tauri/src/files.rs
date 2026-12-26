@@ -8,13 +8,13 @@ use crate::shares;
 
 mod atomic;
 
-/// The most text a project or other text file may hold, on disk and unpacked. Tessel cannot write
+/// The most text a project or other text file may hold, on disk and unpacked. Lowpo cannot write
 /// more: a project is saved from one JavaScript string, at most 2^29 characters (1.5 GB as UTF-8) in
 /// WebView2 and 2^31 in WebKit, whose project files are nearly all one byte per character.
 pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 fn too_large(max: u64) -> String {
-  format!("its content is larger than {} MB, the most Tessel can open", max / (1024 * 1024))
+  format!("its content is larger than {} MB, the most Lowpo can open", max / (1024 * 1024))
 }
 
 pub async fn read_text(path: &str) -> Result<String, String> {
@@ -36,7 +36,7 @@ async fn read_text_capped(path: &str, max: u64) -> Result<String, String> {
   String::from_utf8(bytes.into_owned()).map_err(|_| format!("Could not read \"{path}\": it is not valid UTF-8 text"))
 }
 
-/// Project files (.tessel) at least this large are written gzip-compressed; smaller ones stay plain JSON text.
+/// Project files (.lowpo) at least this large are written gzip-compressed; smaller ones stay plain JSON text.
 pub const COMPRESS_PROJECT_BYTES: usize = 1024 * 1024;
 
 /// The bytes a project file is written as: the JSON text, gzip-compressed when it is large.
@@ -117,7 +117,7 @@ pub struct LoadedJson<T> {
 /// The error a save returns instead of overwriting a file that could not be read at startup.
 pub fn refuse_if_unreadable(unreadable: &Option<String>, what: &str) -> Result<(), String> {
   match unreadable {
-    Some(reason) => Err(format!("The {what} could not be read at startup ({reason}), so it is not overwritten. Restart Tessel once the file is readable.")),
+    Some(reason) => Err(format!("The {what} could not be read at startup ({reason}), so it is not overwritten. Restart Lowpo once the file is readable.")),
     None => Ok(()),
   }
 }
@@ -410,7 +410,7 @@ pub fn image_info(b: &[u8]) -> Option<(&'static str, u32, u32)> {
 /// The webview may only touch the file types the editor works with, whatever path it is handed
 /// (a document's file path can be set through MCP).
 /// Text files the save dialogs write: projects, glTF, Minecraft models and texture `.mcmeta` files.
-pub const TEXT_EXPORT_EXTENSIONS: [&str; 4] = ["tessel", "gltf", "json", "mcmeta"];
+pub const TEXT_EXPORT_EXTENSIONS: [&str; 4] = ["lowpo", "gltf", "json", "mcmeta"];
 
 fn require_extension(path: &str, allowed: &[&str]) -> Result<(), String> {
   if allowed.contains(&extension(path).as_str()) {
@@ -504,7 +504,7 @@ pub async fn read_java_model_file(path: String) -> Result<serde_json::Value, Str
 }
 
 /// Text files the frontend reads itself: projects and .json models.
-pub const TEXT_READ_EXTENSIONS: [&str; 2] = ["tessel", "json"];
+pub const TEXT_READ_EXTENSIONS: [&str; 2] = ["lowpo", "json"];
 
 #[tauri::command]
 pub async fn read_text_file(path: String) -> Result<String, String> {
@@ -532,7 +532,7 @@ pub async fn read_binary_file(path: String) -> Result<String, String> {
 pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
   // .mcmeta: the animation file Minecraft reads next to an exported texture (`name.png.mcmeta`).
   require_extension(&path, &TEXT_EXPORT_EXTENSIONS)?;
-  if extension(&path) == "tessel" {
+  if extension(&path) == "lowpo" {
     return write_bytes(&path, &encode_project(&contents)).await;
   }
   write_bytes(&path, contents.as_bytes()).await
@@ -556,7 +556,7 @@ pub fn refused_paths(paths: Vec<String>) -> Vec<bool> {
   paths.iter().map(|path| shares.refuses(path)).collect()
 }
 
-/// Modification times (ms since 1970) of .tessel files, null for a file that is missing or unreadable, or on a
+/// Modification times (ms since 1970) of .lowpo files, null for a file that is missing or unreadable, or on a
 /// refused network or device path (not looked at, see `refused_paths`). The editor polls them to reload linked
 /// assets when their file changes.
 #[tauri::command]
@@ -564,7 +564,7 @@ pub async fn project_file_times(paths: Vec<String>) -> Result<Vec<Option<u64>>, 
   let shares = shares::chosen();
   let mut times = Vec::with_capacity(paths.len());
   for path in &paths {
-    require_extension(path, &["tessel"])?;
+    require_extension(path, &["lowpo"])?;
     if shares.refuses(path) {
       times.push(None);
       continue;
@@ -722,13 +722,13 @@ mod tests {
     assert_eq!(&packed[..2], &[0x1f, 0x8b]);
     assert!(packed.len() < big.len() / 10, "{} of {}", packed.len(), big.len());
     assert_eq!(decode_text(&packed).unwrap(), big);
-    let dir = std::env::temp_dir().join(format!("tessel-gzip-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-gzip-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("big.tessel").to_string_lossy().into_owned();
+    let path = dir.join("big.lowpo").to_string_lossy().into_owned();
     std::fs::write(&path, &packed).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     assert_eq!(rt.block_on(read_text(&path)).unwrap(), big);
-    let times = rt.block_on(project_file_times(vec![path.clone(), dir.join("missing.tessel").to_string_lossy().into_owned()])).unwrap();
+    let times = rt.block_on(project_file_times(vec![path.clone(), dir.join("missing.lowpo").to_string_lossy().into_owned()])).unwrap();
     assert!(times[0].is_some() && times[1].is_none());
     assert!(rt.block_on(project_file_times(vec![dir.join("x.png").to_string_lossy().into_owned()])).is_err());
     let _ = std::fs::remove_dir_all(&dir);
@@ -759,7 +759,7 @@ mod tests {
     assert!(require_extension("C:\\pack\\fire.png.mcmeta", &TEXT_EXPORT_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\pack\\fire.png", &TEXT_EXPORT_EXTENSIONS).is_err());
     assert!(require_extension("C:\\a\\b.usdz", &EXPORT_EXTENSIONS).is_ok());
-    assert!(require_extension("C:\\a\\b.TESSEL", &TEXT_READ_EXTENSIONS).is_ok());
+    assert!(require_extension("C:\\a\\b.LOWPO", &TEXT_READ_EXTENSIONS).is_ok());
     assert!(require_extension("C:\\a\\b.exe", &TEXT_READ_EXTENSIONS).is_err());
   }
 
@@ -769,7 +769,7 @@ mod tests {
       assert!(require_extension(palette, &PALETTE_EXTENSIONS).is_ok());
       assert!(require_extension(palette, &TEXT_EXPORT_EXTENSIONS).is_err());
     }
-    for other in ["a.tessel", "a.json", "a.exe"] {
+    for other in ["a.lowpo", "a.json", "a.exe"] {
       assert!(require_extension(other, &PALETTE_EXTENSIONS).is_err());
     }
   }
@@ -778,13 +778,13 @@ mod tests {
   fn palette_files_are_written_and_other_files_refused() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     runtime.block_on(async {
-      let dir = std::env::temp_dir().join(format!("tessel-palette-{}", std::process::id()));
+      let dir = std::env::temp_dir().join(format!("lowpo-palette-{}", std::process::id()));
       let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
 
       write_palette_file(path("a.gpl"), "GIMP Palette\n".into()).await.unwrap();
       assert_eq!(std::fs::read_to_string(dir.join("a.gpl")).unwrap(), "GIMP Palette\n");
-      assert!(write_palette_file(path("a.tessel"), "x".into()).await.is_err());
-      assert!(!dir.join("a.tessel").exists());
+      assert!(write_palette_file(path("a.lowpo"), "x".into()).await.is_err());
+      assert!(!dir.join("a.lowpo").exists());
       std::fs::remove_dir_all(&dir).unwrap();
     });
   }
@@ -839,9 +839,9 @@ mod tests {
   fn linked_files_are_not_read_from_remote_paths() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-      let dir = std::env::temp_dir().join(format!("tessel-linked-{}", std::process::id()));
+      let dir = std::env::temp_dir().join(format!("lowpo-linked-{}", std::process::id()));
       std::fs::create_dir_all(&dir).unwrap();
-      let path = dir.join("a.tessel").to_string_lossy().into_owned();
+      let path = dir.join("a.lowpo").to_string_lossy().into_owned();
       std::fs::write(&path, "{}").unwrap();
       assert_eq!(read_linked_text_file(path.clone()).await.unwrap(), "{}");
       assert!(read_linked_text_file(dir.join("a.exe").to_string_lossy().into_owned()).await.unwrap_err().contains("must end in"));
@@ -907,7 +907,7 @@ mod tests {
   fn java_models_are_read_with_their_textures() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     runtime.block_on(async {
-      let dir = std::env::temp_dir().join(format!("tessel-java-{}", std::process::id()));
+      let dir = std::env::temp_dir().join(format!("lowpo-java-{}", std::process::id()));
       let models = dir.join("assets").join("minecraft").join("models").join("block");
       let textures = dir.join("assets").join("minecraft").join("textures").join("block");
       std::fs::create_dir_all(&models).unwrap();
@@ -950,7 +950,7 @@ mod tests {
   fn obj_side_files_stay_in_the_folder() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     runtime.block_on(async {
-      let dir = std::env::temp_dir().join(format!("tessel-test-{}", std::process::id()));
+      let dir = std::env::temp_dir().join(format!("lowpo-test-{}", std::process::id()));
       let obj = dir.join("out").join("model.obj").to_string_lossy().into_owned();
       let image = |name: &str| SideFile { name: name.into(), base64: "AQID".into() };
 

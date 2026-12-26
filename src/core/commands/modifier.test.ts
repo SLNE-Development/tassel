@@ -414,14 +414,14 @@ describe('project files', () => {
       transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
       mesh: { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2]] },
     };
-    const file = (extra: object) => JSON.stringify({ format: 'tessel', version: 1, name: 'x', objects: [{ ...object, ...extra }] });
+    const file = (extra: object) => JSON.stringify({ format: 'lowpo', version: 1, name: 'x', objects: [{ ...object, ...extra }] });
     expect(parseProject(file({})).state.objects.a).toMatchObject({ modifiers: [], smooth: false });
     const sparse = parseProject(file({ modifiers: [{ id: 'm', type: 'mirror' }, { id: 'b', type: 'boolean' }] })).state.objects.a;
     expect(sparse.modifiers).toEqual([
       { id: 'm', enabled: true, type: 'mirror', axes: { x: true, y: false, z: false }, mergeDistance: 0.001 },
       { id: 'b', enabled: true, type: 'boolean', operation: 'difference', targetId: null },
     ]);
-    expect(() => parseProject(file({ modifiers: [{ id: 'm', type: 'twist' }] }))).toThrow(/Not a valid Tessel file/);
-    expect(() => parseProject(file({ modifiers: [{ id: 'm', type: 'subdivision', levels: 50 }] }))).toThrow(/Not a valid Tessel file/);
+    expect(() => parseProject(file({ modifiers: [{ id: 'm', type: 'twist' }] }))).toThrow(/Not a valid Lowpo file/);
+    expect(() => parseProject(file({ modifiers: [{ id: 'm', type: 'subdivision', levels: 50 }] }))).toThrow(/Not a valid Lowpo file/);
   });
 });

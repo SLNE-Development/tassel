@@ -6,7 +6,7 @@ struct Folder(PathBuf);
 
 impl Folder {
   fn new(name: &str) -> Self {
-    let dir = std::env::temp_dir().join(format!("tessel-atomic-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-atomic-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     Self(dir)
@@ -41,7 +41,7 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[test]
 fn files_are_created_and_replaced_without_leftovers() {
   let dir = Folder::new("plain");
-  let path = dir.0.join("sub").join("a.tessel");
+  let path = dir.0.join("sub").join("a.lowpo");
   save(&path, b"first").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"first");
   save(&path, b"2").unwrap();
@@ -52,7 +52,7 @@ fn files_are_created_and_replaced_without_leftovers() {
 #[test]
 fn a_write_that_fails_half_way_keeps_the_old_file() {
   let dir = Folder::new("half");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let fail = |file: &mut File| {
     file.write_all(b"new")?;
     Err(io::Error::from(io::ErrorKind::StorageFull))
@@ -60,17 +60,17 @@ fn a_write_that_fails_half_way_keeps_the_old_file() {
   let error = write_with(&path, b"new content", fail).unwrap_err();
   assert_eq!(error.kind(), io::ErrorKind::StorageFull);
   assert_eq!(fs::read(&path).unwrap(), b"old content");
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo"]);
 
   // A file that did not exist is not created half.
-  assert!(write_with(&dir.0.join("b.tessel"), b"new content", fail).is_err());
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert!(write_with(&dir.0.join("b.lowpo"), b"new content", fail).is_err());
+  assert_eq!(dir.names(), ["a.lowpo"]);
 }
 
 #[test]
 fn read_only_files_and_folders_as_targets_are_refused() {
   let dir = Folder::new("refused");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let mut permissions = fs::metadata(&path).unwrap().permissions();
   permissions.set_readonly(true);
   fs::set_permissions(&path, permissions.clone()).unwrap();
@@ -81,23 +81,23 @@ fn read_only_files_and_folders_as_targets_are_refused() {
   permissions.set_readonly(false);
   fs::set_permissions(&path, permissions).unwrap();
 
-  fs::create_dir(dir.0.join("b.tessel")).unwrap();
-  let error = save(&dir.0.join("b.tessel"), b"new").unwrap_err();
+  fs::create_dir(dir.0.join("b.lowpo")).unwrap();
+  let error = save(&dir.0.join("b.lowpo"), b"new").unwrap_err();
   assert!(error.contains("it is a folder"), "{error}");
-  assert_eq!(dir.names(), ["a.tessel", "b.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo", "b.lowpo"]);
 }
 
 #[test]
 fn names_near_the_length_limit_and_long_paths_work() {
   let dir = Folder::new("long");
-  let name = format!("{}.tessel", "n".repeat(248));
+  let name = format!("{}.lowpo", "n".repeat(248));
   let path = dir.0.join(&name);
   save(&path, b"first").unwrap();
   save(&path, b"second").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"second");
   assert_eq!(dir.names(), [name]);
 
-  let deep = dir.0.join("d".repeat(120)).join("e".repeat(120)).join("a.tessel");
+  let deep = dir.0.join("d".repeat(120)).join("e".repeat(120)).join("a.lowpo");
   save(&deep, b"first").unwrap();
   save(&deep, b"second").unwrap();
   assert_eq!(fs::read(&deep).unwrap(), b"second");
@@ -106,7 +106,7 @@ fn names_near_the_length_limit_and_long_paths_work() {
 #[test]
 fn writes_at_the_same_time_leave_one_complete_version() {
   let dir = Folder::new("parallel");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   std::thread::scope(|scope| {
     for byte in b'a'..=b'h' {
       let path = &path;
@@ -119,14 +119,14 @@ fn writes_at_the_same_time_leave_one_complete_version() {
   });
   let content = fs::read(&path).unwrap();
   assert!(content.len() == 100_000 && content.iter().all(|b| *b == content[0]));
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo"]);
 }
 
 #[test]
 fn a_dropped_future_still_finishes_the_write() {
   use std::future::Future;
   let dir = Folder::new("dropped");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let text = path.to_string_lossy().into_owned();
   let bytes = vec![b'n'; 4 * 1024 * 1024];
   let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -136,29 +136,29 @@ fn a_dropped_future_still_finishes_the_write() {
     let _ = future.as_mut().poll(&mut context);
   });
   for _ in 0..500 {
-    if dir.names() == ["a.tessel"] && fs::metadata(&path).unwrap().len() == bytes.len() as u64 {
+    if dir.names() == ["a.lowpo"] && fs::metadata(&path).unwrap().len() == bytes.len() as u64 {
       break;
     }
     std::thread::sleep(Duration::from_millis(10));
   }
   assert_eq!(fs::read(&path).unwrap(), bytes);
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo"]);
 }
 
 #[test]
 fn a_hard_link_keeps_the_old_content() {
   let dir = Folder::new("hardlink");
-  let path = dir.old("a.tessel");
-  fs::hard_link(&path, dir.0.join("b.tessel")).unwrap();
+  let path = dir.old("a.lowpo");
+  fs::hard_link(&path, dir.0.join("b.lowpo")).unwrap();
   save(&path, b"new").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"new");
-  assert_eq!(fs::read(dir.0.join("b.tessel")).unwrap(), b"old content");
+  assert_eq!(fs::read(dir.0.join("b.lowpo")).unwrap(), b"old content");
 }
 
 #[test]
 fn a_write_in_place_that_fails_half_way_restores_the_old_file_or_says_so() {
   let dir = Folder::new("in-place-half");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let half = |file: &mut File| {
     file.rewind()?;
     file.write_all(b"a longer")?;
@@ -184,8 +184,8 @@ fn a_write_in_place_that_fails_half_way_restores_the_old_file_or_says_so() {
   assert!(message.ends_with("The file may be incomplete"), "{message}");
 
   let failure = InPlaceError { error: io::Error::from(io::ErrorKind::StorageFull), old_content_intact: false };
-  let message = failure.report(Some(Path::new("kept.tessel-tmp"))).to_string();
-  assert!(message.ends_with("may be incomplete; the complete new version is in \"kept.tessel-tmp\""), "{message}");
+  let message = failure.report(Some(Path::new("kept.lowpo-tmp"))).to_string();
+  assert!(message.ends_with("may be incomplete; the complete new version is in \"kept.lowpo-tmp\""), "{message}");
 }
 
 #[test]
@@ -217,7 +217,7 @@ mod windows {
   #[test]
   fn a_file_shared_for_deleting_is_replaced() {
     let dir = Folder::new("share-all");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let mut holder = hold(&path, SHARE_READ | SHARE_WRITE | SHARE_DELETE);
     save(&path, b"new").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
@@ -225,13 +225,13 @@ mod windows {
     let mut seen = String::new();
     holder.read_to_string(&mut seen).unwrap();
     assert_eq!(seen, "old content");
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn a_file_that_is_let_go_soon_is_replaced() {
     let dir = Folder::new("share-short");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let holder = hold(&path, SHARE_READ);
     let release = std::thread::spawn(move || {
       std::thread::sleep(Duration::from_millis(100));
@@ -240,19 +240,19 @@ mod windows {
     save(&path, b"new").unwrap();
     release.join().unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn a_file_held_without_delete_sharing_is_overwritten_in_place() {
     for (share, content) in [(SHARE_READ | SHARE_WRITE, &b"new"[..]), (SHARE_WRITE, b"a longer new content")] {
       let dir = Folder::new(&format!("share-{share}"));
-      let path = dir.old("a.tessel");
+      let path = dir.old("a.lowpo");
       let holder = hold(&path, share);
       save(&path, content).unwrap();
       drop(holder);
       assert_eq!(fs::read(&path).unwrap(), content);
-      assert_eq!(dir.names(), ["a.tessel"]);
+      assert_eq!(dir.names(), ["a.lowpo"]);
     }
   }
 
@@ -260,20 +260,20 @@ mod windows {
   fn a_file_held_without_write_sharing_is_an_error_and_stays() {
     for share in [0, SHARE_READ, SHARE_READ | SHARE_DELETE] {
       let dir = Folder::new(&format!("locked-{share}"));
-      let path = dir.old("a.tessel");
+      let path = dir.old("a.lowpo");
       let holder = hold(&path, share);
       let error = save(&path, b"new").unwrap_err();
       assert!(error.starts_with("Could not write"), "{error}");
       drop(holder);
       assert_eq!(fs::read(&path).unwrap(), b"old content");
-      assert_eq!(dir.names(), ["a.tessel"]);
+      assert_eq!(dir.names(), ["a.lowpo"]);
     }
   }
 
   #[test]
   fn a_write_in_place_that_cannot_start_keeps_the_old_length() {
     let dir = Folder::new("locked-range");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     // Cannot be replaced, and its bytes are locked: neither writing in place nor restoring works.
     let holder = hold(&path, SHARE_READ | SHARE_WRITE);
     holder.lock().unwrap();
@@ -284,13 +284,13 @@ mod windows {
     // Nothing was written, so the old content is intact and no second version is kept.
     assert!(!error.contains("incomplete"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"old content");
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn a_folder_that_allows_no_new_files_still_saves_existing_ones() {
     let dir = Folder::new("no-new-files");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let user = std::env::var("USERNAME").unwrap();
     let icacls = |args: &[&str]| {
       let output = std::process::Command::new("icacls").arg(&dir.0).args(args).output().unwrap();
@@ -298,13 +298,13 @@ mod windows {
     };
     // WD on a folder: creating files in it.
     icacls(&["/deny", &format!("{user}:(WD)")]);
-    let created = fs::write(dir.0.join("b.tessel"), b"x");
+    let created = fs::write(dir.0.join("b.lowpo"), b"x");
     let saved = save(&path, b"new");
     icacls(&["/remove:d", &user]);
     assert!(created.is_err(), "the folder still allows new files");
     saved.unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   /// Restricts a folder or file to the given rights of the current user, until dropped.
@@ -327,49 +327,49 @@ mod windows {
   #[test]
   fn a_folder_that_allows_creating_but_not_deleting_gets_no_leftovers() {
     let dir = Folder::new("no-delete");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let _rights = Rights::only(&dir.0, "(OI)(CI)(RX,W)");
     assert!(fs::remove_file(&path).is_err(), "the folder still allows deleting");
     save(&path, b"a longer new content").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"a longer new content");
     save(&path, b"new").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
 
-    let created = dir.0.join("b.tessel");
+    let created = dir.0.join("b.lowpo");
     save(&created, b"first").unwrap();
     save(&created, b"second").unwrap();
     assert_eq!(fs::read(&created).unwrap(), b"second");
-    assert_eq!(dir.names(), ["a.tessel", "b.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo", "b.lowpo"]);
 
     // A new file that cannot be filled is not left behind half.
     let fail = |file: &mut File| {
       file.write_all(b"ne")?;
       Err(io::Error::from(io::ErrorKind::StorageFull))
     };
-    let error = write_with(&dir.0.join("c.tessel"), b"new", fail).unwrap_err();
+    let error = write_with(&dir.0.join("c.lowpo"), b"new", fail).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::StorageFull);
-    assert_eq!(dir.names(), ["a.tessel", "b.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo", "b.lowpo"]);
   }
 
   #[test]
   fn a_file_whose_own_list_forbids_deleting_is_written_in_place() {
     // Modify on the folder: files may be deleted only if their own list allows it.
     let dir = Folder::new("file-no-delete");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let _folder = Rights::only(&dir.0, "(OI)(CI)(M)");
     let _file = Rights::only(&path, "(R,W)");
     let before = access_list(&path);
     save(&path, b"new").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
     assert_eq!(access_list(&path), before);
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn a_plain_file_in_an_encrypted_folder_stays_plain() {
     let dir = Folder::new("efs-folder");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let cipher = std::process::Command::new("cipher").arg("/e").arg(&dir.0).output();
     // Not every Windows edition and file system has EFS.
     if !cipher.is_ok_and(|output| output.status.success()) || fs::metadata(&dir.0).unwrap().file_attributes() & 0x4000 == 0 {
@@ -379,13 +379,13 @@ mod windows {
     save(&path, b"new").unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
     assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x4000, 0);
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn hidden_files_stay_hidden_and_keep_their_creation_time() {
     let dir = Folder::new("hidden");
-    let path = dir.0.join("a.tessel");
+    let path = dir.0.join("a.lowpo");
     let mut file = OpenOptions::new().write(true).create_new(true).attributes(0x2).open(&path).unwrap();
     file.write_all(b"old content").unwrap();
     drop(file);
@@ -420,7 +420,7 @@ mod windows {
     ];
     for (name, args) in cases {
       let dir = Folder::new(&format!("acl-{name}"));
-      let path = dir.old("a.tessel");
+      let path = dir.old("a.lowpo");
       let inherited = access_list(&path);
       icacls(&path, &args.iter().map(String::as_str).collect::<Vec<_>>());
       let before = access_list(&path);
@@ -433,7 +433,7 @@ mod windows {
       holder.read_to_string(&mut seen).unwrap();
       assert_eq!(seen, "old content", "{name}");
       assert_eq!(fs::read(&path).unwrap(), b"new");
-      assert_eq!(dir.names(), ["a.tessel"]);
+      assert_eq!(dir.names(), ["a.lowpo"]);
     }
   }
 
@@ -441,7 +441,7 @@ mod windows {
   fn the_new_file_is_restricted_before_it_has_content() {
     let user = std::env::var("USERNAME").unwrap();
     let dir = Folder::new("acl-early");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     icacls(&path, &["/inheritance:r", "/grant:r", &format!("{user}:(F)")]);
     // "name entries" without the path, which differs.
     let entries = |path: &Path| access_list(path).replace(&*path.to_string_lossy(), "").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -458,7 +458,7 @@ mod windows {
   #[test]
   fn inherited_access_stays_inherited() {
     let dir = Folder::new("acl-inherited");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let before = access_list(&path);
     assert!(before.contains("(I)"), "{before}");
     assert!(super::super::access::own_list(&path).unwrap().is_none());
@@ -470,7 +470,7 @@ mod windows {
   fn an_encrypted_file_is_written_in_place() {
     assert!(super::super::is_encrypted(0x4020) && !super::super::is_encrypted(0x20));
     let dir = Folder::new("efs");
-    let path = dir.old("a.tessel");
+    let path = dir.old("a.lowpo");
     let cipher = std::process::Command::new("cipher").arg("/e").arg(&path).output();
     // Not every Windows edition and file system has EFS.
     if !cipher.is_ok_and(|output| output.status.success()) || fs::metadata(&path).unwrap().file_attributes() & 0x4000 == 0 {
@@ -480,22 +480,22 @@ mod windows {
     write_with(&path, b"new", |_| panic!("a plain temporary file was written")).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"new");
     assert_eq!(fs::metadata(&path).unwrap().file_attributes() & 0x4000, 0x4000);
-    assert_eq!(dir.names(), ["a.tessel"]);
+    assert_eq!(dir.names(), ["a.lowpo"]);
   }
 
   #[test]
   fn a_symbolic_link_stays_and_its_file_is_replaced() {
     let dir = Folder::new("symlink");
-    let path = dir.old("real.tessel");
-    let link = dir.0.join("link.tessel");
+    let path = dir.old("real.lowpo");
+    let link = dir.0.join("link.lowpo");
     // Needs developer mode or administrator rights.
-    if std::os::windows::fs::symlink_file("real.tessel", &link).is_err() {
+    if std::os::windows::fs::symlink_file("real.lowpo", &link).is_err() {
       return;
     }
     save(&link, b"new").unwrap();
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert_eq!(fs::read(&path).unwrap(), b"new");
-    assert_eq!(dir.names(), ["link.tessel", "real.tessel"]);
+    assert_eq!(dir.names(), ["link.lowpo", "real.lowpo"]);
   }
 }
 
@@ -503,32 +503,32 @@ mod windows {
 #[test]
 fn verbatim_and_device_spellings_of_a_path_can_be_written() {
   let dir = Folder::new("spellings");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let verbatim = fs::canonicalize(&path).unwrap();
   save(&verbatim, b"verbatim").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"verbatim");
   let device = crate::testing::refused_spelling(&path.to_string_lossy());
   save(Path::new(&device), b"device").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"device");
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo"]);
 }
 
 #[test]
 fn a_new_file_is_written_complete_and_leaves_no_temporary_file() {
   let dir = Folder::new("new-file");
-  let path = dir.0.join("new.tessel");
+  let path = dir.0.join("new.lowpo");
   write_new(&path, b"first").unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"first");
-  assert_eq!(dir.names(), ["new.tessel"]);
+  assert_eq!(dir.names(), ["new.lowpo"]);
 }
 
 #[test]
 fn a_new_file_never_replaces_an_existing_one() {
   let dir = Folder::new("new-file-exists");
-  let path = dir.old("a.tessel");
+  let path = dir.old("a.lowpo");
   let error = write_new(&path, b"new").unwrap_err();
   assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
   assert_eq!(fs::read(&path).unwrap(), b"old content");
-  assert_eq!(dir.names(), ["a.tessel"]);
+  assert_eq!(dir.names(), ["a.lowpo"]);
 }
 

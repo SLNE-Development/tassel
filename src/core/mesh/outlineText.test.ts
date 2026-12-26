@@ -181,7 +181,7 @@ describe('text layout with a font', () => {
   });
 
   it('extrudes from z = 0 to the depth', () => {
-    const b = box(createOutlineText('Tessel', arial, { size: 0.3, depth: 0.02 }).mesh);
+    const b = box(createOutlineText('Lessee', arial, { size: 0.3, depth: 0.02 }).mesh);
     expect(b.min[2]).toBe(0);
     expect(b.max[2]).toBe(0.02);
     const defaults = box(createOutlineText('H', arial).mesh);
@@ -260,7 +260,7 @@ describe('text layout with a font', () => {
   });
 
   it('keeps a typical word at a reasonable polygon count', () => {
-    const { mesh } = createOutlineText('Tessel', arial, { size: 1, depth: 0.1 });
+    const { mesh } = createOutlineText('Lessee', arial, { size: 1, depth: 0.1 });
     expect(pieces(mesh)).toBe(6);
     expect(mesh.faces.length).toBeGreaterThan(300);
     expect(mesh.faces.length).toBeLessThan(2500);

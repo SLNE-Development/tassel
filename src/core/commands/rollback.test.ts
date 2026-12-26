@@ -191,7 +191,7 @@ describe('a failing script', () => {
     await t.run('scene.add_primitive', { type: 'cube', name: 'Box' });
     await t.run('asset.define', { name: 'Crate', fromIds: ['Box'] });
     const before = t.app();
-    await expect(t.run('script.run', { code: `await tessel.execute('asset.open', { asset: 'Crate' }); throw new Error('boom');` })).rejects.toThrow(/boom/);
+    await expect(t.run('script.run', { code: `await lowpo.execute('asset.open', { asset: 'Crate' }); throw new Error('boom');` })).rejects.toThrow(/boom/);
     expect(t.app().docOrder).toEqual(before.docOrder);
     expect(t.app().activeDocId).toBe(before.activeDocId);
     expect(t.state()).toBe(before.docs[before.activeDocId].state);
@@ -206,13 +206,13 @@ describe('a failing script', () => {
     await t.run('document.new', { name: 'Second', format: 'minecraft_java' });
     await t.run('texture.add_from_library', { location: 'block/rock' });
     lib.put('minecraft:block/rock', png(2));
-    await expect(t.run('script.run', { code: `await tessel.execute('library.refresh'); throw new Error('boom');` })).rejects.toThrow(/boom/);
+    await expect(t.run('script.run', { code: `await lowpo.execute('library.refresh'); throw new Error('boom');` })).rejects.toThrow(/boom/);
     expect(t.app().docs[first].state.textures[texture].data).toBe(png(2));
   });
 
   it('takes back a failed command the script caught', async () => {
     const t = testApp({ agent, textureLibrary: (await withRock()).service });
-    await t.run('script.run', { code: `try { await tessel.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}` });
+    await t.run('script.run', { code: `try { await lowpo.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}` });
     expect(t.state().textures).toEqual({});
   });
 });
@@ -259,7 +259,7 @@ describe('a failed command does not take back what was written after it', () => 
       script.catch(() => {});
       return new Promise((_, reject) => (timeOut = () => reject(new Error('timed out'))));
     });
-    const run = t.run('script.run', { code: `await tessel.execute('library.link_all');` });
+    const run = t.run('script.run', { code: `await lowpo.execute('library.link_all');` });
     await b.pending;
     timeOut();
     await expect(run).rejects.toThrow(/timed out/);
@@ -276,7 +276,7 @@ describe('a failed command does not take back what was written after it', () => 
     const earlier = scriptTimings.settleMs;
     scriptTimings.settleMs = 20;
     try {
-      await expect(t.run('script.run', { code: `tessel.execute('library.link_all').catch(() => {});` })).rejects.toThrow(/still running/);
+      await expect(t.run('script.run', { code: `lowpo.execute('library.link_all').catch(() => {});` })).rejects.toThrow(/still running/);
     } finally {
       scriptTimings.settleMs = earlier;
     }
@@ -294,10 +294,10 @@ describe('a failed command does not take back what was written after it', () => 
     const { t, b } = await linking(sandbox);
     const run = t.run('script.run', {
       code: `
-        const linking = tessel.execute('library.link_all').catch(() => {});
+        const linking = lowpo.execute('library.link_all').catch(() => {});
         await new Promise((resolve) => setTimeout(resolve, 10));
-        await tessel.execute('cuboid.add', {});
-        await tessel.execute('cuboid.add', {});
+        await lowpo.execute('cuboid.add', {});
+        await lowpo.execute('cuboid.add', {});
         await linking;`,
     });
     await b.pending;
@@ -336,8 +336,8 @@ describe('a failed command does not take back what was written after it', () => 
     await t.run('asset.define', { name: 'Crate', fromIds: ['Box'] });
     const before = t.app();
     const code = `
-      await tessel.execute('asset.open', { asset: 'Crate' });
-      try { await tessel.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}
+      await lowpo.execute('asset.open', { asset: 'Crate' });
+      try { await lowpo.execute('texture.add_from_library', { location: 'block/rock', objects: ['nope'] }); } catch {}
       throw new Error('boom');`;
     await expect(t.run('script.run', { code })).rejects.toThrow(/boom/);
     expect(t.app().docOrder).toEqual(before.docOrder);

@@ -1,5 +1,5 @@
-// glTF has no seams or sharp edges. To keep them across an export and an import into Tessel, the exporter notes
-// them in the primitive's `extras.tessel.edges` (other applications ignore `extras`):
+// glTF has no seams or sharp edges. To keep them across an export and an import into Lowpo, the exporter notes
+// them in the primitive's `extras.lowpo.edges` (other applications ignore `extras`):
 //
 //   { seams?: [a0, b0, a1, b1, ...], sharp?: [...] }  pairs of vertex indices of the primitive (the ones POSITION
 //                                                     and the triangle indices use), one pair per marked edge.

@@ -117,12 +117,12 @@ function FolderField({ value, placeholder, onPick, label }: { value: string; pla
   );
 }
 
-/** File > Import Folder: converts every .json / .bbmodel in a folder to .tessel or Java JSON. */
+/** File > Import Folder: converts every .json / .bbmodel in a folder to .lowpo or Java JSON. */
 function ImportFolderBody() {
   const t = useT().modelImport.folder;
   const [folder, setFolder] = useState('');
   const [output, setOutput] = useState('');
-  const [target, setTarget] = useState<'tessel' | 'json'>('tessel');
+  const [target, setTarget] = useState<'lowpo' | 'json'>('lowpo');
   const [parent, setParent] = useState<ParentMode>('reference');
   const [recursive, setRecursive] = useState(true);
   const [overwrite, setOverwrite] = useState(false);
@@ -154,12 +154,12 @@ function ImportFolderBody() {
           <PickMenu
             label={t.target}
             value={target}
-            placeholder={t.tessel}
+            placeholder={t.lowpo}
             options={[
-              { value: 'tessel', title: t.tessel },
+              { value: 'lowpo', title: t.lowpo },
               { value: 'json', title: t.json },
             ]}
-            onChange={(v) => setTarget(v as 'tessel' | 'json')}
+            onChange={(v) => setTarget(v as 'lowpo' | 'json')}
           />
         </FieldRow>
         <FieldRow title={t.parent}>

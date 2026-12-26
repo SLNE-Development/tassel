@@ -67,7 +67,7 @@ function tagKey(tag: string): string {
  * The key a transaction is stored under: the unique tag of the queue entry that runs the bracket command
  * `command` (the backend's tag of a transaction batch, see ExecuteOptions.transaction), else the `label` param.
  * The param may collide (two batches with the same job id), the tag does not. A command run INSIDE another
- * entry (a script's tessel.execute) is not that entry's bracket call and uses the plain label.
+ * entry (a script's lowpo.execute) is not that entry's bracket call and uses the plain label.
  */
 function keyOf(label: string, command: string): string {
   return running?.tag !== undefined && running.command === command ? tagKey(running.tag) : label;

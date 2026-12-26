@@ -91,7 +91,7 @@ function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean):
   const materials = list(json.materials);
   const materialsWith = (test: (material: Json) => boolean) =>
     materials.flatMap((material, i) => {
-      if (!material || material.extras?.tessel?.noMaterial === true || !test(material)) return [];
+      if (!material || material.extras?.lowpo?.noMaterial === true || !test(material)) return [];
       return [typeof material.name === 'string' && material.name ? material.name : `${fallbackName}_material${i}`];
     });
 
@@ -230,7 +230,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   /** glTF material index -> index in `materials`; null for the stand-in the exporter writes for "no material". */
   const materialOf: (number | null)[] = [];
   for (const [i, material] of list(json.materials).entries()) {
-    if (material.extras?.tessel?.noMaterial === true) {
+    if (material.extras?.lowpo?.noMaterial === true) {
       materialOf.push(null);
       continue;
     }
@@ -342,15 +342,15 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     name: (node) => jsonName(node) || (gltf.parser.associations.get(node)?.nodes === undefined ? jsonName(node.parent) : ''),
     polygons: (node) => {
       const found = gltf.parser.associations.get(node);
-      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.polygons;
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.lowpo?.polygons;
     },
     edgeMarks: (node) => {
       const found = gltf.parser.associations.get(node);
-      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.edges;
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.lowpo?.edges;
     },
     shading: (node) => {
       const found = gltf.parser.associations.get(node);
-      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.shading;
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.lowpo?.shading;
     },
   };
   const tree = convertTree(root, options, walk);

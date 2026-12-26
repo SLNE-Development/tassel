@@ -130,9 +130,9 @@ describe('script.run and other documents', () => {
     await expect(
       runScript({
         code: `
-          await tessel.execute('scene_add_primitive', { type: 'cube', name: 'A' });
-          await tessel.execute('test_open_doc');
-          await tessel.execute('scene_add_primitive', { type: 'cube', name: 'B' });
+          await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'A' });
+          await lowpo.execute('test_open_doc');
+          await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'B' });
           throw new Error('boom');`,
       }),
     ).rejects.toThrow(/boom/);
@@ -145,8 +145,8 @@ describe('script.run and other documents', () => {
     const start = doc().id;
     await runScript({
       code: `
-        await tessel.execute('test_open_doc');
-        await tessel.execute('scene_add_primitive', { type: 'cube', name: 'B' });`,
+        await lowpo.execute('test_open_doc');
+        await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'B' });`,
     });
     expect(names(start)).toEqual(['B']);
     expect(app.docOrder).toHaveLength(2);
@@ -156,19 +156,19 @@ describe('script.run and other documents', () => {
     const other = createDoc('Two');
     app = addDoc(app, other);
     app = { ...app, activeDocId: app.docOrder[0] };
-    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', documentId: '${other.id}' })` })).rejects.toThrow(/scripts cannot target other documents/);
+    await expect(runScript({ code: `await lowpo.execute('scene_add_primitive', { type: 'cube', documentId: '${other.id}' })` })).rejects.toThrow(/scripts cannot target other documents/);
     expect(names(other.id)).toEqual([]);
     // Its own id is fine.
-    await runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'Own', documentId: '${doc().id}' })` });
+    await runScript({ code: `await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'Own', documentId: '${doc().id}' })` });
     expect(names(doc().id)).toEqual(['Own']);
   });
 });
 
 describe('script rollback and the saved state (#123)', () => {
-  const save = `const s = await tessel.execute('document_serialize'); await tessel.execute('document_mark_saved', { filePath: 'a.tessel', revision: s.revision });`;
+  const save = `const s = await lowpo.execute('document_serialize'); await lowpo.execute('document_mark_saved', { filePath: 'a.lowpo', revision: s.revision });`;
   async function saveDoc(): Promise<void> {
     const { revision } = (await runCommand(all.find((c) => c.id === 'document.serialize')!, ctx, {})) as { revision: string };
-    await runCommand(all.find((c) => c.id === 'document.mark_saved')!, ctx, { filePath: 'a.tessel', revision });
+    await runCommand(all.find((c) => c.id === 'document.mark_saved')!, ctx, { filePath: 'a.lowpo', revision });
   }
 
   it('leaves the document unsaved when the script saved it before failing', async () => {
@@ -176,14 +176,14 @@ describe('script rollback and the saved state (#123)', () => {
     await saveDoc();
     expect(doc().dirty).toBe(false);
     const before = doc().state;
-    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'B' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    await expect(runScript({ code: `await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'B' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
     expect(doc().state).toBe(before);
     expect(doc().dirty).toBe(true);
   });
 
   it('leaves the document unsaved when the script saved it for the first time', async () => {
-    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
-    expect(doc().filePath).toBe('a.tessel');
+    await expect(runScript({ code: `await lowpo.execute('scene_add_primitive', { type: 'cube' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    expect(doc().filePath).toBe('a.lowpo');
     expect(doc().dirty).toBe(true);
   });
 
@@ -191,7 +191,7 @@ describe('script rollback and the saved state (#123)', () => {
     const start = doc().id;
     await expect(
       runScript({
-        code: `await tessel.execute('test_open_doc'); await tessel.execute('test_close_start'); throw new Error('boom');`,
+        code: `await lowpo.execute('test_open_doc'); await lowpo.execute('test_close_start'); throw new Error('boom');`,
       }),
     ).rejects.toThrow(/closed/);
     expect(app.docs[start]).toBeUndefined();
@@ -207,9 +207,9 @@ describe('script rollback is limited to the script', () => {
     const two = app.docOrder[1];
     await expect(
       runScript({
-        code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'A' });
-          await tessel.execute('test_open_doc');
-          await tessel.execute('test_user_activity');
+        code: `await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'A' });
+          await lowpo.execute('test_open_doc');
+          await lowpo.execute('test_user_activity');
           throw new Error('boom');`,
       }),
     ).rejects.toThrow(/boom/);
@@ -240,8 +240,8 @@ describe('script.run with commands it did not await', () => {
     try {
       await expect(
         runScript({
-          code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'A' });
-            tessel.execute('test_slow_add').catch(() => {});`,
+          code: `await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'A' });
+            lowpo.execute('test_slow_add').catch(() => {});`,
         }),
       ).rejects.toThrow(/did not await were still running[\s\S]*changes were undone/);
     } finally {
@@ -259,7 +259,7 @@ describe('script.run for a document that is not the visible one', () => {
     const target = createDoc('Target');
     app = { ...addDoc(app, target), activeDocId: visible };
     await expect(
-      runCommandOn(scriptRun, ctx, { code: `await tessel.execute('test_open_doc'); throw new Error('boom');` }, target.id),
+      runCommandOn(scriptRun, ctx, { code: `await lowpo.execute('test_open_doc'); throw new Error('boom');` }, target.id),
     ).rejects.toThrow(/boom/);
     expect(app.docOrder).toEqual([visible, target.id]);
     expect(app.activeDocId).toBe(visible);
@@ -269,7 +269,7 @@ describe('script.run for a document that is not the visible one', () => {
 describe('script.run and a failed command the script caught', () => {
   it('puts the visible tab back when the command opened and activated a document', async () => {
     const start = doc().id;
-    await runScript({ code: `try { await tessel.execute('test_open_then_fail'); } catch {}` });
+    await runScript({ code: `try { await lowpo.execute('test_open_then_fail'); } catch {}` });
     expect(app.docOrder).toEqual([start]);
     expect(app.activeDocId).toBe(start);
   });
@@ -278,7 +278,7 @@ describe('script.run and a failed command the script caught', () => {
     const visible = doc().id;
     const target = createDoc('Target');
     app = { ...addDoc(app, target), activeDocId: visible };
-    await runCommandOn(scriptRun, ctx, { code: `try { await tessel.execute('test_open_then_fail'); } catch {}` }, target.id);
+    await runCommandOn(scriptRun, ctx, { code: `try { await lowpo.execute('test_open_then_fail'); } catch {}` }, target.id);
     expect(app.docOrder).toEqual([visible, target.id]);
     expect(app.activeDocId).toBe(visible);
   });
@@ -287,7 +287,7 @@ describe('script.run and a failed command the script caught', () => {
 describe('script.run after the end (#125)', () => {
   it('does not let a command that is still running change the document after the rollback', async () => {
     const start = doc().id;
-    const run = runScript({ code: `await tessel.execute('test_slow_add')`, timeoutMs: 100 });
+    const run = runScript({ code: `await lowpo.execute('test_slow_add')`, timeoutMs: 100 });
     const outcome = run.then(
       () => 'ok',
       (e: Error) => e.message,

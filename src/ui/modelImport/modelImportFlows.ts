@@ -82,13 +82,13 @@ function afterOpen(result: OpenedResult, asked: boolean): void {
   }
 }
 
-/** Opens model files (.json, .bbmodel) or Tessel projects by path, each in a new tab. */
+/** Opens model files (.json, .bbmodel) or Lowpo projects by path, each in a new tab. */
 export async function openModelPaths(paths: readonly string[]): Promise<void> {
   const mode = rememberedParentMode();
   for (const path of paths) {
     try {
-      if (path.toLowerCase().endsWith('.tessel')) {
-        const name = path.split(/[\\/]/).pop()!.replace(/\.tessel$/i, '');
+      if (path.toLowerCase().endsWith('.lowpo')) {
+        const name = path.split(/[\\/]/).pop()!.replace(/\.lowpo$/i, '');
         await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name });
         continue;
       }
@@ -119,14 +119,14 @@ export async function openDroppedFiles(files: readonly File[]): Promise<void> {
   for (const file of files) {
     const dot = file.name.lastIndexOf('.');
     const stem = dot > 0 ? file.name.slice(0, dot) : file.name;
-    const kind = file.name.toLowerCase().endsWith('.tessel') ? 'tessel' : modelFileKind(file.name);
+    const kind = file.name.toLowerCase().endsWith('.lowpo') ? 'lowpo' : modelFileKind(file.name);
     try {
       if (!kind) {
         notifyInfo(getT().modelImport.dropUnsupported(file.name));
         continue;
       }
       const text = await file.text();
-      if (kind === 'tessel') {
+      if (kind === 'lowpo') {
         await execute('document.load', { json: text, name: stem });
         continue;
       }

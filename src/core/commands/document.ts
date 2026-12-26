@@ -188,7 +188,7 @@ export const documentCommands = [
     internal: true,
     title: 'Dokument serialisieren',
     description:
-      'Return a document as Tessel project JSON text, with a revision token for exactly this state: pass it to document_mark_saved after writing the text to a file. Usually you want the file_save tool instead, which does all of this.',
+      'Return a document as Lowpo project JSON text, with a revision token for exactly this state: pass it to document_mark_saved after writing the text to a file. Usually you want the file_save tool instead, which does all of this.',
     params: z.object({
       id: docIdParam,
       compact: z.boolean().default(false).describe('Meshes and instance transforms as base64 typed arrays (what saved files use; much smaller). document.load reads both forms.'),
@@ -205,7 +205,7 @@ export const documentCommands = [
     id: 'document.load',
     title: 'Dokument laden',
     description:
-      'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
+      'Open Lowpo project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId").',
     params: z.object({
       json: z.string(),
       name: z.string().min(1).optional(),
@@ -249,7 +249,7 @@ export const documentCommands = [
       'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved and lists those textures under unsavedTextures ({ textureId, location, code }, code as in skipped); this is not a change made while saving, so saving again does not help: every later save keeps the document unsaved and lists them again for as long as the texture shows that image, until the image is written with library_save_texture (which writes such a texture anyway), is replaced by the library version, or is changed. Exception, code "sourceUnavailable": reconnect the library source and save again; do not use library_save_texture for it, that would write the image into the project instead of the library file. The project file holds the painting, but the library file replaces it the next time the file is opened unless it was written. A revision that is not known (any more) writes no library file and leaves the document unsaved.',
     params: z.object({
       id: docIdParam,
-      filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .tessel; for any other it asks for a new one.'),
+      filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .lowpo; for any other it asks for a new one.'),
       name: z.string().min(1).optional(),
       revision: z.string().optional().describe('The revision document_serialize returned with the text that was written.'),
     }),

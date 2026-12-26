@@ -141,10 +141,10 @@ pub async fn script_python_info() -> Value {
   }
 }
 
-/// A folder of its own for one run: the `tessel` helper module and, for inline code, the script.
+/// A folder of its own for one run: the `lowpo` helper module and, for inline code, the script.
 fn run_dir(run_id: &str) -> PathBuf {
   let safe: String = run_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
-  std::env::temp_dir().join("tessel-scripts").join(format!("{}-{safe}", std::process::id()))
+  std::env::temp_dir().join("lowpo-scripts").join(format!("{}-{safe}", std::process::id()))
 }
 
 /// What a finished Python run reports.
@@ -183,7 +183,7 @@ pub fn run_python(
       .current_dir(script.parent().unwrap_or(dir))
       .env("PYTHONPATH", python_path)
       .env("PYTHONIOENCODING", "utf-8")
-      .env("TESSEL_ARGS", args_json)
+      .env("LOWPO_ARGS", args_json)
       .stdin(Stdio::null())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped()),
@@ -362,7 +362,7 @@ pub async fn script_run_python(
     .ok_or("No Python 3 found on the PATH (tried python, python3 and py)")?;
   let dir = run_dir(&run_id);
   std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create \"{}\": {e}", dir.display()))?;
-  std::fs::write(dir.join("tessel.py"), module).map_err(|e| e.to_string())?;
+  std::fs::write(dir.join("lowpo.py"), module).map_err(|e| e.to_string())?;
   let script = match (code, file) {
     (Some(code), None) => {
       let path = dir.join("script.py");
@@ -419,7 +419,7 @@ mod tests {
     assert!(is_script_file("/a/b.PY"));
     assert!(is_script_file("x.mjs"));
     assert!(!is_script_file("x.exe"));
-    assert!(!is_script_file("x.tessel"));
+    assert!(!is_script_file("x.lowpo"));
   }
 
   #[test]
@@ -435,9 +435,9 @@ mod tests {
     let Some((python, _)) = find_python() else {
       return;
     };
-    let dir = std::env::temp_dir().join(format!("tessel-python-test-stdout-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-python-test-stdout-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("tessel.py"), "").unwrap();
+    std::fs::write(dir.join("lowpo.py"), "").unwrap();
     let cases = [
       // A byte that is not UTF-8, then a long sleep.
       ("bad.py", "import sys, time\nsys.stdout.buffer.write(b'\\xff\\n')\nsys.stdout.flush()\ntime.sleep(30)\n"),
@@ -501,11 +501,11 @@ mod tests {
     let Some((python, _)) = find_python() else {
       return; // No Python on this machine: nothing to run.
     };
-    let dir = std::env::temp_dir().join(format!("tessel-python-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-python-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("tessel.py"), "import os\nargs = os.environ.get('TESSEL_ARGS')\n").unwrap();
+    std::fs::write(dir.join("lowpo.py"), "import os\nargs = os.environ.get('LOWPO_ARGS')\n").unwrap();
     let script = dir.join("ok.py");
-    std::fs::write(&script, "import tessel\nprint('{\"tool\": \"x\"}')\nprint(tessel.args)\n").unwrap();
+    std::fs::write(&script, "import lowpo\nprint('{\"tool\": \"x\"}')\nprint(lowpo.args)\n").unwrap();
     let mut lines = Vec::new();
     let run = run_python(&python, &dir, &script, "[1,2]", Duration::from_secs(30), |line| lines.push(line)).unwrap();
     assert_eq!(run.exit_code, Some(0));

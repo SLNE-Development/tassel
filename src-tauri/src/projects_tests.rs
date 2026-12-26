@@ -41,12 +41,12 @@ fn a_missing_project_list_is_empty_and_can_be_saved() {
 
 #[test]
 fn relative_paths_cannot_leave_the_project() {
-  assert_eq!(relative_components("models/chair.tessel").unwrap(), ["models", "chair.tessel"]);
-  assert_eq!(relative_components("models\\.\\chair.tessel").unwrap(), ["models", "chair.tessel"]);
+  assert_eq!(relative_components("models/chair.lowpo").unwrap(), ["models", "chair.lowpo"]);
+  assert_eq!(relative_components("models\\.\\chair.lowpo").unwrap(), ["models", "chair.lowpo"]);
   assert_eq!(relative_components("").unwrap(), Vec::<String>::new());
   assert_eq!(relative_components("assets/minecraft/textures/block").unwrap().len(), 4);
   for bad in [
-    "../secret.tessel",
+    "../secret.lowpo",
     "models/../../x.json",
     "..\\x.png",
     "/etc/passwd",
@@ -68,9 +68,9 @@ fn relative_paths_cannot_leave_the_project() {
 fn resolve_stays_inside_the_root() {
   let dir = TempDir::new("projects-resolve");
   std::fs::create_dir_all(dir.0.join("models")).unwrap();
-  let resolved = resolve(&dir.0, "models/new/chair.tessel").unwrap();
+  let resolved = resolve(&dir.0, "models/new/chair.lowpo").unwrap();
   assert!(resolved.starts_with(&dir.0));
-  assert!(resolve(&dir.0, "../outside.tessel").is_err());
+  assert!(resolve(&dir.0, "../outside.lowpo").is_err());
 }
 
 #[cfg(unix)]
@@ -79,18 +79,18 @@ fn symbolic_links_out_of_the_project_are_refused() {
   let dir = TempDir::new("projects-symlink");
   let outside = TempDir::new("projects-symlink-outside");
   std::os::unix::fs::symlink(&outside.0, dir.0.join("link")).unwrap();
-  assert!(resolve(&dir.0, "link/evil.tessel").unwrap_err().contains("leads out"));
+  assert!(resolve(&dir.0, "link/evil.lowpo").unwrap_err().contains("leads out"));
 }
 
 #[test]
 fn absolute_paths_inside_the_project_become_relative() {
   let dir = TempDir::new("projects-relative");
   std::fs::create_dir_all(dir.0.join("models")).unwrap();
-  let inside = dir.0.join("models").join("chair.tessel");
-  assert_eq!(to_relative(&dir.0, &inside.to_string_lossy()).unwrap(), "models/chair.tessel");
-  assert_eq!(to_relative(&dir.0, "models\\chair.tessel").unwrap(), "models/chair.tessel");
+  let inside = dir.0.join("models").join("chair.lowpo");
+  assert_eq!(to_relative(&dir.0, &inside.to_string_lossy()).unwrap(), "models/chair.lowpo");
+  assert_eq!(to_relative(&dir.0, "models\\chair.lowpo").unwrap(), "models/chair.lowpo");
   let outside = TempDir::new("projects-relative-outside");
-  assert!(to_relative(&dir.0, &outside.path("x.tessel")).is_err());
+  assert!(to_relative(&dir.0, &outside.path("x.lowpo")).is_err());
 }
 
 #[test]
@@ -137,11 +137,11 @@ fn files_are_listed_written_renamed_and_read() {
   let dir = TempDir::new("projects-files");
   let root = dir.0.as_path();
   block_on(async {
-    write_bytes(root, "models/chair.tessel", b"{}").await.unwrap();
+    write_bytes(root, "models/chair.lowpo", b"{}").await.unwrap();
     write_bytes(root, "assets/survival/textures/block/oak.png", &[1, 2, 3]).await.unwrap();
     assert!(write_bytes(root, "run.exe", b"").await.unwrap_err().contains("must end in"));
-    assert!(write_bytes(root, "../escape.tessel", b"").await.is_err());
-    assert_eq!(read_text(root, "models/chair.tessel").await.unwrap(), "{}");
+    assert!(write_bytes(root, "../escape.lowpo", b"").await.is_err());
+    assert_eq!(read_text(root, "models/chair.lowpo").await.unwrap(), "{}");
     assert_eq!(read_bytes(root, "assets/survival/textures/block/oak.png").await.unwrap(), [1, 2, 3]);
   });
   std::fs::write(root.join("notes.txt"), "x").unwrap();
@@ -151,24 +151,24 @@ fn files_are_listed_written_renamed_and_read() {
   let names: Vec<&str> = top.iter().map(|e| e.name.as_str()).collect();
   assert_eq!(names, ["assets", "models"], "folders first, hidden and foreign files left out");
   let models = list_dir(root, "models").unwrap();
-  assert_eq!(models[0].path, "models/chair.tessel");
+  assert_eq!(models[0].path, "models/chair.lowpo");
   assert_eq!(models[0].kind, "file");
   assert_eq!(models[0].size, 2);
 
   let (all, truncated) = list_files(root, "").unwrap();
   assert!(!truncated);
   let paths: Vec<&str> = all.iter().map(|e| e.path.as_str()).collect();
-  assert_eq!(paths, ["assets/survival/textures/block/oak.png", "models/chair.tessel"]);
+  assert_eq!(paths, ["assets/survival/textures/block/oak.png", "models/chair.lowpo"]);
 
   create_dir(root, "models/props").unwrap();
   assert!(create_dir(root, "models/props").is_err());
-  rename(root, "models/chair.tessel", "models/props/stool.tessel").unwrap();
-  assert!(root.join("models/props/stool.tessel").is_file());
-  assert!(rename(root, "models/props/stool.tessel", "models/props/stool.exe").is_err());
-  assert!(rename(root, "models/missing.tessel", "models/x.tessel").is_err());
+  rename(root, "models/chair.lowpo", "models/props/stool.lowpo").unwrap();
+  assert!(root.join("models/props/stool.lowpo").is_file());
+  assert!(rename(root, "models/props/stool.lowpo", "models/props/stool.exe").is_err());
+  assert!(rename(root, "models/missing.lowpo", "models/x.lowpo").is_err());
   assert!(rename(root, "", "x").is_err());
   assert!(delete(root, "").is_err());
-  assert!(delete(root, "../x.tessel").is_err());
+  assert!(delete(root, "../x.lowpo").is_err());
 }
 
 #[test]
@@ -176,14 +176,14 @@ fn a_new_file_never_replaces_an_existing_one() {
   let dir = TempDir::new("projects-new-file");
   let root = dir.0.as_path();
   block_on(async {
-    write_new_bytes(root, "models/props/lamp.tessel", b"first").await.unwrap();
-    let error = write_new_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap_err();
+    write_new_bytes(root, "models/props/lamp.lowpo", b"first").await.unwrap();
+    let error = write_new_bytes(root, "models/props/lamp.lowpo", b"second").await.unwrap_err();
     assert!(error.starts_with(EXISTS_MARKER), "{error}");
-    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "first");
+    assert_eq!(read_text(root, "models/props/lamp.lowpo").await.unwrap(), "first");
     let other = write_new_bytes(root, "run.exe", b"").await.unwrap_err();
     assert!(!other.starts_with(EXISTS_MARKER), "{other}");
-    write_bytes(root, "models/props/lamp.tessel", b"second").await.unwrap();
-    assert_eq!(read_text(root, "models/props/lamp.tessel").await.unwrap(), "second");
+    write_bytes(root, "models/props/lamp.lowpo", b"second").await.unwrap();
+    assert_eq!(read_text(root, "models/props/lamp.lowpo").await.unwrap(), "second");
   });
 }
 

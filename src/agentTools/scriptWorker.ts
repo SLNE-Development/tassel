@@ -14,7 +14,7 @@ export type FromWorker =
 const scope = self as unknown as Worker & Record<string, unknown>;
 const post = scope.postMessage.bind(scope) as (message: FromWorker) => void;
 
-// No network, no loading of other code, no further workers: the script only talks to Tessel.
+// No network, no loading of other code, no further workers: the script only talks to Lowpo.
 removeNetworkAccess(scope);
 
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();

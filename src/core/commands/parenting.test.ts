@@ -359,7 +359,7 @@ describe('copies', () => {
     await parent(b, e);
     const text = serializeProject(doc());
     await run('document.new', {});
-    const { objects } = await run('import.file', { name: 'x.tessel', format: 'tessel', text, scale: [3, 1, 1] });
+    const { objects } = await run('import.file', { name: 'x.lowpo', format: 'lowpo', text, scale: [3, 1, 1] });
     expect(obj(objects[1].id).parentId).toBe(objects[0].id);
     expect(obj(objects[0].id).mesh.positions).toEqual([]);
     expect([...localOf(state(), obj(objects[1].id)).position].every(Number.isFinite)).toBe(true);
@@ -372,7 +372,7 @@ describe('Minecraft documents', () => {
     await parent(await cube('B'), e);
     const text = serializeProject(doc());
     await run('document.new', { format: 'minecraft_java' });
-    await run('import.file', { name: 'x.tessel', format: 'tessel', text });
+    await run('import.file', { name: 'x.lowpo', format: 'lowpo', text });
     expect(Object.values(state().objects)).toHaveLength(1);
     expect(Object.values(state().objects).some((o) => 'parentId' in o || 'empty' in o)).toBe(false);
   });

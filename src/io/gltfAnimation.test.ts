@@ -94,7 +94,7 @@ async function load(params: Record<string, unknown> = {}): Promise<Played> {
   };
 }
 
-const documentName = (node: any): string => node.extras?.tessel?.name ?? node.name;
+const documentName = (node: any): string => node.extras?.lowpo?.name ?? node.name;
 const near = (a: Matrix4, b: Matrix4, what: string, tolerance = 1e-4) => a.elements.forEach((v, i) => expect(Math.abs(v - b.elements[i]), `${what} [${i}]`).toBeLessThan(tolerance));
 const scaleOf = (m: Matrix4) => new Vector3().setFromMatrixScale(m);
 
@@ -114,13 +114,13 @@ function compare(file: Played, frames: readonly number[], skip: readonly string[
     const byName = new Map<string, SceneObject>();
     for (const id of flat.order) byName.set(flat.objects[id].name, flat.objects[id]);
     file.json.nodes.forEach((node: any, index: number) => {
-      if (node.mesh === undefined && !node.extras?.tessel?.empty) return;
+      if (node.mesh === undefined && !node.extras?.lowpo?.empty) return;
       const obj = byName.get(documentName(node));
       if (!obj) return;
       const matrix = file.node(index).matrixWorld;
       const what = `${obj.name} at frame ${frame}`;
       if (node.mesh !== undefined && !obj.visible) expect(scaleOf(matrix).length(), what).toBeLessThan(1e-6);
-      else if (node.mesh !== undefined || !node.extras?.tessel?.scale) near(matrix, transformMatrix(obj.transform), what, tolerance);
+      else if (node.mesh !== undefined || !node.extras?.lowpo?.scale) near(matrix, transformMatrix(obj.transform), what, tolerance);
       checked++;
       seen.add(obj.name);
     });
@@ -318,7 +318,7 @@ describe('animated hierarchies', () => {
     const file = await load();
     compare(file, whole(40));
     // The middle object has a child and a world scale that is not uniform at some frame: its scale is on a node of its own.
-    expect(file.json.nodes.some((n: any) => n.extras?.tessel?.kind === 'mesh' && n.extras.tessel.name === 'Mitte')).toBe(true);
+    expect(file.json.nodes.some((n: any) => n.extras?.lowpo?.kind === 'mesh' && n.extras.lowpo.name === 'Mitte')).toBe(true);
   });
 
   it('copes with mirrored and non-uniform parents that move', async () => {
@@ -448,7 +448,7 @@ describe('visibility in glTF files', () => {
     const file = await load();
     compare(file, whole(40));
     // The hierarchy node of the parent has no scale, the one of its mesh has.
-    expect(file.json.nodes.some((n: any) => n.extras?.tessel?.kind === 'mesh' && n.extras.tessel.name === 'Eltern')).toBe(true);
+    expect(file.json.nodes.some((n: any) => n.extras?.lowpo?.kind === 'mesh' && n.extras.lowpo.name === 'Eltern')).toBe(true);
   });
 
   it('writes an object that is hidden at the start and shown by a key, and a hidden one that never is not', async () => {
@@ -459,7 +459,7 @@ describe('visibility in glTF files', () => {
     const file = await load();
     expect(file.json.nodes.map(documentName).sort()).toEqual(['A']);
     // Written with the scale of a hidden object, and the real one in the note.
-    expect(file.json.nodes[0]).toMatchObject({ scale: [0, 0, 0], extras: { tessel: { showScale: [1, 2, 3] } } });
+    expect(file.json.nodes[0]).toMatchObject({ scale: [0, 0, 0], extras: { lowpo: { showScale: [1, 2, 3] } } });
     compare(file, whole(40), ['Nie']);
     // Without animations it is a hidden object like any other.
     await expect(run('export.file', { format: 'glb', animations: false })).rejects.toThrow('Nothing to export');
@@ -528,7 +528,7 @@ describe('assets and instance sets in glTF files', () => {
     const file = await load();
     const pieces = file.json.nodes.filter((n: any) => n.mesh !== undefined);
     expect(pieces).toHaveLength(6);
-    for (const piece of pieces) expect(piece).toMatchObject({ scale: [0, 0, 0], extras: { tessel: { showScale: expect.any(Array) } } });
+    for (const piece of pieces) expect(piece).toMatchObject({ scale: [0, 0, 0], extras: { lowpo: { showScale: expect.any(Array) } } });
     compare(file, whole(40));
     await run('document.new', {});
     await run('import.file', { format: 'glb', name: 'x.glb', base64: file.base64 });

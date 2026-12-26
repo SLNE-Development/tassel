@@ -342,11 +342,11 @@ fn serializes_with_camel_case_keys() {
 }
 
 /// Writes the outline fixture of the frontend tests (`src/core/mesh/fixtures/arial.json`):
-/// `TESSEL_FONT_FIXTURE=<file> cargo test write_frontend_fixture -- --ignored`
+/// `LOWPO_FONT_FIXTURE=<file> cargo test write_frontend_fixture -- --ignored`
 #[test]
 #[ignore]
 fn write_frontend_fixture() {
-  let Ok(path) = std::env::var("TESSEL_FONT_FIXTURE") else { return };
+  let Ok(path) = std::env::var("LOWPO_FONT_FIXTURE") else { return };
   let o = outline(db(), "Arial", false, false, "AVA To Te LT B8iegsl.OH").expect("outline");
   std::fs::write(path, serde_json::to_string(&o).expect("json")).expect("write");
 }

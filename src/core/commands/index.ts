@@ -90,7 +90,7 @@ export const commands: readonly AnyCommand[] = [
   ...appInfoCommands,
   ...generatorCommands,
   ...createValidateCommands(() => commands),
-  // Agent tools (Tessel v2 5.3-5.8): bulk meshes, sync, queries, checks, contact sheets, survey, scripts.
+  // Agent tools (Lowpo v2 5.3-5.8): bulk meshes, sync, queries, checks, contact sheets, survey, scripts.
   ...agentSceneCommands,
   ...agentViewCommands,
   ...createScriptCommands(() => commands),

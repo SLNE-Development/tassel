@@ -12,7 +12,7 @@ describe('dropped files', () => {
     await openDroppedFiles([new File(['{"model":{"type":"minecraft:model","model":"item/gear"}}'], 'gear.json')]);
     expect(Object.keys(useApp.getState().docs)).toEqual(before);
     expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'error', description: 'This file is a Minecraft item definition, which Tessel does not support. Open the model it names (in assets/<namespace>/models) instead.' }),
+      expect.objectContaining({ type: 'error', description: 'This file is a Minecraft item definition, which Lowpo does not support. Open the model it names (in assets/<namespace>/models) instead.' }),
     );
   });
 

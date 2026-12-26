@@ -61,7 +61,7 @@ describe('cuboid elements in general exports', () => {
     ]);
     const json = await glb(t.state());
     const plain = json.materials[1];
-    expect(plain.extras).toEqual({ tessel: { noMaterial: true } });
+    expect(plain.extras).toEqual({ lowpo: { noMaterial: true } });
     expect(plain.alphaMode).toBeUndefined();
     await t.run('cuboid.set_face', { ids: [id], faces: ['north', 'south'], enabled: false });
     expect(collectItems(t.state())).toEqual([]);
@@ -180,7 +180,7 @@ describe('sidedness of exported faces', () => {
     await plane(t, null);
     const json = await glb(t.state());
     expect(sides(json)).toEqual([['Default', false]]);
-    expect(json.materials[0].extras).toEqual({ tessel: { noMaterial: true } });
+    expect(json.materials[0].extras).toEqual({ lowpo: { noMaterial: true } });
     expect(await coplanarPairs(t.state())).toEqual([[false, false]]);
   });
 
@@ -199,7 +199,7 @@ describe('sidedness of exported faces', () => {
       const json = await glb(mixed);
       const used = json.nodes.map((n: { mesh: number }) => json.materials[json.meshes[n.mesh].primitives[0].material]);
       expect(used.map((m: { doubleSided?: boolean }) => m.doubleSided === true)).toEqual(order.map((id) => id === mesh));
-      expect(used.map((m: { extras?: unknown }) => m.extras)).toEqual([{ tessel: { noMaterial: true } }, { tessel: { noMaterial: true } }]);
+      expect(used.map((m: { extras?: unknown }) => m.extras)).toEqual([{ lowpo: { noMaterial: true } }, { lowpo: { noMaterial: true } }]);
     }
   });
 });

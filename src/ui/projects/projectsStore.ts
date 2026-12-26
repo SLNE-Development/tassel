@@ -65,7 +65,7 @@ export interface ProjectsState {
   unsaved: { projectId: string; names: string[]; action: RewriteAction } | null;
 }
 
-const ACTIVE_KEY = 'tessel.projects.active';
+const ACTIVE_KEY = 'lowpo.projects.active';
 
 function stored(key: string): string | null {
   try {
@@ -234,7 +234,7 @@ export async function adoptProject(project: ProjectInfo & { lfs?: boolean }): Pr
 // ---- opening files -------------------------------------------------------------------------------
 
 /**
- * Opens a project file of a kind Tessel has no built-in handling for (e.g. a Minecraft model .json).
+ * Opens a project file of a kind Lowpo has no built-in handling for (e.g. a Minecraft model .json).
  * Other modes register themselves here; the handler gets the project, the relative path and the text
  * or base64 reader. Returning false means "not mine", so the next handler (or the fallback) runs.
  */
@@ -269,7 +269,7 @@ export async function openEntry(path: string): Promise<void> {
       if (await opener({ project, path, absolutePath: file, readText: () => projectsApi.readText(project.id, path) })) return;
     }
     switch (fileKind(name)) {
-      case 'tessel': {
+      case 'lowpo': {
         await openOrActivate(file, () => projectsApi.readText(project.id, path), { name: stemOf(name) });
         return;
       }
@@ -381,12 +381,12 @@ export async function trashEntry(path: string): Promise<void> {
 }
 
 /**
- * Writes the active document as `dir/name.tessel` into the active project; it then belongs to that file.
+ * Writes the active document as `dir/name.lowpo` into the active project; it then belongs to that file.
  * If another file is there already, nothing is written yet: `replace` asks the user first.
  */
 export async function saveIntoProject(dir: string, name: string): Promise<boolean> {
   const project = requireProject();
-  const path = joinPath(dir, withExtension(name.trim(), 'tessel'));
+  const path = joinPath(dir, withExtension(name.trim(), 'lowpo'));
   const current = selectActiveDoc(useApp.getState());
   const ownFile = current.filePath !== null && relativeTo(project.path, current.filePath) === path;
   if (ownFile) {
@@ -549,15 +549,15 @@ export async function agentGit({
   continueWithUnsaved?: boolean;
 }): Promise<{ result: PullResult | string; documents: OpenDocChanges }> {
   // Nothing is awaited between these checks and `busy`: no other operation gets in between.
-  if (get().busy) throw new Error('Nothing was changed: another git operation is running in Tessel. Try again when it has finished.');
+  if (get().busy) throw new Error('Nothing was changed: another git operation is running in Lowpo. Try again when it has finished.');
   const unsaved = projectDocs(project).flatMap(({ doc }) => (doc.dirty ? [doc] : []));
   if (unsaved.length > 0 && !continueWithUnsaved) {
     throw new Error(
       `Nothing was changed: open documents of the project "${project.name}" have unsaved changes: ${listed(unsaved)}. ` +
         'Save them first (file_save with documentId), or pass continueWithUnsaved: true. Then an unsaved document whose ' +
         'file changes is detached from it and stays open with its changes.' +
-        (unsaved.some((doc) => extensionOf(doc.filePath!) !== 'tessel')
-          ? ' file_save only writes .tessel files: a Minecraft model (.json) is written with file_export to its own path ' +
+        (unsaved.some((doc) => extensionOf(doc.filePath!) !== 'lowpo')
+          ? ' file_save only writes .lowpo files: a Minecraft model (.json) is written with file_export to its own path ' +
             'and still counts as unsaved afterwards, so it needs continueWithUnsaved: true.'
           : ''),
     );
@@ -693,8 +693,8 @@ async function followFiles(project: ProjectRef, before: Map<string, string | nul
     }
     // A file that is gone on this branch: the document stays open as it is.
     if (typeof json !== 'string' || !(reloadAll || changed(relative))) continue;
-    // Only .tessel projects can be loaded again; Minecraft files and the like are not.
-    if (extensionOf(relative) !== 'tessel') {
+    // Only .lowpo projects can be loaded again; Minecraft files and the like are not.
+    if (extensionOf(relative) !== 'lowpo') {
       if (changed(relative)) unlink(doc);
       continue;
     }

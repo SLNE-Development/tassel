@@ -146,7 +146,7 @@ export const settingsDe = {
     imageFolder: 'Ordner für Bilder',
     imageFolderHint: 'Hier beginnen die Dialoge zum Speichern von Bildern und Renderings und zum Wählen eines Skins.',
     startup: 'Beim Start',
-    startupHint: 'Was Tessel zeigt, wenn es ohne Datei startet. „Letzte Dokumente“ öffnet bis zu drei der zuletzt gespeicherten oder geöffneten Projekte, die es noch gibt.',
+    startupHint: 'Was Lowpo zeigt, wenn es ohne Datei startet. „Letzte Dokumente“ öffnet bis zu drei der zuletzt gespeicherten oder geöffneten Projekte, die es noch gibt.',
     recentFiles: 'Zuletzt verwendete Projekte',
     recentFilesHint: 'Die Liste, aus der „Letzte Dokumente“ beim Start öffnet. Sie bleibt bei „Alles zurücksetzen“ erhalten und wird nie exportiert.',
     recentCount: (count: number) => (count === 0 ? 'Leer' : count === 1 ? '1 Projekt' : `${count} Projekte`),

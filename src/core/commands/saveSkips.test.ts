@@ -34,7 +34,7 @@ const paint = (t: TestApp, id: string, data: string) =>
 async function save(t: TestApp) {
   const id = t.app().activeDocId;
   const doc = await t.run('document.serialize', { id, compact: true });
-  return t.run('document.mark_saved', { id, filePath: 'C:/p/a.tessel', revision: doc.revision });
+  return t.run('document.mark_saved', { id, filePath: 'C:/p/a.lowpo', revision: doc.revision });
 }
 
 /** A linked texture that is painted while a teammate's pull changed its library file. */
@@ -114,7 +114,7 @@ describe('document.mark_saved with a skipped library painting', () => {
     const id = t.app().activeDocId;
     const doc = await t.run('document.serialize', { id, compact: true });
     await t.run('cuboid.add', { from: [0, 0, 0], to: [8, 8, 8] });
-    const marked = await t.run('document.mark_saved', { id, filePath: 'C:/p/a.tessel', revision: doc.revision });
+    const marked = await t.run('document.mark_saved', { id, filePath: 'C:/p/a.lowpo', revision: doc.revision });
     expect(marked.unsavedChanges).toBe(true);
     expect(marked.unsavedTextures).toBeUndefined();
   });
@@ -131,7 +131,7 @@ describe('document.mark_saved with a revision that is not known', () => {
       await t.run('cuboid.add', { from: [0, 0, 0], to: [i + 1, 1, 1] });
       await t.run('document.serialize', { id: t.app().activeDocId, compact: true });
     }
-    const marked = await t.run('document.mark_saved', { id: t.app().activeDocId, filePath: 'C:/p/a.tessel', revision: doc.revision });
+    const marked = await t.run('document.mark_saved', { id: t.app().activeDocId, filePath: 'C:/p/a.lowpo', revision: doc.revision });
     expect(marked.unsavedChanges).toBe(true);
     expect(marked.library).toBeUndefined();
     expect(lib.files.get(location)!.data).toBe(ROCK);

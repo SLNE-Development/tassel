@@ -144,7 +144,7 @@ describe('format persistence', () => {
   });
 
   it('loads a file without format keys as a free document', () => {
-    const old = JSON.stringify({ format: 'tessel', version: 1, name: 'Old', objects: [] });
+    const old = JSON.stringify({ format: 'lowpo', version: 1, name: 'Old', objects: [] });
     const { state } = parseProject(old);
     expect(docFormat(state)).toBe('free');
     expect(state.java).toBeUndefined();

@@ -4,10 +4,10 @@ import { normalisePath } from '../../core/modelFiles';
 // Pure helpers of the Projects panel: paths inside a project, file kinds and the visible tree rows.
 
 /** What a file in a project is, by extension. */
-export type FileKind = 'tessel' | 'model' | 'image' | 'mesh' | 'data';
+export type FileKind = 'lowpo' | 'model' | 'image' | 'mesh' | 'data';
 
 const kinds: Record<string, FileKind> = {
-  tessel: 'tessel',
+  lowpo: 'lowpo',
   json: 'model',
   png: 'image',
   jpg: 'image',

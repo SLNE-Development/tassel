@@ -96,7 +96,7 @@ export function textureLink(texture: Pick<Texture, 'link' | 'java' | 'name'>): T
 // ---- project configuration ------------------------------------------------------------------------
 
 /** The small config file at the root of a project, shared with the team through git. */
-export const PROJECT_CONFIG_FILE = 'tessel.project.json';
+export const PROJECT_CONFIG_FILE = 'lowpo.project.json';
 
 export interface ProjectTextureConfig {
   /** Namespace new library textures go into, e.g. `surf_textures`; null = ask / `minecraft`. */
@@ -137,7 +137,7 @@ export function parseProjectConfig(text: string | null | undefined): ProjectConf
   return { textures: { defaultNamespace: namespace, defaultFolder: folder } };
 }
 
-/** The config as pretty JSON; other keys of the previous file (e.g. from newer Tessel versions) are kept. */
+/** The config as pretty JSON; other keys of the previous file (e.g. from newer Lowpo versions) are kept. */
 export function serializeProjectConfig(config: ProjectConfig, previous?: string | null): string {
   let base: Record<string, unknown> = {};
   try {
@@ -540,7 +540,7 @@ export function rewriteModelTextures(text: string, from: TextureLink, to: Textur
   return `${bom}${JSON.stringify(next, null, 2)}\n`;
 }
 
-/** A .tessel file whose textures linked to `from` now link to `to`, or null when it has none. */
+/** A .lowpo file whose textures linked to `from` now link to `to`, or null when it has none. */
 export function rewriteProjectLinks(text: string, from: TextureLink, to: TextureLink): string | null {
   let project: { textures?: unknown };
   try {
@@ -581,7 +581,7 @@ export interface TextureLibraryService {
    * project). Optionally its `.mcmeta` text. Returns the entry.
    */
   write(link: TextureLink, data: string, opts?: { source?: string; mcmeta?: string }): Promise<LibraryEntry>;
-  /** Moves a texture file (and its .mcmeta) inside its source; `rewrite` also updates project models and .tessel files. */
+  /** Moves a texture file (and its .mcmeta) inside its source; `rewrite` also updates project models and .lowpo files. */
   move(from: TextureLink, to: TextureLink, opts?: { source?: string; rewrite?: boolean }): Promise<{ entry: LibraryEntry; rewritten: string[] }>;
   reveal(link: TextureLink, opts?: { source?: string }): Promise<void>;
   /** The project's config and the project's source id (null without a project). */

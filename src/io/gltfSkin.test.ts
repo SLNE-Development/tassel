@@ -172,7 +172,7 @@ describe('skins written to glTF', () => {
     const file = await load();
     const skin = file.json.skins[0];
     expect(skin.joints).toHaveLength(3 + 1);
-    expect(skin.extras.tessel.armatureJoint).toBe(3);
+    expect(skin.extras.lowpo.armatureJoint).toBe(3);
     expect(skin.joints[3]).toBe(file.json.skins[0].skeleton);
     expectSame(cornersOf(file.skinned[0]), expectedCorners(state(), mesh));
   });
@@ -200,9 +200,9 @@ describe('skins written to glTF', () => {
     const file = await load();
     expectSame(cornersOf(file.skinned[0]), expectedCorners(state(), mesh));
     // The hierarchy node of the mesh has the transform of the object, the cube hangs on it and stands where it does.
-    const index = file.json.nodes.findIndex((n: any) => n.extras?.tessel?.skinMesh !== undefined);
+    const index = file.json.nodes.findIndex((n: any) => n.extras?.lowpo?.skinMesh !== undefined);
     expect(index).toBeGreaterThan(-1);
-    expect(file.json.nodes[file.json.nodes[index].extras.tessel.skinMesh].skin).toBe(0);
+    expect(file.json.nodes[file.json.nodes[index].extras.lowpo.skinMesh].skin).toBe(0);
     const cube = file.json.nodes.findIndex((n: any) => n.name === 'Hut');
     expect(file.json.nodes[index].children).toContain(cube);
     const world = new Vector3();
@@ -249,7 +249,7 @@ describe('skins written to glTF', () => {
     expect(file.warnings.some((w) => /sheared|shear/.test(w))).toBe(true);
     const names = file.json.nodes.map((n: any) => n.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(file.json.nodes.find((n: any) => n.extras?.tessel?.bone && n.extras.tessel.name === 'Skelett')).toBeDefined();
+    expect(file.json.nodes.find((n: any) => n.extras?.lowpo?.bone && n.extras.lowpo.name === 'Skelett')).toBeDefined();
   });
 });
 

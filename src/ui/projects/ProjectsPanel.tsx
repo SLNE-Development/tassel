@@ -58,7 +58,7 @@ const iconButton =
 const textButton =
   'flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-[calc(12.5px*var(--font-scale))] text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/60';
 
-const kindIcons: Record<FileKind, LucideIcon> = { tessel: Box, model: Braces, image: Image, mesh: Box, data: File };
+const kindIcons: Record<FileKind, LucideIcon> = { lowpo: Box, model: Braces, image: Image, mesh: Box, data: File };
 
 /** Letter and colour of a git status, like other editors show them. */
 const gitMarks: Record<GitFileStatus, { letter: string; className: string }> = {
@@ -306,7 +306,7 @@ export function ProjectsPanel() {
   useEffect(() => {
     void loadProjects();
     void loadAccount();
-    // Files change outside Tessel too (other editors, git): refresh when the window gets the focus back.
+    // Files change outside Lowpo too (other editors, git): refresh when the window gets the focus back.
     const onFocus = () => void refreshTree();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);

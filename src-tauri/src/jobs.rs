@@ -63,11 +63,11 @@ fn openable(path: &str, shares: &shares::Shares) -> Result<(), String> {
   if !shares.refuses(path) {
     return Ok(());
   }
-  Err(format!("\"{path}\" is on a network location Tessel does not open files from. Open it from your file manager."))
+  Err(format!("\"{path}\" is on a network location Lowpo does not open files from. Open it from your file manager."))
 }
 
 /// Opens a file with the program the system uses for it. Not on a refused network path: that program may be
-/// Tessel itself, which takes what it is started with as the user's choice (`shares`).
+/// Lowpo itself, which takes what it is started with as the user's choice (`shares`).
 #[tauri::command]
 pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
   if !Path::new(&path).is_absolute() {

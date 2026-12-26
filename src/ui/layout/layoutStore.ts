@@ -6,7 +6,7 @@ import { getPanel, getPanels, usePanelRegistry, type PanelDef } from './registry
 
 // The current dock layout (one per work area), the user's named layouts, and their persistence.
 
-export const STORAGE_KEY = 'tessel.layout.v2';
+export const STORAGE_KEY = 'lowpo.layout.v2';
 /** Where unreadable stored data is set aside before it is overwritten. */
 export const BROKEN_KEY = `${STORAGE_KEY}.broken`;
 /** Longest name of a saved layout. */

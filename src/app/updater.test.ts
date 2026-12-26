@@ -1,4 +1,4 @@
-// The updater UI state: checks, downloads and the two buttons that close Tessel, against a faked backend.
+// The updater UI state: checks, downloads and the two buttons that close Lowpo, against a faked backend.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppState } from '../core/state';
 import { useApp } from './store';

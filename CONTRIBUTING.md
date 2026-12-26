@@ -1,6 +1,6 @@
-# Contributing to Tessel
+# Contributing to Lowpo
 
-Thanks for helping out! Tessel is a hobby project, so keep changes focused and easy to review.
+Thanks for helping out! Lowpo is a hobby project, so keep changes focused and easy to review.
 
 ## Setup
 
@@ -41,5 +41,5 @@ result with `npm test` and `npx tauri build --debug --no-bundle`.
 
 ## Reporting bugs
 
-Open an issue with the bug report template. Include your OS, the Tessel version, and steps to reproduce. For problems
-with an AI agent driving Tessel over MCP, include the tool calls involved if you can.
+Open an issue with the bug report template. Include your OS, the Lowpo version, and steps to reproduce. For problems
+with an AI agent driving Lowpo over MCP, include the tool calls involved if you can.

@@ -46,7 +46,7 @@ const setPrefs = (changes: Partial<import('../../core/preferences').Preferences>
 describe('exporting settings', () => {
   it('writes every part, and no path, folder or token', () => {
     setPrefs({ minecraftAssets: 'C:/Users/someone/client.jar', previewSkin: 'C:/Users/someone/skin.png', showGrid: false });
-    local.setLocal({ cloneFolder: 'D:/clones', parentMode: 'merge', projectsFolder: 'D:/projects', exportFolder: 'D:/exports', imageFolder: 'D:/images', recentFiles: ['D:/recent.tessel'], startup: 'recent', confirmDelete: true });
+    local.setLocal({ cloneFolder: 'D:/clones', parentMode: 'merge', projectsFolder: 'D:/projects', exportFolder: 'D:/exports', imageFolder: 'D:/images', recentFiles: ['D:/recent.lowpo'], startup: 'recent', confirmDelete: true });
     updater.setUpdateSettings({ channel: 'beta', skipped: '9.9.9' });
     own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
     keymap.setActionKeys('edit.undo', ['Ctrl+Alt+Z']);
@@ -62,7 +62,7 @@ describe('exporting settings', () => {
     expect(data.updates).toEqual({ channel: 'beta', checkOnStart: true });
     expect(data.keymap.keymap['edit.undo']).toEqual(['Ctrl+Alt+Z']);
     expect(data.ownCommands.commands).toEqual([{ title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } }]);
-    expect(text).not.toMatch(/someone|D:\/clones|D:\/projects|D:\/exports|D:\/images|recent\.tessel|token|9\.9\.9/i);
+    expect(text).not.toMatch(/someone|D:\/clones|D:\/projects|D:\/exports|D:\/images|recent\.lowpo|token|9\.9\.9/i);
   });
 
   it('leaves out own commands that run code or take a path, and the keys of own commands', () => {
@@ -122,7 +122,7 @@ describe('importing settings', () => {
   });
 
   it('does not take paths, unknown fields or the folder of a file', () => {
-    const plan = transfer.planImport(file({ preferences: { minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png', future: 1 }, local: { cloneFolder: 'D:/x', projectsFolder: 'D:/p', exportFolder: 'D:/e', imageFolder: 'D:/i', recentFiles: ['D:/r.tessel'], confirmDelete: true } }));
+    const plan = transfer.planImport(file({ preferences: { minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png', future: 1 }, local: { cloneFolder: 'D:/x', projectsFolder: 'D:/p', exportFolder: 'D:/e', imageFolder: 'D:/i', recentFiles: ['D:/r.lowpo'], confirmDelete: true } }));
     const preferences = part(plan, 'preferences');
     expect(preferences.changes).toEqual([]);
     expect(preferences.notes).toEqual([

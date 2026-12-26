@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Tessel",
+  "productName": "Lowpo",
   "version": "../package.json",
-  "identifier": "dev.tessel.editor",
+  "identifier": "dev.lowpo.editor",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Tessel",
+        "title": "Lowpo",
         "width": 1440,
         "height": 900,
         "minWidth": 960,
@@ -41,15 +41,15 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Tessel",
+    "publisher": "Lowpo",
     "shortDescription": "3D editor with MCP integration",
     "fileAssociations": [
       {
-        "ext": ["tessel"],
-        "name": "Tessel Project",
-        "description": "Tessel 3D project",
+        "ext": ["lowpo"],
+        "name": "Lowpo Project",
+        "description": "Lowpo 3D project",
         "role": "Editor",
-        "mimeType": "application/x-tessel"
+        "mimeType": "application/x-lowpo"
       }
     ],
     "windows": {

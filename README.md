@@ -1,6 +1,6 @@
-# Tessel
+# Lowpo
 
-Tessel is a desktop 3D editor for polygon modeling, built with [Tauri](https://tauri.app), TypeScript and
+Lowpo is a desktop 3D editor for polygon modeling, built with [Tauri](https://tauri.app), TypeScript and
 [three.js](https://threejs.org). It ships with an embedded [MCP](https://modelcontextprotocol.io) server, so AI agents
 such as Claude can drive the editor while you watch every change happen live.
 
@@ -14,7 +14,7 @@ such as Claude can drive the editor while you watch every change happen live.
 - **Baking**: normal and ambient occlusion maps
 - **Animation**: keyframes, motion presets, path following, camera orbits and a timeline with playback
 - **Path-traced rendering** for presentation-quality images
-- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (import), USDZ (export), and native `.tessel` projects
+- **Import and export**: glTF/GLB, OBJ, STL, PLY, FBX (import), USDZ (export), and native `.lowpo` projects
 - **MCP server for AI agents**: 150+ tools covering every editor action, batch execution from JSON files, off-screen
   screenshots, and per-document targeting, so an agent can work in a background tab
 
@@ -25,23 +25,23 @@ Download the installer for your system from the
 
 | System  | File                                                     |
 | ------- | -------------------------------------------------------- |
-| Windows | `Tessel_<version>_x64_en-US.msi` or `Tessel_<version>_x64-setup.exe` |
-| macOS   | `Tessel_<version>_universal.dmg` (Apple Silicon and Intel) |
+| Windows | `Lowpo_<version>_x64_en-US.msi` or `Lowpo_<version>_x64-setup.exe` |
+| macOS   | `Lowpo_<version>_universal.dmg` (Apple Silicon and Intel) |
 | Linux   | `.AppImage`, `.deb` or `.rpm`                            |
 
 The builds are not code-signed:
 
 - **Windows**: SmartScreen may warn about an unknown publisher. Click *More info*, then *Run anyway*.
-- **macOS**: Gatekeeper blocks the app on first launch. Right-click Tessel in *Applications*, choose *Open*, and confirm,
-  or run `xattr -dr com.apple.quarantine /Applications/Tessel.app`.
+- **macOS**: Gatekeeper blocks the app on first launch. Right-click Lowpo in *Applications*, choose *Open*, and confirm,
+  or run `xattr -dr com.apple.quarantine /Applications/Lowpo.app`.
 
 ## Connect an AI agent
 
-While Tessel is running, its MCP server listens on `http://127.0.0.1:4737/mcp`. Every request needs the bearer token
-that Tessel generates on first start. Click the MCP indicator in the status bar to copy a ready-made command, for example:
+While Lowpo is running, its MCP server listens on `http://127.0.0.1:4737/mcp`. Every request needs the bearer token
+that Lowpo generates on first start. Click the MCP indicator in the status bar to copy a ready-made command, for example:
 
 ```bash
-claude mcp add --transport http tessel http://127.0.0.1:4737/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http lowpo http://127.0.0.1:4737/mcp --header "Authorization: Bearer <token>"
 ```
 
 ## Build from source

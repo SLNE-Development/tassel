@@ -32,7 +32,7 @@ function within<T>(promise: Promise<T>, ms = 2000): Promise<T> {
 describe('command queue', () => {
   it('lets a script that holds the queue run its own commands without waiting for itself', async () => {
     const script = execute('script.run', {
-      code: "await tessel.execute('scene_add_primitive', { type: 'cube', name: 'Inner' }); await tessel.execute('scene_add_primitive', { type: 'cube', name: 'Inner2' });",
+      code: "await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'Inner' }); await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'Inner2' });",
     });
     // Queued behind the script: runs once the script is done.
     const after = execute('scene.add_primitive', { type: 'cube', name: 'After' });
@@ -41,7 +41,7 @@ describe('command queue', () => {
   });
 
   it('drops a withdrawn entry queued behind a script and goes on with the rest', async () => {
-    const script = execute('script.run', { code: "await tessel.execute('scene_add_primitive', { type: 'cube', name: 'Inner' });" });
+    const script = execute('script.run', { code: "await lowpo.execute('scene_add_primitive', { type: 'cube', name: 'Inner' });" });
     const controller = new AbortController();
     const withdrawn = execute('scene.add_primitive', { type: 'cube', name: 'Late' }, { signal: controller.signal });
     const handled = expect(withdrawn).rejects.toThrow(/withdrawn before it started/);

@@ -1218,7 +1218,7 @@ describe('project files', () => {
 
   it('rejects animations that are not valid', async () => {
     const { a } = await animatedDoc();
-    const invalid = 'Not a valid Tessel file';
+    const invalid = 'Not a valid Lowpo file';
     const key = (patch: Record<string, unknown>) => ({ frame: 0, value: [0, 0, 0], interpolation: 'linear', ...patch });
     const bad: ((animation: Record<string, unknown>) => void)[] = [
       (an) => (an.fps = 0),
@@ -1256,7 +1256,7 @@ describe('project files', () => {
         project.animation.tracks = { [a]: { position: many(MAX_KEYS / 2), rotation: many(MAX_KEYS / 2) }, [b]: { position: many(1) } };
         project.animation.camera = [];
       }),
-    ).toThrow(`Not a valid Tessel file: the animation has ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS} that are allowed`);
+    ).toThrow(`Not a valid Lowpo file: the animation has ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS} that are allowed`);
     const full = reparse((project) => {
       project.animation.tracks = { [a]: { position: many(MAX_KEYS / 2), rotation: many(MAX_KEYS / 2) } };
       project.animation.camera = [];

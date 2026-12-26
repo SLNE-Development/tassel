@@ -69,10 +69,10 @@ describe('saveAllDocuments', () => {
     rename(a, 'Chair');
     rename(c, 'Chair');
     save.mockImplementation(async (_saveAs?: boolean, _notWritten?: unknown, onSavedAsCopy?: (path: string) => void) => {
-      onSavedAsCopy?.(`C:/x/${app().activeDocId}.tessel`);
+      onSavedAsCopy?.(`C:/x/${app().activeDocId}.lowpo`);
       return saveIt();
     });
-    await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved', copies: [`Chair (${a}.tessel)`, `Chair (${c}.tessel)`] });
+    await expect(saveAllDocuments()).resolves.toEqual({ status: 'saved', copies: [`Chair (${a}.lowpo)`, `Chair (${c}.lowpo)`] });
   });
 
   it('saves once more what is still unsaved after a save', async () => {

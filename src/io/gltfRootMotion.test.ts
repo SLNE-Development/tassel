@@ -1,5 +1,5 @@
 // Root motion in the glTF export: a clip with rootMotion "remove" keeps X and Z of the root object at their frame 0 value,
-// height and rotation stay as animated, and the removed movement is written into extras.tessel.rootMotion.
+// height and rotation stay as animated, and the removed movement is written into extras.lowpo.rootMotion.
 // The files are loaded with three's GLTFLoader.
 import { AnimationMixer, LoopOnce, Vector3, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -109,7 +109,7 @@ describe('rootMotion "remove" in the glTF export', () => {
     const q = file.rotation('Body', 20);
     expect(q[1]).toBeCloseTo(Math.sin(Math.PI / 4), 4);
     expect(q[3]).toBeCloseTo(Math.cos(Math.PI / 4), 4);
-    const extra = file.json.animations[0].extras.tessel.rootMotion;
+    const extra = file.json.animations[0].extras.lowpo.rootMotion;
     expect(extra.object).toBe('Body');
     expect(extra.axes).toBe('xz');
     expect(extra.times).toEqual([0, 0.5, 1]);
@@ -154,9 +154,9 @@ describe('rootMotion "remove" in the glTF export', () => {
     const file = await load();
     expect(file.json.animations.map((a: any) => a.name)).toEqual(['Walk', 'Run']);
     expect(file.json.animations[0].extras).toBeUndefined();
-    expect(file.json.animations[1].extras.tessel.rootMotion.offsets).toEqual([[0, 0], [10, 0]]);
-    expect(file.json.animations[1].extras.tessel.rootMotion.interpolation).toBe('LINEAR');
-    expect(typeof file.json.animations[1].extras.tessel.rootMotion.node).toBe('number');
+    expect(file.json.animations[1].extras.lowpo.rootMotion.offsets).toEqual([[0, 0], [10, 0]]);
+    expect(file.json.animations[1].extras.lowpo.rootMotion.interpolation).toBe('LINEAR');
+    expect(typeof file.json.animations[1].extras.lowpo.rootMotion.node).toBe('number');
   });
 
   // The head sits right above the root, so the turn of the root does not swing it sideways.
@@ -190,7 +190,7 @@ describe('rootMotion "remove" in the glTF export', () => {
       expect(p[2]).toBeCloseTo(0, 5);
     }
     expect(file.position('Body', 10)[1]).toBeCloseTo(1, 4);
-    const extra = file.json.animations[0].extras.tessel.rootMotion;
+    const extra = file.json.animations[0].extras.lowpo.rootMotion;
     expect(extra.times.length).toBe(extra.offsets.length);
     expect(extra.offsets[extra.offsets.length - 1]).toEqual([8, 8]);
   });

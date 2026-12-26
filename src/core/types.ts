@@ -327,7 +327,7 @@ export interface AssetPart {
 export interface AssetDef {
   readonly id: string;
   readonly name: string;
-  /** The .tessel file it was read from, or null for an asset made from objects of this document. */
+  /** The .lowpo file it was read from, or null for an asset made from objects of this document. */
   readonly path: string | null;
   readonly tags: readonly string[];
   /** All parts in one mesh (in the asset's own space). Shared by every instance. */
@@ -606,7 +606,7 @@ export interface JavaModelSettings {
    * workspace (core/minecraft/display.ts). Unknown slots and fields are kept verbatim.
    */
   readonly display?: Readonly<Record<string, unknown>>;
-  /** Root keys of an imported model that Tessel does not understand, written back unchanged on export. */
+  /** Root keys of an imported model that Lowpo does not understand, written back unchanged on export. */
   readonly extra?: Readonly<Record<string, unknown>>;
   /**
    * Texture variables whose value is another variable (`"particle": "#all"`) that this model does not define
@@ -834,8 +834,8 @@ export interface ViewportService {
 export const exportFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'usdz', 'json'] as const;
 export type ExportFormat = (typeof exportFormats)[number];
 
-/** `tessel` is a project file whose content is merged into the document; `import.file` reads it itself, without the import service. */
-export const importFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx', 'tessel'] as const;
+/** `lowpo` is a project file whose content is merged into the document; `import.file` reads it itself, without the import service. */
+export const importFormats = ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx', 'lowpo'] as const;
 export type ImportFormat = (typeof importFormats)[number];
 
 /** An exported file: binary formats as base64, text formats as text. OBJ comes with its material library and images. */
@@ -915,7 +915,7 @@ export interface ImportedScene {
    */
   materials: (Omit<Material, 'id' | 'maps'> & { maps: Partial<Record<TextureSlot, number>>; nameOnly?: boolean })[];
   textures: Omit<Texture, 'id'>[];
-  // What only a Tessel project (another document) has; importers of other formats leave it out.
+  // What only a Lowpo project (another document) has; importers of other formats leave it out.
   /** The source's ids of `materials` and `textures`, parallel to them: what asset parts, overrides and faces name. */
   materialKeys?: readonly string[];
   textureKeys?: readonly string[];
@@ -931,7 +931,7 @@ export interface ImportedScene {
 
 /**
  * What the nodes of a glTF file become. `objects`: objects with parents, a node without a mesh an empty. `groups`: nodes
- * above others become groups. `auto`: objects if Tessel wrote the file with parents or empties or if it has skins or
+ * above others become groups. `auto`: objects if Lowpo wrote the file with parents or empties or if it has skins or
  * animations, else groups.
  */
 export const importHierarchies = ['auto', 'objects', 'groups'] as const;
@@ -940,7 +940,7 @@ export type ImportHierarchy = (typeof importHierarchies)[number];
 /** Implemented by src/io, registered at startup. */
 export interface ImportService {
   /** Parses a file. Throws an Error with a clear English message if it cannot be read. */
-  import(file: { format: Exclude<ImportFormat, 'tessel'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
+  import(file: { format: Exclude<ImportFormat, 'lowpo'>; name: string; base64?: string; text?: string; hierarchy?: ImportHierarchy }): Promise<ImportedScene>;
 }
 
 /** One point of a brush stroke: texture coordinates (v up, 0..1) and optional pen pressure (0..1, default 1). */
@@ -1093,7 +1093,7 @@ export interface Services {
   updater?: UpdateService | null;
   /** Agent tools: contact sheets, files, scripts, app info (src/agentTools; core/agent/service.ts). */
   agent?: AgentToolsService | null;
-  /** Reads asset (.tessel) files from disk (src/bridge/assets.ts; fakes in tests). */
+  /** Reads asset (.lowpo) files from disk (src/bridge/assets.ts; fakes in tests). */
   assetFiles?: AssetFileService | null;
   /** The blend preview of two clips in the viewport (src/app/playback.ts); nothing of it is stored. */
   clipPreview?: ClipPreviewService | null;
@@ -1126,6 +1126,6 @@ export interface ClipPreviewService {
 
 /** Disk access for linked assets (core/assets). */
 export interface AssetFileService {
-  /** The text of a .tessel file. Rejects with a clear English message if it cannot be read. */
+  /** The text of a .lowpo file. Rejects with a clear English message if it cannot be read. */
   read(path: string): Promise<string>;
 }

@@ -8,7 +8,7 @@
 //   T = normalize(interpolated tangent),  N = normalize(interpolated normal),
 //   B = normalize(cross(N, T) * w),       decoded normal = normalize(T m.x + B m.y + N m.z),   m = texel * 2 - 1
 //
-// (green is used as it is; Tessel's UVs have v up and B points to +v). T is a unit vector along +u whatever the UV
+// (green is used as it is; Lowpo's UVs have v up and B points to +v). T is a unit vector along +u whatever the UV
 // layout, so a map baked on UVs stretched four times along u shows the same tilt as one on unstretched UVs. T is
 // not exactly perpendicular to N after interpolation, so the frame is not orthonormal: `toTangentSpace` inverts it
 // exactly instead of taking dot products, which is what makes the decoded normal the one that was baked.

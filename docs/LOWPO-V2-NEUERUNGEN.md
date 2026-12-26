@@ -1,6 +1,6 @@
-# Tessel v2 – Neuerungen (Umsetzung von `tessel_v2_anforderungen.md`)
+# Lowpo v2 – Neuerungen (Umsetzung der v2-Anforderungen)
 
-Zum Weitergeben an eine Session, die Tessel über MCP steuert. Konventionen wie bisher (Y oben, Meter, Euler XYZ
+Zum Weitergeben an eine Session, die Lowpo über MCP steuert. Konventionen wie bisher (Y oben, Meter, Euler XYZ
 in Grad, `documentId` an jedem Tool). Jede Funktion hat auch eine UI; die Panels lassen sich über **Ansicht › Panels**
 und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkürzel** (`?`/`F1`) änderbar.
 
@@ -54,8 +54,8 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 - `asset_generate`.
 
 ## 9/10 Dateien, Installation, Updates
-- Kompaktes `.tessel`-Format, ab 1 MB gzip.
-- Installer pro Benutzer ohne Adminrechte, `.tessel`-Verknüpfung, eine Instanz (Doppelklick öffnet im laufenden Tessel).
+- Kompaktes `.lowpo`-Format, ab 1 MB gzip.
+- Installer pro Benutzer ohne Adminrechte, `.lowpo`-Verknüpfung, eine Instanz (Doppelklick öffnet im laufenden Lowpo).
 - Auto-Updater: Prüfung beim Start, Kanal stabil/beta, „Jetzt / Beim nächsten Start / Überspringen“, nie während
   Render/Batch/gesperrtem Dokument, Rollback-Angebot; `app_version`.
   Voraussetzung: GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` mit dem privaten Update-Schlüssel.

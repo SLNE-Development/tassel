@@ -38,7 +38,7 @@ export async function writeObj(
 ): Promise<Required<Pick<ExportResult, 'text' | 'mtl' | 'mtlName' | 'files'>>> {
   const stem = sanitizeFileName(name, 'model');
   const mtlName = `${stem}.mtl`;
-  const out: string[] = ['# Tessel OBJ export. Y up, meters.', `mtllib ${mtlName}`];
+  const out: string[] = ['# Lowpo OBJ export. Y up, meters.', `mtllib ${mtlName}`];
 
   const materialNames = new Map<Material, string>();
   const noted = new Set<Material>();
@@ -105,11 +105,11 @@ export async function writeObj(
     // No spreads: a large mesh has more lines than a call can take arguments.
     for (const line of vtLines) out.push(line);
     for (const line of vnLines) out.push(line);
-    // Material names lose their spaces in OBJ; this comment keeps the real name for Tessel's importer.
+    // Material names lose their spaces in OBJ; this comment keeps the real name for Lowpo's importer.
     // Likewise the stand-in for "no material" is marked, so that it does not come back as a material.
     if (!noted.has(item.material) && (item.material === fallbackMaterial || nameOf(item.material) !== item.material.name)) {
       noted.add(item.material);
-      out.push(item.material === fallbackMaterial ? `# tessel:no-material ${nameOf(item.material)}` : `# tessel:material ${nameOf(item.material)} ${oneLine(item.material.name)}`);
+      out.push(item.material === fallbackMaterial ? `# lowpo:no-material ${nameOf(item.material)}` : `# lowpo:material ${nameOf(item.material)} ${oneLine(item.material.name)}`);
     }
     out.push(`usemtl ${nameOf(item.material)}`, `s ${item.shading.smooth ? '1' : 'off'}`);
     for (const line of faceLines) out.push(line);
@@ -147,7 +147,7 @@ export async function writeObj(
     }
     return file;
   };
-  const mtl: string[] = ['# Tessel MTL export. Colours are sRGB; Pr / Pm / map_Pr / map_Pm are the PBR extension.'];
+  const mtl: string[] = ['# Lowpo MTL export. Colours are sRGB; Pr / Pm / map_Pr / map_Pm are the PBR extension.'];
   for (const [material, mtlMaterial] of materialNames) {
     const emissive = hexToRgb(material.emissive).map((c) => num(c * material.emissiveStrength));
     // OBJ knows no cutoff: a cutout is baked into its alpha image and is otherwise all there or gone.
@@ -255,14 +255,14 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
         line = pieces.join(' ').trim();
       }
     }
-    if (line.startsWith('# tessel:material ')) {
-      // Written by Tessel's exporter: the material's real name for the space-free one in `usemtl`.
-      const [written, ...real] = line.slice('# tessel:material '.length).trim().split(/\s+/);
+    if (line.startsWith('# lowpo:material ')) {
+      // Written by Lowpo's exporter: the material's real name for the space-free one in `usemtl`.
+      const [written, ...real] = line.slice('# lowpo:material '.length).trim().split(/\s+/);
       if (written && real.length > 0) realNames.set(written, real.join(' '));
       continue;
     }
-    if (line.startsWith('# tessel:no-material ')) {
-      noMaterial.add(line.slice('# tessel:no-material '.length).trim());
+    if (line.startsWith('# lowpo:no-material ')) {
+      noMaterial.add(line.slice('# lowpo:no-material '.length).trim());
       continue;
     }
     if (line === '' || line[0] === '#') continue;

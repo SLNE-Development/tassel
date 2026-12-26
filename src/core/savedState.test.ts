@@ -27,8 +27,8 @@ describe('document.mark_saved with a revision', () => {
     const { revision } = await serialize();
     const written = doc().state;
     await cube();
-    await t.run('document.mark_saved', { revision, filePath: 'C:/a/b.tessel', name: 'b' });
-    expect(doc()).toMatchObject({ dirty: true, filePath: 'C:/a/b.tessel', name: 'b' });
+    await t.run('document.mark_saved', { revision, filePath: 'C:/a/b.lowpo', name: 'b' });
+    expect(doc()).toMatchObject({ dirty: true, filePath: 'C:/a/b.lowpo', name: 'b' });
     expect(doc().savedState).toBe(written);
   });
 
@@ -99,7 +99,7 @@ describe('document.mark_saved with a revision', () => {
   it('remembers the content of an opened file', async () => {
     await cube();
     const { json } = await t.run('document.serialize', {});
-    await t.run('document.load', { json, filePath: 'C:/a/b.tessel' });
+    await t.run('document.load', { json, filePath: 'C:/a/b.lowpo' });
     expect(doc().savedState).toBe(doc().state);
     await t.run('document.load', { json });
     expect(doc().savedState).toBeUndefined();

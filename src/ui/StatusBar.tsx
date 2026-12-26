@@ -128,12 +128,12 @@ function Mcp() {
   const copies = [
     {
       label: t.mcp.copyClaudeCommand,
-      text: `claude mcp add --transport http tessel ${status.url} --header "${header}"`,
+      text: `claude mcp add --transport http lowpo ${status.url} --header "${header}"`,
     },
     {
       label: t.mcp.copyJson,
       text: JSON.stringify(
-        { mcpServers: { tessel: { type: 'http', url: status.url, headers: { Authorization: `Bearer ${status.token}` } } } },
+        { mcpServers: { lowpo: { type: 'http', url: status.url, headers: { Authorization: `Bearer ${status.token}` } } } },
         null,
         2,
       ),

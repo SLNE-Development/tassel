@@ -74,7 +74,7 @@ export async function agentBeforeSave({ id, path }: { id?: string; path: string 
   const doc = app.docs[id ?? app.activeDocId];
   if (doc?.filePath && (await changedOnDisk(doc.id, path))) {
     throw new Error(
-      `Nothing was written: ${path} changed on disk since "${doc.name}" was opened or last saved (a pull, another program or another Tessel window). ` +
+      `Nothing was written: ${path} changed on disk since "${doc.name}" was opened or last saved (a pull, another program or another Lowpo window). ` +
         'Saving would replace that newer version. Look at what changed, or pass overwrite: true to replace it anyway.',
     );
   }

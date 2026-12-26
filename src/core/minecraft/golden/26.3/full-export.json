@@ -1,5 +1,5 @@
 {
-	"credit": "Tessel test",
+	"credit": "Lowpo test",
 	"parent": "block/block",
 	"ambientocclusion": false,
 	"texture_size": [32, 16],

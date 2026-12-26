@@ -92,10 +92,10 @@ describe('skinned + auto smooth + marks through glTF', () => {
     expect(node).toBeDefined();
     const primitive = json.meshes[node.mesh].primitives[0];
     expect(primitive.attributes.JOINTS_0).toBeDefined();
-    expect(primitive.extras.tessel.shading).toEqual({ autoSmooth: 30 });
-    expect(primitive.extras.tessel.edges.sharp).toHaveLength(2);
-    expect(primitive.extras.tessel.edges.seams).toHaveLength(2);
-    expect(primitive.extras.tessel.polygons).toBeDefined();
+    expect(primitive.extras.lowpo.shading).toEqual({ autoSmooth: 30 });
+    expect(primitive.extras.lowpo.edges.sharp).toHaveLength(2);
+    expect(primitive.extras.lowpo.edges.seams).toHaveLength(2);
+    expect(primitive.extras.lowpo.polygons).toBeDefined();
 
     // Split normals: as many vertices as the auto-smoothed, sharp-marked mesh needs, more than plain smooth.
     const count = json.accessors[primitive.attributes.POSITION].count;
@@ -185,6 +185,6 @@ describe('skinned + auto smooth + marks through glTF', () => {
     const node2 = again.nodes.find((n: any) => n.skin !== undefined);
     const prim2 = again.meshes[node2.mesh].primitives[0];
     expect(again.accessors[prim2.attributes.POSITION].count).toBe(count);
-    expect(prim2.extras.tessel.shading).toEqual({ autoSmooth: 30 });
+    expect(prim2.extras.lowpo.shading).toEqual({ autoSmooth: 30 });
   });
 });

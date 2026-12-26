@@ -163,12 +163,12 @@ impl Bridge {
   async fn call_with_timeout(&self, command: &str, params: Value, timeout: Duration) -> Reply {
     if self.commands.read().unwrap().is_empty() {
       return Err(
-        "The Tessel editor window has not finished starting (no commands registered yet). Try again in a moment."
+        "The Lowpo editor window has not finished starting (no commands registered yet). Try again in a moment."
           .into(),
       );
     }
     let Some(window) = self.app.get_webview_window(MAIN_WINDOW) else {
-      return Err("The Tessel editor window is not open.".into());
+      return Err("The Lowpo editor window is not open.".into());
     };
 
     let request_id = format!("mcp-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
@@ -178,7 +178,7 @@ impl Bridge {
     let payload = json!({ "requestId": request_id, "command": command, "params": params });
     if let Err(e) = window.emit_to(MAIN_WINDOW, CALL_EVENT, payload) {
       self.pending.take(&request_id);
-      return Err(format!("Could not reach the Tessel editor window: {e}"));
+      return Err(format!("Could not reach the Lowpo editor window: {e}"));
     }
 
     if timeout == UNLIMITED {

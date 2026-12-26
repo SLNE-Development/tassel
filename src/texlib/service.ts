@@ -447,14 +447,14 @@ async function allFiles(source: string, projectId: string, dir: string): Promise
   return files;
 }
 
-/** Updates model JSONs (assets/<ns>/models/**) and .tessel files of a project that refer to a moved texture. */
+/** Updates model JSONs (assets/<ns>/models/**) and .lowpo files of a project that refer to a moved texture. */
 async function rewriteReferences(scan: SourceScan, from: TextureLink, to: TextureLink): Promise<string[]> {
   const projectId = scan.source.id.replace(/^project:/, '');
   const files = await allFiles(scan.source.id, projectId, '');
   const rewritten: string[] = [];
   for (const file of files) {
     const isModel = /(^|\/)assets\/[^/]+\/models\/.+\.json$/i.test(file.path) || (!scan.assets && /^[^/]+\/models\/.+\.json$/i.test(file.path));
-    const isProject = file.path.toLowerCase().endsWith('.tessel');
+    const isProject = file.path.toLowerCase().endsWith('.lowpo');
     if (!isModel && !isProject) continue;
     const text = await projectsApi.readText(projectId, file.path).catch(() => null);
     if (text === null) continue;

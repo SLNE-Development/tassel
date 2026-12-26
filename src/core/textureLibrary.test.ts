@@ -123,7 +123,7 @@ describe('project config', () => {
     expect(parseProjectConfig(null)).toEqual({ textures: { defaultNamespace: null, defaultFolder: 'block' } });
     expect(parseProjectConfig('{"textures":{"defaultNamespace":"surf_textures","defaultFolder":"item"}}')).toEqual({ textures: { defaultNamespace: 'surf_textures', defaultFolder: 'item' } });
     expect(parseProjectConfig('{"textures":{"defaultNamespace":"Bad NS","defaultFolder":"../x"}}')).toEqual({ textures: { defaultNamespace: null, defaultFolder: 'block' } });
-    expect(() => parseProjectConfig('{nope')).toThrow(/tessel.project.json/);
+    expect(() => parseProjectConfig('{nope')).toThrow(/lowpo.project.json/);
   });
 
   it('round-trips and keeps unknown keys', () => {
@@ -267,8 +267,8 @@ describe('rewriting references', () => {
     expect(JSON.parse(out)).toEqual({ parent: 'block/stone', textures: { all: 'surf:block/rock' } });
   });
 
-  it('relinks .tessel files', () => {
-    const project = JSON.stringify({ format: 'tessel', textures: [{ id: 't', name: 'rock', link: from, java: { namespace: 'surf', folder: 'block', key: '0' } }, { id: 'u', name: 'x' }] });
+  it('relinks .lowpo files', () => {
+    const project = JSON.stringify({ format: 'lowpo', textures: [{ id: 't', name: 'rock', link: from, java: { namespace: 'surf', folder: 'block', key: '0' } }, { id: 'u', name: 'x' }] });
     const out = JSON.parse(rewriteProjectLinks(project, from, to)!);
     expect(out.textures[0]).toMatchObject({ name: 'rock', link: to, java: { namespace: 'surf', folder: 'block/stone', key: '0' } });
     expect(out.textures[1]).toEqual({ id: 'u', name: 'x' });
