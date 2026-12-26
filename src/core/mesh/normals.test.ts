@@ -355,8 +355,9 @@ describe('weighted normals', () => {
   });
 
   it('uses the true angle between the edges on a non-planar face, not its projection', () => {
+    // Vertex 3 is moved off the right angle: with a right angle at the probed corner the projected formula agrees.
     const warped: PolyMesh = {
-      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0.4, 0, 1, 0, 0.5, -1, 0.3],
+      positions: [0, 0, 0, 1, 0, 0, 1, 1, 0.4, -0.2, 1, 0, 0.5, -1, 0.3],
       faces: [
         [0, 1, 2, 3],
         [1, 0, 4],
@@ -410,5 +411,21 @@ describe('cornerNormals', () => {
     const mesh: PolyMesh = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], faces: [[0, 1, 2], [0, 2, 1]] };
     const { normals } = cornerNormals(mesh, { smooth: true, autoSmooth: 180 });
     for (let g = 0; g < normals.length / 3; g++) expect(Math.hypot(normals[g * 3], normals[g * 3 + 1], normals[g * 3 + 2])).toBeCloseTo(1, 12);
+  });
+
+  it.each([false, true])('falls back to the first non-degenerate face, not a degenerate one before it (weighted %s)', (weightedNormals) => {
+    // Face 0 is degenerate (collinear). Face 1 faces +z; face 2 folds back onto it (-z), so the group's sum is zero.
+    const mesh: PolyMesh = {
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0],
+      faces: [
+        [0, 2, 5],
+        [0, 1, 2],
+        [1, 0, 3],
+      ],
+    };
+    const { normals, corner } = cornerNormals(mesh, { smooth: true, autoSmooth: 180, weightedNormals });
+    // Corner 0 of face 1 (its first corner is number 3 in face-major order).
+    const g = corner[3] * 3;
+    expect([...normals.slice(g, g + 3)]).toEqual([0, 0, 1]);
   });
 });
