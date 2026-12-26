@@ -385,3 +385,59 @@ describe('the project file', () => {
     }
   });
 });
+
+describe('review fixes', () => {
+  it('world values on a stretched or mirrored armature object end up where they were given', () => {
+    for (const scale of [[1, 2, 1], [-1, 1, 1], [2, 2, 2]] as Vec3[]) {
+      const transform = t([1, 0, 0], [0, 30, 0], scale);
+      const space = spaceOf('world', transform);
+      const world = (p: Vec3) => transformPointOf(transform, p);
+      const head: Vec3 = [1, 0, 0];
+      const tail: Vec3 = world([0.5, 1, 0.2]);
+      const { armature, added } = addBones({ bones: [] }, [{ name: 'B', head: world([0, 0, 0]), tail }], space);
+      near(world(added[0].position), world([0, 0, 0]), 6);
+      // The tail of the stored bone, taken back out to the world, is the tail that was given.
+      near(world(headTailRoll(added[0]).tail), tail, 4);
+      expect(armature.bones).toHaveLength(1);
+      void head;
+    }
+    // A world rotation is ambiguous on such an armature and refused; on a uniform one it is taken as it is.
+    expect(() => addBones({ bones: [] }, [{ name: 'B', head: [0, 0, 0], rotation: [0, 0, 30], length: 1 }], spaceOf('world', t([0, 0, 0], [0, 0, 0], [1, 2, 1])))).toThrow(/ambiguous/);
+    const uniform = addBones({ bones: [] }, [{ name: 'B', head: [0, 0, 0], rotation: [0, 0, 0], length: 2 }], spaceOf('world', t([0, 0, 0], [0, 0, 0], [2, 2, 2]))).added[0];
+    expect(uniform.length).toBeCloseTo(1, 6);
+  });
+
+  it('bones that do not deform move nothing', () => {
+    const armature: Armature = { bones: [bone('A', null, [0, 0, 0], { deform: false }), bone('B', 'A', [0, 1, 0])], pose: { A: { rotation: [0, 0, 90] } } };
+    const mesh = tri([1, 1, 0, 1, 1, 0, 0, 0, 0], weightsOf([[0, 1], [1, 1], []]));
+    const posed = posedMesh(rig(mesh, armature), 'body').positions;
+    expect(posed.slice(0, 3)).toEqual([1, 1, 0]);
+    // B is a child of the posed A and does move.
+    expect(posed[3]).not.toBeCloseTo(1, 3);
+    // Weights of a deleted bone go to the nearest ancestor that deforms.
+    const chain3: Armature = { bones: [bone('A', null, [0, 0, 0]), bone('H', 'A', [0, 1, 0], { deform: false }), bone('B', 'H', [0, 2, 0])] };
+    expect(deleteBones(chain3, new Set(['B'])).weightHeir('B')).toBe('A');
+    expect(deleteBones(chain3, new Set(['B'])).heir('B')).toBe('H');
+  });
+
+  it('keeps the same posed mesh while mesh and armature move together', () => {
+    const mesh = tri([1, 1, 0, 1, 1, 0, 0, 0, 0], weightsOf([[1, 1], [0, 1], []]));
+    const armature = twoBones();
+    const a = rig(mesh, armature, t([1, 2, 3], [10, 20, 30]), t([1, 2, 3], [10, 20, 30]));
+    const b = rig(mesh, armature, t([5, 0, 0], [0, 0, 0]), t([5, 0, 0], [0, 0, 0]));
+    const first = posedMesh(a, 'body');
+    // Same relative place, other transforms: the cache hit gives the same object. Moving only one of them gives another.
+    expect(posedMesh(b, 'body')).toBe(first);
+    const moved = rig(mesh, armature, t([1, 2, 3], [10, 20, 30]), t([4, 2, 3], [10, 20, 30]));
+    expect(posedMesh(moved, 'body')).not.toBe(first);
+  });
+
+  it('a bone listed twice in the weights is one bone', () => {
+    expect(repairWeights(['A', 'B', 'A'], [[0, 0.5, 2, 0.25, 1, 0.25]], 1)).toEqual({ bones: ['A', 'B'], vertices: [[0, 0.75, 1, 0.25]] });
+  });
+});
+
+function transformPointOf(transform: Transform, p: Vec3): Vec3 {
+  const m = transformMatrix(transform);
+  return [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]];
+}

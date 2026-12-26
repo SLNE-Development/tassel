@@ -88,7 +88,8 @@ export function repairWeights(bones: unknown, lists: readonly unknown[], vertexC
     }
     return packInfluences(pairs);
   });
-  return { bones: bones as string[], vertices };
+  // A bone id that is listed twice is one bone: its entries are added up.
+  return remapWeights({ bones: bones as string[], vertices }, (id) => id);
 }
 
 // ---------------------------------------------------------------------------------------------------------

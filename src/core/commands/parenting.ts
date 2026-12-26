@@ -37,6 +37,13 @@ export const parentingCommands = [
       const ids = p.ids ? resolveObjectIds(state, p.ids) : state.selection.filter((id) => id !== parent?.id);
       if (ids.length === 0) throw new Error('No objects given and nothing (else) is selected');
       if (parent) {
+        // Skinning counts as a dependency: an armature cannot be below a mesh it deforms (nor below something under that mesh).
+        const above = [parent.id, ...ancestorsOf(state, parent.id).map((o) => o.id)];
+        for (const id of ids) {
+          const unit = new Set([id, ...descendantsOf(state, [id])]);
+          const deformed = above.find((a) => unit.has(state.objects[a].skin?.armatureId ?? ''));
+          if (deformed !== undefined && !unit.has(deformed)) throw new Error(`"${state.objects[state.objects[deformed].skin!.armatureId].name}" deforms "${state.objects[deformed].name}", which is "${parent.name}" or above it, so it cannot become a child of it (skin.unbind first)`);
+        }
         for (const id of ids) {
           if (id === parent.id) throw new Error(`"${parent.name}" cannot be its own parent`);
           if (wouldCycle(state, id, parent.id)) throw new Error(`"${parent.name}" is below "${state.objects[id].name}" in the hierarchy, so it cannot become its parent (detach it first with parentObjectId: null)`);

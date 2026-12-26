@@ -36,6 +36,10 @@ interface Space {
   unpoint(p: readonly number[]): Vec3;
   rotation(m: Mat3): Mat3;
   unrotation(m: Mat3): Mat3;
+  /** Whether lengths and turns can be taken over: armature space, or a world whose armature has one positive scale on all axes. */
+  readonly exact: boolean;
+  /** How many armature units a unit of this space is (exact spaces; 1 otherwise). */
+  readonly scale: number;
 }
 
 const transpose = (m: Mat3): number[] => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
@@ -45,7 +49,7 @@ const times = (a: Mat3, b: Mat3): number[] => {
   return out;
 };
 
-const ARMATURE_SPACE: Space = { point: (p) => [p[0], p[1], p[2]], unpoint: (p) => [p[0], p[1], p[2]], rotation: (m) => m, unrotation: (m) => m };
+const ARMATURE_SPACE: Space = { point: (p) => [p[0], p[1], p[2]], unpoint: (p) => [p[0], p[1], p[2]], rotation: (m) => m, unrotation: (m) => m, exact: true, scale: 1 };
 
 /** Values given in the world, for an armature object that stands at `transform`. */
 export function worldSpace(transform: Transform): Space {
@@ -53,7 +57,11 @@ export function worldSpace(transform: Transform): Space {
   const inverse = invert(m);
   if (!inverse) throw new Error('The armature has a scale of 0 on an axis, so values cannot be given in world space');
   const turn = eulerMatrix(transform.rotation);
+  const [sx, sy, sz] = transform.scale;
+  const exact = sx > 0 && Math.abs(sx - sy) <= 1e-9 * sx && Math.abs(sx - sz) <= 1e-9 * sx;
   return {
+    exact,
+    scale: exact ? sx : 1,
     point: (p) => transformPoint(inverse, p),
     unpoint: (p) => transformPoint(m, p),
     rotation: (r) => times(transpose(turn), r),
@@ -71,43 +79,32 @@ export const spaceOf = (space: 'armature' | 'world', transform: Transform): Spac
 export function restFrom(spec: BoneSpec, space: Space, current: Bone | undefined, fallbackHead?: Vec3): Pick<Bone, 'position' | 'rotation' | 'length'> {
   if (spec.tail !== undefined && (spec.length !== undefined || spec.rotation !== undefined)) throw new Error('Give a bone either head/tail(/roll) or position/rotation/length, not both');
   if (spec.rotation !== undefined && spec.roll !== undefined) throw new Error('Give either `rotation` or `roll`, not both');
-  // The bone as it is, in the space the values are given in.
-  const now = current && {
-    head: space.unpoint(current.position),
-    ends: headTailRoll(current),
-    matrix: space.unrotation(eulerMatrix(current.rotation)),
-  };
-  const nowTail = now && space.unpoint(now.ends.tail);
-  const nowRoll = (): number => {
-    // Roll relative to the shortest turn, in this space.
-    if (!now) return 0;
-    const m = now.matrix;
-    return headTailRoll({ position: now.head, rotation: matrixEuler(m), length: current!.length }).roll;
-  };
-
-  const head = spec.head ?? spec.position ?? now?.head ?? fallbackHead;
-  if (head === undefined) throw new Error('A bone needs `head` (or `position`), unless it is connected to a parent');
+  // Everything is worked out in ARMATURE space: points are taken in first, so a stretched or mirrored armature object cannot skew the bone.
+  const currentMatrix = current && eulerMatrix(current.rotation);
+  const head = spec.head ?? spec.position;
+  const position: Vec3 | undefined = head !== undefined ? space.point(head) : (current?.position ?? fallbackHead);
+  if (position === undefined) throw new Error('A bone needs `head` (or `position`), unless it is connected to a parent');
   let matrix: Mat3;
-  let tail: Vec3;
+  let length: number;
   if (spec.tail !== undefined) {
-    const turned = boneRotation(head, spec.tail, spec.roll ?? nowRoll());
+    // The roll is measured about the bone's axis after the shortest turn in armature space.
+    const turned = boneRotation(position, space.point(spec.tail), spec.roll ?? (current ? headTailRoll(current).roll : 0));
     matrix = turned.matrix;
-    tail = spec.tail;
+    length = turned.length;
   } else {
-    const length = spec.length ?? current?.length;
-    if (spec.rotation !== undefined) matrix = eulerMatrix(spec.rotation);
-    else if (spec.roll !== undefined) {
-      const along = nowTail && now ? ([nowTail[0] - now.head[0], nowTail[1] - now.head[1], nowTail[2] - now.head[2]] as Vec3) : ([0, 1, 0] as Vec3);
+    if (spec.rotation !== undefined) {
+      if (!space.exact) throw new Error('The armature object is scaled unevenly or mirrored, so a world `rotation` is ambiguous: give `head` and `tail`, or use space "armature"');
+      matrix = space.rotation(eulerMatrix(spec.rotation));
+    } else if (spec.roll !== undefined) {
+      const along: Vec3 = currentMatrix ? [currentMatrix[1], currentMatrix[4], currentMatrix[7]] : [0, 1, 0];
       matrix = boneRotation([0, 0, 0], along, spec.roll).matrix;
-    } else matrix = now?.matrix ?? eulerMatrix([0, 0, 0]);
-    if (length === undefined) throw new Error('A bone needs `tail`, or `length` (with an optional `rotation`)');
-    tail = [head[0] + matrix[1] * length, head[1] + matrix[4] * length, head[2] + matrix[7] * length];
+    } else matrix = currentMatrix ?? eulerMatrix([0, 0, 0]);
+    const given = spec.length !== undefined ? spec.length / space.scale : current?.length;
+    if (given === undefined) throw new Error('A bone needs `tail`, or `length` (with an optional `rotation`)');
+    length = given;
   }
-  const position = space.point(head);
-  const end = space.point(tail);
-  const length = Math.hypot(end[0] - position[0], end[1] - position[1], end[2] - position[2]);
   if (!(length > 1e-9)) throw new Error('A bone must have a length above 0');
-  return { position: tidyVec(position), rotation: tidyVec(matrixEuler(space.rotation(matrix))), length: tidy(length) };
+  return { position: tidyVec(position), rotation: tidyVec(matrixEuler(matrix)), length: tidy(length) };
 }
 
 /** The tail of a bone in armature space. */
@@ -161,7 +158,7 @@ export function addBones(armature: Armature, specs: readonly (BoneSpec & { name:
     const parentId = parentRef(bones, spec.parent);
     const parent = parentId === null ? undefined : bones.find((b) => b.id === parentId);
     if (spec.connected && !parent) throw new Error(`Bone "${spec.name}" is connected, so it needs a parent`);
-    const fallbackHead = spec.connected && parent ? space.unpoint(tailOf(parent)) : undefined;
+    const fallbackHead = spec.connected && parent ? tailOf(parent) : undefined;
     const rest = restFrom(spec, space, undefined, fallbackHead);
     const bone: Bone = {
       id: newId(),
@@ -225,16 +222,19 @@ export function renameBone(armature: Armature, ref: string, name: string): Armat
  * place, so it is no longer connected unless its parent is the same). `heir(id)` says where a deleted bone's parts
  * go: its nearest ancestor that stays, or null.
  */
-export function deleteBones(armature: Armature, ids: ReadonlySet<string>): { armature: Armature; heir: (id: string) => string | null } {
+export function deleteBones(armature: Armature, ids: ReadonlySet<string>): { armature: Armature; heir: (id: string) => string | null; weightHeir: (id: string) => string | null } {
   const byId = new Map(armature.bones.map((b) => [b.id, b]));
-  const heir = (id: string): string | null => {
+  const find = (id: string, deforming: boolean): string | null => {
     const seen = new Set<string>();
     for (let at = byId.get(id)?.parentId ?? null; at !== null && !seen.has(at); at = byId.get(at)?.parentId ?? null) {
       seen.add(at);
-      if (!ids.has(at)) return at;
+      if (!ids.has(at) && (!deforming || byId.get(at)?.deform !== false)) return at;
     }
     return null;
   };
+  const heir = (id: string) => find(id, false);
+  /** Where weights go: the nearest surviving ancestor that deforms. */
+  const weightHeir = (id: string) => find(id, true);
   const bones = armature.bones
     .filter((b) => !ids.has(b.id))
     .map((bone): Bone => {
@@ -245,7 +245,7 @@ export function deleteBones(armature: Armature, ids: ReadonlySet<string>): { arm
   const pose: Record<string, BonePose> = {};
   for (const [id, p] of Object.entries(armature.pose ?? {})) if (!ids.has(id)) pose[id] = p;
   const { pose: _pose, ...rest } = armature;
-  return { armature: { ...rest, bones: snapConnected(bones) as Bone[], ...(Object.keys(pose).length > 0 ? { pose } : {}) }, heir };
+  return { armature: { ...rest, bones: snapConnected(bones) as Bone[], ...(Object.keys(pose).length > 0 ? { pose } : {}) }, heir, weightHeir };
 }
 
 /**
@@ -258,7 +258,7 @@ export function deleteBonesInState(state: DocState, armatureId: string, ids: Rea
   const objects: Record<string, SceneObject> = { ...state.objects, [armatureId]: { ...object, armature: result.armature } };
   for (const [id, obj] of Object.entries(state.objects)) {
     if (obj.skin?.armatureId === armatureId && obj.mesh.weights) {
-      const weights = remapWeights(obj.mesh.weights, (b) => (ids.has(b) ? null : b), result.heir);
+      const weights = remapWeights(obj.mesh.weights, (b) => (ids.has(b) ? null : b), result.weightHeir);
       if (weights !== obj.mesh.weights) objects[id] = { ...obj, mesh: { ...obj.mesh, weights } };
     }
     if (obj.parentId === armatureId && obj.parentBone !== undefined && ids.has(obj.parentBone)) {
@@ -284,8 +284,12 @@ export function repairRig(objects: Readonly<Record<string, SceneObject>>): Reado
     let next = obj;
     if (next.skin && !own(objects, next.skin.armatureId)?.armature) {
       const { skin: _skin, ...rest } = next;
-      const { weights: _weights, ...mesh } = rest.mesh;
-      next = { ...rest, mesh };
+      next = rest;
+    }
+    // Weights only mean something with a skin.
+    if (!next.skin && next.mesh.weights && !next.asset && !next.instances) {
+      const { weights: _weights, ...mesh } = next.mesh;
+      next = { ...next, mesh };
     }
     if (next.parentBone !== undefined) {
       const parent = next.parentId === undefined ? undefined : own(objects, next.parentId);

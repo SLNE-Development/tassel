@@ -37,6 +37,12 @@ function targetIds(state: DocState, ids: readonly string[] | undefined, groupId:
 
 const queryFields = ['id', 'name', 'group', 'material', 'visible', 'transform', 'bounds', 'center', 'size', 'meta', 'vertices', 'faces'] as const;
 
+/** A note for each bound mesh among `ids` that lost its skin weights because its faces changed (the vertices are new, so no weight fits them). */
+function lostWeightsWarning(before: DocState, after: DocState, ids: readonly string[]): string[] {
+  const names = ids.filter((id) => own(before.objects, id)?.mesh.weights && own(after.objects, id) && !after.objects[id].mesh.weights).map((id) => after.objects[id].name);
+  return names.length === 0 ? [] : [`${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}: the faces changed, so the skin weights were dropped (the mesh stays bound; set them again with skin.set_weights or skin.bind with weights "envelope").`];
+}
+
 const syncSummary = (r: { added: number; changed: number; unchanged: number; removed: number; addedIds: string[]; changedIds: string[]; removedIds: string[] }) => {
   const cap = <T,>(list: T[]) => list.slice(0, 1000);
   return {
@@ -85,10 +91,11 @@ export const agentSceneCommands = [
       ' Returns { id, status: "added" | "changed" | "unchanged", changed, unchanged, added, removed }.',
     params: z.object({ ...meshSpecShape, name: z.string().min(1).describe('The object to create or update (exact name).') }),
     run(ctx, p) {
-      const result = upsertMesh(docState(ctx), p);
+      const before = docState(ctx);
+      const result = upsertMesh(before, p);
       if (result.state !== docState(ctx)) updateDocState(ctx, () => result.state, { placed: result.placed });
       emitAgentEvent({ type: 'sync', command: 'scene.upsert_mesh', groupName: null, added: result.added, changed: result.changed, unchanged: result.unchanged, removed: 0 });
-      return { id: result.id, status: result.status, changed: result.changed, unchanged: result.unchanged, added: result.added, removed: 0 };
+      return { id: result.id, status: result.status, changed: result.changed, unchanged: result.unchanged, added: result.added, removed: 0, ...withWarnings(lostWeightsWarning(before, result.state, result.changedIds)) };
     },
   }),
 
@@ -125,7 +132,7 @@ export const agentSceneCommands = [
       const lost = result.state !== docState(ctx) ? updateDocState(ctx, () => result.state, { placed: result.placed }) : [];
       const name = own(result.state.groups, groupId)?.name ?? p.groupId;
       emitAgentEvent({ type: 'sync', command: 'group.sync', groupName: name, added: result.added, changed: result.changed, unchanged: result.unchanged, removed: result.removed });
-      return { groupId, name, ...syncSummary(result), ...withWarnings(lost) };
+      return { groupId, name, ...syncSummary(result), ...withWarnings(lost, lostWeightsWarning(state, result.state, result.changedIds)) };
     },
   }),
 

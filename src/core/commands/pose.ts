@@ -28,7 +28,7 @@ export const poseCommands = [
     id: 'pose.set',
     title: 'Pose setzen',
     description:
-      'Pose bones of an armature (the static pose, shown and exported as it is; bound meshes follow). Every value is an OFFSET FROM THE REST POSE in the BONE\'S OWN frame, whose Y axis runs from the bone\'s head to its tail: `position` in meters (e.g. [0, 0, 0.1] moves the bone 0.1 m along its local Z), `rotation` Euler XYZ in degrees about the bone\'s own axes ([0, 0, 0] = rest; [45, 0, 0] bends it 45 degrees about its local X axis), `scale` a factor per local axis ([1, 1, 1] = rest). ' +
+      'Pose bones of an armature (the static pose, shown and exported as it is; bound meshes follow). Every value is an OFFSET FROM THE REST POSE in the BONE\'S OWN frame, whose Y axis runs from the bone\'s head to its tail: `position` in meters (e.g. [0, 0, 0.1] moves the bone 0.1 m along its local Z), `rotation` Euler XYZ in degrees about the bone\'s own axes ([0, 0, 0] = rest; [45, 0, 0] bends it 45 degrees about its local X axis), `scale` a factor per local axis ([1, 1, 1] = rest; must not be negative). ' +
       'Children follow their parent bone. A channel that is not given stays as it is; a bone whose channels are all at rest has no pose. Example: items [{ bone: "Forearm", rotation: [60, 0, 0] }]. ' +
       'Bound meshes follow the pose (they are deformed after their modifiers; vertices without weights stay with the armature object). Keys over time are not part of this command yet. Returns the posed bones with head and tail in ARMATURE space.',
     params: z.object({
@@ -48,6 +48,8 @@ export const poseCommands = [
     run(ctx, p) {
       const state = docState(ctx);
       const object = armatureOf(state, p.armatureId);
+      // A negative scale would turn the deformed faces inside out (skinning does not flip their winding), so it is refused.
+      for (const item of p.items) if (item.scale?.some((s) => !(s >= 0))) throw new Error(`Bone "${item.bone}": a pose scale must not be negative (it would turn the mesh inside out); use 0 or more`);
       const pose: Record<string, BonePose> = { ...object.armature.pose };
       const touched: string[] = [];
       for (const item of p.items) {

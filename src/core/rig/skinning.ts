@@ -15,10 +15,9 @@ import type { Armature, DocState, MeshWeights, PolyMesh, SceneObject, Transform 
 import { boneIndex, invert, isRestArmature, mul, MAT, skinMatrices } from './pose';
 
 interface CacheEntry {
-  /** What the result was computed from. */
-  transform: Transform;
+  /** What the result was computed from: the armature and the matrix from the mesh's space into the armature's. */
+  relative: number[];
   armature: Armature;
-  armatureTransform: Transform;
   result: PolyMesh;
 }
 
@@ -52,10 +51,14 @@ export function posedMesh(state: DocState, id: string): PolyMesh {
   const obj = state.objects[id];
   const armatureObject = skinnedBy(state, obj);
   if (!armatureObject || !mesh.weights || mesh.weights.vertices.length !== mesh.positions.length / 3 || !hasInfluences(mesh.weights) || isRestArmature(armatureObject.armature)) return mesh;
+  // The result in the mesh's own space depends on where the mesh stands relative to the armature, not on where both stand:
+  // moving them together (a child following its armature, a drag, a key on a parent) keeps the same mesh.
+  const armInverse = invert(transformMatrix(armatureObject.transform));
+  const relative = armInverse ? Array.from(mul(armInverse, transformMatrix(obj.transform))) : null;
   const hit = cache.get(mesh);
-  if (hit && hit.transform === obj.transform && hit.armature === armatureObject.armature && hit.armatureTransform === armatureObject.transform) return hit.result;
+  if (relative && hit && hit.armature === armatureObject.armature && hit.relative.every((v, i) => Math.abs(v - relative[i]) <= 1e-12 * Math.max(1, Math.abs(v)))) return hit.result;
   const result = skin(mesh, obj.transform, armatureObject);
-  cache.set(mesh, { transform: obj.transform, armature: armatureObject.armature, armatureTransform: armatureObject.transform, result });
+  if (relative) cache.set(mesh, { relative, armature: armatureObject.armature, result });
   return result;
 }
 
@@ -74,7 +77,11 @@ export function skin(mesh: PolyMesh, transform: Transform, armatureObject: Pick<
   const toArmature = mul(armInverse, model);
   const fromArmature = mul(modelInverse, arm);
   const matrices = new Float64Array(weights.bones.length * MAT);
-  const known = weights.bones.map((id) => index.get(id) ?? -1);
+  // A bone that does not deform moves nothing: its share stays with the armature object, like that of a missing bone.
+  const known = weights.bones.map((id) => {
+    const b = index.get(id) ?? -1;
+    return b >= 0 && armatureObject.armature.bones[b].deform === false ? -1 : b;
+  });
   const bone = new Array<number>(MAT);
   known.forEach((b, i) => {
     if (b < 0) return;

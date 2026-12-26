@@ -162,8 +162,8 @@ export function locate(mesh: PolyMesh, face: readonly number[], point: Vec3): Bl
  */
 export function carry(before: PolyMesh, result: PolyMesh, sources: () => MeshSources, edgeOverrides: EdgeMarks = {}): PolyMesh {
   const uvs = before.uvs !== undefined && result.uvs === undefined;
-  // Weights the operation copied along by spreading the old mesh do not fit a changed vertex count.
-  const weights = before.weights !== undefined && (result.weights === undefined || result.weights.vertices.length !== result.positions.length / 3);
+  // Weights the operation copied along by spreading the old mesh are the old ones, whatever the vertices became.
+  const weights = before.weights !== undefined && (result.weights === undefined || result.weights === before.weights || result.weights.vertices.length !== result.positions.length / 3);
   if (!uvs && !weights && !before.seams && !before.sharp) return result;
   const from = sources();
   return {
@@ -362,7 +362,12 @@ function concatWeights(meshes: readonly PolyMesh[]): Weights | undefined {
       if (i === -1) i = bones.push(id) - 1;
       return i;
     });
-    for (const list of w.vertices) vertices.push(list.map((x, k) => (k % 2 === 0 ? at[x] : x)));
+    for (const list of w.vertices) {
+      // The new bone numbers may break a tie the other way: strongest first, a tie by the lower bone index.
+      const pairs: [number, number][] = [];
+      for (let k = 0; k + 1 < list.length; k += 2) pairs.push([at[list[k]], list[k + 1]]);
+      vertices.push(pairs.sort((a, b) => b[1] - a[1] || a[0] - b[0]).flat());
+    }
   }
   return { bones, vertices };
 }

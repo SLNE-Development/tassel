@@ -443,3 +443,58 @@ describe('formats, files and export', () => {
     expect(glb.base64).toBeTruthy();
   });
 });
+
+describe('review fixes', () => {
+  it('an armature cannot become a child of a mesh it deforms, also after unbinding the parent link', async () => {
+    const id = await skeleton();
+    const mesh = await cylinder();
+    await run('skin.bind', { ids: [mesh], armatureId: id });
+    await run('scene.set_parent', { ids: [mesh], parentObjectId: null });
+    await expect(run('scene.set_parent', { ids: [id], parentObjectId: mesh })).rejects.toThrow(/deforms/);
+    // A child of the mesh counts too, and so does a group of objects given together.
+    const child = (await run('scene.add_empty', {})).id;
+    await run('scene.set_parent', { ids: [child], parentObjectId: mesh });
+    await expect(run('scene.set_parent', { ids: [id], parentObjectId: child })).rejects.toThrow(/deforms/);
+    await run('skin.unbind', { ids: [mesh] });
+    await run('scene.set_parent', { ids: [id], parentObjectId: mesh });
+    expect(state().objects[id].parentId).toBe(mesh);
+  });
+
+  it('weights without a skin are dropped: after pasting into another document and in assets', async () => {
+    const id = await skeleton();
+    const mesh = await cylinder();
+    await run('skin.bind', { ids: [mesh], armatureId: id, weights: 'envelope' });
+    const from = app.activeDocId;
+    await run('document.new', {});
+    await run('scene.paste_from', { fromDocumentId: from, ids: [mesh] });
+    expect(state().objects[state().order[0]].mesh.weights).toBeUndefined();
+    app = { ...app, activeDocId: from };
+    await run('asset.define', { name: 'Rohr', fromIds: [mesh] });
+    expect(Object.values(state().assets ?? {})[0].mesh.weights).toBeUndefined();
+  });
+
+  it('refuses a negative pose scale', async () => {
+    const id = await skeleton();
+    await expect(run('pose.set', { armatureId: id, items: [{ bone: 'Mid', scale: [1, -1, 1] }] })).rejects.toThrow(/negative/);
+    await run('pose.set', { armatureId: id, items: [{ bone: 'Mid', scale: [1, 0, 1] }] });
+  });
+
+  it('upsert_mesh and group.sync say when a bound mesh loses its weights', async () => {
+    const id = await skeleton();
+    const mesh = await cylinder();
+    await run('skin.bind', { ids: [mesh], armatureId: id, weights: 'envelope' });
+    const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+    const result = await run('scene.upsert_mesh', { name: 'Rohr', positions, faces: [[0, 1, 2]] });
+    expect(result.warnings?.[0]).toMatch(/skin weights were dropped/);
+    expect(state().objects[mesh].mesh.weights).toBeUndefined();
+    expect(state().objects[mesh].skin).toBeDefined();
+  });
+
+  it('world bones on a stretched armature point where they were given', async () => {
+    const id = (await run('armature.create', { name: 'Gedehnt', scale: [1, 2, 1], position: [0, 1, 0] })).id;
+    await run('armature.add_bones', { armatureId: id, space: 'world', bones: [{ name: 'B', head: [0, 1, 0], tail: [1, 3, 0] }] });
+    const got = await run('armature.get', { id, space: 'world' });
+    near(got.bones[0].head, [0, 1, 0]);
+    near(got.bones[0].tail, [1, 3, 0]);
+  });
+});
