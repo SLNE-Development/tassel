@@ -728,7 +728,7 @@ export const libraryCommands = [
     id: 'library.save_textures',
     title: 'Geänderte Bibliothekstexturen speichern',
     description:
-      'Write every linked texture of the active document whose pixels changed back into its library PNG, as saving the document does: a file with pixels the document did not load or write itself (see library_refresh), or one that is refused or cannot be read, is never overwritten (library_save_texture does). Returns { written, failed, skipped } (skipped only when not empty: { textureId, location, reason }).',
+      'Write every linked texture of the active document whose pixels changed back into its library PNG, as saving the document does: a file with pixels the document did not load or write itself (see library_refresh), or one that is refused or cannot be read, is never overwritten (library_save_texture does). Returns { written, failed, skipped } (skipped only when not empty: { textureId, location, reason, code, file }, code being "differs", "refused", "sameFile" or "sourceUnavailable", as described for document_mark_saved).',
     params: z.object({}),
     history: false,
     async run(ctx) {
