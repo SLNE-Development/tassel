@@ -39,6 +39,7 @@ export const ArmatureBones = memo(function ArmatureBones({ id, depth }: { id: st
   const t = useT().rig.outliner;
   if (!bones || bones.length === 0) return null;
   const here = rig?.objectId === id ? rig : undefined;
+  const tabStopId = here?.activeBone && rows.some((r) => r.id === here.activeBone) ? here.activeBone : rows[0]?.id;
   return (
     <div role="group" aria-label={t.list(bones.length)} className="flex flex-col gap-px">
       <button
@@ -57,6 +58,8 @@ export const ArmatureBones = memo(function ArmatureBones({ id, depth }: { id: st
           const selected = here?.bones.includes(row.id) ?? false;
           const active = here?.activeBone === row.id;
           const select = (additive: boolean) => void clickBone(id, row.id, additive);
+          // The tab stop of the list: the active bone, else the first row.
+          const stop = row.id === tabStopId;
           return (
             <div
               key={`${id}:${row.id}`}
@@ -66,7 +69,7 @@ export const ArmatureBones = memo(function ArmatureBones({ id, depth }: { id: st
               aria-label={t.row(row.name)}
               aria-selected={selected}
               aria-level={depth + 2 + row.depth}
-              tabIndex={active ? 0 : -1}
+              tabIndex={stop ? 0 : -1}
               style={{ paddingLeft: PAD + (depth + 2 + row.depth) * INDENT }}
               className={`group relative flex h-6 shrink-0 cursor-pointer items-center gap-2 rounded-md pr-1 text-[calc(12.5px*var(--font-scale))] outline-offset-[-2px] ${
                 active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'

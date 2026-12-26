@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Armature, Bone, DocState, Vec3 } from '../types';
 import { spaceOf, tailOf, updateBones } from './edit';
 import { MAT, poseMatrices } from './pose';
-import { draggedPose, extrusion, poseBetween, poseSetParams, restEdit, withBonePose, baseMatrix } from './poseEdit';
+import { draggedPose, extrusion, headEdit, poseBetween, poseSetParams, restEdit, withBonePose, baseMatrix } from './poseEdit';
 
 const near = (a: readonly number[], b: readonly number[], digits = 5) => b.forEach((v, i) => expect(a[i]).toBeCloseTo(v, digits));
 const bone = (id: string, parentId: string | null, position: Vec3, extra: Partial<Bone> = {}): Bone => ({ id, name: id, parentId, position, rotation: [0, 0, 0], length: 1, ...extra });
@@ -109,6 +109,19 @@ describe('bone editing with the gizmo', () => {
     // The bone below follows with its head and keeps its own tail's offset.
     near(cc.position, [0.5, 2, 0]);
     expect(bb.length).toBeCloseTo(1, 5);
+  });
+});
+
+describe('setting the head of a bone', () => {
+  it('leaves the tail where it is; for a connected bone the parent\'s tail moves instead', () => {
+    const armature = chain();
+    const [a, b] = armature.bones;
+    expect(headEdit(armature, a, [0, -1, 0], [0, 1, 0])).toEqual([{ bone: 'A', head: [0, -1, 0], tail: [0, 1, 0] }]);
+    const items = headEdit(armature, b, [0.5, 1, 0], [0, 2, 0]);
+    expect(items).toEqual([{ bone: 'A', tail: [0.5, 1, 0] }, { bone: 'B', head: [0.5, 1, 0], tail: [0, 2, 0] }]);
+    const next = updateBones(armature, items, spaceOf('armature', { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] })).armature;
+    near(next.bones[1].position, [0.5, 1, 0]);
+    near(tailOf(next.bones[1]), [0, 2, 0]);
   });
 });
 

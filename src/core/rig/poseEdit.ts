@@ -106,6 +106,15 @@ export function restEdit(armature: Armature, bone: Bone, kind: GizmoKind, positi
   return length > 1e-6 && length !== round(bone.length) ? [{ bone: bone.id, length }] : null;
 }
 
+/**
+ * The items that set the head of `bone` to `head` and leave its tail where it is. The head of a connected bone sits on the
+ * tail of its parent, so there the parent's tail moves (the same rule as moving the bone with the gizmo).
+ */
+export function headEdit(armature: Armature, bone: Bone, head: Vec3, tail: Vec3): RestItem[] {
+  const parent = bone.connected && bone.parentId !== null ? armature.bones.find((b) => b.id === bone.parentId) : undefined;
+  return parent ? [{ bone: parent.id, tail: head }, { bone: bone.id, head, tail }] : [{ bone: bone.id, head, tail }];
+}
+
 /** The bone an extrusion adds at the tail of `bone`: connected to it, the same length and direction. */
 export function extrusion(bone: Bone): BoneSpec & { name: string } {
   const head = tailOf(bone);

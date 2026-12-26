@@ -1,21 +1,22 @@
 // Properties panel of an armature: the mode (object, pose, bone editing) and the active bone: its name, parent, flags, and
 // in pose mode its pose with a key button per channel, in bone editing its head, tail and roll.
-import { DiamondPlus, X } from 'lucide-react';
+import { DiamondPlus, Plus, X } from 'lucide-react';
 import { useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { frameOf, usePlayback } from '../../app/playback';
 import { toggleAutoKey, toggleBonesInFront, useRigView } from '../../app/rigView';
 import { selectDocState, useApp } from '../../app/store';
 import { animatedState, boneTracksOf } from '../../core/animation';
 import { hasKeyAt } from '../../core/playhead';
 import { boneDescendants, headTailRoll, tidyVec } from '../../core/rig/model';
-import { poseSetParams, type PoseChannel } from '../../core/rig/poseEdit';
+import { headEdit, poseSetParams, type PoseChannel } from '../../core/rig/poseEdit';
 import { own } from '../../core/state';
-import type { Bone, BonePose, DocState, Vec3 } from '../../core/types';
+import type { Armature, Bone, BonePose, DocState, Vec3 } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { ScrubField } from '../ScrubField';
-import { enterRig, exitRig } from './rigCommands';
+import { addBone, enterRig, exitRig } from './rigCommands';
 import { restValues, rigSelection } from './rigLogic';
 
 type Mode = 'object' | 'pose' | 'edit';
@@ -127,7 +128,6 @@ function PoseFields({ state, armatureId, bone }: { state: DocState; armatureId: 
               <button
                 type="button"
                 aria-label={t.rig.properties.keyChannel(label)}
-                aria-pressed={keyed}
                 title={t.rig.properties.keyChannel(label)}
                 className={`ml-auto flex size-5 items-center justify-center rounded hover:bg-raised ${keyed ? 'text-accent' : 'text-faint hover:text-text'}`}
                 onClick={() => void dispatch('pose.set', { armatureId, frame, items: [{ bone: bone.id, [key]: value }] })}
@@ -161,7 +161,7 @@ function PoseFields({ state, armatureId, bone }: { state: DocState; armatureId: 
 }
 
 /** Bone editing: head, tail and roll of the rest pose, in the armature's space. */
-function RestFields({ armatureId, bone }: { armatureId: string; bone: Bone }) {
+function RestFields({ armatureId, armature, bone }: { armatureId: string; armature: Armature; bone: Bone }) {
   const t = useT().rig.properties;
   const { head, tail, roll } = headTailRoll(bone);
   const update = (change: Record<string, unknown>) => void dispatch('armature.update_bones', { armatureId, items: [{ bone: bone.id, ...change }] });
@@ -193,7 +193,7 @@ function RestFields({ armatureId, bone }: { armatureId: string; bone: Bone }) {
   return (
     <div className="flex flex-col gap-2.5">
       {/* Moving the head leaves the tail where it is, and the other way round. */}
-      {vector(t.head, head, (next) => update({ head: next, tail }))}
+      {vector(t.head, head, (next) => void dispatch('armature.update_bones', { armatureId, items: headEdit(armature, bone, next, tail) }))}
       {vector(t.tail, tail, (next) => update({ tail: next }))}
       <div className="grid grid-cols-3 gap-1">
         <ScrubField label="↻" ariaLabel={t.roll} color="var(--dim)" value={roll} step={0.5} onCommit={(next) => update({ roll: next })} />
@@ -204,7 +204,15 @@ function RestFields({ armatureId, bone }: { armatureId: string; bone: Bone }) {
 
 /** The mode switch, the display options and the active bone of the armature `id`. */
 export function BoneSection({ id }: { id: string }) {
-  const state = useApp(selectDocState);
+  // Only what the section reads, so that an unrelated change of the document does not redraw it.
+  const parts = useApp(
+    useShallow((s) => {
+      const { objects, order, animation, clips, rig } = selectDocState(s);
+      return { objects, order, animation, clips, rig };
+    }),
+  );
+  // The fields the helpers read; kept as one object while they are unchanged.
+  const state = useMemo(() => parts as unknown as DocState, [parts.objects, parts.order, parts.animation, parts.clips, parts.rig]); // eslint-disable-line react-hooks/exhaustive-deps
   const inFront = useRigView((s) => s.inFront);
   const autoKey = useRigView((s) => s.autoKey);
   const t = useT().rig.properties;
@@ -238,11 +246,21 @@ export function BoneSection({ id }: { id: string }) {
               <Switch label={t.autoKey} checked={autoKey} onChange={toggleAutoKey} />
             </div>
           )}
+          {here.mode === 'edit' && (
+            <button
+              type="button"
+              className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-ink text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line ring-inset hover:bg-raised hover:ring-line-strong"
+              onClick={() => void addBone()}
+            >
+              <Plus size={13} strokeWidth={2} />
+              {t.addBone}
+            </button>
+          )}
           {here.active ? (
             <>
               <BoneName armatureId={id} bone={here.active} />
               {here.bones.length > 1 && <span className="text-[calc(12px*var(--font-scale))] text-faint">{t.activeOf(here.bones.length)}</span>}
-              {here.mode === 'pose' ? <PoseFields state={state} armatureId={id} bone={here.active} /> : <RestFields armatureId={id} bone={here.active} />}
+              {here.mode === 'pose' ? <PoseFields state={state} armatureId={id} bone={here.active} /> : <RestFields armatureId={id} armature={armature} bone={here.active} />}
               <BoneLinks armatureId={id} bones={armature.bones} bone={here.active} />
             </>
           ) : (

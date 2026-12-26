@@ -68,9 +68,9 @@ describe('the shortcuts of the requirements', () => {
     const { execute } = await import('../app/store');
     await execute('document.new', {});
     const { id } = (await execute('armature.create', { bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })) as { id: string };
-    // An armature in object mode: Tab enters bone editing and Ctrl+Alt+Tab pose mode; A and X still mean the object actions.
+    // An armature in object mode: Tab enters bone editing; pose mode has no default key (Ctrl+Alt+Tab is the OS's); A and X still mean the object actions.
     expect(matchShortcut(key({ key: 'Tab', code: 'Tab' }))?.id).toBe('rig.edit_bones');
-    expect(matchShortcut(key({ key: 'Tab', code: 'Tab', ctrlKey: true, altKey: true }))?.id).toBe('rig.pose_mode');
+    expect(matchShortcut(key({ key: 'Tab', code: 'Tab', ctrlKey: true, altKey: true }))).toBeUndefined();
     expect(matchShortcut(key({ key: 'a', code: 'KeyA' }))?.id).toBe('edit.select_all');
     expect(matchShortcut(key({ key: 'e', code: 'KeyE' }))).toBeUndefined();
 
@@ -84,10 +84,12 @@ describe('the shortcuts of the requirements', () => {
     expect(pose({ key: 'k', code: 'KeyK' })).toBe('timeline.set_key');
     expect(pose({ key: 'a', code: 'KeyA' })).toBe('rig.select_all');
     expect(pose({ key: 'a', code: 'KeyA', altKey: true })).toBe('rig.select_none');
-    // Delete and E are for bone editing only.
-    expect(pose({ key: 'Delete', code: 'Delete' })).toBe('edit.delete');
+    // Delete, X and duplicating never take the armature in a rig mode (in pose mode they only say where bones are deleted); E is for bone editing only.
+    expect(pose({ key: 'Delete', code: 'Delete' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'x', code: 'KeyX' })).toBe('rig.delete_bones');
+    expect(pose({ key: 'D', code: 'KeyD', shiftKey: true })).toBe('rig.duplicate');
+    expect(pose({ key: 'd', code: 'KeyD', ctrlKey: true })).toBe('rig.duplicate');
     expect(pose({ key: 'e', code: 'KeyE' })).toBeUndefined();
-    expect(pose({ key: 'Tab', code: 'Tab', ctrlKey: true, altKey: true })).toBe('rig.pose_mode');
 
     await execute('armature.enter', { id, mode: 'edit' });
     expect(pose({ key: 'e', code: 'KeyE' })).toBe('rig.extrude');

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Bone, DocState, Vec3 } from '../../core/types';
 import { boneRowId, parseBoneRow, shownBoneRows } from '../timeline/boneRows';
 import { moveKeyCall } from '../timeline/keyDrag';
-import { boneClick, boneRows, deletePlan, parentPlan, resetItems, rigSelection } from './rigLogic';
+import { boneClick, boneRows, doubleClickPlan, deletePlan, parentPlan, resetItems, rigSelection } from './rigLogic';
 
 const bone = (id: string, parentId: string | null, position: Vec3 = [0, 0, 0]): Bone => ({ id, name: id.toUpperCase(), parentId, position, rotation: [0, 0, 0], length: 1 });
 const bones = [bone('a', null), bone('b', 'a'), bone('c', 'a'), bone('d', 'b'), bone('e', null)];
@@ -73,6 +73,29 @@ describe('bone editing: parent and delete', () => {
     expect(deletePlan(doc('edit', ['b', 'e']))).toEqual({ armatureId: 'arm', bones: ['b', 'e'] });
     expect(deletePlan(doc('edit', []))).toBeNull();
     expect(deletePlan(doc('pose', ['b']))).toBeNull();
+  });
+});
+
+describe('double-click in the viewport', () => {
+  const withCube = (state: DocState): DocState => ({ ...state, objects: { ...state.objects, cube: { id: 'cube', name: 'Cube' } as never } });
+
+  it('does nothing in pose mode and bone editing, so the mesh under a bone never ends them', () => {
+    expect(doubleClickPlan(withCube(doc('pose', ['b'])), 'cube')).toBeNull();
+    expect(doubleClickPlan(withCube(doc('edit', ['b'])), 'cube')).toBeNull();
+    expect(doubleClickPlan(withCube(doc('pose', ['b'])), 'arm')).toBeNull();
+  });
+
+  it('enters mesh edit mode on a mesh and bone editing on an armature in object mode', () => {
+    expect(doubleClickPlan(withCube(doc(null, [])), 'cube')).toEqual({ command: 'edit.enter', params: { id: 'cube' } });
+    expect(doubleClickPlan(withCube(doc(null, [])), 'arm')).toEqual({ command: 'armature.enter', params: { id: 'arm', mode: 'edit' } });
+  });
+});
+
+describe('Ctrl+P and the bones above the active one', () => {
+  it('leaves them out, as they cannot become its children', () => {
+    // D is below B below A: with D active, A and B are ancestors.
+    expect(parentPlan(doc('edit', ['a', 'b', 'e', 'd'], 'd'))).toEqual({ armatureId: 'arm', items: [{ bone: 'e', parent: 'd' }] });
+    expect(parentPlan(doc('edit', ['a', 'b', 'd'], 'd'))).toBeNull();
   });
 });
 

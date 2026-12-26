@@ -3,7 +3,7 @@
 import { frameOf } from '../../app/playback';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { hasKeyAt } from '../../core/playhead';
-import { boneTracksOf } from '../../core/animation';
+import { animatedArmatureIds, boneTracksOf } from '../../core/animation';
 import { extrusion } from '../../core/rig/poseEdit';
 import { trackChannels } from '../../core/playhead';
 import { own } from '../../core/state';
@@ -39,18 +39,37 @@ const noArmature = () => notifyInfo(getT().rig.toasts.noArmature, getT().rig.toa
 /** Enters `mode` for the active armature; if that mode is already running, leaves it. */
 export function toggleRig(mode: RigMode): unknown {
   const state = docState();
-  if (state.rig?.mode === mode) return run('armature.exit', {});
+  if (state.rig?.mode === mode) {
+    // Bone editing entered from pose mode goes back to it.
+    const back = mode === 'edit' && cameFromPose;
+    cameFromPose = false;
+    return back ? run('armature.enter', { id: state.rig.objectId, mode: 'pose' }) : run('armature.exit', {});
+  }
   const armature = state.rig ? { id: state.rig.objectId } : activeArmature(state);
   if (!armature) return noArmature();
+  cameFromPose = mode === 'edit' && state.rig?.mode === 'pose';
   return run('armature.enter', { id: armature.id, mode });
 }
 
-export const enterRig = (armatureId: string, mode: RigMode): Promise<unknown> => run('armature.enter', { id: armatureId, mode }) as Promise<unknown>;
-export const exitRig = (): Promise<unknown> => run('armature.exit', {}) as Promise<unknown>;
+/** Whether the bone editing that runs was entered from pose mode (Tab then returns there, as in Blender). */
+let cameFromPose = false;
+
+export const enterRig = (armatureId: string, mode: RigMode): Promise<unknown> => {
+  cameFromPose = false;
+  return run('armature.enter', { id: armatureId, mode }) as Promise<unknown>;
+};
+export const exitRig = (): Promise<unknown> => {
+  cameFromPose = false;
+  return run('armature.exit', {}) as Promise<unknown>;
+};
+
+/** X / Delete / Shift+D in pose mode: bones are deleted and duplicated in bone editing. */
+export const onlyInBoneEditing = (): unknown => notifyInfo(getT().rig.toasts.onlyBoneEditing, getT().rig.toasts.onlyBoneEditingHint);
 
 /** A click on a bone row of the outliner (or Ctrl / Shift for adding to the selection). */
 export function clickBone(armatureId: string, boneId: string, additive: boolean): unknown {
   const call = boneClick(docState(), armatureId, boneId, additive);
+  if (call.command === 'armature.enter') cameFromPose = false;
   return run(call.command, call.params);
 }
 
@@ -81,7 +100,8 @@ export function resetPose(channel: keyof typeof restValues | 'all'): unknown {
   const state = docState();
   const plan = resetItems(state, channel);
   if (!plan) return rigSelection(state)?.mode === 'pose' ? needBones() : noArmature();
-  const animated = boneTracksOf(state.animation, plan.armatureId) !== undefined;
+  // The same test as for a drag (poseSetParams).
+  const animated = animatedArmatureIds(state).includes(plan.armatureId);
   return run('pose.set', { armatureId: plan.armatureId, items: plan.items, ...(animated ? { frame: playhead(), autoKey: true } : {}) });
 }
 

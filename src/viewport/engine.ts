@@ -73,6 +73,7 @@ import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
 import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
+import { doubleClickPlan } from '../ui/rig/rigLogic';
 import { BoneOverlay } from './boneOverlay';
 import { boneAtFace } from './bones';
 import { SurfaceMaterials } from './surfaces';
@@ -953,9 +954,12 @@ export class ViewportEngine {
   private readonly onDoubleClick = (event: MouseEvent): void => {
     if (event.button !== 0 || this.gizmo.axis !== null || useApp.getState().workspace === 'paint') return;
     this.syncIfNeeded();
-    if (this.docState()?.edit) return;
+    const state = this.docState();
+    if (!state || state.edit) return;
     const id = this.pick(event.clientX, event.clientY);
-    if (id) execute('edit.enter', { id }).catch((error) => console.error(error));
+    // Not in pose mode or bone editing: the mesh under a bone must not end them (ui/rig/rigLogic.ts).
+    const plan = id ? doubleClickPlan(state, id) : null;
+    if (plan) execute(plan.command, plan.params).catch((error) => console.error(error));
   };
 
   private click(event: PointerEvent): void {

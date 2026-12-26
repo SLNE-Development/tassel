@@ -1,4 +1,5 @@
 // What the UI of pose mode and bone editing decides: which bones a row, a key or a shortcut works on. Pure, no store, no DOM.
+import { own } from '../../core/state';
 import type { Armature, Bone, DocState, Vec3 } from '../../core/types';
 
 /** A bone as the outliner lists it: below its parent, indented by its depth. */
@@ -35,14 +36,14 @@ export function boneRows(bones: readonly Bone[]): BoneRow[] {
 
 /** The armature object the active object is, or null. */
 export function activeArmature(state: DocState): { id: string; armature: Armature } | null {
-  const object = state.activeId ? state.objects[state.activeId] : undefined;
+  const object = state.activeId ? own(state.objects, state.activeId) : undefined;
   return object?.armature && state.activeId ? { id: state.activeId, armature: object.armature } : null;
 }
 
 /** The armature that is in pose mode or bone editing and its selected bones (in the order of the bone list), or null. */
 export function rigSelection(state: DocState): { armatureId: string; armature: Armature; mode: 'pose' | 'edit'; bones: Bone[]; active: Bone | null } | null {
   const { rig } = state;
-  const armature = rig ? state.objects[rig.objectId]?.armature : undefined;
+  const armature = rig ? own(state.objects, rig.objectId)?.armature : undefined;
   if (!rig || !armature) return null;
   const selected = new Set(rig.bones);
   return {
@@ -76,8 +77,22 @@ export function parentPlan(state: DocState): { armatureId: string; items: { bone
   const rig = rigSelection(state);
   if (!rig || rig.mode !== 'edit' || !rig.active) return null;
   const active = rig.active;
-  const items = rig.bones.filter((b) => b.id !== active.id && b.parentId !== active.id).map((b) => ({ bone: b.id, parent: active.id }));
+  // The bones above the active one cannot become its children (a cycle): they are left out.
+  const above = new Set<string>();
+  for (let at = active.parentId; at !== null && !above.has(at); at = rig.armature.bones.find((b) => b.id === at)?.parentId ?? null) above.add(at);
+  const items = rig.bones.filter((b) => b.id !== active.id && b.parentId !== active.id && !above.has(b.id)).map((b) => ({ bone: b.id, parent: active.id }));
   return items.length > 0 ? { armatureId: rig.armatureId, items } : null;
+}
+
+/**
+ * What a double-click on object `id` (the frontmost one under the pointer) does. In pose mode and bone editing nothing: the
+ * mesh under a bone must not take the editor into mesh edit mode. On an armature in object mode it enters bone editing,
+ * else it is edit mode of the object (`edit.enter`).
+ */
+export function doubleClickPlan(state: DocState, id: string): { command: string; params: Record<string, unknown> } | null {
+  if (state.rig) return null;
+  if (own(state.objects, id)?.armature) return { command: 'armature.enter', params: { id, mode: 'edit' } };
+  return { command: 'edit.enter', params: { id } };
 }
 
 /** The bone ids that deleting the selection removes, or null without a selection in bone editing. */

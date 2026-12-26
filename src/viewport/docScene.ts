@@ -215,7 +215,7 @@ export class DocScene {
     }
   }
 
-  /** Gives an entry another mesh and keeps its edge lines (which `swapGeometry` takes away; `applyLook` would give them back on the next sync). */
+  /** Gives an entry another mesh and keeps its wire and outline (which `swapGeometry` takes away); the crease lines of x-ray pictures come back with the next sync. */
   private reshape(entry: Entry, mesh: PolyMesh): void {
     const [wire, outline] = [entry.wire, entry.outline];
     this.swapGeometry(entry, mesh, entry.obj.smooth);
