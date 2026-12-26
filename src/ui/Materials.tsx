@@ -4,9 +4,11 @@ import { isTauri } from '@tauri-apps/api/core';
 import { Check, ChevronsUpDown, Copy, ImagePlus, Link2, Plus, Trash2, Unlink, X } from 'lucide-react';
 import { useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { execute, selectDocState, useApp } from '../app/store';
-import { textureSlots, type Material, type Texture, type TextureSlot } from '../core/types';
+import { materialAlpha } from '../core/materials';
+import { alphaModes, textureSlots, type Material, type Texture, type TextureSlot } from '../core/types';
 import { useT } from '../i18n';
 import { dispatch, runAction } from './actions';
+import { PickMenu, Switch } from './controls';
 import { ColorField, UnitSlider, useLive } from './materialControls';
 import { itemClass, MenuSeparator, popupClass } from './menu';
 import { ScrubField } from './ScrubField';
@@ -364,6 +366,34 @@ function SlotRow({ material, slot }: { material: Material; slot: TextureSlot }) 
   );
 }
 
+/** Transparency mode with the values that mode uses, and the glTF side flag. */
+function Transparency({ material, live }: { material: Material; live: ReturnType<typeof useLive> }) {
+  const t = useT().materials;
+  const { mode, opacity, cutoff, doubleSided } = materialAlpha(material);
+  const update = (change: Record<string, unknown>) => void dispatch('material.update', { id: material.id, ...change });
+  const scrub = (change: Record<string, unknown>) => live.scrub('material.update', { id: material.id, ...change });
+  return (
+    <>
+      <Row title={t.transparency}>
+        <PickMenu
+          label={t.transparency}
+          value={mode}
+          options={alphaModes.map((value) => ({ value, title: t.alphaModes[value] }))}
+          placeholder={t.alphaModes.opaque}
+          onChange={(alphaMode) => alphaMode !== mode && update({ alphaMode })}
+        />
+      </Row>
+      {mode !== 'opaque' && <UnitSlider label={t.opacity} value={opacity} onScrub={(value) => scrub({ opacity: value })} onScrubEnd={live.end} />}
+      {mode === 'mask' && <UnitSlider label={t.alphaCutoff} value={cutoff} onScrub={(alphaCutoff) => scrub({ alphaCutoff })} onScrubEnd={live.end} />}
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{t.doubleSided}</span>
+        <Switch label={t.doubleSided} checked={doubleSided} onChange={(next) => update({ doubleSided: next })} />
+      </div>
+      <p className="text-[calc(11.5px*var(--font-scale))] leading-snug text-faint">{t.doubleSidedHint}</p>
+    </>
+  );
+}
+
 function Editor({ objectId, material }: { objectId: string; material: Material }) {
   const unwrapped = useApp((s) => selectDocState(s).objects[objectId]?.mesh.uvs !== undefined);
   const live = useLive();
@@ -398,6 +428,7 @@ function Editor({ objectId, material }: { objectId: string; material: Material }
         onScrub={(emissiveStrength) => void scrub({ emissiveStrength })}
         onScrubEnd={live.end}
       />
+      <Transparency material={material} live={live} />
 
       <div className="mt-1 flex items-center border-t border-line pt-2">
         <h4 className="text-[calc(12px*var(--font-scale))] text-dim">{t.maps}</h4>

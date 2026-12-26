@@ -28,7 +28,7 @@ import { MeshBVH, type MeshBVHOptions } from 'three-mesh-bvh';
 import type { RenderJob, RenderSettings } from '../core/render';
 import type { DocState } from '../core/types';
 import { collectItems } from '../io/scene';
-import { buildThreeScene, type ThreeScene } from '../io/threeScene';
+import { buildThreeScene, transmissiveBouncesFor, type ThreeScene } from '../io/threeScene';
 import type { BvhReply, BvhRequest } from './bvhWorker';
 import { buildEnvironment } from './environment';
 import { OutputMaterial } from './output';
@@ -170,6 +170,7 @@ interface Prepared {
   textures: DocState['textures'];
   hidden: string;
   built: ThreeScene;
+  transmissiveBounces: number;
   bounds: Box3;
   sphere: Sphere;
   ground: Mesh<CircleGeometry, MeshStandardMaterial> | null;
@@ -260,7 +261,7 @@ export class RenderSession {
       },
     });
     const bounds = new Box3().setFromObject(built.scene);
-    this.prepared = { objects: state.objects, order: state.order, materials: state.materials, textures: state.textures, hidden, built, bounds, sphere: bounds.getBoundingSphere(new Sphere()), ground: null, loaded: null };
+    this.prepared = { objects: state.objects, order: state.order, materials: state.materials, textures: state.textures, hidden, built, transmissiveBounces: transmissiveBouncesFor(items), bounds, sphere: bounds.getBoundingSphere(new Sphere()), ground: null, loaded: null };
     return this.prepared;
   }
 
@@ -381,6 +382,8 @@ export class RenderSession {
 
     this.renderer.setSize(width, height, false);
     tracer.bounces = settings.output.bounces;
+    // Also sizes the tracer's table of random numbers, so it is only as high as the scene needs.
+    tracer.transmissiveBounces = p.transmissiveBounces;
     const loaded = p.ground?.parent ? 'with-ground' : 'without-ground';
     if (p.loaded !== loaded) {
       // All textures share one size on the GPU: the largest one, as far as memory allows.

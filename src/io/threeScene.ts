@@ -2,6 +2,7 @@
 // What the USDZ exporter writes and what the renderer (src/render) path-traces. Needs the browser:
 // texture images are decoded with createImageBitmap.
 import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DoubleSide, FrontSide, Group, Mesh, MeshStandardMaterial, NearestFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Scene, Texture as ThreeTexture } from 'three';
+import { alphaTestFor, materialAlpha } from '../core/materials';
 import type { DocState, Material, PolyMesh, TextureSlot } from '../core/types';
 import { fromBase64 } from './bytes';
 import { indexedTriangles, type ExportItem } from './scene';
@@ -39,6 +40,14 @@ export interface ThreeScene {
   textures: ThreeTexture[];
   /** Frees geometries, materials, textures and the decoded images. */
   dispose(): void;
+}
+
+/**
+ * How many see-through surfaces a path traced ray passes: the path tracer's own 10, and more where a material
+ * is cut out or blended (layers of leaves). Element faces keep what they had.
+ */
+export function transmissiveBouncesFor(items: readonly ExportItem[]): number {
+  return items.some((item) => !item.pixelated && materialAlpha(item.material).mode !== 'opaque') ? 64 : 10;
 }
 
 /** Builds the scene for `items` (see `collectItems`): one mesh per item, with the object's transform. */
@@ -88,6 +97,11 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
     const materialOf = async (material: Material, pixelated = false) => {
       let m = materials.get(material);
       if (!m) {
+        const alpha = materialAlpha(material);
+        // Element faces are cut out at a fixed value, as in the game.
+        const mode = pixelated ? 'opaque' : alpha.mode;
+        // Nothing shown is said with an opacity of 0: the path tracer and USDZ take it with or without an image.
+        const hidden = !pixelated && alpha.hidden;
         m = new MeshStandardMaterial({
           name: material.name,
           color: new Color(material.baseColor),
@@ -95,7 +109,10 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
           roughness: material.roughness,
           emissive: new Color(material.emissive),
           side: options.doubleSided ? DoubleSide : FrontSide,
-          alphaTest: pixelated ? 0.1 : 0,
+          // No alpha test for `blend`: the path tracer then leaves random transparency out.
+          alphaTest: pixelated ? 0.1 : mode === 'mask' && !hidden ? alphaTestFor(alpha.threshold) : 0,
+          transparent: mode === 'blend' || hidden,
+          opacity: hidden ? 0 : mode === 'blend' ? alpha.opacity : 1,
         });
         // USDZExporter drops emissiveIntensity when there is no emissive map, hence `baked`.
         if (options.emissive === 'baked') m.emissive.multiplyScalar(material.emissiveStrength);
