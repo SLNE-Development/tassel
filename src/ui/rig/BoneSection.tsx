@@ -104,7 +104,9 @@ function BoneLinks({ armatureId, bones, bone }: { armatureId: string; bones: rea
 }
 
 /** Pose mode: the pose of the bone as it is shown at the playhead, with a key button per channel. */
-function PoseFields({ state, armatureId, bone }: { state: DocState; armatureId: string; bone: Bone }) {
+function PoseFields({ armatureId, bone }: { armatureId: string; bone: Bone }) {
+  // The real document state: its animated pose is the one the viewport has already worked out.
+  const state: DocState = useApp(selectDocState);
   const t = useT();
   const docId = useApp((s) => s.activeDocId);
   const frame = usePlayback((s) => frameOf(docId, s));
@@ -205,14 +207,12 @@ function RestFields({ armatureId, armature, bone }: { armatureId: string; armatu
 /** The mode switch, the display options and the active bone of the armature `id`. */
 export function BoneSection({ id }: { id: string }) {
   // Only what the section reads, so that an unrelated change of the document does not redraw it.
-  const parts = useApp(
-    useShallow((s) => {
-      const { objects, order, animation, clips, rig } = selectDocState(s);
-      return { objects, order, animation, clips, rig };
+  const state = useApp(
+    useShallow((s): Pick<DocState, 'objects' | 'rig'> => {
+      const { objects, rig } = selectDocState(s);
+      return { objects, rig };
     }),
   );
-  // The fields the helpers read; kept as one object while they are unchanged.
-  const state = useMemo(() => parts as unknown as DocState, [parts.objects, parts.order, parts.animation, parts.clips, parts.rig]); // eslint-disable-line react-hooks/exhaustive-deps
   const inFront = useRigView((s) => s.inFront);
   const autoKey = useRigView((s) => s.autoKey);
   const t = useT().rig.properties;
@@ -260,7 +260,7 @@ export function BoneSection({ id }: { id: string }) {
             <>
               <BoneName armatureId={id} bone={here.active} />
               {here.bones.length > 1 && <span className="text-[calc(12px*var(--font-scale))] text-faint">{t.activeOf(here.bones.length)}</span>}
-              {here.mode === 'pose' ? <PoseFields state={state} armatureId={id} bone={here.active} /> : <RestFields armatureId={id} armature={armature} bone={here.active} />}
+              {here.mode === 'pose' ? <PoseFields armatureId={id} bone={here.active} /> : <RestFields armatureId={id} armature={armature} bone={here.active} />}
               <BoneLinks armatureId={id} bones={armature.bones} bone={here.active} />
             </>
           ) : (

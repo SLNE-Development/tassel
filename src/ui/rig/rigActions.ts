@@ -6,7 +6,7 @@ import { useApp } from '../../app/store';
 import { FREE_ONLY } from '../../core/formats';
 import type { Dictionary } from '../../i18n';
 import type { Action } from '../actions';
-import { addBone, canEnterRig, deleteBoneKeys, deleteBones, exitRig, extrudeBone, inRig, keyBones, onlyInBoneEditing, parentBones, resetPose, selectAllBones, selectNoBones, toggleRig } from './rigCommands';
+import { addBone, canEnterRig, deleteBoneKeys, deleteBones, exitRig, extrudeBone, inRig, keyBones, noDuplicate, onlyInBoneEditing, parentBones, resetPose, selectAllBones, selectNoBones, toggleRig } from './rigCommands';
 
 type ActionFactory = (def: Omit<Action, 'title' | 'group'> & { title: (t: Dictionary) => string; group: keyof Dictionary['groups'] }) => Action;
 
@@ -36,7 +36,7 @@ export function rigActions(action: ActionFactory): Action[] {
     action({ ...base, id: 'rig.add_bone', title: (t) => t.rig.actions.addBone, group: 'mode', command: 'armature.add_bones', available: bones, run: addBone }),
     // In pose mode the keys only say where bones are deleted; they never take the armature itself (edit.delete) or copy it (edit.duplicate).
     action({ ...base, id: 'rig.delete_bones', title: (t) => t.rig.actions.deleteBones, group: 'mode', keys: ['X', 'Delete'], command: 'armature.delete_bones', available: () => modelling() && inRig(), run: () => (inRig('edit') ? deleteBones() : onlyInBoneEditing()) }),
-    action({ ...base, id: 'rig.duplicate', title: (t) => t.rig.actions.duplicate, group: 'mode', keys: ['Ctrl+D', 'Shift+D'], hidden: true, available: () => modelling() && inRig(), run: onlyInBoneEditing }),
+    action({ ...base, id: 'rig.duplicate', title: (t) => t.rig.actions.duplicate, group: 'mode', keys: ['Ctrl+D', 'Shift+D'], hidden: true, available: () => modelling() && inRig(), run: noDuplicate }),
     action({ ...base, id: 'rig.parent_bones', title: (t) => t.rig.actions.parentBones, group: 'mode', keys: ['Ctrl+P'], command: 'armature.update_bones', available: bones, run: parentBones }),
     action({ ...base, id: 'rig.select_all', title: (t) => t.rig.actions.selectAll, group: 'mode', keys: ['A', 'Ctrl+A'], command: 'armature.select_bones', available: () => modelling() && inRig(), run: selectAllBones }),
     action({ ...base, id: 'rig.select_none', title: (t) => t.rig.actions.selectNone, group: 'mode', keys: ['Alt+A'], command: 'armature.select_bones', available: () => modelling() && inRig(), run: selectNoBones }),

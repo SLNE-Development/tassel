@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Bone, DocState, Vec3 } from '../../core/types';
 import { boneRowId, parseBoneRow, shownBoneRows } from '../timeline/boneRows';
 import { moveKeyCall } from '../timeline/keyDrag';
-import { boneClick, boneRows, doubleClickPlan, deletePlan, parentPlan, resetItems, rigSelection } from './rigLogic';
+import { boneClick, boneRows, doubleClickPlan, deletePlan, parentPlan, resetItems, returnsToPose, rigSelection } from './rigLogic';
 
 const bone = (id: string, parentId: string | null, position: Vec3 = [0, 0, 0]): Bone => ({ id, name: id.toUpperCase(), parentId, position, rotation: [0, 0, 0], length: 1 });
 const bones = [bone('a', null), bone('b', 'a'), bone('c', 'a'), bone('d', 'b'), bone('e', null)];
@@ -88,6 +88,22 @@ describe('double-click in the viewport', () => {
   it('enters mesh edit mode on a mesh and bone editing on an armature in object mode', () => {
     expect(doubleClickPlan(withCube(doc(null, [])), 'cube')).toEqual({ command: 'edit.enter', params: { id: 'cube' } });
     expect(doubleClickPlan(withCube(doc(null, [])), 'arm')).toEqual({ command: 'armature.enter', params: { id: 'arm', mode: 'edit' } });
+  });
+});
+
+describe('Tab out of bone editing', () => {
+  const edit = doc('edit', ['b']).rig;
+
+  it('goes back to pose mode only for the armature and document it was entered from', () => {
+    expect(returnsToPose({ docId: 'd1', objectId: 'arm' }, 'd1', edit)).toBe(true);
+  });
+
+  it('leaves for object mode after a document switch, for another armature, without an origin or outside bone editing', () => {
+    expect(returnsToPose({ docId: 'd1', objectId: 'arm' }, 'd2', edit)).toBe(false);
+    expect(returnsToPose({ docId: 'd1', objectId: 'other' }, 'd1', edit)).toBe(false);
+    expect(returnsToPose(null, 'd1', edit)).toBe(false);
+    expect(returnsToPose({ docId: 'd1', objectId: 'arm' }, 'd1', doc('pose', ['b']).rig)).toBe(false);
+    expect(returnsToPose({ docId: 'd1', objectId: 'arm' }, 'd1', undefined)).toBe(false);
   });
 });
 

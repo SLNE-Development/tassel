@@ -41,7 +41,7 @@ export function activeArmature(state: DocState): { id: string; armature: Armatur
 }
 
 /** The armature that is in pose mode or bone editing and its selected bones (in the order of the bone list), or null. */
-export function rigSelection(state: DocState): { armatureId: string; armature: Armature; mode: 'pose' | 'edit'; bones: Bone[]; active: Bone | null } | null {
+export function rigSelection(state: Pick<DocState, 'objects' | 'rig'>): { armatureId: string; armature: Armature; mode: 'pose' | 'edit'; bones: Bone[]; active: Bone | null } | null {
   const { rig } = state;
   const armature = rig ? own(state.objects, rig.objectId)?.armature : undefined;
   if (!rig || !armature) return null;
@@ -53,6 +53,17 @@ export function rigSelection(state: DocState): { armatureId: string; armature: A
     bones: armature.bones.filter((b) => selected.has(b.id)),
     active: armature.bones.find((b) => b.id === rig.activeBone) ?? null,
   };
+}
+
+/** Where bone editing was entered from pose mode: the document and the armature. */
+export interface PoseOrigin {
+  docId: string;
+  objectId: string;
+}
+
+/** Whether Tab in the bone editing that runs goes back to pose mode: only if it was entered from pose mode of this very armature in this very document. */
+export function returnsToPose(origin: PoseOrigin | null, docId: string, rig: DocState['rig']): boolean {
+  return origin !== null && rig?.mode === 'edit' && origin.docId === docId && origin.objectId === rig.objectId;
 }
 
 /** What a click on a bone row of the outliner does: select it in the mode that runs, else enter pose mode and select it. */

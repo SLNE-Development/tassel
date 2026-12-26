@@ -10,7 +10,7 @@ import { own } from '../../core/state';
 import type { RigMode } from '../../core/types';
 import { getT } from '../../i18n';
 import { notifyError, notifyInfo } from '../toast';
-import { activeArmature, boneClick, deletePlan, parentPlan, resetItems, rigSelection, restValues } from './rigLogic';
+import { activeArmature, boneClick, returnsToPose, type PoseOrigin, deletePlan, parentPlan, resetItems, rigSelection, restValues } from './rigLogic';
 
 const docState = () => selectDocState(useApp.getState());
 const playhead = () => frameOf(useApp.getState().activeDocId);
@@ -41,35 +41,38 @@ export function toggleRig(mode: RigMode): unknown {
   const state = docState();
   if (state.rig?.mode === mode) {
     // Bone editing entered from pose mode goes back to it.
-    const back = mode === 'edit' && cameFromPose;
-    cameFromPose = false;
+    const back = mode === 'edit' && returnsToPose(cameFromPose, useApp.getState().activeDocId, state.rig);
+    cameFromPose = null;
     return back ? run('armature.enter', { id: state.rig.objectId, mode: 'pose' }) : run('armature.exit', {});
   }
   const armature = state.rig ? { id: state.rig.objectId } : activeArmature(state);
   if (!armature) return noArmature();
-  cameFromPose = mode === 'edit' && state.rig?.mode === 'pose';
+  cameFromPose = mode === 'edit' && state.rig?.mode === 'pose' ? { docId: useApp.getState().activeDocId, objectId: armature.id } : null;
   return run('armature.enter', { id: armature.id, mode });
 }
 
-/** Whether the bone editing that runs was entered from pose mode (Tab then returns there, as in Blender). */
-let cameFromPose = false;
+/** The bone editing that runs was entered from pose mode of this armature in this document (Tab then returns there, as in Blender). */
+let cameFromPose: PoseOrigin | null = null;
 
 export const enterRig = (armatureId: string, mode: RigMode): Promise<unknown> => {
-  cameFromPose = false;
+  cameFromPose = null;
   return run('armature.enter', { id: armatureId, mode }) as Promise<unknown>;
 };
 export const exitRig = (): Promise<unknown> => {
-  cameFromPose = false;
+  cameFromPose = null;
   return run('armature.exit', {}) as Promise<unknown>;
 };
 
-/** X / Delete / Shift+D in pose mode: bones are deleted and duplicated in bone editing. */
+/** X / Delete in pose mode: bones are deleted in bone editing. */
 export const onlyInBoneEditing = (): unknown => notifyInfo(getT().rig.toasts.onlyBoneEditing, getT().rig.toasts.onlyBoneEditingHint);
+
+/** Ctrl+D / Shift+D in a rig mode: nothing is duplicated, neither bones nor the armature. */
+export const noDuplicate = (): unknown => notifyInfo(getT().rig.toasts.noDuplicate, getT().rig.toasts.noDuplicateHint);
 
 /** A click on a bone row of the outliner (or Ctrl / Shift for adding to the selection). */
 export function clickBone(armatureId: string, boneId: string, additive: boolean): unknown {
   const call = boneClick(docState(), armatureId, boneId, additive);
-  if (call.command === 'armature.enter') cameFromPose = false;
+  if (call.command === 'armature.enter') cameFromPose = null;
   return run(call.command, call.params);
 }
 
