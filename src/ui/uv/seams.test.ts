@@ -28,6 +28,11 @@ describe('seamSegments', () => {
     ]);
   });
 
+  it('ignores seams that name vertices the mesh does not have', () => {
+    // 6 vertices: the key of [0, 8] would be 8, the key of the real edge 1-2.
+    expect(seamSegments({ ...mesh, seams: [[0, 8], [-1, 2]] })).toEqual([]);
+  });
+
   it('draws an edge on the outline once', () => {
     expect(seamSegments({ ...mesh, seams: [[0, 1]] })).toEqual([0, 0, 0.4, 0]);
   });

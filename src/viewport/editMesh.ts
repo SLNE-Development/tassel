@@ -56,23 +56,30 @@ export class EditMaterials {
     polygonOffsetUnits: -4,
   });
   /** Seams and sharp edges: in front of the edge lines, but behind the selection highlight. */
-  readonly seam = markMaterial(3.5);
-  /** Thinner than the seam and drawn after it, so an edge that is both shows a cyan line inside a red one. */
-  readonly sharp = markMaterial(1.5);
+  readonly seam = markMaterial(MARK_WIDTH);
+  readonly sharp = markMaterial(MARK_WIDTH);
+  /**
+   * Edges that are both: a wide seam line, then a thin sharp line on top of it. Two screen-space lines at the
+   * same depth would z-fight, so the wide one does not write depth and the order is fixed by `renderOrder`.
+   */
+  readonly bothSeam = markMaterial(BOTH_SEAM_WIDTH, false);
+  readonly bothSharp = markMaterial(BOTH_SHARP_WIDTH);
   /**
    * Vertices as instanced screen-sized squares (WebGPU has no sized point primitives): dark with a
    * light rim, so they show on the clay as well as against the background; `instanceSelected`
    * (0 or 1) makes them accent coloured and a little larger.
    */
   readonly points = new MeshBasicNodeMaterial({ fog: false });
+  private get markMaterials(): Line2NodeMaterial[] {
+    return [this.seam, this.sharp, this.bothSeam, this.bothSharp];
+  }
   private readonly vertexColor = uniform(new Color());
   private readonly vertexRimColor = uniform(new Color());
   private readonly accentColor = uniform(new Color());
 
   constructor() {
     this.highlight.fog = false;
-    this.seam.fog = false;
-    this.sharp.fog = false;
+    for (const m of this.markMaterials) m.fog = false;
     const selected = attribute('instanceSelected', 'float');
     const corner = positionGeometry.xy;
     const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(attribute('instancePosition', 'vec3'), 1));
@@ -91,22 +98,51 @@ export class EditMaterials {
     this.wire[1].color.set(palette.wire);
     this.tint.color.set(accent);
     this.highlight.color.set(accent);
-    this.seam.color.set(palette.editSeam);
-    this.sharp.color.set(palette.editSharp);
+    for (const m of [this.seam, this.bothSeam]) m.color.set(palette.editSeam);
+    for (const m of [this.sharp, this.bothSharp]) m.color.set(palette.editSharp);
     this.vertexColor.value.set(palette.editVertex);
     this.vertexRimColor.value.set(palette.editVertexRim);
     this.accentColor.value.set(accent);
   }
 
   dispose(): void {
-    const all: Material[] = [...this.wire, this.tint, this.highlight, this.seam, this.sharp, this.points];
+    const all: Material[] = [...this.wire, this.tint, this.highlight, ...this.markMaterials, this.points];
     all.forEach((m) => m.dispose());
   }
 }
 
-function markMaterial(linewidth: number): Line2NodeMaterial {
+/** Line widths in pixels: a single mark, and the two lines of an edge that is both seam and sharp. */
+const MARK_WIDTH = 2.5;
+const BOTH_SEAM_WIDTH = 5;
+const BOTH_SHARP_WIDTH = 2;
+
+type MarkEdge = readonly [number, number];
+
+/**
+ * The marked edges by what is drawn for them: only seams, only sharp edges, and those that are both (they get two
+ * lines, see `EditMaterials.bothSeam`). Self-edges and edges of vertices the mesh does not have are left out.
+ */
+export function splitMarks(
+  mesh: Pick<PolyMesh, 'positions' | 'seams' | 'sharp'>,
+): { seam: MarkEdge[]; sharp: MarkEdge[]; both: MarkEdge[] } {
+  const count = mesh.positions.length / 3;
+  const valid = ([a, b]: MarkEdge) => a !== b && a >= 0 && b >= 0 && a < count && b < count;
+  const key = ([a, b]: MarkEdge) => (a < b ? a * count + b : b * count + a);
+  const seams = (mesh.seams ?? []).filter(valid);
+  const sharp = (mesh.sharp ?? []).filter(valid);
+  const sharpKeys = new Set(sharp.map(key));
+  const seamKeys = new Set(seams.map(key));
+  return {
+    seam: seams.filter((e) => !sharpKeys.has(key(e))),
+    sharp: sharp.filter((e) => !seamKeys.has(key(e))),
+    both: seams.filter((e) => sharpKeys.has(key(e))),
+  };
+}
+
+function markMaterial(linewidth: number, depthWrite = true): Line2NodeMaterial {
   return new Line2NodeMaterial({
     linewidth,
+    depthWrite,
     worldUnits: false,
     polygonOffset: true,
     polygonOffsetFactor: -0.5,
@@ -120,19 +156,17 @@ class MarkLines {
   /** Vertex index per endpoint. */
   private readonly vertices: Uint32Array;
 
-  private constructor(vertices: Uint32Array, positions: Float32Array, material: Line2NodeMaterial) {
+  private constructor(vertices: Uint32Array, positions: Float32Array, material: Line2NodeMaterial, order: number) {
     this.vertices = vertices;
     this.lines = new LineSegments2(new LineSegmentsGeometry().setPositions(this.positionsOf(positions)), material);
     this.lines.frustumCulled = false;
+    this.lines.renderOrder = order;
   }
 
-  /** The lines for `edges`, or null if there is none to draw (no marks: nothing is built). */
-  static create(edges: readonly (readonly [number, number])[] | undefined, positions: Float32Array, material: Line2NodeMaterial): MarkLines | null {
-    if (!edges || edges.length === 0) return null;
-    const vertexCount = positions.length / 3;
-    const ends: number[] = [];
-    for (const [a, b] of edges) if (a !== b && a < vertexCount && b < vertexCount) ends.push(a, b);
-    return ends.length > 0 ? new MarkLines(Uint32Array.from(ends), positions, material) : null;
+  /** The lines for `edges` (valid ones, see `splitMarks`), or null if there is none (no marks: nothing is built). */
+  static create(edges: readonly MarkEdge[], positions: Float32Array, material: Line2NodeMaterial, order = 0): MarkLines | null {
+    if (edges.length === 0) return null;
+    return new MarkLines(Uint32Array.from(edges.flat()), positions, material, order);
   }
 
   /** Moves the lines to the current vertex positions (during a drag preview). */
@@ -310,9 +344,14 @@ export class EditView {
     this.tint.renderOrder = 1;
 
     // Marked edges, under the selection highlight (which is added later and has a stronger depth offset).
-    this.marks = [MarkLines.create(mesh.seams, vp, materials.seam), MarkLines.create(mesh.sharp, vp, materials.sharp)].filter(
-      (m): m is MarkLines => m !== null,
-    );
+    // The wide line of the edges that are both is drawn first (render order 1), the thin one on top of it (2).
+    const split = splitMarks(mesh);
+    this.marks = [
+      MarkLines.create(split.seam, vp, materials.seam),
+      MarkLines.create(split.sharp, vp, materials.sharp),
+      MarkLines.create(split.both, vp, materials.bothSeam, 1),
+      MarkLines.create(split.both, vp, materials.bothSharp, 2),
+    ].filter((m): m is MarkLines => m !== null);
     for (const m of this.marks) this.group.add(m.lines);
   }
 
@@ -428,7 +467,6 @@ export class EditView {
       this.copyPositions(buffer.array as Float32Array, this.highlightVertices, null);
       buffer.needsUpdate = true;
     }
-
 
     for (const m of this.marks) m.update(vp);
 

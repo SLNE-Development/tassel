@@ -12,7 +12,8 @@ export function seamSegments(mesh: PolyMesh): number[] {
   // Numeric edge keys: this runs over every corner of the mesh.
   const count = mesh.positions.length / 3;
   const key = (a: number, b: number) => (a < b ? a * count + b : b * count + a);
-  const wanted = new Set(seams.map(([a, b]) => key(a, b)));
+  // A stale pair of a loaded file can name vertices that are gone; it must not collide with a real edge's key.
+  const wanted = new Set(seams.filter(([a, b]) => a >= 0 && b >= 0 && a < count && b < count).map(([a, b]) => key(a, b)));
   const out: number[] = [];
   mesh.faces.forEach((face, f) => {
     const uv = uvs[f];

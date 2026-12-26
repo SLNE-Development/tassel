@@ -2,7 +2,7 @@ import { Matrix4, MeshStandardMaterial } from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { PolyMesh } from '../core/types';
-import { EditMaterials, EditView } from './editMesh';
+import { EditMaterials, EditView, splitMarks } from './editMesh';
 
 // Two quads sharing the edge 1-2.
 const base: PolyMesh = {
@@ -37,6 +37,31 @@ describe('marked edges of the edit view', () => {
     expect(sharp.material).toBe(materials.sharp);
     expect(segments(seam)).toEqual([1, 0, 0, 1, 1, 0]);
     expect(segments(sharp)).toEqual([0, 0, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0]);
+  });
+
+  it('splits the edges by what is drawn for them', () => {
+    const split = splitMarks({ ...base, seams: [[1, 2], [0, 1], [2, 2], [0, 99]], sharp: [[2, 1], [4, 5], [-1, 0]] });
+    expect(split).toEqual({ seam: [[0, 1]], sharp: [[4, 5]], both: [[1, 2]] });
+    expect(splitMarks(base)).toEqual({ seam: [], sharp: [], both: [] });
+  });
+
+  it('draws an edge that is both with a wide seam line under a thin sharp line', () => {
+    const v = view({ ...base, seams: [[1, 2], [0, 1]], sharp: [[1, 2], [4, 5]] });
+    const lines = markLines(v);
+    const by = (material: unknown) => lines.find((l) => l.material === material)!;
+    expect(lines).toHaveLength(4);
+    expect(segments(by(materials.seam))).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(segments(by(materials.sharp))).toEqual([2, 0, 0, 2, 1, 0]);
+    expect(segments(by(materials.bothSeam))).toEqual([1, 0, 0, 1, 1, 0]);
+    expect(segments(by(materials.bothSharp))).toEqual([1, 0, 0, 1, 1, 0]);
+    // The under line is wider, writes no depth (so it cannot z-fight with the line on top) and is drawn first.
+    expect(materials.bothSeam.linewidth).toBeGreaterThan(materials.bothSharp.linewidth);
+    expect(materials.bothSeam.depthWrite).toBe(false);
+    expect(materials.bothSharp.depthWrite).toBe(true);
+    expect(by(materials.bothSeam).renderOrder).toBeLessThan(by(materials.bothSharp).renderOrder);
+    // A single mark keeps one width.
+    expect(materials.seam.linewidth).toBe(materials.sharp.linewidth);
+    expect(materials.seam.linewidth).toBeGreaterThan(materials.bothSharp.linewidth);
   });
 
   it('skips a self-edge and edges of vertices that do not exist', () => {
