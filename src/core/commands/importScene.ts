@@ -6,7 +6,16 @@ import { ASSET_ID_SEPARATOR, combine, syncInstance } from '../assets/model';
 import { isMinecraft } from '../formats';
 import { transformMatrix } from '../modifiers/boolean';
 import { copyModifiers } from '../modifiers/copy';
-import { MAX_TEXTURE_BASE64, MAX_TEXTURE_SIZE, imageDimensions, materialFields, textureDataProblem } from '../materials';
+import {
+  MAX_TEXTURE_BASE64,
+  MAX_TEXTURE_SIZE,
+  alphaFields,
+  imageDimensions,
+  materialAlpha,
+  materialFields,
+  textureDataProblem,
+  withoutAlphaDefaults,
+} from '../materials';
 import { worldBounds } from '../bounds';
 import { freeName } from '../minecraft/cuboid';
 import { uvSize } from '../minecraft/cuboid';
@@ -70,11 +79,17 @@ const VALUE_FIELDS = ['metallic', 'roughness', 'emissiveStrength', 'normalScale'
 
 /**
  * Whether two materials are the same: same name apart from a ".001" style suffix, same colours, same
- * numeric values (within 1e-6) and, slot by slot, the same texture image (see `sameTexture`).
+ * numeric values (within 1e-6), the same transparency (defaults filled in) and, slot by slot, the same texture image (see `sameTexture`).
  */
 export function sameMaterial(a: Material, b: Material, textures: Readonly<Record<string, Texture>>): boolean {
   if (baseName(a.name) !== baseName(b.name) || a.baseColor !== b.baseColor || a.emissive !== b.emissive) return false;
   if (VALUE_FIELDS.some((field) => !(Math.abs(a[field] - b[field]) <= 1e-6))) return false;
+  const x = materialAlpha(a);
+  const y = materialAlpha(b);
+  if (x.mode !== y.mode || x.doubleSided !== y.doubleSided) return false;
+  if (!(Math.abs(x.opacity - y.opacity) <= 1e-6)) return false;
+  // Only a cutout uses its cutoff, and glTF drops it in the other modes.
+  if (x.mode === 'mask' && !(Math.abs(x.cutoff - y.cutoff) <= 1e-6)) return false;
   return textureSlots.every((slot) => {
     const ta = a.maps[slot];
     const tb = b.maps[slot];
@@ -214,7 +229,7 @@ function addAssets(
       return index !== undefined && valid[index] ? [[slot, index] as const] : [];
     });
     const name = source.name || fallbackName;
-    const material: Material = {
+    const material: Material = withoutAlphaDefaults({
       id: newId(),
       name,
       baseColor: fieldOr(materialFields.baseColor, source.baseColor, '#b9b5ae'),
@@ -224,7 +239,11 @@ function addAssets(
       emissiveStrength: fieldOr(materialFields.emissiveStrength, source.emissiveStrength, 1),
       normalScale: fieldOr(materialFields.normalScale, source.normalScale, 1),
       maps: Object.fromEntries(slots.map(([slot, index]) => [slot, `scene:${index}`])),
-    };
+      alphaMode: fieldOr(alphaFields.alphaMode, source.alphaMode, undefined),
+      opacity: fieldOr(alphaFields.opacity, source.opacity, undefined),
+      alphaCutoff: fieldOr(alphaFields.alphaCutoff, source.alphaCutoff, undefined),
+      doubleSided: fieldOr(alphaFields.doubleSided, source.doubleSided, undefined),
+    });
     const key = scene.materialKeys?.[position];
     const id = ownId(key);
     if (reuse && id === undefined) {

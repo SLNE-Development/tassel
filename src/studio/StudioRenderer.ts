@@ -6,6 +6,7 @@
 import {
   ACESFilmicToneMapping,
   AgXToneMapping,
+  BlendMode,
   Box3,
   CircleGeometry,
   Color,
@@ -17,6 +18,7 @@ import {
   Mesh,
   MeshStandardNodeMaterial,
   NeutralToneMapping,
+  NormalBlending,
   PerspectiveCamera,
   PMREMGenerator,
   RenderPipeline,
@@ -25,6 +27,7 @@ import {
   Sphere,
   UnsignedByteType,
   Vector3,
+  type NodeFrame,
   type Object3D,
   type RenderTarget,
   type ToneMapping,
@@ -78,12 +81,26 @@ import { computeClipPlanes, type ClipPlanes } from '../core/clipPlanes';
 import { sunDirection, type RenderSettings, type ToneMapping as ToneMappingName } from '../core/render';
 import { shadowBlurRadius, shadowDistance, studioEffects, studioPipelineKey, type StudioEffects } from '../core/studio';
 import type { Vec3 } from '../core/types';
+import { orderBlended } from '../viewport/docScene';
+import { surfaceAlpha } from '../viewport/surfacePick';
 import { buildSkyImage, skyKey, studioSunColor } from './sky';
 import { applyCascadeShadows, createSunRig, disposeSunRig, sunRigKey, type SunRig } from './sunRig';
 
 // TSL nodes are loosely typed here: the node graph is checked by three when it is built.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
+
+/** 0 while a blended surface is drawn (it leaves the normal, metal/rough and velocity targets alone), else 1. */
+export const blendWrites = (frame: NodeFrame): number => (frame.material && surfaceAlpha(frame.material)?.mode === 'blend' ? 0 : 1);
+
+/** The MRT targets besides `output` that exist for these effects. */
+export function mrtTargetNames(effects: StudioEffects): string[] {
+  const temporal = effects.taa || effects.motionBlur;
+  return ['normal', ...(effects.ssr ? ['metalrough'] : []), ...(temporal ? ['velocity'] : [])];
+}
+
+/** The studio ground is see-through at its edge: it comes before blended surfaces (-1), and only then. */
+export const groundOrder = (anythingBlended: boolean): number => (anythingBlended ? -1 : 0);
 
 const DEG = Math.PI / 180;
 const toneMappingOf: Record<ToneMappingName, ToneMapping> = { aces: ACESFilmicToneMapping, agx: AgXToneMapping, neutral: NeutralToneMapping };
@@ -267,14 +284,18 @@ export class StudioRenderer {
     const temporal = effects.taa || effects.motionBlur;
     const mrtNeeded = effects.ao || effects.ssr || temporal;
     if (mrtNeeded) {
-      scenePass.setMRT(
-        mrt({
-          output,
-          normal: packNormalToRGB(normalView),
-          ...(effects.ssr ? { metalrough: vec2(metalness, roughness) } : {}),
-          ...(temporal ? { velocity } : {}),
-        }),
-      );
+      // A blended surface must not overwrite normals, metal/rough and velocity: the depth is that of what lies behind.
+      // Their targets blend by alpha (three's default is no blending): `writes` is 0 for blended surfaces, 1 otherwise.
+      // On WebGPU opaque surfaces now draw with blending at alpha 1 (src * 1 + dst * 0 = src); on WebGL2 they keep it off.
+      const writes = uniform(1).onObjectUpdate(blendWrites);
+      const targets = mrt({
+        output,
+        normal: vec4(packNormalToRGB(normalView), writes),
+        ...(effects.ssr ? { metalrough: vec4(metalness, roughness, 0, writes) } : {}),
+        ...(temporal ? { velocity: vec4(velocity as N, 0, writes) } : {}),
+      });
+      for (const name of mrtTargetNames(effects)) targets.setBlendMode(name, new BlendMode(NormalBlending));
+      scenePass.setMRT(targets);
       scenePass.getTexture('normal').type = UnsignedByteType;
       if (effects.ssr) scenePass.getTexture('metalrough').type = UnsignedByteType;
     }
@@ -467,6 +488,8 @@ export class StudioRenderer {
     const pipeline = this.pipelineFor(effects);
     const moved = [content, ...(options.overlays ?? [])].map((object) => ({ object, parent: object.parent }));
     for (const { object } of moved) this.scene.add(object);
+    // The ground is see-through at its edge: it has to come before blended surfaces, and only then.
+    this.ground.renderOrder = groundOrder(orderBlended(content, camera));
     const renderer = this.renderer;
     const toneMapping = renderer.toneMapping;
     const exposure = renderer.toneMappingExposure;

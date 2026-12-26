@@ -9,7 +9,7 @@ import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecr
 import { isMinecraftFormat } from './formats';
 import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
-import { materialFields, repairMaterials, textureProblem } from './materials';
+import { alphaFields, materialFields, repairMaterials, textureProblem, withoutAlphaDefaults } from './materials';
 import { parseRenderSettings } from './render';
 import { metaSchema } from './meta';
 import { newId, reserveIds } from './state';
@@ -71,6 +71,8 @@ const materialSchema = z.object({
   name: z.string(),
   ...materialFields,
   maps: z.object(Object.fromEntries(textureSlots.map((slot) => [slot, z.string().optional()]))).default({}),
+  // After the maps: the order in which the commands add them, so a saved file stays the same.
+  ...alphaFields,
 });
 
 const assetRefSchema = z.object({ id: z.string().min(1), overrides: z.record(z.string(), z.string()).optional() });
@@ -288,7 +290,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const materials: Record<string, Material> = {};
   for (const material of parsed.data.materials) {
     const id = Object.hasOwn(materials, material.id) ? newId() : material.id;
-    materials[id] = { ...material, id };
+    materials[id] = withoutAlphaDefaults({ ...material, id });
   }
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);

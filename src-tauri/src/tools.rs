@@ -141,7 +141,8 @@ pub fn native_tools() -> Vec<NativeTool> {
         The file extension chooses the format: .glb (binary glTF 2.0, one self-contained file with materials, \
         textures, UVs and the group hierarchy - usually what you want), .gltf (the same as JSON text with everything \
         embedded as base64), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
-        texture images <name>_<texture>.png are written into the same folder), .stl (binary, triangles only, for 3D \
+        texture images <name>_<texture>.png are written into the same folder, for transparent materials also \
+        greyscale alpha images <name>_<texture>_alpha.png), .stl (binary, triangles only, for 3D \
         printing), .ply (binary, triangles with normals and UVs), .usdz (USD archive for AR viewers) or .json (a \
         Minecraft Java block/item model; only from Minecraft Java documents, written for their target version with \
         every element whose export flag is on; texture images are not written; names ending in .factory.json are \

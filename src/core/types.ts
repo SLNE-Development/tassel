@@ -87,6 +87,10 @@ export interface PaintLayer {
 export const textureSlots = ['baseColor', 'normal', 'roughness', 'metallic', 'emissive', 'occlusion'] as const;
 export type TextureSlot = (typeof textureSlots)[number];
 
+/** How a material's alpha (its opacity times the alpha of the base colour texture) is used, as in glTF. */
+export const alphaModes = ['opaque', 'mask', 'blend'] as const;
+export type AlphaMode = (typeof alphaModes)[number];
+
 /** PBR material (metallic-roughness, as in glTF). Colours are #rrggbb in sRGB. */
 export interface Material {
   readonly id: string;
@@ -100,6 +104,15 @@ export interface Material {
   readonly normalScale: number;
   /** Texture id per slot. Scalar maps (roughness, metallic, occlusion) are read from the image's luminance. */
   readonly maps: Readonly<Partial<Record<TextureSlot, string>>>;
+  // Transparency. A default is never stored (`withoutAlphaDefaults`); read them with `materialAlpha`.
+  /** Default 'opaque': opacity and the image's alpha are ignored. */
+  readonly alphaMode?: AlphaMode;
+  /** 0..1, default 1. */
+  readonly opacity?: number;
+  /** 0..1, default 0.5. For 'mask': shown where opacity * alpha >= cutoff. */
+  readonly alphaCutoff?: number;
+  /** Default true. Only kept for glTF; the app's renderers always show both sides. */
+  readonly doubleSided?: boolean;
 }
 
 export interface Transform {

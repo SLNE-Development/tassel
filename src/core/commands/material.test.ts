@@ -9,6 +9,8 @@ import type { AppState, DocState } from '../types';
 import { commands } from './index';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 
+/** The transparency values as the commands answer them when nothing was set. */
+const OPAQUE = { alphaMode: 'opaque', opacity: 1, alphaCutoff: 0.5, doubleSided: true };
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 
 let app: AppState;
@@ -145,7 +147,7 @@ describe('registration', () => {
 describe('material.create', () => {
   it('creates a material with the defaults', async () => {
     const result = await run('material.create');
-    expect(result).toEqual({ id: expect.any(String), name: 'Material' });
+    expect(result).toEqual({ id: expect.any(String), name: 'Material', ...OPAQUE });
     expect(state().materials).toStrictEqual({
       [result.id]: {
         id: result.id,
@@ -248,8 +250,9 @@ describe('material.update', () => {
       emissiveStrength: 1,
       normalScale: 1,
       maps: {},
+      ...OPAQUE,
     });
-    expect(state().materials[id]).toBe(result);
+    expect({ ...state().materials[id], ...OPAQUE }).toStrictEqual(result);
     expect(state().materials[other]).toBe(otherMaterial);
     await run('material.update', { id, emissive: '#112233', emissiveStrength: 0, normalScale: 0, roughness: 1, metallic: 0 });
     expect(state().materials[id]).toMatchObject({ emissive: '#112233', emissiveStrength: 0, normalScale: 0, roughness: 1, metallic: 0, baseColor: '#ff0000' });
@@ -623,8 +626,8 @@ describe('material.list', () => {
     const { materials, ...rest } = await run('material.list');
     expect(rest).toEqual({});
     expect(byName(materials)).toEqual([
-      { ...state().materials[m], objectIds: [a, b] },
-      { ...state().materials[unused], objectIds: [] },
+      { ...state().materials[m], ...OPAQUE, objectIds: [a, b] },
+      { ...state().materials[unused], ...OPAQUE, objectIds: [] },
     ]);
     expect(byName<{ name: string; maps: unknown }>(materials)[0].maps).toEqual({ emissive: t });
     expect(app).toBe(before);
@@ -1086,5 +1089,46 @@ describe('project files', () => {
     expect(load({ id: '' })).toThrow(invalid);
     expect(() => parseProject(project({ materials: {} }))).toThrow(invalid);
     expect(() => parseProject(project({ objects: [object('a', { materialId: 5 })] }))).toThrow(invalid);
+  });
+});
+
+describe('transparency', () => {
+  const defaults = OPAQUE;
+  const keys = Object.keys(defaults);
+  const storedKeys = (id: string) => Object.keys(state().materials[id]).filter((key) => keys.includes(key)).sort();
+
+  it('answers with all four values and stores only those that differ from the default', async () => {
+    const plain = await run('material.create', defaults);
+    expect(plain).toMatchObject(defaults);
+    expect(storedKeys(plain.id)).toEqual([]);
+
+    const leaf = await run('material.create', { alphaMode: 'mask', doubleSided: false });
+    expect(leaf).toMatchObject({ ...defaults, alphaMode: 'mask', doubleSided: false });
+    expect(storedKeys(leaf.id)).toEqual(['alphaMode', 'doubleSided']);
+
+    const list = (await run('material.list')).materials;
+    expect(list.find((m: { id: string }) => m.id === plain.id)).toMatchObject(defaults);
+  });
+
+  it('drops a field that is updated back to its default, and undoes it', async () => {
+    const id = await material({ alphaMode: 'blend', opacity: 0.3 });
+    const back = await run('material.update', { id, alphaMode: 'opaque', opacity: 1 });
+    expect(back).toMatchObject(defaults);
+    expect(storedKeys(id)).toEqual([]);
+    await run('history.undo');
+    expect(state().materials[id]).toMatchObject({ alphaMode: 'blend', opacity: 0.3 });
+    expect((await run('material.update', { id, alphaCutoff: 0.2 })).alphaCutoff).toBe(0.2);
+  });
+
+  it('keeps the fields when a material is duplicated', async () => {
+    const id = await material({ alphaMode: 'mask', alphaCutoff: 0.2 });
+    const copy = await run('material.duplicate', { id });
+    expect(state().materials[copy.id]).toMatchObject({ alphaMode: 'mask', alphaCutoff: 0.2 });
+  });
+
+  it('rejects values out of range', async () => {
+    for (const params of [{ alphaMode: 'glass' }, { opacity: 2 }, { alphaCutoff: -0.5 }, { doubleSided: 'no' }]) {
+      await expect(run('material.create', params), JSON.stringify(params)).rejects.toThrow();
+    }
   });
 });

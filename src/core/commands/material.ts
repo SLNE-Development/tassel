@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { materialsOf, partMaterial, shownMaterials, syncInstance } from '../assets/model';
-import { defaultMaterial, materialFields } from '../materials';
+import { alphaFields, defaultMaterial, materialAlpha, materialFields, withoutAlphaDefaults } from '../materials';
 import { REFS_HINT, resolveMaterialId, resolveObjectIds } from '../refs';
 import { newId, own, uniqueName } from '../state';
 import { textureSlots } from '../types';
@@ -111,7 +111,19 @@ const optionalFields = {
   emissive: materialFields.emissive.optional(),
   emissiveStrength: materialFields.emissiveStrength.optional().describe('Multiplier for the emissive colour, 0..100'),
   normalScale: materialFields.normalScale.optional().describe('Strength of the normal map, 0..10'),
+  alphaMode: alphaFields.alphaMode.describe(
+    'opaque: solid; opacity and the alpha of the base colour image are ignored. mask: cutout, each point is either fully shown or not at all (leaves, fences). blend: see-through by opacity * alpha (glass: also set opacity, e.g. 0.3).',
+  ),
+  opacity: alphaFields.opacity.describe('0..1, multiplied with the alpha of the base colour image. No effect while alphaMode is opaque.'),
+  alphaCutoff: alphaFields.alphaCutoff.describe('0..1, mask only: a point is shown where opacity * alpha >= alphaCutoff.'),
+  doubleSided: alphaFields.doubleSided.describe('Kept for glTF export. The editor and its renders always show both sides.'),
 };
+
+/** A material as the commands answer it: the transparency values filled in, so that the defaults are seen. */
+function answered(material: Material) {
+  const { mode, opacity, cutoff, doubleSided } = materialAlpha(material);
+  return { ...material, alphaMode: mode, opacity, alphaCutoff: cutoff, doubleSided };
+}
 
 const mapsParam = z
   .object(Object.fromEntries(textureSlots.map((slot) => [slot, z.string().nullable().optional()])))
@@ -126,7 +138,7 @@ export const materialCommands = [
     id: 'material.create',
     title: 'Material erstellen',
     description:
-      'Create a PBR material (metallic-roughness, as in glTF). Colours are "#rrggbb" in sRGB. Defaults: baseColor #b9b5ae, metallic 0, roughness 0.6, emissive #000000, emissiveStrength 1, normalScale 1. Pass assignTo to give it to objects right away (as material.assign does); otherwise use material.assign. An object has at most one material (a placed asset one per part), and many objects can share one. Texture maps are set afterwards with material.update. Names are made unique among all materials. Returns the new material id.',
+      'Create a PBR material (metallic-roughness, as in glTF). Colours are "#rrggbb" in sRGB. Defaults: baseColor #b9b5ae, metallic 0, roughness 0.6, emissive #000000, emissiveStrength 1, normalScale 1, alphaMode opaque, opacity 1, alphaCutoff 0.5, doubleSided true. Transparency needs alphaMode mask or blend: opacity and the image\'s alpha do nothing while opaque. Pass assignTo to give it to objects right away (as material.assign does); otherwise use material.assign. An object has at most one material (a placed asset one per part), and many objects can share one. Texture maps are set afterwards with material.update. Names are made unique among all materials. Returns the new material id and name with alphaMode, opacity, alphaCutoff and doubleSided.',
     params: z.object({
       name: z.string().min(1).default('Material'),
       ...optionalFields,
@@ -137,9 +149,10 @@ export const materialCommands = [
       const state = docState(ctx);
       const assignTo = resolveObjectIds(state, assignRefs);
       const given = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
-      const material: Material = { id: newId(), name: uniqueName(materialNames(state), name), ...defaultMaterial, ...given };
+      const material: Material = withoutAlphaDefaults({ id: newId(), name: uniqueName(materialNames(state), name), ...defaultMaterial, ...given });
       updateDocState(ctx, (s) => ({ ...assign(s, assignTo, material.id), materials: { ...s.materials, [material.id]: material } }));
-      return { id: material.id, name: material.name };
+      const { alphaMode, opacity, alphaCutoff, doubleSided } = answered(material);
+      return { id: material.id, name: material.name, alphaMode, opacity, alphaCutoff, doubleSided };
     },
   }),
 
@@ -147,7 +160,7 @@ export const materialCommands = [
     id: 'material.update',
     title: 'Material ändern',
     description:
-      'Change a material; omitted fields stay as they are. maps sets or clears (null) the texture of individual slots: baseColor, normal, roughness, metallic, emissive, occlusion. Textures are only visible on objects that have UVs (see uv.unwrap). Scalar maps (roughness, metallic, occlusion) are read from the image luminance and multiplied with the scalar value. Returns the updated material.',
+      'Change a material; omitted fields stay as they are. maps sets or clears (null) the texture of individual slots: baseColor, normal, roughness, metallic, emissive, occlusion. Textures are only visible on objects that have UVs (see uv.unwrap). Scalar maps (roughness, metallic, occlusion) are read from the image luminance and multiplied with the scalar value. Transparency: alphaMode opaque (default), mask (cutout by the image\'s alpha: leaves, fences) or blend (glass, with an opacity below 1); opacity and the alpha of the base colour image do nothing while opaque, so set alphaMode as well. Returns the updated material.',
     params: z.object({ id: materialRef, name: z.string().min(1).optional(), ...optionalFields, maps: mapsParam }),
     run(ctx, p) {
       const { id: ref, name, maps: mapChanges, ...fields } = p;
@@ -163,14 +176,14 @@ export const materialCommands = [
         else maps[slot] = textureId;
       }
       const given = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
-      const material: Material = {
+      const material: Material = withoutAlphaDefaults({
         ...current,
         ...given,
         name: name === undefined ? current.name : uniqueName(materialNames(state, id), name),
         maps: mapChanges === undefined ? current.maps : maps,
-      };
+      });
       updateDocState(ctx, (s) => ({ ...s, materials: { ...s.materials, [id]: material } }));
-      return material;
+      return answered(material);
     },
   }),
 
@@ -263,13 +276,13 @@ export const materialCommands = [
     id: 'material.list',
     title: 'Materialien auflisten',
     description:
-      'All materials of the active document with their values, maps (texture id per used slot; see texture.list) and objectIds (the objects using the material, placed assets included when a part shows it; empty for unused materials).',
+      'All materials of the active document with their values (alphaMode, opacity, alphaCutoff and doubleSided always filled in), maps (texture id per used slot; see texture.list) and objectIds (the objects using the material, placed assets included when a part shows it; empty for unused materials).',
     params: z.object({}),
     run(ctx) {
       const state = docState(ctx);
       return {
         materials: Object.values(state.materials).map((material) => ({
-          ...material,
+          ...answered(material),
           objectIds: state.order.filter((id) => materialsOf(state, state.objects[id]).has(material.id)),
         })),
       };

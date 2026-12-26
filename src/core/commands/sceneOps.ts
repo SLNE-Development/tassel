@@ -661,7 +661,7 @@ export const sceneOpsCommands = [
     description:
       'Shoot a ray through the scene and get the nearest surface point it hits - for placing parts on surfaces whose height or slope is not known ' +
       '(e.g. origin high above, direction [0, -1, 0] to find the ground or a roof). `origin` and `direction` are in WORLD space (Y up, meters); the direction need not be normalised. ' +
-      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides. ' +
+      'Tested are the VISIBLE objects (all of them, or only those in `ids`; hidden objects are never hit), with their meshes after modifiers; faces are hit from both sides, and fully: cut-out (mask) and see-through areas of a material count as surface. ' +
       '`maxDistance` (meters) limits the ray. Returns { hit: false } or { hit: true, objectId, name, point (world), normal (unit, world, the geometric normal of the hit face pointing to its outside), ' +
       'distance (meters from origin), faceIndex (index of the face in the mesh after modifiers; equals the base mesh face index for objects without modifiers), ' +
       'frontFacing (false if the face was hit from behind, i.e. the origin is inside the object or the face is flipped) }. Changes nothing. ' +

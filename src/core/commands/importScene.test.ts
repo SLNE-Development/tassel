@@ -448,3 +448,35 @@ describe('placement maths', () => {
     expect(placeObject(transforms[1], mesh, placementMatrix({ scale: [1, 2, 3] })!).baked).toBe(false);
   });
 });
+
+describe('transparency of imported materials', () => {
+  const base: Material = { id: 'a', name: 'Leaf', baseColor: '#ffffff', metallic: 0, roughness: 0.6, emissive: '#000000', emissiveStrength: 1, normalScale: 1, maps: {} };
+
+  it('is compared with the defaults filled in', () => {
+    const same = (extra: Partial<Material>) => sameMaterial(base, { ...base, ...extra }, {});
+    expect(same({ alphaMode: 'opaque', opacity: 1, alphaCutoff: 0.5, doubleSided: true })).toBe(true);
+    for (const extra of [{ alphaMode: 'blend' as const }, { opacity: 0.5 }, { doubleSided: false }]) {
+      expect(same(extra), JSON.stringify(extra)).toBe(false);
+    }
+    // The cutoff counts for a cutout only; glTF does not keep it in the other modes.
+    expect(same({ alphaCutoff: 0.2 })).toBe(true);
+    const cut: Material = { ...base, alphaMode: 'mask' };
+    expect(sameMaterial(cut, { ...cut, alphaCutoff: 0.2 }, {})).toBe(false);
+  });
+
+  it('comes over from a project file, and only an equal material is reused', async () => {
+    const leaf = { alphaMode: 'mask', opacity: 0.8, alphaCutoff: 0.25, doubleSided: false };
+    const id = (await run('material.create', { name: 'Leaf', ...leaf })).id;
+    await run('scene.add_primitive', { type: 'plane' });
+    await run('material.assign', { materialId: id, ids: [state().order[0]] });
+    const text = serializeProject(doc());
+
+    await run('document.new', {});
+    await run('material.create', { name: 'Leaf' });
+    const first = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    expect(first.reused.materials).toBe(0);
+    expect(state().materials[first.materials[0].id]).toMatchObject(leaf);
+    const second = await run('import.file', { format: 'tessel', name: 'x.tessel', text });
+    expect(second.reused.materials).toBe(1);
+  });
+});

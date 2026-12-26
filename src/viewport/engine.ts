@@ -993,7 +993,7 @@ export class ViewportEngine {
     this.scene.updateMatrixWorld();
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
     if (!hit) return null;
     const id = hit.object.userData.id as string;
     const cuboid = this.entries.get(id)?.obj.cuboid;
@@ -1017,7 +1017,7 @@ export class ViewportEngine {
     if (onObjects) {
       const targets: Mesh[] = [];
       for (const entry of this.entries.values()) if (entry.obj.visible) targets.push(entry.solid);
-      const hit = this.raycaster.intersectObjects(targets, false)[0];
+      const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
       if (hit) return [hit.point.x, hit.point.y, hit.point.z];
     }
     const { origin, direction } = this.raycaster.ray;
@@ -1052,7 +1052,7 @@ export class ViewportEngine {
     // Objects are picked where they are displayed (the animated pose), through the camera that displays them.
     this.viewCamera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.viewCamera);
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    const hit = this.surfaces.firstShown(this.raycaster.intersectObjects(targets, false));
     if (!hit) return null;
     return hit.object.userData.id as string;
   }
