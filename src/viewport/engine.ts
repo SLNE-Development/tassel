@@ -457,6 +457,8 @@ export class ViewportEngine {
       this.backend = (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
       // Lets the UI (and tests) see which backend is in use.
       this.container.dataset.backend = this.backend;
+      // The stage (lights, background) of the dev tools: the render checks set up their own light.
+      if (import.meta.env.DEV) (window as unknown as { __tesselStage: unknown }).__tesselStage = this.stage;
       this.surfaces.init(this.renderer);
       // A camera call may have synced already, without the environment the renderer has only now.
       this.needsSync = true;
