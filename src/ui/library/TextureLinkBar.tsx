@@ -32,7 +32,7 @@ export function LinkBadge({ texture }: { texture: Texture }) {
   const location = linkLocation(texture.link!);
   const label = status === 'missing' ? t.missing(location) : status === 'differs' ? t.differs(location) : t.linkedTo(location);
   return (
-    <span title={label} aria-label={label} className={`absolute right-0 bottom-0 rounded-tl-[4px] bg-panel/90 p-px ${warn ? 'text-danger' : 'text-accent'}`}>
+    <span title={label} aria-label={label} className={`absolute right-0 bottom-0 rounded-tl bg-panel/90 p-px ${warn ? 'text-danger' : 'text-accent'}`}>
       {warn ? <TriangleAlert size={10} strokeWidth={2.25} /> : <Link2 size={10} strokeWidth={2.25} />}
     </span>
   );

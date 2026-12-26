@@ -18,34 +18,20 @@ import { Tip } from './Tip';
 import { addLibraryTexture, droppedTexture, isTextureDrag, startRelink } from './library/libraryUi';
 import { LinkBadge } from './library/TextureLinkBar';
 import { notifyError } from './toast';
+import { assigning, useMaterialFocus, shownMaterialId } from './materialsUi';
 
 const iconButton =
   'flex size-6 shrink-0 items-center justify-center rounded text-dim hover:bg-raised hover:text-text disabled:pointer-events-none disabled:text-faint/50';
 
 const selection = () => selectDocState(useApp.getState()).selection;
 
-/**
- * Runs a command that gives objects a material. The first material assignment in a document
- * switches the viewport to material shading, so that the result is visible.
- */
-async function assigning(run: () => Promise<unknown>): Promise<void> {
-  const state = selectDocState(useApp.getState());
-  const first = !Object.values(state.objects).some((o) => materialsOf(state, o).size > 0);
-  try {
-    await run();
-    if (first && useApp.getState().shading !== 'material') await execute('view.set_shading', { shading: 'material' });
-  } catch (error) {
-    notifyError(error);
-  }
-}
-
 function Swatch({ color }: { color: string }) {
-  return <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
+  return <span aria-hidden className="size-3.5 shrink-0 rounded ring-1 ring-line-strong ring-inset" style={{ background: color }} />;
 }
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
       {children}
     </div>
@@ -59,7 +45,7 @@ function DeleteDialog({ material, others, onClose }: { material: Material | null
   return (
     <AlertDialog.Root open={material !== null} onOpenChange={(next) => !next && onClose()}>
       <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/45" />
+        <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-scrim" />
         <AlertDialog.Popup className="anim-pop fixed top-[24vh] left-1/2 z-50 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-line-strong bg-overlay p-5 shadow-pop">
           <AlertDialog.Title className="font-display text-[calc(15px*var(--font-scale))] font-semibold text-text">{t.materials.deleteTitle}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[calc(13px*var(--font-scale))] leading-relaxed text-dim">
@@ -218,7 +204,7 @@ function NameField({ material }: { material: Material }) {
 function Thumbnail({ texture }: { texture: Texture | undefined }) {
   const url = useThumbnail(texture);
   return (
-    <span className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-ink ring-1 ring-line ring-inset">
+    <span className="relative flex size-[28px] shrink-0 items-center justify-center overflow-hidden rounded-item bg-ink ring-1 ring-line ring-inset">
       {url && <img src={url} alt="" draggable={false} className="size-full object-cover" />}
       {texture && <LinkBadge texture={texture} />}
     </span>
@@ -254,7 +240,7 @@ function SlotRow({ material, slot }: { material: Material; slot: TextureSlot }) 
   return (
     <li
       aria-label={title}
-      className={`flex h-9 items-center gap-0.5 rounded-md ${dropping ? 'bg-raised ring-1 ring-accent ring-inset' : ''}`}
+      className={`flex min-h-9 items-center gap-0.5 rounded-md py-0.5 ${dropping ? 'bg-raised ring-1 ring-accent ring-inset' : ''}`}
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
@@ -382,15 +368,19 @@ function Transparency({ material, live }: { material: Material; live: ReturnType
   const scrub = (change: Record<string, unknown>) => live.scrub('material.update', { id: material.id, ...change });
   return (
     <>
-      <Row title={t.transparency}>
-        <PickMenu
-          label={t.transparency}
-          value={mode}
-          options={alphaModes.map((value) => ({ value, title: t.alphaModes[value] }))}
-          placeholder={t.alphaModes.opaque}
-          onChange={(alphaMode) => alphaMode !== mode && update({ alphaMode })}
-        />
-      </Row>
+      {/* The mode's name ("Durchscheinend") is long: where label and menu do not share a line, the menu takes the next one. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="w-[calc(4.5rem*var(--font-scale))] shrink-0 truncate text-[calc(12px*var(--font-scale))] text-dim">{t.transparency}</span>
+        <div className="min-w-[min(100%,calc(9.5rem*var(--font-scale)))] flex-1">
+          <PickMenu
+            label={t.transparency}
+            value={mode}
+            options={alphaModes.map((value) => ({ value, title: t.alphaModes[value] }))}
+            placeholder={t.alphaModes.opaque}
+            onChange={(alphaMode) => alphaMode !== mode && update({ alphaMode })}
+          />
+        </div>
+      </div>
       {mode !== 'opaque' && <UnitSlider label={t.opacity} value={opacity} onScrub={(value) => scrub({ opacity: value })} onScrubEnd={live.end} />}
       {mode === 'mask' && <UnitSlider label={t.alphaCutoff} value={cutoff} onScrub={(alphaCutoff) => scrub({ alphaCutoff })} onScrubEnd={live.end} />}
       <div className="flex items-center justify-between gap-2">
@@ -402,8 +392,9 @@ function Transparency({ material, live }: { material: Material; live: ReturnType
   );
 }
 
-function Editor({ objectId, material }: { objectId: string; material: Material }) {
-  const unwrapped = useApp((s) => selectDocState(s).objects[objectId]?.mesh.uvs !== undefined);
+function Editor({ objectId, material }: { objectId: string | null; material: Material }) {
+  // Without an object there is nothing to unwrap.
+  const unwrapped = useApp((s) => objectId === null || selectDocState(s).objects[objectId]?.mesh.uvs !== undefined);
   const live = useLive();
   const t = useT().materials;
   const id = material.id;
@@ -469,7 +460,7 @@ function Editor({ objectId, material }: { objectId: string; material: Material }
           <p className="text-[calc(12px*var(--font-scale))] leading-snug text-dim">{t.noUvs}</p>
           <button
             className="h-6 rounded-md px-2 text-[calc(12px*var(--font-scale))] text-text ring-1 ring-line-strong ring-inset hover:bg-raised hover:ring-faint"
-            onClick={() => void dispatch('uv.unwrap', { objectId, method: 'smart' })}
+            onClick={() => objectId && void dispatch('uv.unwrap', { objectId, method: 'smart' })}
           >
             {t.unwrap}
           </button>
@@ -479,26 +470,64 @@ function Editor({ objectId, material }: { objectId: string; material: Material }
   );
 }
 
-/** The active object's material: which one it has, and that material's values and texture maps. */
-export function Materials({ id }: { id: string }) {
-  const material = useApp((s) => {
+/**
+ * The material tab: the active object's material (which one it has, and that material's values and texture
+ * maps), or the material picked in the materials panel. A plain list of rows, so that it takes more rows.
+ */
+export function MaterialPanel() {
+  const activeId = useApp((s) => selectDocState(s).activeId);
+  // An armature is drawn as bones, with nothing to assign a material to (its properties leave the materials out too).
+  const armature = useApp((s) => {
     const state = selectDocState(s);
-    const materialId = state.objects[id]?.materialId;
+    return state.activeId ? state.objects[state.activeId]?.armature !== undefined : false;
+  });
+  const own = useApp((s) => {
+    const state = selectDocState(s);
+    const materialId = state.activeId ? state.objects[state.activeId]?.materialId : null;
     return materialId ? state.materials[materialId] : undefined;
   });
-  const exists = useApp((s) => selectDocState(s).objects[id] !== undefined);
-  const t = useT().materials;
-  if (!exists) return null;
+  const focus = useMaterialFocus();
+  const shown = useApp((s) => {
+    const state = selectDocState(s);
+    const id = shownMaterialId(state, focus);
+    return id ? state.materials[id] : undefined;
+  });
+  const t = useT();
   return (
-    <div>
-      <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.title}</h3>
-      <Picker material={material} />
-      {material ? (
-        // Keyed by the material, so that drafts of one material never show on another.
-        <Editor key={material.id} objectId={id} material={material} />
-      ) : (
-        <p className="mt-1.5 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.empty}</p>
-      )}
-    </div>
+    <section aria-label={t.workbench.panels.material} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-1.5 px-3 pb-4">
+          {armature ? (
+            <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.workbench.panels.noMaterial}</p>
+          ) : activeId ? (
+            <Picker material={own} />
+          ) : (
+            !shown && <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.workbench.panels.materialHint}</p>
+          )}
+          {!armature && shown && activeId && shown.id !== own?.id && (
+            // Picked in the materials panel: shown here, not yet the object's.
+            <div className="flex items-center gap-2 rounded-md bg-ink px-2 py-1.5 text-[calc(12px*var(--font-scale))] text-dim ring-1 ring-line ring-inset">
+              <span className="min-w-0 flex-1 truncate">{t.workbench.panels.notAssigned(shown.name)}</span>
+              <button
+                className="h-6 shrink-0 rounded-md px-2 text-text ring-1 ring-line-strong ring-inset hover:bg-raised hover:ring-faint"
+                onClick={() => {
+                  void assigning(() => execute('material.assign', { materialId: shown.id }));
+                  // It is the object's now: back to following the object.
+                  useMaterialFocus.setState({ materialId: null, forObject: null });
+                }}
+              >
+                {t.workbench.materials.assign}
+              </button>
+            </div>
+          )}
+          {armature ? null : shown ? (
+            // Keyed by the material, so that drafts of one material never show on another.
+            <Editor key={shown.id} objectId={activeId} material={shown} />
+          ) : (
+            activeId && <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.materials.empty}</p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

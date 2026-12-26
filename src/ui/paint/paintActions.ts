@@ -11,6 +11,7 @@ type Text = (t: Dictionary) => string;
 type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: 'paint' }) => Action;
 
 const inPaint = () => useApp.getState().workspace === 'paint';
+const never = () => false;
 /** The texture brush and its layers: not while the Weights target is painted (the texture is hidden then). */
 const inTexture = () => inPaint() && !weightsActive();
 
@@ -184,6 +185,10 @@ export const paintActions = (action: Define): Action[] => [
   action({ id: 'paint.create_texture', title: (t) => t.paint.createTexture, group: 'paint', command: 'paint.create_texture', available: () => inTexture() && currentTarget().problem === 'noTexture', run: createTexture }),
   action({ id: 'paint.add_layer', title: (t) => t.paint.addLayer, group: 'paint', command: 'paint.add_layer', available: inTexture, run: addLayer }),
   action({ id: 'paint.remove_layer', title: (t) => t.paint.removeLayer, group: 'paint', command: 'paint.remove_layer', available: inTexture, run: removeLayer }),
+  // Keys of a focused layer row. The row's own key handler asks the keymap for them (rowKeys.ts, `matchesAction`),
+  // so they are rebindable like any other; elsewhere nothing is offered, hence no global `run`.
+  action({ id: 'paint.layer_row_remove', title: (t) => t.paint.layerRowRemove, group: 'paint', keys: ['Delete', 'X'], hidden: true, available: never, run: () => undefined }),
+  action({ id: 'paint.layer_row_rename', title: (t) => t.paint.layerRowRename, group: 'paint', keys: ['F2'], hidden: true, available: never, run: () => undefined }),
   action({ id: 'paint.merge_down', title: (t) => t.paint.mergeDown, group: 'paint', keys: ['Ctrl+E'], command: 'paint.merge_down', available: inTexture, run: mergeDown }),
   action({ id: 'paint.flatten', title: (t) => t.paint.flatten, group: 'paint', command: 'paint.flatten', available: inTexture, run: flatten }),
   ...weightPaintActions(action),

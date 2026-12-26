@@ -4,29 +4,26 @@ import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { PolyMesh, Transform, Vec3 } from '../core/types';
 import { useT } from '../i18n';
-import { dispatch, shortcutLabel } from './actions';
+import { dispatch } from './actions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { Switch } from './controls';
 import { useIsMinecraft } from './format';
 import { useLiveEdit } from './live';
 import { MinecraftProperties } from './minecraft/MinecraftProperties';
-import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
-import { ScrubField } from './ScrubField';
+import { PanelHeader } from './layout/PanelHeader';
+import { Tip } from './Tip';
 import { BoneSection } from './rig/BoneSection';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { ParentSection, TransformSpaceSwitch } from './scene/ParentSection';
 import { transformIn } from './scene/parentLogic';
 import { useSpaceOf } from './scene/parentUi';
+import { ScrubField } from './ScrubField';
 import { elementCounts } from './StatusBar';
+import { XyzRow } from './XyzRow';
 
-const axes = [
-  { label: 'X', color: 'var(--axis-x)' },
-  { label: 'Y', color: 'var(--axis-y)' },
-  { label: 'Z', color: 'var(--axis-z)' },
-] as const;
-
-const rows: { key: keyof Transform; unit: string; step: number }[] = [
-  { key: 'position', unit: 'm', step: 0.01 },
+const rows: { key: keyof Transform; unit: string; step: number; length?: true }[] = [
+  { key: 'position', unit: 'm', step: 0.01, length: true },
   { key: 'rotation', unit: '°', step: 0.5 },
   { key: 'scale', unit: '×', step: 0.01 },
 ];
@@ -72,30 +69,20 @@ function TransformRows({ id }: { id: string }) {
     return { items: [{ id, [key]: next }], ...(space === 'local' ? { space } : {}) };
   };
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-1.5">
       {parented && <TransformSpaceSwitch id={id} />}
-      {rows.map(({ key, unit, step }) => (
-        <div key={key} role="group" aria-label={t.properties[key]}>
-          <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
-            <span className="text-dim">{t.properties[key]}</span>
-            <span className="text-faint">{unit}</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {axes.map((axis, i) => (
-              <ScrubField
-                key={axis.label}
-                label={axis.label}
-                ariaLabel={`${t.properties[key]} ${axis.label}`}
-                color={axis.color}
-                value={transform[key][i]}
-                step={step}
-                onCommit={(value) => void dispatch('scene.set_transform', params(key, i, value))}
-                onScrub={(value) => live.scrub('scene.set_transform', params(key, i, value))}
-                onScrubEnd={live.end}
-              />
-            ))}
-          </div>
-        </div>
+      {rows.map(({ key, unit, step, length }) => (
+        <XyzRow
+          key={key}
+          title={t.properties[key]}
+          unit={unit}
+          length={length}
+          values={transform[key]}
+          step={step}
+          onCommit={(i, value) => void dispatch('scene.set_transform', params(key, i, value))}
+          onScrub={(i, value) => live.scrub('scene.set_transform', params(key, i, value))}
+          onScrubEnd={live.end}
+        />
       ))}
     </div>
   );
@@ -245,6 +232,8 @@ function ObjectProperties({ id }: { id: string }) {
   const mesh = useApp((s) => selectDocState(s).objects[id]?.mesh);
   const editing = useApp((s) => selectDocState(s).edit !== null);
   const armature = useApp((s) => selectDocState(s).objects[id]?.armature !== undefined);
+  // An empty has no mesh surface or modifiers either (what is drawn for it is a marker).
+  const empty = useApp((s) => selectDocState(s).objects[id]?.empty !== undefined);
   const t = useT();
   return (
     <div className="flex flex-col gap-4 px-3 pb-4">
@@ -255,19 +244,44 @@ function ObjectProperties({ id }: { id: string }) {
       {!editing && <ParentSection id={id} />}
       {/* The mode and the active bone of an armature (ui/rig); it has no mesh, materials or modifiers to show. */}
       {armature && <BoneSection id={id} />}
-      {mesh && !armature && (
+      {mesh && !armature && !empty && (
         <div>
-          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.mesh}</h3>
-          <MeshStats mesh={mesh} />
-          <EvaluatedStats id={id} mesh={mesh} />
+          <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.workbench.panels.surface}</h3>
           <ShadingControls id={id} />
         </div>
       )}
-      {!editing && !armature && <Materials id={id} />}
-      {!armature && <Modifiers id={id} />}
+      {!armature && !empty && <Modifiers id={id} />}
       {/* Asset, instance set and metadata (ui/scene). */}
       {!editing && <ObjectExtras id={id} />}
     </div>
+  );
+}
+
+/** The mesh data of the active object: counts, and what the modifiers make of it. */
+export function MeshPanel() {
+  const activeId = useApp((s) => selectDocState(s).activeId);
+  const mesh = useApp((s) => {
+    const state = selectDocState(s);
+    const object = state.activeId ? state.objects[state.activeId] : undefined;
+    // An armature or an empty has no mesh of its own (what is drawn for it is a marker).
+    return object && !object.armature && !object.empty ? object.mesh : undefined;
+  });
+  const t = useT();
+  return (
+    <section aria-label={t.workbench.panels.mesh} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-1 px-3 pb-4">
+          {activeId && mesh ? (
+            <>
+              <MeshStats mesh={mesh} />
+              <EvaluatedStats id={activeId} mesh={mesh} />
+            </>
+          ) : (
+            <p className="text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{activeId ? t.workbench.panels.noMesh : t.properties.selectHint}</p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -278,23 +292,31 @@ export function Properties() {
   const selected = useApp((s) => selectDocState(s).selection.length);
   const minecraft = useIsMinecraft();
   const t = useT();
+  const addKey = useShortcutLabel('add.menu');
   return (
-    <section aria-label={t.properties.title} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-8 shrink-0 items-center justify-between px-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.title}</h2>
-        {/* The fields edit the active object only; say so when more is selected. */}
-        {activeId && selected > 1 && <span className="text-[calc(12px*var(--font-scale))] text-faint">{t.properties.activeOf(selected)}</span>}
-      </header>
+    <section aria-label={minecraft ? t.properties.title : t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
+      {/* The fields edit the active object only; say so when more is selected. */}
+      {activeId && selected > 1 && (
+        <PanelHeader>
+          {/* Only a count in the strip (the full sentence would push the tabs out of it); the sentence is its tooltip and name. */}
+          <Tip label={t.properties.activeOf(selected)}>
+            <span className="tnum min-w-0 truncate rounded-full bg-line px-1.5 text-[calc(11px*var(--font-scale))] text-dim">
+              <span aria-hidden>×{selected}</span>
+              <span className="sr-only">{t.properties.activeOf(selected)}</span>
+            </span>
+          </Tip>
+        </PanelHeader>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {minecraft ? (
           <MinecraftProperties activeId={activeId} />
         ) : activeId ? (
           <ObjectProperties key={activeId} id={activeId} />
         ) : (
-          <p className="px-3 pt-1 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
+          <p className="px-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
             {hasObjects
               ? t.properties.selectHint
-              : t.properties.emptyHint(shortcutLabel('add.menu') ?? '')}
+              : t.properties.emptyHint(addKey)}
           </p>
         )}
       </div>

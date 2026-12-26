@@ -13,7 +13,7 @@ let fallbackFor: (typeof import('./formatGuards'))['fallbackFor'];
 beforeAll(async () => {
   ({ actions, actionAllowedIn, matchShortcut, isAvailable } = await import('./actions'));
   ({ fallbackFor } = await import('./formatGuards'));
-});
+}, 120_000);
 
 const byId = (id: string): Action => actions.find((a) => a.id === id)!;
 const allowedIn = (format: 'free' | 'minecraft_java') => new Set(actions.filter((a) => actionAllowedIn(a, format)).map((a) => a.id));

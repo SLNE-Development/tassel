@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { Download, FolderOpen, LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { savePath } from '../../bridge/dialogPaths';
 import { suggestedFileName } from '../../bridge/fileNames';
 import { execute } from '../../app/store';
 import { getT, useT } from '../../i18n';
@@ -116,7 +117,7 @@ function SurveyDialog() {
 
 async function saveImage(image: GalleryImage) {
   if (!image.base64) return;
-  const path = await save({ defaultPath: suggestedFileName(image.label.replace(/\.png$/i, ''), 'png'), filters: [{ name: 'PNG', extensions: ['png'] }] });
+  const path = await save({ defaultPath: savePath('imageFolder', suggestedFileName(image.label.replace(/\.png$/i, ''), 'png')), filters: [{ name: 'PNG', extensions: ['png'] }] });
   if (!path) return;
   await invoke('write_binary_file', { path, base64: image.base64 });
   notifySuccess(getT().agentTools.gallery.saved, path);

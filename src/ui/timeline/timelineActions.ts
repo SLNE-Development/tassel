@@ -13,6 +13,7 @@ import { ANIM_TOOLS_PANEL, applyPresetTo, visibilityFromHere } from '../animatio
 import { togglePanel } from '../layout/layoutStore';
 import { deleteBoneKeys, keyBones } from '../rig/rigCommands';
 import { boneTrackOf, parseBoneRow, shownBoneRows } from './boneRows';
+import { timelineRowIds } from './rows';
 
 /** Row id of the camera in the timeline; every other row is an object id. */
 export const CAMERA_ROW = '\u0000camera';
@@ -25,7 +26,15 @@ export interface PickedKey {
   frame: number;
 }
 
-export const useTimeline = create<{ selectedKey: PickedKey | null }>(() => ({ selectedKey: null }));
+/** A request of the keyboard to zoom the timeline (`count` tells a new request from an old one). */
+export interface ZoomRequest {
+  count: number;
+  kind: 'in' | 'out' | 'fit';
+}
+
+export const useTimeline = create<{ selectedKey: PickedKey | null; zoomRequest: ZoomRequest }>(() => ({ selectedKey: null, zoomRequest: { count: 0, kind: 'fit' } }));
+
+const requestZoom = (kind: ZoomRequest['kind']) => useTimeline.setState((s) => ({ zoomRequest: { count: s.zoomRequest.count + 1, kind } }));
 
 const docState = (): DocState => selectDocState(useApp.getState());
 const playhead = () => frameOf(useApp.getState().activeDocId);
@@ -33,22 +42,29 @@ const playhead = () => frameOf(useApp.getState().activeDocId);
 /** The key marker at `row` / `frame` of the active document, as the timeline stores it. */
 export const pickKey = (row: string, frame: number, doc: string = useApp.getState().activeDocId): PickedKey => ({ doc, row, frame });
 
-/** A picked key only counts in the document it was picked in, and while its row is listed (the camera, a selected object or a selected bone: `bones` are the bone rows). */
-export function isKeyShown(key: PickedKey, activeDocId: string, selection: readonly string[], bones: readonly string[] = []): boolean {
-  return key.doc === activeDocId && (key.row === CAMERA_ROW || selection.includes(key.row) || bones.includes(key.row));
+/** A picked key only counts in the document it was picked in, and while its row is listed (the camera, an object of `rows` (see `timelineRowIds`) or a bone of `bones`: the bone rows). */
+export function isKeyShown(key: PickedKey, activeDocId: string, rows: readonly string[], bones: readonly string[] = []): boolean {
+  return key.doc === activeDocId && (key.row === CAMERA_ROW || rows.includes(key.row) || bones.includes(key.row));
 }
 
-// Forget the picked key as soon as another document or another selection is shown.
+/** The object rows the timeline shows in the active document, by the preference `timelineRows`. */
+const shownRows = (state: DocState, app = useApp.getState()): string[] => timelineRowIds(state, app.preferences.timelineRows);
+
+// Forget the picked key as soon as another document or another selection is shown (also when its row stays: "delete key" must act on what the new selection shows), or its row goes.
 useApp.subscribe((s, prev) => {
-  if (!useTimeline.getState().selectedKey) return;
-  if (s.activeDocId !== prev.activeDocId || selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000')) useTimeline.setState({ selectedKey: null });
+  const key = useTimeline.getState().selectedKey;
+  if (!key) return;
+  // Only the documents, the active one and the rows preference can change what is shown.
+  if (s.docs === prev.docs && s.activeDocId === prev.activeDocId && s.preferences.timelineRows === prev.preferences.timelineRows) return;
+  const selectionChanged = selectDocState(s).selection.join('\u0000') !== selectDocState(prev).selection.join('\u0000');
+  if (s.activeDocId !== prev.activeDocId || selectionChanged || !isKeyShown(key, s.activeDocId, shownRows(selectDocState(s), s), shownBoneRows(selectDocState(s)))) useTimeline.setState({ selectedKey: null });
 });
 
 /** The picked key if it is shown and still exists in the document, else null. */
 export function selectedKey(state: DocState = docState()): PickedKey | null {
   const key = useTimeline.getState().selectedKey;
   if (!key) return null;
-  if (!isKeyShown(key, useApp.getState().activeDocId, state.selection, shownBoneRows(state))) return null;
+  if (!isKeyShown(key, useApp.getState().activeDocId, shownRows(state), shownBoneRows(state))) return null;
   const animation = state.animation;
   if (!animation) return null;
   const lists = key.row === CAMERA_ROW ? [animation.camera] : parseBoneRow(key.row) ? trackChannels(boneTrackOf(state, key.row)) : trackChannels(own(animation.tracks, key.row));
@@ -183,6 +199,16 @@ export const timelineActions = (action: Define): Action[] => [
   action({ id: 'timeline.delete_key', title: (t) => t.timeline.deleteKey, group: 'animation', keys: ['Alt+K'], when: 'object', command: 'anim.delete_key', run: deleteKey }),
   action({ id: 'timeline.set_camera_key', title: (t) => t.timeline.setCameraKey, group: 'animation', keys: ['Shift+K'], command: 'anim.set_camera_key', run: setCameraKey }),
   action({ id: 'timeline.camera_view', title: (t) => t.timeline.cameraView, group: 'animation', keys: ['Numpad0'], run: toggleCameraView }),
+  // The steps of the wheel zoom of the time line, for the keyboard (no default key: the keys that fit are taken); the wheel stays.
+  ...(
+    [
+      ['timeline.zoom_in', 'timelineZoomIn', 'in'],
+      ['timeline.zoom_out', 'timelineZoomOut', 'out'],
+      ['timeline.fit', 'timelineFit', 'fit'],
+    ] as const
+  ).map(([id, text, kind]) =>
+    action({ id, title: (t) => t.shortcuts.keyActions[text], group: 'animation', hidden: true, available: () => usePlayback.getState().timelineOpen, run: () => requestZoom(kind) }),
+  ),
   // Animation tools (presets, dope sheet, checks) and visibility intervals.
   action({ id: 'animtools.toggle', title: (t) => t.animTools.toggle, group: 'view', command: 'anim.preset', run: () => togglePanel(ANIM_TOOLS_PANEL) }),
   action({ id: 'timeline.show_from_here', title: (t) => t.animTools.showFromHere, group: 'animation', when: 'object', command: 'anim.show', run: () => visibilityFromHere(true) }),

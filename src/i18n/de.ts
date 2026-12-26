@@ -7,12 +7,18 @@ import { agentToolsDe } from './agentTools';
 import { clipsDe } from './clips.de';
 import { parentingDe } from './parenting.de';
 import { rigDe } from './rig.de';
+import { shortcutsDe } from './shortcuts.de';
 import { studioDe } from './studio.de';
+import { settingsDe } from './settings.de';
+import { workbenchDe } from './workbench.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 import { weightPaintDe } from './weightPaint.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
+
+/** A hint made of text and the labels of shortcuts, which the UI draws as keys. */
+export type HintPart = string | { key: string };
 
 /** Warum die Bemalung verknüpfter Texturen ungespeichert bleibt: ein Satz je Grund, die Texturen eines Grundes zusammen. */
 const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
@@ -99,6 +105,8 @@ export const de = {
     Shift: 'Umschalt',
     Alt: 'Alt',
     Delete: 'Entf',
+    Escape: 'Esc',
+    Backspace: 'Rücktaste',
     NumpadAdd: 'Num +',
     NumpadSubtract: 'Num −',
     NumpadDecimal: 'Num ,',
@@ -116,7 +124,6 @@ export const de = {
   activity: {
     title: 'Aktivität',
     toggle: 'Aktivität / Renders',
-    close: 'Aktivität schließen',
     empty: 'Nichts läuft. Renders, Batches, Prüfungen und Importe – auch die des Agenten – erscheinen hier mit Fortschritt.',
     clearFinished: 'Erledigte entfernen',
     kinds: { render: 'Render', batch: 'Batch', generator: 'Generator', check: 'Prüfung', import: 'Import', save: 'Speichern', update: 'Update', other: 'Vorgang' },
@@ -146,7 +153,8 @@ export const de = {
     helpMenu: 'Hilfe',
     nothingClosed: 'Kein geschlossener Tab zum Wiederherstellen',
     copied: (n: number) => (n === 1 ? '1 Objekt kopiert' : `${num(n)} Objekte kopiert`),
-    clipboardEmpty: 'Nichts zum Einfügen – erst mit Strg+C Objekte kopieren',
+    /** `copyKey`: the label of the copy shortcut, left out when it has none. */
+    clipboardEmpty: (copyKey?: string) => (copyKey ? `Nichts zum Einfügen – erst mit ${copyKey} Objekte kopieren` : 'Nichts zum Einfügen – erst Objekte kopieren'),
     pasteNotes: (n: number) => (n === 1 ? 'Mit 1 Hinweis eingefügt' : `Mit ${num(n)} Hinweisen eingefügt`),
     reopenClosed: 'Geschlossenen Tab wieder öffnen',
     nextTab: 'Nächster Tab',
@@ -157,7 +165,7 @@ export const de = {
     rename: 'Umbenennen',
     repeatRender: 'Letzten Render wiederholen',
     noLastRender: 'Noch kein Render',
-    noLastRenderHint: 'Rendere zuerst ein Bild; Strg+Umschalt+R wiederholt es dann mit denselben Einstellungen.',
+    noLastRenderHint: (repeatKey?: string) => (repeatKey ? `Rendere zuerst ein Bild; ${repeatKey} wiederholt es dann mit denselben Einstellungen.` : 'Rendere zuerst ein Bild; „Letzten Render wiederholen“ wiederholt es dann mit denselben Einstellungen.'),
     renderRepeated: 'Render wiederholt',
     backSecond: 'Eine Sekunde zurück',
     forwardSecond: 'Eine Sekunde vor',
@@ -172,18 +180,7 @@ export const de = {
   /** The keyboard shortcut overview and editor. */
   keymap: {
     title: 'Tastenkürzel',
-    search: 'Befehl oder Taste suchen …',
-    none: 'Keine passenden Befehle.',
-    resetAll: 'Alle zurücksetzen',
-    hint: '+ drücken, dann die Tasten; Esc bricht ab.',
-    conflict: 'doppelt belegt',
-    conflictWith: (list: string) => `Gleiche Taste wie: ${list}`,
-    remove: (combo: string) => `${combo} entfernen`,
-    add: 'Kürzel hinzufügen',
-    pressKeys: 'Tasten drücken …',
     resetOne: 'Standard wiederherstellen',
-    prefLabel: 'Alle Kürzel',
-    edit: 'Bearbeiten …',
   },
 
   /** Updates and version. */
@@ -389,6 +386,8 @@ export const de = {
     uv: 'UV',
     paint: 'Malen',
     display: 'Display',
+    animation: 'Animation',
+    render: 'Rendern',
   },
 
   views: {
@@ -429,6 +428,10 @@ export const de = {
     tabs: 'Bedienfelder dieser Gruppe',
     resizeColumn: 'Breite der Seitenleiste',
     resizeGroups: 'Höhe der Bedienfelder',
+    moveBottom: 'In den unteren Bereich',
+    bottomArea: 'Unterer Bereich',
+    resizeBottom: 'Höhe des unteren Bereichs',
+    resizeWidths: 'Panelbreite',
     resizeHint: 'Ziehen zum Anpassen, Doppelklick setzt zurück',
   },
 
@@ -439,14 +442,6 @@ export const de = {
 
   preferences: {
     title: 'Einstellungen',
-    reset: 'Auf Standard zurücksetzen',
-    appearance: 'Darstellung',
-    theme: 'Design',
-    themes: {
-      dark: 'Dunkel',
-      light: 'Hell',
-      system: 'System',
-    },
     accent: 'Akzentfarbe',
     accents: {
       brass: 'Messing',
@@ -459,16 +454,13 @@ export const de = {
     accentCustom: 'Eigene Farbe wählen',
     uiScale: 'GUI-Skalierung',
     fontScale: 'Schriftgröße',
-    language: 'Sprache',
     languageLabel: 'Sprache der Oberfläche',
-    viewport: 'Ansichtsfenster',
     showGrid: 'Raster',
     showAxes: 'Achsen',
     fieldOfView: 'Sichtfeld',
     orbitSpeed: 'Orbit-Geschwindigkeit',
     zoomSpeed: 'Zoom-Geschwindigkeit',
     invertZoom: 'Zoom umkehren',
-    editing: 'Bearbeiten',
     undoSteps: 'Undo-Schritte',
     undoStepsField: 'Schritte',
     undoStepsHint: 'je Dokument',
@@ -491,11 +483,16 @@ export const de = {
     addObject: 'Objekt hinzufügen',
     shading: 'Darstellung',
     meshTools: 'Netzwerkzeuge',
+    keyframes: 'Keyframes',
   },
 
   viewport: {
     /** "Die Szene ist leer. [Umschalt+A] fügt ein Objekt hinzu, [Strg+K] öffnet alle Befehle." */
-    emptyScene: { before: 'Die Szene ist leer. ', between: ' fügt ein Objekt hinzu, ', after: ' öffnet alle Befehle.' },
+    emptyScene: (addKey?: string, paletteKey?: string): HintPart[] => [
+      'Die Szene ist leer. ',
+      ...(addKey ? [{ key: addKey }, ' fügt ein Objekt hinzu'] : ['Über „Hinzufügen“ in der Menüleiste kommt ein Objekt hinzu']),
+      ...(paletteKey ? [', ', { key: paletteKey }, ' öffnet alle Befehle.'] : ['.']),
+    ],
     upcoming: {
       paint: { phase: 'kommt in Phase 4', text: 'Hier malst du Farbe und Material direkt auf das Modell.' },
     },
@@ -518,7 +515,8 @@ export const de = {
     hide: (name: string) => `${name} ausblenden`,
     show: (name: string) => `${name} einblenden`,
     /** "Noch keine Objekte. Mit [Umschalt+A] fügst du das erste hinzu." */
-    empty: { before: 'Noch keine Objekte. Mit ', after: ' fügst du das erste hinzu.' },
+    empty: (addKey?: string): HintPart[] =>
+      addKey ? ['Noch keine Objekte. Mit ', { key: addKey }, ' fügst du das erste hinzu.'] : ['Noch keine Objekte. Über „Hinzufügen“ in der Menüleiste fügst du das erste hinzu.'],
   },
 
   /** Groups in the outliner: rows, context menu, actions. */
@@ -553,11 +551,11 @@ export const de = {
     title: 'Eigenschaften',
     activeOf: (selected: number) => `aktives von ${num(selected)} Objekten`,
     selectHint: 'Wähle ein Objekt aus, um Name, Lage und Netzdaten zu sehen.',
-    emptyHint: (addKey: string) => `Hier erscheinen Name, Lage und Netzdaten des ausgewählten Objekts. ${addKey} fügt eines hinzu.`,
+    emptyHint: (addKey?: string) =>
+      `Hier erscheinen Name, Lage und Netzdaten des ausgewählten Objekts. ${addKey ? `${addKey} fügt eines hinzu.` : 'Über „Hinzufügen“ in der Menüleiste fügst du eines hinzu.'}`,
     position: 'Position',
     rotation: 'Drehung',
     scale: 'Skalierung',
-    mesh: 'Netz',
     vertices: 'Eckpunkte',
     edges: 'Kanten',
     faces: 'Flächen',
@@ -848,6 +846,9 @@ export const de = {
     imageHint: 'Der erste Strich legt eine eigene Ebene über das Bild.',
     addLayer: 'Ebene hinzufügen',
     removeLayer: 'Ebene löschen',
+    layerRowRemove: 'Ebene im Fokus löschen (Ebenenliste)',
+    layerRowRename: 'Ebene im Fokus umbenennen (Ebenenliste)',
+    layerRowRenamePixel: 'Ebene im Fokus umbenennen (Pixel-Ebenenliste)',
     mergeDown: 'Nach unten zusammenführen',
     flatten: 'Auf eine Ebene reduzieren',
     showLayer: (name: string) => `„${name}“ einblenden`,
@@ -1029,8 +1030,9 @@ export const de = {
   paletteConfirm: {
     resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
     resetPreferencesText:
-      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle werden auf die Standardwerte zurückgesetzt. Eigene Themen, Kameraperspektiven und Display-Vorlagen bleiben erhalten. Offene Dokumente bleiben unverändert.',
     resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+    resetFieldsText: (fields: readonly string[]) => `Diese Einstellungen gehen auf die Standardwerte zurück: ${fields.join(', ')}. Offene Dokumente bleiben unverändert.`,
   },
 
   dialogs: {
@@ -1127,13 +1129,22 @@ export const de = {
 
   /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */
   knife: {
-    hint: 'Messer: Eckpunkte, Kanten oder Flächen anklicken. Enter schneidet, Rücktaste entfernt den letzten Punkt, Esc oder Rechtsklick bricht ab.',
+    /** The keys are the labels of the user's current shortcuts; one that was taken away is left out. */
+    hint: (keys: { confirm?: string; back?: string; cancel?: string }) =>
+      `Messer: Eckpunkte, Kanten oder Flächen anklicken. ${[
+        keys.confirm && `${keys.confirm} schneidet`,
+        keys.back && `${keys.back} entfernt den letzten Punkt`,
+        `${keys.cancel ? `${keys.cancel} oder ` : ''}Rechtsklick bricht ab`,
+      ]
+        .filter(Boolean)
+        .join(', ')}.`,
     needTwoPoints: 'Ein Schnitt braucht mindestens zwei Punkte.',
     refused: 'Dieser Punkt geht nicht',
     startOnOutline: 'Ein Schnitt beginnt auf einem Eckpunkt oder einer Kante, nicht in einer Fläche.',
   },
   slide: {
-    hint: (percent: number) => `Gleiten ${percent} %: Maus bewegen. Klick oder Enter übernimmt, Esc bricht ab.`,
+    hint: (percent: number, keys: { confirm?: string; cancel?: string }) =>
+      `Gleiten ${percent} %: Maus bewegen. Klick${keys.confirm ? ` oder ${keys.confirm}` : ''} übernimmt${keys.cancel ? `, ${keys.cancel} bricht ab` : ''}.`,
     needsEdges: 'Gleiten arbeitet mit Kanten: Wähle Kanten (oder Eckpunkte) statt Flächen.',
     nothingSelected: 'Wähle zum Gleiten Kanten oder einen Eckpunkt aus.',
     notVisible: 'Die Auswahl ist im Viewport nicht zu sehen: Zum Gleiten muss sie im Bild liegen.',
@@ -1268,6 +1279,8 @@ export const de = {
     title: 'Zeitleiste',
     show: 'Zeitleiste',
     close: 'Zeitleiste schließen',
+    more: 'Weitere Werkzeuge',
+    rangeMenu: 'Bildrate und Länge',
     toStart: 'Zum Anfang',
     toEnd: 'Zum Ende',
     previousKey: 'Zum vorherigen Key',
@@ -1292,7 +1305,9 @@ export const de = {
     ruler: 'Zeitlineal',
     keys: 'Keys',
     fit: 'Ganze Animation zeigen',
-    empty: 'Noch keine Keys. Objekt auswählen, im Lineal ein Bild wählen und K drücken – das setzt den ersten Key.',
+    /** `setKey`: the label of the shortcut that sets a key, left out when it has none. */
+    empty: (setKey?: string) =>
+      `Noch keine Keys. Objekt auswählen, im Lineal ein Bild wählen${setKey ? ` und ${setKey} drücken – das setzt den ersten Key.` : ' und „Key setzen“ wählen – das setzt den ersten Key.'}`,
     /** "Würfel, Key an Bild 24" */
     keyAt: (row: string, frame: number) => `${row}, Key an Bild ${frame}`,
     nothingToKey: 'Nichts ausgewählt',
@@ -1307,7 +1322,6 @@ export const de = {
   projects: {
     title: 'Projekte',
     togglePanel: 'Projekte ein-/ausblenden',
-    close: 'Projekte ausblenden',
     github: 'GitHub…',
     githubTitle: 'GitHub',
     choose: 'Projekt wählen',
@@ -1440,7 +1454,6 @@ export const de = {
   history: {
     title: 'Verlauf',
     togglePanel: 'Verlauf ein-/ausblenden',
-    close: 'Verlauf ausblenden',
     newDocument: 'Neues Dokument',
     opened: 'Geöffnet',
     unknown: 'Änderung',
@@ -1452,7 +1465,6 @@ export const de = {
   library: {
     title: 'Texturbibliothek',
     togglePanel: 'Texturbibliothek ein-/ausblenden',
-    close: 'Texturbibliothek ausblenden',
     import: 'Bilder importieren…',
     addFolder: 'Bibliotheksordner hinzufügen…',
     chooseFolder: 'Resource-Pack- oder assets-Ordner wählen',
@@ -1904,7 +1916,6 @@ export const de = {
   animTools: {
     title: 'Animation',
     toggle: 'Animations-Werkzeuge',
-    close: 'Animations-Werkzeuge schließen',
     tabs: { presets: 'Vorlagen', dope: 'Dope-Sheet', checks: 'Prüfung' },
     presets: { fall: 'Fallen', topple: 'Umkippen', pop: 'Aufploppen', bounce: 'Hüpfen', wobble: 'Wackeln', float: 'Schweben' },
     presetHints: {
@@ -1946,6 +1957,12 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Triggers, own commands and command dialogs (shortcuts.de.ts). */
+  shortcuts: shortcutsDe,
+  /** Themes and appearance (workbench.de.ts). */
+  workbench: workbenchDe,
+  /** The settings window (settings.de.ts). */
+  settings: settingsDe,
   /** Object hierarchy: parents and children (parenting.de.ts). */
   parenting: parentingDe,
   /** Armatur: Pose-Modus und Knochen bearbeiten (rig.de.ts). */
@@ -2057,12 +2074,9 @@ export const de = {
   },
   /** The studio renderer: viewport renderer switch and its settings. */
   studioRender: {
-    renderer: 'Renderer',
-    renderers: { viewport: 'Ansicht', studio: 'Studio', path: 'Pfad-Tracer' },
     rendererTips: {
-      viewport: 'Schnelle Editor-Ansicht',
       studio: 'Echtzeit-Renderer mit Schatten, Himmel, Nebel und Kantenglättung – wie in Studio-Bildern',
-      path: 'Fotorealistisches Bild rendern (F12)',
+      path: 'Fotorealistisches Bild rendern',
     },
     settings: 'Studio-Einstellungen',
     preset: 'Qualität',
@@ -2104,8 +2118,8 @@ export const de = {
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */
 type Widen<T> = T extends string
   ? string
-  : T extends (...args: infer A) => unknown
-    ? (...args: A) => string
+  : T extends (...args: infer A) => infer R
+    ? (...args: A) => R extends readonly HintPart[] ? HintPart[] : string
     : { readonly [K in keyof T]: Widen<T[K]> };
 
 export type Dictionary = Widen<typeof de>;

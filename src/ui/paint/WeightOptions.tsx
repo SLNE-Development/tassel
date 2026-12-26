@@ -20,10 +20,10 @@ export function WeightOptions() {
         aria-label={t.options}
         className="pointer-events-auto flex max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-overlay/95 p-1.5 shadow-pop backdrop-blur-sm"
       >
-        <div className="w-25 shrink-0">
+        <div className="w-[calc(6.25rem*var(--font-scale))] shrink-0">
           <ScrubField wide label={t.size} ariaLabel={t.size} color="var(--dim)" value={size} step={0.5} min={MIN_WEIGHT_BRUSH} max={MAX_WEIGHT_BRUSH} integer onCommit={setWeightSize} onScrub={setWeightSize} />
         </div>
-        <div className="w-30 shrink-0">
+        <div className="w-[calc(7.5rem*var(--font-scale))] shrink-0">
           <UnitSlider
             label={t.strength}
             value={strength}

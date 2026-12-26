@@ -12,6 +12,8 @@ import { useLiveEdit } from '../live';
 import { smallButton } from '../minecraft/fields';
 import { shownFrame, usePixel } from '../pixel/pixelStore';
 import { ScrubField } from '../ScrubField';
+import { HOLD_SNAP_FINE, HOLD_SNAP_FINER } from '../shortcuts/holdActions';
+import { isHeld } from '../shortcuts/holds';
 import { Tip } from '../Tip';
 import { boxToUv, dragUv, frameImage, snapStep, topEdge, uvToBox, type Box, type Handle, type UvRect } from './cuboidUv';
 
@@ -91,7 +93,7 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
-    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
+    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(isHeld(HOLD_SNAP_FINE), isHeld(HOLD_SNAP_FINER)), size);
     live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv });
   };
   const end = () => {
@@ -195,9 +197,19 @@ function FaceTabs({ element, face }: { element: CuboidObject; face: CuboidFaceNa
 
 function Row({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+    <div className="grid grid-cols-[calc(4.5rem*var(--font-scale))_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
       <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/** A row whose control needs room (a choice of several values, a menu): in a narrow panel it takes the line below its label. */
+function WideRow({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="w-[calc(4.5rem*var(--font-scale))] shrink-0 truncate text-[calc(12px*var(--font-scale))] text-dim">{title}</span>
+      <div className="min-w-[min(100%,calc(8.5rem*var(--font-scale)))] flex-1">{children}</div>
     </div>
   );
 }
@@ -235,36 +247,37 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
   const cullOptions = [{ value: 'none', title: t.uv.noCullface }, ...cuboidFaces.map((f) => ({ value: f, title: t.faces[f] }))];
   const icon = (Icon: typeof Maximize2, title: string, onClick: () => void) => (
     <Tip label={title}>
-      <button aria-label={title} className={`${smallButton} w-full`} onClick={onClick}>
+      <button aria-label={title} className={`${smallButton} w-full px-0!`} onClick={onClick}>
         <Icon size={14} strokeWidth={1.75} />
       </button>
     </Tip>
   );
 
   return (
-    <div className="flex flex-col gap-2.5 overflow-y-auto border-t border-line bg-panel p-2.5">
-      <div className="grid grid-cols-4 gap-1">
+    <div className="@container flex flex-col gap-2.5 overflow-y-auto border-t border-line bg-panel p-2.5">
+      {/* Four numbers side by side when the panel is wide enough for them, two by two otherwise. */}
+      <div className="grid grid-cols-2 gap-1 @min-[17rem]:grid-cols-4">
         {boxField('x', 'X')}
         {boxField('y', 'Y')}
         {boxField('w', 'W')}
         {boxField('h', 'H')}
       </div>
-      <div className="grid grid-cols-5 gap-1">
+      <div className="grid grid-cols-[repeat(5,minmax(0,1fr))] gap-1">
         {icon(Maximize2, t.uv.maximize, () => op('maximize'))}
         {icon(Wand2, t.uv.auto, () => op('auto'))}
         {icon(FlipHorizontal2, t.uv.mirrorX, () => op('mirror_x'))}
         {icon(FlipVertical2, t.uv.mirrorY, () => op('mirror_y'))}
         {icon(CopyCheck, t.uv.applyToAll, () => void dispatch('cuboid.uv', { ids, faces: cuboidFaces.filter((f) => f !== face), op: 'apply_to_all', source: face }))}
       </div>
-      <Row title={t.uv.rotation}>
+      <WideRow title={t.uv.rotation}>
         <Segmented<number>
           label={t.uv.rotation}
           value={data.rotation}
           options={uvRotations.map((r) => ({ value: r, title: `${r}°` }))}
           onChange={(rotation) => setFace({ rotation: rotation as UvRotation })}
         />
-      </Row>
-      <Row title={t.uv.texture}>
+      </WideRow>
+      <WideRow title={t.uv.texture}>
         <PickMenu
           label={t.uv.texture}
           value={data.texture ?? ''}
@@ -272,7 +285,7 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
           options={textureOptions}
           onChange={(value) => setFace({ texture: value === '' ? null : value })}
         />
-      </Row>
+      </WideRow>
       <Row title={t.uv.enabled}>
         <Switch label={t.uv.enabled} checked={data.enabled} onChange={(enabled) => setFace({ enabled })} />
       </Row>
@@ -286,7 +299,7 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
           )}
         </div>
       </Row>
-      <Row title={t.uv.cullface}>
+      <WideRow title={t.uv.cullface}>
         <PickMenu<string>
           label={t.uv.cullface}
           value={data.cullface ?? 'none'}
@@ -294,7 +307,7 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
           options={cullOptions}
           onChange={(value) => setFace({ cullface: value === 'none' ? null : value })}
         />
-      </Row>
+      </WideRow>
     </div>
   );
 }

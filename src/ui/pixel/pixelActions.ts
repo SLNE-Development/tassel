@@ -5,11 +5,13 @@ import { isMinecraft, MINECRAFT_ONLY } from '../../core/formats';
 import type { PixelRect } from '../../core/pixelOps';
 import type { BlendMode, Texture } from '../../core/types';
 import { getT, type Dictionary } from '../../i18n';
+import { savePath } from '../../bridge/dialogPaths';
 import { suggestedFileName } from '../../bridge/fileNames';
 import { saveImage } from '../../bridge/files';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { paletteExtension, serializePalette, type PaletteFormat } from './palette';
+import { pixelEditorControl, type PixelEditorControl } from './pixelEditorControl';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, pixelTools, setPixelSize, swapColors, usePixel, type PixelTool } from './pixelStore';
 import { selectAll, selectNone, toolSelection } from './pixelTools';
@@ -153,7 +155,7 @@ export function exportTexture(textureId: string): Promise<void> {
     const stem = out.fileName.replace(/\.[^.\\/]+$/, '');
     if (isTauri() && out.mimeType === 'image/png') {
       // The dialog gives the path; the .mcmeta is written beside it as "<image file>.mcmeta".
-      let path = await save({ defaultPath: suggestedFileName(stem, 'png'), filters: [{ name: 'PNG', extensions: ['png'] }] });
+      let path = await save({ defaultPath: savePath('imageFolder', suggestedFileName(stem, 'png')), filters: [{ name: 'PNG', extensions: ['png'] }] });
       if (!path) return;
       if (!path.toLowerCase().endsWith('.png')) path += '.png';
       await invoke('write_binary_file', { path, base64: out.base64 });
@@ -222,6 +224,22 @@ export function pixelActionDefs(): Action[] {
     // AltGr (Ctrl+Alt) types the brackets on a German keyboard.
     define({ ...base, id: 'pixel.size_down', title: (t) => t.pixel.panel.sizeDown, keys: ['[', 'Ctrl+Alt+['], run: () => setPixelSize(usePixel.getState().size - 1) }),
     define({ ...base, id: 'pixel.size_up', title: (t) => t.pixel.panel.sizeUp, keys: [']', 'Ctrl+Alt+]'], run: () => setPixelSize(usePixel.getState().size + 1) }),
+    // The key of a focused layer row: the row's own key handler asks the keymap for it (rowKeys.ts), so it is
+    // rebindable; elsewhere nothing is offered, hence no global `run`.
+    define({ formats: MINECRAFT_ONLY, available: () => false, hidden: true, id: 'pixel.layer_row_rename', title: (t) => t.paint.layerRowRenamePixel, keys: ['F2'], run: () => undefined }),
+    // Escape while a stroke is painted takes the stroke back. Not tied to a mode: the pointer decides when a stroke exists.
+    define({ formats: MINECRAFT_ONLY, id: 'pixel.cancel_stroke', title: (t) => t.shortcuts.keyActions.cancelStroke, keys: ['Escape'], escapeWithModifiers: true, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl()?.stroking(), run: () => pixelEditorControl()?.cancelStroke() }),
+    // The steps of the wheel zoom, for the keyboard. The wheel itself stays with the editor.
+    ...(
+      [
+        ['pixel.zoom_in', 'pixelZoomIn', ['+', 'NumpadAdd'], (c: PixelEditorControl) => c.zoomBy(1)],
+        ['pixel.zoom_out', 'pixelZoomOut', ['-', 'NumpadSubtract'], (c: PixelEditorControl) => c.zoomBy(-1)],
+        // Home: the keyboard counterpart of "fit". The timeline's Home is for free documents only, and the pixel context outranks the rest.
+        ['pixel.fit', 'pixelFit', ['Home'], (c: PixelEditorControl) => c.fit()],
+      ] as const
+    ).map(([id, text, keys, run]) =>
+      define({ formats: MINECRAFT_ONLY, id, title: (t) => t.shortcuts.keyActions[text], keys, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl(), run: () => { const c = pixelEditorControl(); if (c) run(c); } }),
+    ),
     define({ ...base, id: 'pixel.toggle_grid', title: (t) => t.pixel.panel.grid, run: () => usePixel.setState((s) => ({ grid: !s.grid })) }),
     define({ ...base, id: 'pixel.toggle_tiled', title: (t) => t.pixel.panel.tiled, run: () => usePixel.setState((s) => ({ tiled: !s.tiled })) }),
   ];

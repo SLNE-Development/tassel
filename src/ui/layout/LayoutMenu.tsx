@@ -32,7 +32,7 @@ function PanelItems() {
     return (
       <Menu.CheckboxItem key={panel.id} className={itemClass} checked={isPanelOpen(layout, panel.id)} closeOnClick onCheckedChange={() => togglePanel(panel.id)}>
         {indicator}
-        <span>{panel.title(t)}</span>
+        <span>{panel.title(t, context)}</span>
         {shortcut && <span className="tnum ml-auto pl-6 text-[calc(12px*var(--font-scale))] opacity-60">{shortcut}</span>}
       </Menu.CheckboxItem>
     );
@@ -90,7 +90,8 @@ export function LayoutMenuItems() {
   );
 }
 
-function LayoutsDialogBody({ onClose }: { onClose(): void }) {
+/** Save the current layout under a name, apply or delete saved ones: the content of the dialog and of the settings page. */
+export function LayoutsDialogBody({ onClose, focus = true }: { onClose(): void; focus?: boolean }) {
   const saved = useLayout((s) => s.saved);
   const current = useLayout((s) => s.current);
   const t = useT();
@@ -117,7 +118,7 @@ function LayoutsDialogBody({ onClose }: { onClose(): void }) {
         <div className="flex gap-2">
           <input
             id="layout-name"
-            autoFocus
+            autoFocus={focus}
             maxLength={MAX_NAME_LENGTH}
             spellCheck={false}
             className={inputClass}

@@ -1,7 +1,9 @@
 import {
+  Aperture,
   ArrowUpFromLine,
   Box,
   Cable,
+  Clapperboard,
   CopyPlus,
   Diamond,
   DiamondMinus,
@@ -75,6 +77,8 @@ export const workspaceIcons: Record<Workspace, LucideIcon> = {
   uv: Grid3x3,
   paint: Brush,
   display: Frame,
+  animation: Clapperboard,
+  render: Aperture,
 };
 
 /** Icons of the edit-mode tools, by action id. */

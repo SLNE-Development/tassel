@@ -25,14 +25,15 @@ async function validate() {
 
 /** The Minecraft Java actions: adding and shaping cuboid elements, UV operations, model checks. */
 export const minecraftActions = (action: Define): Action[] => {
-  const mc = (id: string, title: Text, command: string, run: () => unknown) =>
-    action({ id: `mc.${id}`, title, group: 'minecraft', command, formats: MINECRAFT_ONLY, run });
+  const mc = (id: string, title: Text, command: string, run: () => unknown, covers = false) =>
+    action({ id: `mc.${id}`, title, group: 'minecraft', command, covers, formats: MINECRAFT_ONLY, run });
   return [
     action({
       id: 'add.cuboid',
       title: (t) => t.mc.addCube,
       group: 'add',
       command: 'cuboid.add',
+      covers: true,
       formats: MINECRAFT_ONLY,
       // The new element is named in the UI language; the command's own default name is English.
       run: () => execute('cuboid.add', { name: getT().mc.cubeName }),
@@ -49,10 +50,10 @@ export const minecraftActions = (action: Define): Action[] => {
       ),
     ),
     mc('center_pivot', (t) => t.mc.centerPivot, 'cuboid.set_pivot', onElements(() => execute('cuboid.set_pivot', { center: true }))),
-    mc('center_block', (t) => t.mc.centerOnBlock, 'cuboid.center', onElements(() => execute('cuboid.center', {}))),
-    mc('auto_cullface', (t) => t.mc.autoCullface, 'cuboid.auto_cullface', onElements(() => execute('cuboid.auto_cullface', {}))),
-    mc('remove_blank_faces', (t) => t.mc.removeBlankFaces, 'cuboid.remove_blank_faces', onElements(() => execute('cuboid.remove_blank_faces', {}))),
+    mc('center_block', (t) => t.mc.centerOnBlock, 'cuboid.center', onElements(() => execute('cuboid.center', {})), true),
+    mc('auto_cullface', (t) => t.mc.autoCullface, 'cuboid.auto_cullface', onElements(() => execute('cuboid.auto_cullface', {})), true),
+    mc('remove_blank_faces', (t) => t.mc.removeBlankFaces, 'cuboid.remove_blank_faces', onElements(() => execute('cuboid.remove_blank_faces', {})), true),
     ...uvOps.map((op) => mc(`uv_${op}`, (t) => t.mc.uvOps[op], 'cuboid.uv', onElements(() => execute('cuboid.uv', { op })))),
-    mc('validate', (t) => t.mc.validate, 'minecraft.validate', validate),
+    mc('validate', (t) => t.mc.validate, 'minecraft.validate', validate, true),
   ];
 };

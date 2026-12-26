@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { selectDocState, useApp } from '../../app/store';
 import { blendModes, type PaintLayer, type Texture } from '../../core/types';
 import { useT } from '../../i18n';
+import { matchesAction } from '../actions';
 import { PickMenu } from '../controls';
 import { keepObject } from '../keepObject';
 import { LayerNameField } from '../LayerNameField';
@@ -10,6 +11,7 @@ import { useLayerLive } from '../live';
 import { UnitSlider } from '../materialControls';
 import { layerRowKeyDown } from '../rowKeys';
 import { useThumbnail } from '../textureFiles';
+import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
 import { AnimationPanel } from './AnimationPanel';
 import { ColorPanel } from './ColorPanel';
@@ -26,9 +28,9 @@ const checker = {
   backgroundSize: '8px 8px',
 };
 
-function Thumb({ url, size = 'size-7' }: { url: string | null; size?: string }) {
+function Thumb({ url, size = 'size-[28px]' }: { url: string | null; size?: string }) {
   return (
-    <span aria-hidden className={`${size} shrink-0 overflow-hidden rounded-[5px] ring-1 ring-line-strong ring-inset`} style={checker}>
+    <span aria-hidden className={`${size} shrink-0 overflow-hidden rounded-item ring-1 ring-line-strong ring-inset`} style={checker}>
       {url && <img src={url} alt="" draggable={false} className="size-full object-contain" style={{ imageRendering: 'pixelated' }} />}
     </span>
   );
@@ -43,14 +45,14 @@ function TextureRow({ texture, active }: { texture: Texture; active: boolean }) 
     <li>
       <button
         aria-current={active}
-        className={`flex h-9 w-full items-center gap-2 rounded-md pr-2 pl-1 text-left ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+        className={`flex h-9 w-full items-center gap-2 rounded-md pr-2 pl-1 text-left ${active ? 'bg-selection text-selection-ink' : 'hover:bg-raised/50'}`}
         onClick={() => {
           selectNone();
           usePixel.setState({ textureId: texture.id, frame: 0, playing: false });
         }}
       >
         <Thumb url={thumbnail} />
-        <span className="min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] text-text">{texture.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))]">{texture.name}</span>
         <span className="tnum shrink-0 text-[calc(11.5px*var(--font-scale))] text-faint">{t.paint.pixels(texture.width, texture.height)}</span>
       </button>
     </li>
@@ -93,15 +95,17 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
     <li
       aria-current={active}
       tabIndex={tabStop ? 0 : -1}
-      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-raised shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'hover:bg-raised/50'}`}
+      className={`relative flex h-9 items-center gap-1.5 rounded-md pr-2 pl-0.5 outline-offset-[-2px] ${active ? 'bg-selection text-selection-ink' : 'hover:bg-raised/50'}`}
       onClick={() => selectPixelLayer(texture.id, layer.id)}
       onKeyDown={(e) => {
         // Delete clears pixels and X swaps colours here: they go on to the global shortcuts.
         keepObject(e);
-        layerRowKeyDown(e, { select: () => selectPixelLayer(texture.id, layer.id), rename: () => setRenaming(true) });
+        layerRowKeyDown(e, {
+          select: () => selectPixelLayer(texture.id, layer.id),
+          rename: { matches: (k) => matchesAction(k, 'pixel.layer_row_rename'), run: () => setRenaming(true) },
+        });
       }}
     >
-      {active && <span aria-hidden className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-accent" />}
       <Tip label={toggle} side="left">
         <button
           aria-label={toggle}
@@ -119,7 +123,7 @@ function LayerRow({ texture, layer, active, tabStop }: { texture: Texture; layer
       {renaming ? (
         <LayerNameField name={layer.name} onRename={(name) => void updatePixelLayer(texture.id, layer.id, { name })} onDone={() => setRenaming(false)} />
       ) : (
-        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? 'text-text' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
+        <span className={`min-w-0 flex-1 truncate text-[calc(12.5px*var(--font-scale))] ${layer.visible ? '' : 'text-faint'}`} onDoubleClick={() => setRenaming(true)}>
           {layer.name}
         </span>
       )}
@@ -201,10 +205,9 @@ export function PixelPanel() {
   const texture = usePixelTexture();
   return (
     <section aria-label={t.title} className="flex min-h-0 min-w-0 flex-col border-t border-line">
-      <header className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
-        <h2 className={sectionTitle}>{t.title}</h2>
+      <PanelHeader>
         <ImageMenu />
-      </header>
+      </PanelHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4">
         <ColorPanel />
         <Textures current={texture} />

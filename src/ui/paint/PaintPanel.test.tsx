@@ -16,6 +16,7 @@ let store: typeof import('../../app/store');
 let paint: typeof import('./paintStore');
 let panel: typeof import('./PaintPanel');
 let keymap: typeof import('../keymap');
+let uiStore: typeof import('../uiStore');
 let createRoot: typeof import('react-dom/client').createRoot;
 
 beforeAll(async () => {
@@ -23,6 +24,7 @@ beforeAll(async () => {
   paint = await import('./paintStore');
   panel = await import('./PaintPanel');
   keymap = await import('../keymap');
+  uiStore = await import('../uiStore');
   createRoot = (await import('react-dom/client')).createRoot;
   store.services.imaging = (await import('../../imaging/service')).createImagingService();
   vi.stubGlobal('createImageBitmap', () => new Promise(() => {}));
@@ -70,6 +72,49 @@ describe('a layer row of the paint panel', () => {
     keymap.useKeymap.setState({ overrides: { 'edit.delete': ['Backspace'] } });
     expect(await press(rows()[1], 'Backspace')).toBe(true);
     expect(layers()).toHaveLength(3);
+    // Layer remove keeps its own default.
+    expect(await press(rows()[1], 'Delete')).toBe(true);
+    await vi.waitFor(() => expect(layers()).toEqual(['Base', 'Three']));
+    keymap.useKeymap.setState({ overrides: {} });
+  });
+
+  it('deletes with the key the user gave, and Delete then neither deletes the layer nor the object', async () => {
+    const { rows, layers } = await mount();
+    keymap.useKeymap.setState({ overrides: { 'paint.layer_row_remove': ['Backspace'] } });
+    // Delete is still the object's key: the row claims it, and nothing happens to the layer.
+    expect(await press(rows()[1], 'Delete')).toBe(true);
+    expect(await press(rows()[1], 'x')).toBe(true);
+    expect(layers()).toHaveLength(3);
+    expect(await press(rows()[1], 'Backspace')).toBe(true);
+    await vi.waitFor(() => expect(layers()).toEqual(['Base', 'Three']));
+    keymap.useKeymap.setState({ overrides: {} });
+  });
+
+  it('does not delete at all once the key is taken away', async () => {
+    const { rows, layers } = await mount();
+    keymap.useKeymap.setState({ overrides: { 'paint.layer_row_remove': [], 'edit.delete': [] } });
+    expect(await press(rows()[1], 'Delete')).toBe(false);
+    expect(layers()).toHaveLength(3);
+    keymap.useKeymap.setState({ overrides: {} });
+  });
+
+  it('starts renaming with F2, or with the key the user gave', async () => {
+    const { rows } = await mount();
+    const nameField = () => elements(rows()[1], 'input').length;
+    expect(nameField()).toBe(0);
+    expect(await press(rows()[1], 'F2')).toBe(true);
+    expect(nameField()).toBe(1);
+  });
+
+  it('renames with the key the user gave, and F2 no longer does', async () => {
+    const { rows } = await mount();
+    keymap.useKeymap.setState({ overrides: { 'paint.layer_row_rename': ['R'] } });
+    // F2 is the object's rename key again: the row claims it, and neither the layer nor the object is renamed.
+    expect(await press(rows()[1], 'F2')).toBe(true);
+    expect(elements(rows()[1], 'input')).toHaveLength(0);
+    expect(uiStore.useUi.getState().renamingId).toBeNull();
+    expect(await press(rows()[1], 'r')).toBe(true);
+    expect(elements(rows()[1], 'input')).toHaveLength(1);
     keymap.useKeymap.setState({ overrides: {} });
   });
 

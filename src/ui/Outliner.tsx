@@ -8,13 +8,17 @@ import { selectDocState, useApp } from '../app/store';
 import { parentOf } from '../core/hierarchy';
 import type { DocState } from '../core/types';
 import { getT, useT } from '../i18n';
-import { actionAllowedIn, dispatch, shortcutLabel } from './actions';
+import { actionAllowedIn, dispatch } from './actions';
 import { activeFormat } from './format';
+import { HintParts } from './HintParts';
 import { parentObjects } from './scene/parentActions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parentDropIds, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
 import { useUi } from './uiStore';
+import { assignMaterial, droppedMaterial, isMaterialDrag } from './materialsUi';
+import { PanelHeader } from './layout/PanelHeader';
 import { siblingRow } from './rowNav';
 
 /** Indentation per nesting level and the left padding of top-level rows, in pixels. */
@@ -37,7 +41,7 @@ function RenameInput({ kind, id, name }: { kind: RowKind; id: string; name: stri
       autoFocus
       defaultValue={name}
       aria-label={t.common.name}
-      className="h-5.5 min-w-0 flex-1 rounded-[4px] bg-ink px-1.5 text-text outline-1 outline-accent"
+      className="h-5.5 min-w-0 flex-1 rounded bg-ink px-1.5 text-text outline-1 outline-accent"
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => finish(e.currentTarget.value)}
       onClick={(e) => e.stopPropagation()}
@@ -137,6 +141,11 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: R
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
+  // An armature or an empty is drawn as a marker: it has no material to drop.
+  const takesMaterial = useApp((s) => {
+    const object = selectDocState(s).objects[id];
+    return object !== undefined && !object.armature && !object.empty;
+  });
   const collapsed = useOutliner((s) => Boolean(s.collapsed[id]));
   const parentDrop = useOutliner((s) => (s.drag?.drop?.kind === 'parent' && s.drag.drop.parentObjectId === id ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const parentName = useApp((s) => (selectDocState(s).objects[id] ? (parentOf(selectDocState(s), id)?.name ?? '') : ''));
@@ -162,13 +171,24 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: R
       tabIndex={tabStop ? 0 : -1}
       style={{ paddingLeft: PAD + depth * INDENT }}
       className={`${rowClass} ${
-        active ? 'bg-accent/16 text-text' : selected ? 'bg-accent/8 text-text' : 'text-dim hover:bg-raised hover:text-text'
+        active ? 'bg-selection font-semibold text-selection-ink' : selected ? 'bg-selection/60 text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
       } ${parentDrop === 'ok' ? 'outline-2 outline-accent' : parentDrop === 'invalid' ? 'outline-2 outline-danger' : ''} ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
       onDoubleClick={() => useUi.setState({ renamingId: id })}
       onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select, hasChildren ? !collapsed : undefined)}
+      // A material dragged from the materials panel goes to this object.
+      onDragOver={(e) => {
+        if (!takesMaterial || !isMaterialDrag(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDrop={(e) => {
+        const material = takesMaterial ? droppedMaterial(e) : null;
+        if (!material) return;
+        e.preventDefault();
+        void assignMaterial(material, [id]);
+      }}
     >
-      {active && <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-accent" />}
       {hasChildren && (
         <button
           tabIndex={-1}
@@ -250,7 +270,7 @@ const GroupRow = memo(function GroupRow({ id, depth, tabStop }: RowProps) {
       aria-selected={selected === 'all'}
       tabIndex={tabStop ? 0 : -1}
       style={{ paddingLeft: PAD - 4 + depth * INDENT }}
-      className={`${rowClass} ${selected === 'all' ? 'bg-accent/8 text-text' : selected === 'some' ? 'text-text hover:bg-raised' : 'text-dim hover:bg-raised hover:text-text'} ${
+      className={`${rowClass} ${selected === 'all' ? 'bg-selection/60 text-selection-ink' : selected === 'some' ? 'text-text hover:bg-raised' : 'text-dim hover:bg-raised hover:text-text'} ${
         dropState === 'ok' ? 'outline-2 outline-accent' : dropState === 'invalid' ? 'outline-2 outline-danger' : ''
       } ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
@@ -486,6 +506,7 @@ export function Outliner() {
   const activeId = useApp((s) => selectDocState(s).activeId);
   const rootDrop = useOutliner((s) => (s.drag?.drop?.kind === 'into' && s.drag.drop.targetGroupId === null ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const t = useT();
+  const addKey = useShortcutLabel('add.menu');
 
   const rows = keys.map(parseRowKey);
   // Roving tab stop: the active object's row, or the first row if that one is not in view.
@@ -493,10 +514,9 @@ export function Outliner() {
 
   return (
     <section aria-label={t.outliner.title} className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex h-8 shrink-0 items-center justify-between pr-3 pl-3">
-        <h2 className="text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.outliner.title}</h2>
-        <span className="tnum text-[calc(12px*var(--font-scale))] text-faint">{objectCount || ''}</span>
-      </header>
+      <PanelHeader>
+        <span className="tnum px-1 text-[calc(12px*var(--font-scale))] text-faint">{objectCount || ''}</span>
+      </PanelHeader>
       {objectCount > 0 && <OutlinerFilter />}
       <OutlinerContextMenu className="flex min-h-0 flex-1 flex-col">
         {/* The menu is prepared in the capture phase, before the trigger opens it. */}
@@ -505,9 +525,7 @@ export function Outliner() {
             <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.prefabs.filterNone}</p>
           ) : rows.length === 0 ? (
             <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
-              {t.outliner.empty.before}
-              <kbd className="font-sans text-dim">{shortcutLabel('add.menu')}</kbd>
-              {t.outliner.empty.after}
+              <HintParts parts={t.outliner.empty(addKey)} keyClass="font-sans text-dim" />
             </p>
           ) : (
             <div

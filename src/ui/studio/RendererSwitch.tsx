@@ -8,14 +8,11 @@ import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { Segmented, Switch } from '../controls';
 import { popupClass } from '../menu';
-import { openRenderDialog } from '../render/renderStore';
+import { useLengthUnit } from '../numberFormat';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 
 const text = 'text-[calc(12.5px*var(--font-scale))]';
-const group = 'flex items-center rounded-lg border border-line bg-panel/90 p-0.5 backdrop-blur-sm';
-const segment = (active: boolean) =>
-  `flex h-6 items-center rounded-md px-2.5 text-[calc(12.5px*var(--font-scale))] ${active ? 'bg-raised text-text shadow-[0_0_0_1px_var(--line-strong)]' : 'text-dim hover:text-text'}`;
 
 const setStudio = (params: Record<string, unknown>) => void dispatch('render.set_studio', params);
 
@@ -32,10 +29,11 @@ function Row({ label, title, children }: { label: string; title?: string; childr
   );
 }
 
-function Num({ label, unit = '', value, step, min, max, onCommit }: { label: string; unit?: string; value: number; step: number; min: number; max: number; onCommit(value: number): void }) {
+function Num({ label, unit = '', length = false, value, step, min, max, onCommit }: { label: string; unit?: string; length?: boolean; value: number; step: number; min: number; max: number; onCommit(value: number): void }) {
+  const lengthUnit = useLengthUnit();
   return (
     <div className="w-full min-w-0">
-      <ScrubField label={unit} ariaLabel={label} color="var(--faint)" value={value} step={step} min={min} max={max} onCommit={onCommit} />
+      <ScrubField label={length ? lengthUnit : unit} ariaLabel={label} color="var(--faint)" value={value} length={length} step={step} min={min} max={max} onCommit={onCommit} />
     </div>
   );
 }
@@ -65,7 +63,7 @@ function PresetPreviews() {
         <div className="mb-1.5 grid grid-cols-3 gap-1">
           {studioPresets.map((preset) => (
             <button key={preset} className="flex flex-col items-center gap-0.5" title={t.presetHints[preset]} onClick={() => setStudio({ preset })}>
-              {images[preset] ? <img src={images[preset]} alt={t.presets[preset]} className="aspect-video w-full rounded-[4px] object-cover ring-1 ring-line" /> : <div className="aspect-video w-full rounded-[4px] bg-ink ring-1 ring-line" />}
+              {images[preset] ? <img src={images[preset]} alt={t.presets[preset]} className="aspect-video w-full rounded object-cover ring-1 ring-line" /> : <div className="aspect-video w-full rounded bg-ink ring-1 ring-line" />}
               <span className={`${text} text-dim`}>{t.presets[preset]}</span>
             </button>
           ))}
@@ -84,7 +82,7 @@ function PresetPreviews() {
 }
 
 /** The studio settings of the visible document (render.set_studio): quality, sun, atmosphere, camera. */
-function StudioSettingsBody() {
+export function StudioSettingsBody() {
   const t = useT().studioRender;
   const settings = useApp((s) => renderSettingsOf(selectDocState(s)));
   const { studio, sun, output } = settings;
@@ -117,7 +115,7 @@ function StudioSettingsBody() {
         <Switch checked={studio.sky} label={t.sky} onChange={(sky) => setStudio({ sky })} />
       </Row>
       <Row label={t.fogDistance} title={t.fogHint}>
-        <Num label={t.fogDistance} unit="m" value={studio.fogDistance} step={5} min={0} max={1_000_000} onCommit={(fogDistance) => setStudio({ fogDistance })} />
+        <Num label={t.fogDistance} length value={studio.fogDistance} step={5} min={0} max={1_000_000} onCommit={(fogDistance) => setStudio({ fogDistance })} />
       </Row>
       <Row label={t.haze}>
         <Num label={t.haze} value={studio.haze} step={0.01} min={0} max={1} onCommit={(haze) => setStudio({ haze })} />
@@ -155,45 +153,34 @@ function StudioSettingsBody() {
 }
 
 /**
- * The renderer switch in the viewport's top centre: the editor look, the studio renderer (a WYSIWYG
- * preview of studio pictures) or the path tracer (its dialog), plus the studio settings.
+ * The button of the studio settings in the viewport head, with the settings in a popover. It is lit while
+ * the studio renderer is on. `ghost` draws it for measuring only.
  */
-export function RendererSwitch() {
+export function StudioSettingsButton({ ghost = false }: { ghost?: boolean }) {
   const t = useT().studioRender;
-  const renderer = useApp((s) => s.renderer ?? 'viewport');
-  const choices = [
-    { id: 'viewport', active: renderer === 'viewport', run: () => void dispatch('view.set_renderer', { renderer: 'viewport' }) },
-    { id: 'studio', active: renderer === 'studio', run: () => void dispatch('view.set_renderer', { renderer: 'studio' }) },
-    { id: 'path', active: false, run: openRenderDialog },
-  ] as const;
+  const studio = useApp((s) => s.renderer === 'studio');
+  const className = `flex size-7 shrink-0 items-center justify-center rounded-item hover:bg-raised/60 hover:text-text data-[popup-open]:text-accent ${studio ? 'text-accent' : 'text-dim'}`;
+  if (ghost) {
+    return (
+      <span className={className}>
+        <SlidersHorizontal size={15} strokeWidth={1.75} />
+      </span>
+    );
+  }
   return (
-    <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5">
-      <div role="radiogroup" aria-label={t.renderer} className={group}>
-        {choices.map((choice) => (
-          <Tip key={choice.id} label={t.rendererTips[choice.id]}>
-            <button role="radio" aria-checked={choice.active} className={segment(choice.active)} onClick={choice.run}>
-              {t.renderers[choice.id]}
-            </button>
-          </Tip>
-        ))}
-      </div>
-      <Popover.Root>
-        <Tip label={t.settings}>
-          <Popover.Trigger
-            aria-label={t.settings}
-            className={`flex size-7 items-center justify-center rounded-lg border border-line bg-panel/90 backdrop-blur-sm hover:text-text data-[popup-open]:text-accent ${renderer === 'studio' ? 'text-accent' : 'text-dim'}`}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.75} />
-          </Popover.Trigger>
-        </Tip>
-        <Popover.Portal>
-          <Popover.Positioner side="bottom" align="center" sideOffset={6} className="z-40 outline-none">
-            <Popover.Popup aria-label={t.settings} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
-              <StudioSettingsBody />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+    <Popover.Root>
+      <Tip label={t.settings}>
+        <Popover.Trigger aria-label={t.settings} className={className}>
+          <SlidersHorizontal size={15} strokeWidth={1.75} />
+        </Popover.Trigger>
+      </Tip>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-40 outline-none">
+          <Popover.Popup aria-label={t.settings} className={`${popupClass} max-h-[calc(100vh-8rem)] w-72 overflow-y-auto p-0`}>
+            <StudioSettingsBody />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
