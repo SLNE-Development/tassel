@@ -1003,11 +1003,11 @@ export const de = {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
     unsavedText: (name: string) => `„${name}“ hat ungespeicherte Änderungen. Wenn du sie verwirfst, sind sie weg.`,
+    discard: 'Verwerfen',
     keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
     keptText: (name: string, textures: readonly string[]) =>
       `„${name}“ wurde gespeichert, aber die Bibliotheksdatei hat andere Pixel als die Bemalung von ${textures.join(', ')} und wurde nicht überschrieben; das Dokument bleibt ungespeichert. Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird. Schreibe die Bemalung in die Bibliotheksdatei oder schließe trotzdem.`,
     closeAnyway: 'Trotzdem schließen',
-    discard: 'Verwerfen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
     quitText: (names: readonly string[]) =>
