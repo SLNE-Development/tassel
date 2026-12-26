@@ -22,6 +22,9 @@ interface Use {
   assigned: boolean;
 }
 
+/** The modifier prefixes of a combo in the canonical spelling (lower case), without none. */
+const escapeModifiers = ['ctrl', 'shift', 'alt', 'ctrl+shift', 'ctrl+alt', 'shift+alt', 'ctrl+shift+alt'];
+
 /** Every trigger with who uses it where (the same bindings `matchShortcut` builds). */
 function uses(list: readonly Action[], overrides: KeymapOverrides): Map<string, Use[]> {
   const byCombo = new Map<string, Use[]>();
@@ -34,6 +37,13 @@ function uses(list: readonly Action[], overrides: KeymapOverrides): Map<string, 
       for (const combo of keys ?? []) {
         const key = normalizeCombo(combo).toLowerCase();
         byCombo.set(key, [...(byCombo.get(key) ?? []), { action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.has(key) }]);
+        // Its Escape works with any modifier held (`escapeWithModifiers`): those combos are its too.
+        if (action.escapeWithModifiers && key === 'escape') {
+          for (const modifiers of escapeModifiers) {
+            const variant = `${modifiers}+escape`;
+            byCombo.set(variant, [...(byCombo.get(variant) ?? []), { action, mode, contexts: contextsOf(action, mode), assigned: false }]);
+          }
+        }
       }
     };
     add(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined));

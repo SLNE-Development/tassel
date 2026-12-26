@@ -178,7 +178,7 @@ function flipTriangles(triVerts: number[]): void {
 }
 
 function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts: readonly number[], what: string, origin?: Origin): Manifold {
-  const input = new m.Mesh({
+  const raw = new m.Mesh({
     numProp: 3,
     vertProperties,
     triVerts: new Uint32Array(triVerts),
@@ -188,10 +188,19 @@ function buildSolid(m: ManifoldToplevel, vertProperties: Float32Array, triVerts:
       faceID: new Uint32Array(origin.faceID),
     }),
   });
-  input.merge(); // welds coincident vertices along open seams, if that makes it manifold
+  // Welds coincident vertices along open seams, if that makes it manifold. Since 4.0 merge() returns the
+  // merged copy and leaves `raw` alone.
+  const input = raw.merge();
   let solid: Manifold;
   try {
-    solid = new m.Manifold(input);
+    // Since 4.0 the constructor keeps degenerate triangles (3.x dropped them) and throws instead of
+    // returning an errored Manifold.
+    const built = new m.Manifold(input);
+    try {
+      solid = built.removeDegenerates();
+    } finally {
+      built.delete();
+    }
   } catch {
     throw new Error(`${what} is not a closed manifold mesh (it has holes, open edges or edges shared by more than two faces)`);
   }

@@ -29,8 +29,46 @@ beforeEach(() => {
 });
 
 describe('head modes', () => {
-  it('are a list: object first, then the element modes', async () => {
-    expect((await load()).map((m) => m.id)).toEqual(['object', 'vertex', 'edge', 'face']);
+  it('are a list: object first, then the element modes, then those of an armature', async () => {
+    expect((await load()).map((m) => m.id)).toEqual(['object', 'vertex', 'edge', 'face', 'bones', 'pose']);
+  });
+
+  it('offer a mesh the element modes, an armature bone editing and pose, an empty the element modes as blocked', async () => {
+    const { shownModes } = await import('./headModes');
+    const ids = (context: Parameters<typeof shownModes>[0]) => shownModes(context).map((m) => m.id);
+    expect(ids({ elementMode: undefined, hasActive: true, kind: 'mesh' })).toEqual(['object', 'vertex', 'edge', 'face']);
+    expect(ids({ elementMode: undefined, hasActive: true })).toEqual(['object', 'vertex', 'edge', 'face']);
+    expect(ids({ elementMode: undefined, hasActive: true, kind: 'armature' })).toEqual(['object', 'bones', 'pose']);
+    // While a rig mode runs the armature's modes stay, even if the active object changed.
+    expect(ids({ elementMode: undefined, hasActive: true, kind: 'mesh', rigMode: 'pose' })).toEqual(['object', 'bones', 'pose']);
+    const empty = { elementMode: undefined, hasActive: true, kind: 'empty' } as const;
+    expect(ids(empty)).toEqual(['object', 'vertex', 'edge', 'face']);
+    expect((await mode('vertex')).blocked?.(empty)).toBe(true);
+  });
+
+  it('enter bone editing and pose mode with the actions of the armature, and leave them with Object', async () => {
+    const armature = { elementMode: undefined, hasActive: true, kind: 'armature' } as const;
+    await (await mode('bones')).run(armature);
+    expect(calls).toEqual(['mode.edit']);
+    calls.length = 0;
+    await (await mode('pose')).run(armature);
+    expect(calls).toEqual(['rig.pose_mode']);
+    calls.length = 0;
+    // Already there: nothing to do.
+    await (await mode('pose')).run({ ...armature, rigMode: 'pose' });
+    await (await mode('bones')).run({ ...armature, rigMode: 'edit' });
+    expect(calls).toEqual([]);
+    await (await mode('object')).run({ ...armature, rigMode: 'pose' });
+    await (await mode('object')).run({ ...armature, rigMode: 'edit' });
+    expect(calls).toEqual(['mode.object', 'mode.object']);
+  });
+
+  it('say which armature mode is on; Object is off in both', async () => {
+    const armature = { elementMode: undefined, hasActive: true, kind: 'armature' } as const;
+    const flags = (rigMode?: 'edit' | 'pose') => Promise.all(['object', 'bones', 'pose'].map(async (id) => (await mode(id)).active({ ...armature, rigMode })));
+    expect(await flags()).toEqual([true, false, false]);
+    expect(await flags('edit')).toEqual([false, true, false]);
+    expect(await flags('pose')).toEqual([false, false, true]);
   });
 
   it('enter edit mode and then the element mode from object mode', async () => {

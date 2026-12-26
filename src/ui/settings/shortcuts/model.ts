@@ -9,7 +9,7 @@ import { bindableCommand } from '../../shortcuts/params';
 import { refusedTrigger } from '../../shortcuts/triggers';
 
 /** The sections of the page: the contexts in the order a person looks for them, then the two lists of commands. */
-export const sectionOrder = ['object', 'edit', 'mesh_tool', 'scene_tool', 'pixel', 'paint', 'uv', 'display', 'everywhere', 'commands', 'own'] as const;
+export const sectionOrder = ['object', 'edit', 'bone_edit', 'pose', 'mesh_tool', 'scene_tool', 'pixel', 'weights', 'paint', 'uv', 'display', 'everywhere', 'commands', 'own'] as const;
 export type SectionId = (typeof sectionOrder)[number];
 
 export const filterIds = ['all', 'changed', 'unbound', 'conflicts'] as const;

@@ -1,5 +1,6 @@
 // What a gizmo drag changed: the transform items committed when the mouse button is released.
 import { MathUtils } from 'three/webgpu';
+import { sameChannels } from '../core/parentKeys';
 import type { DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 
 export type TransformItem = { id: string; position?: Vec3; rotation?: Vec3; scale?: Vec3 };
@@ -41,15 +42,20 @@ export function objectChange(id: string, group: DraggedGroup, shown: Transform, 
   return item.position || item.rotation || item.scale ? item : null;
 }
 
-/** The change of one object of a group drag (rotate / scale about a shared pivot), or null. */
-export function groupChange(id: string, next: Transform, shown: Transform): TransformItem | null {
+/**
+ * The change of one object of a group drag (rotate / scale about a shared pivot), or null. The commands take a
+ * channel that is left out from where the dragged parents take the object (`followed`), so an unchanged one is given
+ * too where that is another value (a mirrored unit).
+ */
+export function groupChange(id: string, next: Transform, shown: Transform, followed?: Transform): TransformItem | null {
   const item: TransformItem = { id };
   const position = roundVec3(next.position);
   const rotation = roundVec3(next.rotation);
   const scale = roundVec3(next.scale);
-  if (!sameVec3(position, roundVec3(shown.position))) item.position = position;
-  if (!sameVec3(rotation, roundVec3(shown.rotation))) item.rotation = rotation;
-  if (!sameVec3(scale, roundVec3(shown.scale))) item.scale = scale;
+  const strays = (channel: 'position' | 'rotation' | 'scale') => followed !== undefined && !sameChannels(followed, next, [channel]);
+  if (!sameVec3(position, roundVec3(shown.position)) || strays('position')) item.position = position;
+  if (!sameVec3(rotation, roundVec3(shown.rotation)) || strays('rotation')) item.rotation = rotation;
+  if (!sameVec3(scale, roundVec3(shown.scale)) || strays('scale')) item.scale = scale;
   return item.position || item.rotation || item.scale ? item : null;
 }
 
@@ -78,11 +84,15 @@ export function objectDragItems(
   return items;
 }
 
-/** The items of a group drag: `next` are the new transforms, `start` the ones the drag began with. */
+/**
+ * The items of a group drag: `next` are the new transforms, `start` the ones the drag began with. `following` says
+ * where objects below other dragged ones would be if they only followed those (`followingPlaces`).
+ */
 export function groupDragItems(
   objects: Readonly<Record<string, unknown>> | undefined,
   next: ReadonlyMap<string, Transform>,
   start: ReadonlyMap<string, Transform>,
+  following?: ReadonlyMap<string, Transform>,
 ): { items: TransformItem[]; gone: boolean } {
   const items: TransformItem[] = [];
   let gone = false;
@@ -91,7 +101,7 @@ export function groupDragItems(
       gone = true;
       continue;
     }
-    const item = groupChange(id, transform, start.get(id)!);
+    const item = groupChange(id, transform, start.get(id)!, following?.get(id));
     if (item) items.push(item);
   }
   return { items, gone };
@@ -99,18 +109,19 @@ export function groupDragItems(
 
 /**
  * The command that commits dragged items: always for the document the drag began in (`options.documentId`),
- * whichever tab is active when the button is released. Animated objects get a pose at the playhead.
+ * whichever tab is active when the button is released. Objects that are animated, by keys of their own or by their
+ * parents, get a pose at the playhead.
  */
 export function dragCommand(
   docId: string | null,
-  tracks: Readonly<Record<string, unknown>> | undefined,
+  isAnimated: (id: string) => boolean,
   items: TransformItem[],
   frameOf: (docId: string) => number,
 ):
   | { command: 'anim.set_pose'; params: { frame: number; items: TransformItem[]; autoKey: true }; options?: { documentId: string } }
   | { command: 'scene.set_transform'; params: { items: TransformItem[] }; options?: { documentId: string } } {
   const options = docId === null ? undefined : { documentId: docId };
-  const animated = tracks !== undefined && docId !== null && items.some((item) => Object.hasOwn(tracks, item.id));
+  const animated = docId !== null && items.some((item) => isAnimated(item.id));
   return animated
     ? { command: 'anim.set_pose', params: { frame: frameOf(docId!), items, autoKey: true }, options }
     : { command: 'scene.set_transform', params: { items }, options };

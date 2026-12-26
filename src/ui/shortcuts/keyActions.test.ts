@@ -73,6 +73,16 @@ describe('scene_tool.cancel', () => {
     expect(kit.actions.matchShortcut(press('Q', { shiftKey: true }))).toBeUndefined();
   });
 
+  it('shows a user Shift+Escape on another scene-tool action as a conflict, since this one takes it', async () => {
+    const { clashesOf } = await import('./conflicts');
+    kit.keymap.setActionKeys('instances.brush', ['Shift+Escape']);
+    const clashes = clashesOf(kit.actions.actions, kit.keymap.useKeymap.getState().overrides);
+    expect(clashes.get('scene_tool.cancel')?.conflicts.concat(clashes.get('scene_tool.cancel')?.also ?? [])).toContain('instances.brush');
+    // Not Escape itself with other keys: an unrelated key is no clash.
+    kit.keymap.setActionKeys('instances.brush', ['Shift+Q']);
+    expect(clashesOf(kit.actions.actions, kit.keymap.useKeymap.getState().overrides).get('scene_tool.cancel')?.conflicts ?? []).not.toContain('instances.brush');
+  });
+
   it('leaves the tool', async () => {
     kit.scene.useSceneUi.setState({ tool: 'lasso' });
     await kit.actions.runAction('scene_tool.cancel');

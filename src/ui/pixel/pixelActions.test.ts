@@ -60,9 +60,9 @@ describe('shortcuts of the pixel actions', () => {
       expect(resolve('NumpadAdd')).toBe('pixel.zoom_in');
       expect(resolve('-')).toBe('pixel.zoom_out');
       expect(resolve('NumpadSubtract')).toBe('pixel.zoom_out');
-      // Home keeps what it ran before the editor was there.
-      expect(resolve('Home')).toBe(homeBefore);
-      expect(resolve('Home')).not.toBe('pixel.fit');
+      // With an editor on screen Home fits it; without one (above) it is not offered, so nothing of the old keys changes.
+      expect(homeBefore).not.toBe('pixel.fit');
+      expect(resolve('Home')).toBe('pixel.fit');
       stroking = true;
       expect(resolve('Escape')).toBe('pixel.cancel_stroke');
       // The old handler took any Escape: with a modifier held too.

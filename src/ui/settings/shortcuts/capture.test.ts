@@ -88,6 +88,21 @@ describe('the capture of a key, a mouse button or a wheel step', () => {
     expect(captured.map((c) => c.combo)).toEqual(['Shift+ ', 'Ctrl+Shift']);
   });
 
+  it('does not record a modifier that was used with the mouse', () => {
+    detach();
+    detach = attachCapture({ current: { onCapture: (c) => captured.push(c), onCancel: () => void cancelled++, hold: true } });
+    win.emit('keydown', { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    win.emit('mousedown', { button: 1 });
+    captured.length = 0;
+    win.emit('keyup', { key: 'Shift', code: 'ShiftLeft' });
+    expect(captured).toEqual([]);
+    win.emit('keydown', { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    win.emit('wheel', { deltaX: 0, deltaY: -100, shiftKey: true });
+    captured.length = 0;
+    win.emit('keyup', { key: 'Shift', code: 'ShiftLeft' });
+    expect(captured).toEqual([]);
+  });
+
   it('refuses a mouse button or wheel step for a hold action', () => {
     detach();
     detach = attachCapture({ current: { onCapture: (c) => captured.push(c), onCancel: () => void cancelled++, hold: true } });

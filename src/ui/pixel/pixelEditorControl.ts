@@ -4,7 +4,7 @@
 export interface PixelEditorControl {
   zoomBy(direction: 1 | -1): void;
   fit(): void;
-  /** The pointer is over the editor: Space pans only there (elsewhere it is the timeline's play key). */
+  /** The pointer is over the editor: Space pans only there (the old handler did the same: it asked for the pointer over the editor). */
   hovered(): boolean;
   /** A brush stroke is in progress (the pointer is down and painting). */
   stroking(): boolean;

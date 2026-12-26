@@ -1,16 +1,21 @@
-import { ChevronRight, Eye, EyeOff, Folder, FolderOpen } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, Folder, FolderOpen, FolderSymlink } from 'lucide-react';
 import { filteredObjects, InstanceChildren, ObjectKindIcon, OutlinerFilter } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
+import { ArmatureBones } from './rig/BoneRows';
 import { Fragment, memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../app/store';
+import { parentOf } from '../core/hierarchy';
+import type { DocState } from '../core/types';
 import { getT, useT } from '../i18n';
-import { dispatch } from './actions';
+import { actionAllowedIn, dispatch } from './actions';
+import { activeFormat } from './format';
 import { HintParts } from './HintParts';
+import { parentObjects } from './scene/parentActions';
 import { useShortcutLabel } from './useShortcutLabel';
 import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
-import { buildRows, dragPayload, groupSummary, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
+import { buildRows, dragPayload, groupSummary, parentDropIds, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
 import { useUi } from './uiStore';
 import { assignMaterial, droppedMaterial, isMaterialDrag } from './materialsUi';
 import { PanelHeader } from './layout/PanelHeader';
@@ -114,14 +119,40 @@ interface RowProps {
   tabStop: boolean;
 }
 
-const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
+/** Marks "the object's own group is the top level" in `otherGroup`, where '' means "same group as the parent". */
+const TOP_LEVEL = '\u0000';
+
+/**
+ * Where an object's own group differs from its parent's (the row sits below the parent, so its group would not
+ * be seen otherwise): the group's id, `TOP_LEVEL`, or '' if there is no difference or no parent. A primitive,
+ * so that the row only re-renders when it changes (the name for the tooltip is looked up separately).
+ */
+const otherGroupOf = (state: DocState, id: string): string => {
+  const parent = parentOf(state, id);
+  const groupId = state.objects[id].groupId;
+  if (!parent || groupId === parent.groupId) return '';
+  return groupId ?? TOP_LEVEL;
+};
+
+const ObjectRow = memo(function ObjectRow({ id, depth, tabStop, hasChildren }: RowProps & { hasChildren: boolean }) {
   const name = useApp((s) => selectDocState(s).objects[id]?.name ?? '');
   const visible = useApp((s) => selectDocState(s).objects[id]?.visible ?? true);
   const selected = useApp((s) => selectDocState(s).selection.includes(id));
   const active = useApp((s) => selectDocState(s).activeId === id);
   const renaming = useUi((s) => s.renamingId === id);
   const dragged = useOutliner((s) => s.drag?.dragged.has(id) ?? false);
+  // An armature or an empty is drawn as a marker: it has no material to drop.
+  const takesMaterial = useApp((s) => {
+    const object = selectDocState(s).objects[id];
+    return object !== undefined && !object.armature && !object.empty;
+  });
+  const collapsed = useOutliner((s) => Boolean(s.collapsed[id]));
+  const parentDrop = useOutliner((s) => (s.drag?.drop?.kind === 'parent' && s.drag.drop.parentObjectId === id ? (s.drag.valid ? 'ok' : 'invalid') : null));
+  const parentName = useApp((s) => (selectDocState(s).objects[id] ? (parentOf(selectDocState(s), id)?.name ?? '') : ''));
+  const otherGroup = useApp((s) => (selectDocState(s).objects[id] ? otherGroupOf(selectDocState(s), id) : ''));
+  const otherGroupName = useApp((s) => (otherGroup && otherGroup !== TOP_LEVEL ? (selectDocState(s).groups[otherGroup]?.name ?? '') : ''));
   const t = useT();
+  const groupText = otherGroup === '' ? null : otherGroup === TOP_LEVEL ? t.parenting.outliner.noGroup : t.parenting.outliner.otherGroup(otherGroupName);
 
   const select = (e: MouseEvent | KeyboardEvent) =>
     void dispatch('scene.select', { ids: [id], mode: e.ctrlKey || e.metaKey || e.shiftKey ? 'toggle' : 'replace' });
@@ -133,36 +164,57 @@ const ObjectRow = memo(function ObjectRow({ id, depth, tabStop }: RowProps) {
       data-kind="object"
       data-id={id}
       data-depth={depth}
-      aria-label={name}
+      aria-label={parentName ? t.parenting.outliner.rowLabel(name, parentName) : name}
       aria-level={depth + 1}
       aria-selected={selected}
+      aria-expanded={hasChildren ? !collapsed : undefined}
       tabIndex={tabStop ? 0 : -1}
       style={{ paddingLeft: PAD + depth * INDENT }}
       className={`${rowClass} ${
         active ? 'bg-selection font-semibold text-selection-ink' : selected ? 'bg-selection/60 text-selection-ink' : 'text-dim hover:bg-raised hover:text-text'
-      } ${dragged ? 'opacity-45' : ''}`}
+      } ${parentDrop === 'ok' ? 'outline-2 outline-accent' : parentDrop === 'invalid' ? 'outline-2 outline-danger' : ''} ${dragged ? 'opacity-45' : ''}`}
       onClick={select}
       onDoubleClick={() => useUi.setState({ renamingId: id })}
-      onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select)}
+      onKeyDown={(e) => onRowKeyDown(e, { kind: 'object', id }, select, hasChildren ? !collapsed : undefined)}
       // A material dragged from the materials panel goes to this object.
       onDragOver={(e) => {
-        if (!isMaterialDrag(e)) return;
+        if (!takesMaterial || !isMaterialDrag(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}
       onDrop={(e) => {
-        const material = droppedMaterial(e);
+        const material = takesMaterial ? droppedMaterial(e) : null;
         if (!material) return;
         e.preventDefault();
         void assignMaterial(material, [id]);
       }}
     >
+      {hasChildren && (
+        <button
+          tabIndex={-1}
+          aria-label={collapsed ? t.parenting.outliner.expandChildren(name) : t.parenting.outliner.collapseChildren(name)}
+          className="-mr-1.5 -ml-1 flex size-4.5 shrink-0 items-center justify-center rounded text-faint hover:bg-line-strong hover:text-text"
+          onClick={(e) => {
+            e.stopPropagation();
+            setCollapsed(id, !collapsed);
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <ChevronRight size={13} strokeWidth={2} className={`transition-transform duration-100 motion-reduce:transition-none ${collapsed ? '' : 'rotate-90'}`} />
+        </button>
+      )}
       {/* A box, a package for a placed asset, boxes (expandable) for an instance set (ui/scene). */}
       <ObjectKindIcon id={id} selected={selected} visible={visible} />
       {renaming ? (
         <RenameInput kind="object" id={id} name={name} />
       ) : (
         <span className={`min-w-0 flex-1 truncate ${visible ? '' : 'text-faint'}`}>{name}</span>
+      )}
+      {/* Listed below its parent, but in another group: the mark says which one. */}
+      {groupText && !renaming && (
+        <span role="img" title={groupText} aria-label={groupText} className="shrink-0 text-faint">
+          <FolderSymlink size={13} strokeWidth={1.75} />
+        </span>
       )}
       <button
         aria-label={visible ? t.outliner.hide(name) : t.outliner.show(name)}
@@ -274,7 +326,7 @@ const rowAt = (el: Element | null): HTMLElement | null => el?.closest<HTMLElemen
 const refOf = (el: HTMLElement): RowRef => ({ kind: el.dataset.kind as RowKind, id: el.dataset.id! });
 
 /** Where in the tree the pointer is, or undefined if that cannot be told (between two rows). */
-function dropPosition(list: HTMLElement, x: number, y: number): DropPosition | undefined {
+function dropPosition(list: HTMLElement, x: number, y: number, parenting: boolean): DropPosition | undefined {
   const el = rowAt(document.elementFromPoint(x, y));
   if (!el || !list.contains(el)) {
     const all = list.querySelectorAll<HTMLElement>('[data-row]');
@@ -284,11 +336,15 @@ function dropPosition(list: HTMLElement, x: number, y: number): DropPosition | u
   const rect = el.getBoundingClientRect();
   const at = (y - rect.top) / rect.height;
   const row = { ...refOf(el), depth: depthOf(el) };
-  if (row.kind === 'object') return { row, part: at < 0.5 ? 'before' : 'after' };
-  // Below an open group with contents there is no "after": the next row down is inside it.
-  const next = el.nextElementSibling;
-  const open = isRow(next) && depthOf(next) > row.depth;
-  return { row, part: at < 0.25 ? 'before' : at > 0.75 && !open ? 'after' : 'into' };
+  // Without parenting (Minecraft documents) an object row only has a place before and after it.
+  if (row.kind === 'object' && !parenting) return { row, part: at < 0.5 ? 'before' : 'after' };
+  // Below an open group or parent with contents there is no "after": the next row down is inside it.
+  // (Only rows count: the instance list of an expanded set sits between rows.)
+  const next = rowSibling(el, 1);
+  const open = next !== null && depthOf(next) > row.depth;
+  // The middle of an object row attaches the dragged objects to it; the edges are the places between rows.
+  const edge = row.kind === 'object' ? 0.3 : 0.25;
+  return { row, part: at < edge ? 'before' : at > 1 - edge && !open ? 'after' : 'into' };
 }
 
 /** Starts watching a press on a row; it becomes a drag once the pointer has moved far enough. */
@@ -312,7 +368,7 @@ function watchDrag(down: ReactPointerEvent<HTMLDivElement>): void {
     else if (e.clientY > bounds.bottom - 18) list.scrollTop += 12;
 
     const inside = e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom;
-    const position = inside ? dropPosition(list, e.clientX, e.clientY) : undefined;
+    const position = inside ? dropPosition(list, e.clientX, e.clientY, actionAllowedIn({ id: 'parent.set', command: 'scene.set_parent' }, activeFormat())) : undefined;
     if (!inside) return useOutliner.setState({ drag: { ...drag, ...at, drop: null, valid: false, line: null } });
     if (position === undefined) return useOutliner.setState({ drag: { ...drag, ...at } });
 
@@ -363,6 +419,12 @@ function watchDrag(down: ReactPointerEvent<HTMLDivElement>): void {
     setTimeout(() => window.removeEventListener('click', swallow, true));
     if (!drag?.drop || !drag.valid) return;
     const { drop, payload } = drag;
+    // Onto an object: the dragged objects become its children and keep their place. Groups and other parent links are not touched.
+    if (drop.kind === 'parent') {
+      const ids = parentDropIds(selectDocState(useApp.getState()), payload.objectIds, drop.parentObjectId);
+      if (ids.length > 0) void parentObjects(ids, drop.parentObjectId);
+      return;
+    }
     if (drop.targetGroupId !== null && drop.kind === 'into') setCollapsed(drop.targetGroupId, false);
     void dispatch('group.move', { ...payload, targetGroupId: drop.targetGroupId, ...(drop.kind === 'line' ? { index: drop.index } : {}) });
   };
@@ -435,7 +497,8 @@ export function Outliner() {
       if (!shown) return buildRows(state, collapsed).map(rowKey);
       const groups = new Set<string>();
       for (const id of shown) for (let g = state.objects[id].groupId; g !== null && !groups.has(g); g = state.groups[g]?.parentId ?? null) groups.add(g);
-      return buildRows(state, {})
+      // Flat: a match whose parent is not one would otherwise sit indented below nothing.
+      return buildRows(state, {}, false)
         .filter((row) => (row.kind === 'group' ? groups.has(row.id) : shown.has(row.id)))
         .map(rowKey);
     }),
@@ -479,8 +542,10 @@ export function Outliner() {
                   <GroupRow key={row.id} id={row.id} depth={row.depth} tabStop={row === tabStop} />
                 ) : (
                   <Fragment key={row.id}>
-                    <ObjectRow id={row.id} depth={row.depth} tabStop={row === tabStop} />
+                    <ObjectRow id={row.id} depth={row.depth} tabStop={row === tabStop} hasChildren={row.children === true} />
                     <InstanceChildren id={row.id} depth={row.depth} />
+                    {/* The bones of an armature (ui/rig). */}
+                    <ArmatureBones id={row.id} depth={row.depth} />
                   </Fragment>
                 ),
               )}

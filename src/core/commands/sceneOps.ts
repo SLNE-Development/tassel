@@ -3,9 +3,12 @@
 // (ray casts, world bounds, overlaps).
 import { z } from 'zod';
 import { animationWarning, evaluateTrack } from '../animation';
+import { mapClipTracks } from '../clips';
 import { assertOwnMesh } from '../assets/refs';
 import { describeBounds, objectWorldBounds, worldBounds, type Bounds } from '../bounds';
 import { objectsInGroup } from '../groups';
+import { ancestorsOf, descendantsOf, inheritsScale, localTransform, composeTransform, localOf, parentedIds, parentInfo, parentOf, tidyTransform } from '../hierarchy';
+import { mapTrack } from '../parentKeys';
 import { itemTransform } from '../instances/model';
 import { newUvFaces } from '../mesh/attributes';
 import { checkMesh } from '../mesh/check';
@@ -23,7 +26,7 @@ import { resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } 
 import { nameAllocator, newId, own, uniqueName } from '../state';
 import { applyMat, determinant, eulerMatrix, matrixEuler, multiply3, rotateAbout, roundVec3, scaleAbout, type Mat3 } from '../transformMath';
 import { booleanOperations, type DocState, type InstanceSet, type Modifier, type ObjectTrack, type PolyMesh, type SceneObject, type Transform, type Vec3 } from '../types';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { defineCommand, docState, updateDocState, withWarnings, type CommandContext } from './registry';
 
 const MAX_ELEMENTS = 2_000_000;
 
@@ -82,7 +85,10 @@ function keysNotAdjusted(state: DocState, ids: readonly string[], what: string):
   return warning ? { warnings: [warning] } : {};
 }
 
-const brief = (o: SceneObject) => ({ id: o.id, name: o.name, transform: o.transform });
+const brief = (state: DocState, id: string) => {
+  const o = state.objects[id];
+  return { id, name: o.name, transform: o.transform, ...parentInfo(state, o) };
+};
 
 /** All faces turned around; UVs follow their corners. */
 function flipAll(mesh: PolyMesh): PolyMesh {
@@ -186,6 +192,53 @@ function bakeIntoInstances(obj: SceneObject, m: Mat): InstanceSet {
 
 const axisIndex = { x: 0, y: 1, z: 2 } as const;
 
+/** The local axis closest to the world axis `axis`. */
+function mirroredLocalAxis(t: Transform, axis: number): number {
+  const r = eulerMatrix(t.rotation);
+  let l = 0;
+  for (let i = 1; i < 3; i++) if (Math.abs(r[axis * 3 + i]) > Math.abs(r[axis * 3 + l])) l = i;
+  return l;
+}
+
+/** The world transform of an object mirrored as `mirrorObject` does it, its mesh being mirrored along the local axis `l`. */
+function mirrorTransform(t: Transform, axis: number, pivot: Vec3, l: number): Transform {
+  const r = [...eulerMatrix(t.rotation)];
+  for (let c = 0; c < 3; c++) r[axis * 3 + c] = -r[axis * 3 + c];
+  for (let row = 0; row < 3; row++) r[row * 3 + l] = -r[row * 3 + l];
+  const position = [...t.position] as Vec3;
+  position[axis] = 2 * pivot[axis] - position[axis];
+  return { position: roundVec3(position), rotation: matrixEuler(r), scale: t.scale };
+}
+
+/**
+ * The document with these objects mirrored in place. Objects that have a parent or children (`ids` then holds every
+ * descendant) get their keys mirrored too, seen from the static place of their parent: the parts of a mirrored
+ * hierarchy would otherwise move apart. `converted` are the ids of those objects.
+ */
+function mirrorInPlace(state: DocState, ids: readonly string[], axis: number, pivot: Vec3): { state: DocState; converted: Set<string> } {
+  const mirrored = stateWithObjects(
+    state,
+    ids.map((id): SceneObject => ({ ...state.objects[id], ...mirrorObject(state.objects[id], axis, pivot) })),
+  );
+  const linked = new Set(parentedIds(state.objects).flatMap((id) => [id, state.objects[id].parentId!]));
+  const converted = new Set(ids.filter((id) => linked.has(id)));
+  // How the keys of an object are mirrored, in every clip that has keys for it.
+  const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
+  for (const id of converted) {
+    const obj = state.objects[id];
+    const inherit = inheritsScale(obj);
+    const [from, to] = [parentOf(state, id)?.transform, parentOf(mirrored, id)?.transform];
+    const l = mirroredLocalAxis(obj.transform, axis);
+    keys.set(id, (track) =>
+      mapTrack(track, localOf(state, obj), (t) => {
+        const world = mirrorTransform(from ? composeTransform(from, t, inherit) : t, axis, pivot, l);
+        return to ? localTransform(to, world, inherit) : tidyTransform(world);
+      }),
+    );
+  }
+  return { state: mapClipTracks(mirrored, (id, track) => keys.get(id)!(track), keys.keys()), converted };
+}
+
 /**
  * The object mirrored across the world plane through `pivot` perpendicular to world axis `axis`.
  * Exact for every rotation and scale: the mesh is mirrored along the local axis `l` that is closest to
@@ -193,13 +246,7 @@ const axisIndex = { x: 0, y: 1, z: 2 } as const;
  * transform stays a plain position / rotation / scale with the scale unchanged.
  */
 function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneObject, 'transform' | 'mesh' | 'modifiers'> {
-  const r = [...eulerMatrix(obj.transform.rotation)];
-  let l = 0;
-  for (let i = 1; i < 3; i++) if (Math.abs(r[axis * 3 + i]) > Math.abs(r[axis * 3 + l])) l = i;
-  for (let c = 0; c < 3; c++) r[axis * 3 + c] = -r[axis * 3 + c];
-  for (let row = 0; row < 3; row++) r[row * 3 + l] = -r[row * 3 + l];
-  const position = [...obj.transform.position] as Vec3;
-  position[axis] = 2 * pivot[axis] - position[axis];
+  const l = mirroredLocalAxis(obj.transform, axis);
   const positions = obj.mesh.positions.map((v, i) => (i % 3 === l ? -v + 0 : v));
   // The array modifier's step is mirrored with the mesh: offset and pivot along the mirrored local axis (a
   // world-space offset along the world axis instead), and the turn about the two other axes runs the other way.
@@ -216,7 +263,7 @@ function mirrorObject(obj: SceneObject, axis: number, pivot: Vec3): Pick<SceneOb
     };
   });
   return {
-    transform: { position: roundVec3(position), rotation: matrixEuler(r), scale: obj.transform.scale },
+    transform: mirrorTransform(obj.transform, axis, pivot, l),
     mesh: flipAll({ ...obj.mesh, positions }),
     modifiers,
   };
@@ -246,7 +293,8 @@ export const sceneOpsCommands = [
       'against the world axes would need a shear, so its own scale is approximated per local axis (the position is still exact) - the same as the viewport gizmo does. ' +
       'Everything that belongs to an object moves rigidly with it: the copies of an array modifier with a world-space offset turn and scale too (its `offset` is rewritten for the new rotation / scale). ' +
       'Scale factors must not be 0; a negative factor mirrors (prefer scene.mirror_objects). The selection does not change. ' +
-      'Returns `ids`, the new `transform` of every object, the `pivot` used and the new combined world `bounds` { min, max, center, size }. One undo step.',
+      'Children (scene.set_parent) follow a parent that is transformed; one that is a target itself is transformed once, with the others. ' +
+      'Returns `ids`, the new world `transform` of every object, the `pivot` used and the new combined world `bounds` { min, max, center, size }. One undo step.',
     params: z.object({
       ids: idsParam('Default (if groupId is not given either): the current selection.'),
       groupId: groupParam('all objects inside it, including nested groups, are transformed too.'),
@@ -277,14 +325,17 @@ export const sceneOpsCommands = [
         return withTransform(obj, t);
       });
       updateDocState(ctx, (s) => stateWithObjects(s, changed));
+      const now = docState(ctx);
+      // The keys of a child are relative to its parent, so they go along when the parent is transformed with it.
+      const given = new Set(ids);
       return {
         ids,
-        objects: changed.map(brief),
+        objects: ids.map((id) => brief(now, id)),
         pivot,
         bounds: boundsOf(docState(ctx), ids),
         ...keysNotAdjusted(
           state,
-          ids,
+          ids.filter((id) => !ancestorsOf(state, id).some((ancestor) => given.has(ancestor.id))),
           'the static transform was changed, but the keys were NOT adjusted - channels that have keys keep following them. To animate a move use anim.add_motion.',
         ),
       };
@@ -304,7 +355,8 @@ export const sceneOpsCommands = [
       'Modifiers stay on the object unchanged; they work in LOCAL space, so a local array offset, an array pivot / per-copy rotation or a mirror plane now means something different (e.g. after baking scale 2 a local array offset of 1 is 1 m in the world instead of 2 m) - adjust them, or apply the modifiers first. ' +
       'Exception: an array offset with offsetSpace "world" is in world meters and stays exactly right, since the object does not move in the world. ' +
       'None of this affects instance sets: their modifiers work on the mesh of each instance, which is not baked, so local offsets keep their meaning. ' +
-      'Returns the objects with their new transform, and the (unchanged) world bounds. One undo step.',
+      'Children of an object (scene.set_parent) stay where they are, and their keys are converted to the new space of their parent. An empty has no mesh to bake into and is left alone. ' +
+      'Returns the objects with their new world transform, and the (unchanged) world bounds. One undo step.',
     params: z.object({
       ids: idsParam('Default: the current selection.'),
       position: z.boolean().default(false).describe('Also bake the position: the object origin moves to the world origin.'),
@@ -319,6 +371,7 @@ export const sceneOpsCommands = [
       for (const id of ids) {
         const obj = state.objects[id];
         if (state.edit?.objectId === id) throw new Error(`Object "${obj.name}" is in edit mode; call edit.exit before applying its transform`);
+        if (obj.empty || obj.armature) continue;
         const t = obj.transform;
         const kept: Transform = {
           position: p.position ? [0, 0, 0] : t.position,
@@ -350,12 +403,13 @@ export const sceneOpsCommands = [
         // so a world-space array offset is still the same world vector (its local form changes exactly like the mesh).
         changed.push({ ...obj, transform: kept, mesh: determinant(m) < 0 ? flipAll(mesh) : mesh });
       }
-      if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed));
+      // The objects themselves do not move, so neither do their children.
+      if (changed.length > 0) updateDocState(ctx, (s) => stateWithObjects(s, changed), { children: 'stay' });
       const now = docState(ctx);
       return {
         ids,
         applied: changed.length,
-        objects: ids.map((id) => brief(now.objects[id])),
+        objects: ids.map((id) => brief(now, id)),
         bounds: boundsOf(now, ids),
         ...keysNotAdjusted(
           state,
@@ -377,9 +431,10 @@ export const sceneOpsCommands = [
       'With `duplicate` false the objects themselves are mirrored (not allowed for the object in edit mode). ' +
       'The result is exact for any rotation and scale: the base mesh is mirrored in local space (faces re-wound so that normals still point outwards, UVs follow their corners) ' +
       'and position and rotation are adjusted; the scale stays as it is and never becomes negative through this command. ' +
-      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. ' +
+      'Placed assets (their mesh belongs to the asset: asset.unlink first) and instance sets cannot be mirrored; the command then changes nothing. With `duplicate` false that also holds for everything below the targets in the hierarchy. ' +
       'Modifiers are kept: an array offset is mirrored too, and a boolean modifier whose target is mirrored in the same call points at the mirrored copy. ' +
-      'Targets default to the current selection. Returns `ids` and `objects` (id, name, transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
+      'Parents (scene.set_parent): in place, everything below a target is mirrored with it, and the keys of objects that have a parent or children are mirrored too. As copies, only the targets themselves are; links among them point to the copies, and the copy of a child whose parent is not a target is attached to the same parent. An empty is mirrored in its position and rotation. ' +
+      'Targets default to the current selection. Returns `ids` and `objects` (id, name, world transform) of the mirrored objects/copies and their world `bounds`. One undo step.',
     params: z.object({
       ids: idsParam('Default: the current selection.'),
       axis: z.enum(['x', 'y', 'z']).describe('World axis the mirror plane is perpendicular to.'),
@@ -389,13 +444,24 @@ export const sceneOpsCommands = [
     }),
     run(ctx, p) {
       const state = docState(ctx);
-      const ids = targets(state, p.ids, undefined, 'selection');
+      const given = targets(state, p.ids, undefined, 'selection');
+      // Mirroring goes into the mesh, so there is no mirrored parent that children could follow.
+      const ids = p.duplicate ? given : [...new Set([...given, ...descendantsOf(state, given)])];
       const groupId = p.groupId === undefined ? undefined : resolveGroupId(state, p.groupId);
       if (groupId !== undefined && !p.duplicate) throw new Error('groupId is only used with duplicate: true (use group.move to move existing objects)');
       const axis = axisIndex[p.axis];
       // Mirroring rewrites the base mesh, which a placed asset does not own; instances cannot be mirrored.
+      const chosen = new Set(given);
       for (const id of ids) {
         const obj = state.objects[id];
+        const editing = state.edit?.objectId === id;
+        const above = chosen.has(id) || !(obj.asset || editing) ? undefined : ancestorsOf(state, id).find((ancestor) => chosen.has(ancestor.id));
+        if (above) {
+          const reason = editing ? 'in edit mode (edit.exit leaves it)' : `${obj.instances ? 'an instance set' : 'a placed asset'}, which cannot be mirrored`;
+          throw new Error(
+            `"${obj.name}" is below "${above.name}" and would be mirrored with it, but it is ${reason}. Detach it first (scene.set_parent with parentObjectId: null), or mirror a copy of "${above.name}" (duplicate: true), which leaves out what is below it.`,
+          );
+        }
         if (obj.instances) throw new Error(`"${obj.name}" is an instance set: instance sets cannot be mirrored`);
         assertOwnMesh(state, obj);
       }
@@ -403,15 +469,16 @@ export const sceneOpsCommands = [
         for (const id of ids) {
           if (state.edit?.objectId === id) throw new Error(`Object "${state.objects[id].name}" is in edit mode; call edit.exit before mirroring it`);
         }
-        const changed = ids.map((id): SceneObject => ({ ...state.objects[id], ...mirrorObject(state.objects[id], axis, p.pivot) }));
-        updateDocState(ctx, (s) => stateWithObjects(s, changed));
+        const mirrored = mirrorInPlace(state, ids, axis, p.pivot);
+        updateDocState(ctx, () => mirrored.state);
+        const now = docState(ctx);
         return {
           ids,
-          objects: changed.map(brief),
-          bounds: boundsOf(docState(ctx), ids),
+          objects: ids.map((id) => brief(now, id)),
+          bounds: boundsOf(now, ids),
           ...keysNotAdjusted(
             state,
-            ids,
+            ids.filter((id) => !mirrored.converted.has(id)),
             'the mesh and the static transform were mirrored, but the keys were NOT adjusted: position and rotation keys still describe the un-mirrored motion. Re-create the animation of these objects.',
           ),
         };
@@ -428,6 +495,8 @@ export const sceneOpsCommands = [
           id: copyOf.get(id)!,
           name,
           groupId: groupId ?? src.groupId,
+          ...(src.parentId !== undefined && copyOf.has(src.parentId) ? { parentId: copyOf.get(src.parentId)! } : {}),
+          ...(src.skin && copyOf.has(src.skin.armatureId) ? { skin: { ...src.skin, armatureId: copyOf.get(src.skin.armatureId)! } } : {}),
           // A boolean between two mirrored objects stays between their copies.
           modifiers: copyModifiers(mirrored.modifiers, (target) => copyOf.get(target) ?? target),
         };
@@ -442,7 +511,7 @@ export const sceneOpsCommands = [
       }));
       return {
         ids: newIds,
-        objects: copies.map(brief),
+        objects: newIds.map((id) => brief(docState(ctx), id)),
         bounds: boundsOf(docState(ctx), newIds),
         ...keysNotAdjusted(state, ids, 'the mirrored copies are NOT animated (a mirrored motion is not derived); they stand at the mirrored static pose.'),
       };
@@ -578,6 +647,8 @@ export const sceneOpsCommands = [
       if (!id || !own(state.objects, id)) throw new Error('No objectId given and there is no active object');
       const object = state.objects[id];
       if (p.apply && state.edit?.objectId === id) throw new Error('Cannot bake a boolean while the object is in edit mode; call edit.exit first (or pass apply: false)');
+      if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to cut or join`);
+      if (object.armature) throw new Error(`"${object.name}" is an armature: it has no geometry to cut or join`);
       if (p.apply) assertOwnMesh(state, object);
 
       let target: SceneObject;
@@ -639,7 +710,7 @@ export const sceneOpsCommands = [
         const error = evaluateObject(next, id).errors[modifier.id];
         if (error) throw fail(error.replace(/\.$/, ''));
       }
-      updateDocState(ctx, () => next);
+      const warnings = updateDocState(ctx, () => next);
       const now = docState(ctx);
       return {
         objectId: id,
@@ -651,6 +722,7 @@ export const sceneOpsCommands = [
         removed,
         ...(p.apply ? newUvFaces(now.objects[id].mesh) : { modifierId: modifier.id }),
         ...(own(now.objects, target.id) ? { targetId: target.id } : {}),
+        ...withWarnings(warnings),
       };
     },
   }),

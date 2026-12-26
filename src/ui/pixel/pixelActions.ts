@@ -234,8 +234,8 @@ export function pixelActionDefs(): Action[] {
       [
         ['pixel.zoom_in', 'pixelZoomIn', ['+', 'NumpadAdd'], (c: PixelEditorControl) => c.zoomBy(1)],
         ['pixel.zoom_out', 'pixelZoomOut', ['-', 'NumpadSubtract'], (c: PixelEditorControl) => c.zoomBy(-1)],
-        // No default key: Home stays what it was (the timeline's "to start").
-        ['pixel.fit', 'pixelFit', [], (c: PixelEditorControl) => c.fit()],
+        // Home: the keyboard counterpart of "fit". The timeline's Home is for free documents only, and the pixel context outranks the rest.
+        ['pixel.fit', 'pixelFit', ['Home'], (c: PixelEditorControl) => c.fit()],
       ] as const
     ).map(([id, text, keys, run]) =>
       define({ formats: MINECRAFT_ONLY, id, title: (t) => t.shortcuts.keyActions[text], keys, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl(), run: () => { const c = pixelEditorControl(); if (c) run(c); } }),

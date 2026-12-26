@@ -409,6 +409,86 @@ describe('gizmo press after the store changed since the last sync', () => {
     expect(toasts()).toEqual([]);
   });
 
+  it('poses the bone the bone pivot was placed for, not the active bone of the moment', async () => {
+    const { id } = await run('armature.create', {
+      name: 'Rig',
+      bones: [
+        { name: 'A', head: [0, 0, 0], tail: [0, 1, 0] },
+        { name: 'B', head: [2, 0, 0], tail: [2, 1, 0] },
+      ],
+    });
+    await run('armature.enter', { id, mode: 'pose' });
+    await run('armature.select_bones', { bones: ['A'] });
+    inside.syncIfNeeded();
+    expect(inside.gizmo.object).toBe(inside.bonePivot);
+    // An agent makes the other bone active in the frame before the press; no sync has run yet.
+    await run('armature.select_bones', { bones: ['B'] });
+    const bones = () => state().objects[id].armature!.bones;
+    const [a, b] = ['A', 'B'].map((name) => bones().find((bone) => bone.name === name)!.id);
+    expect(state().rig?.activeBone).toBe(b);
+
+    inside.gizmo.axis = 'X';
+    inside.gizmo.dragging = true;
+    moveGizmo(1);
+    await release();
+
+    const pose = state().objects[id].armature!.pose;
+    expect(pose?.[a]?.position?.[0]).toBeCloseTo(1);
+    expect(pose?.[b]).toBeUndefined();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('does not drag a bone that was deleted since the bone pivot was placed', async () => {
+    const { id } = await run('armature.create', {
+      name: 'Rig',
+      bones: [
+        { name: 'A', head: [0, 0, 0], tail: [0, 1, 0] },
+        { name: 'B', head: [2, 0, 0], tail: [2, 1, 0] },
+      ],
+    });
+    await run('armature.enter', { id, mode: 'pose' });
+    await run('armature.select_bones', { bones: ['A'] });
+    inside.syncIfNeeded();
+    // The other bone is active by the time the placed one is deleted: the old engine would drag it.
+    await run('armature.select_bones', { bones: ['B'] });
+    await run('armature.delete_bones', { armatureId: id, bones: ['A'] });
+    expect(state().rig?.activeBone).not.toBeNull();
+    const before = state().objects[id].armature;
+
+    inside.gizmo.axis = 'X';
+    inside.gizmo.dragging = true;
+    moveGizmo(1);
+    await release();
+
+    expect(inside.drag).toBeNull();
+    expect(state().objects[id].armature).toBe(before);
+    expect(toasts()).toEqual([]);
+  });
+
+  it.each([
+    ['pose', 'edit'],
+    ['edit', 'pose'],
+  ] as const)('does not drag when the mode went from %s to %s since the bone pivot was placed', async (from, to) => {
+    const { id } = await run('armature.create', { name: 'Rig', bones: [{ name: 'A', head: [0, 0, 0], tail: [0, 1, 0] }] });
+    await run('armature.enter', { id, mode: from });
+    await run('armature.select_bones', { bones: ['A'] });
+    await run('pose.set', { armatureId: id, items: [{ bone: 'A', position: [0, 0, 3] }] });
+    inside.syncIfNeeded();
+    expect(inside.gizmo.object).toBe(inside.bonePivot);
+    await run('armature.enter', { id, mode: to });
+    await run('armature.select_bones', { bones: ['A'] });
+    const before = state().objects[id].armature;
+
+    inside.gizmo.axis = 'X';
+    inside.gizmo.dragging = true;
+    moveGizmo(1);
+    await release();
+
+    expect(inside.drag).toBeNull();
+    expect(state().objects[id].armature).toBe(before);
+    expect(toasts()).toEqual([]);
+  });
+
   it('moves the vertices of the object the edit pivot sits in, and says so if another one is edited by now', async () => {
     const { id: a } = await run('scene.add_primitive', { type: 'cube' });
     await run('edit.enter');

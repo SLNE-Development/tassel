@@ -5,6 +5,8 @@ import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { ShadingMenuButton } from '../ViewportHead';
 import { dismissHint, greyHex, isScalarSlot, MAX_BRUSH, MIN_BRUSH, setBrushSize, usePaint, usePaintTarget, type PaintUiState } from './paintStore';
+import { WeightOptions } from './WeightOptions';
+import { useWeightPaint, useWeightTarget } from './weightStore';
 
 // The brush lives in the paint store, not in the document: a change is there at once.
 const done = Promise.resolve();
@@ -66,7 +68,11 @@ export function PaintOptions() {
   const opacity = usePaint((s) => s.opacity);
   const hardness = usePaint((s) => s.hardness);
   const t = useT().paint;
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   const keys = [getAction('paint.size_down'), getAction('paint.size_up')].map((a) => formatCombo(a.keys![0])).join(' ');
+  // Painting weights: the options of the weight brush instead.
+  if (weights) return <WeightOptions />;
   return (
     <div className="@container pointer-events-none absolute inset-x-2 top-2 flex justify-center">
       <div
@@ -112,8 +118,10 @@ export function PaintOptions() {
 export function PaintHint() {
   const seen = usePaint((s) => s.hintSeen);
   const ready = usePaintTarget().problem === null;
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   const t = useT().paint;
-  if (seen || !ready) return null;
+  if (seen || !ready || weights) return null;
   return (
     <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
       <div role="note" className="anim-pop pointer-events-auto flex max-w-[34rem] items-center gap-3 rounded-lg border border-line-strong bg-overlay/95 py-2 pr-2 pl-3 shadow-pop backdrop-blur-sm">

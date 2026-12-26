@@ -1,10 +1,14 @@
 import { z } from 'zod';
-import { pruneAnimation } from '../animation';
+import { checkDocumentKeys, pruneAnimation } from '../animation';
+import { pruneRootObject } from '../rootMotion';
+import { followParents, type FollowOptions } from '../followParents';
 import { originStep, stepDetail } from '../history';
 import { pushHistory } from '../historyMemory';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { textureProblem } from '../materials';
 import { syncCuboids } from '../minecraft/cuboid';
+import { repairRig } from '../rig/edit';
+import { pruneRig } from '../rig/rigMode';
 import { activeDoc, own, withDoc } from '../state';
 import type { AppState, Doc, DocFormat, DocState, HistoryStep, Services } from '../types';
 import { withRollback } from './rollback';
@@ -62,18 +66,39 @@ export function defineCommand<P extends z.ZodObject>(def: CommandDef<P>): Comman
 
 export const vec3 = z.tuple([z.number(), z.number(), z.number()]);
 
-/** Updates the active document's undoable state. */
-export function updateDocState(ctx: CommandContext, update: (state: DocState) => DocState): void {
+/**
+ * Updates the active document's undoable state. Whatever the command changed, children follow parents that moved and
+ * children of deleted parents are attached to what is left above them (core/followParents.ts, also for `options`).
+ * Returns warnings about that for the command's result, usually none. Nothing is changed if it throws.
+ */
+export function updateDocState(ctx: CommandContext, update: (state: DocState) => DocState, options?: FollowOptions): string[] {
+  let warnings: string[] = [];
   ctx.set((app) => {
     const doc = activeDoc(app);
     // Cuboid elements keep their derived mesh (and a unit scale) whatever the command changed.
-    const updated = syncCuboids(doc.state, update(doc.state));
+    const followed = followParents(doc.state, syncCuboids(doc.state, update(doc.state)), options);
+    // What bound meshes and attached objects point to in an armature cannot be gone (core/rig/edit.ts).
+    const rigged = repairRig(followed.state.objects);
+    const updated = rigged === followed.state.objects ? followed.state : { ...followed.state, objects: rigged };
+    warnings = followed.warnings;
     // Animation tracks cannot outlive their objects (whichever command deleted them).
-    const next = updated.animation && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
+    const animated = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;
+    // The root object of root motion cannot outlive its object either.
+    const next = animated.rootObject !== undefined && animated.objects !== doc.state.objects ? pruneRootObject(animated) : animated;
     // Edit mode cannot outlive its object (deleted, or removed by undoing its creation elsewhere).
-    const state = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
+    const edited = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
+    // So can pose mode and bone editing (its armature gone, another object active, mesh edit mode entered).
+    const state = pruneRig(edited);
+    checkDocumentKeys(doc.state, state);
     return withDoc(app, { ...doc, state });
   });
+  return warnings;
+}
+
+/** `{ warnings }` for a command result, or nothing when there are none. */
+export function withWarnings(...lists: (readonly string[] | undefined)[]): { warnings?: string[] } {
+  const warnings = lists.flatMap((list) => list ?? []);
+  return warnings.length > 0 ? { warnings } : {};
 }
 
 export function docState(ctx: CommandContext): DocState {

@@ -88,6 +88,8 @@ export function attachCapture(handlers: { current: { onCapture(capture: Capture)
     handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
   };
   const onMouse = (event: MouseEvent) => {
+    // A modifier held with a mouse button is not a lone modifier any more.
+    pendingModifier = null;
     const trigger = mouseTrigger(event);
     if (!trigger) return;
     event.preventDefault();
@@ -97,6 +99,7 @@ export function attachCapture(handlers: { current: { onCapture(capture: Capture)
     offer(trigger);
   };
   const onWheel = (event: WheelEvent) => {
+    pendingModifier = null;
     const trigger = wheelTrigger(event);
     if (!trigger) return;
     const combo = comboOfTrigger(trigger);

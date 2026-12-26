@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { Menubar } from '@base-ui/react/menubar';
-import { Box, Menu as MenuIcon, Type } from 'lucide-react';
+import { Box, Crosshair, Menu as MenuIcon, Type } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import { selectActiveDoc, useApp } from '../app/store';
 import { primitiveTypes } from '../core/mesh/primitives';
@@ -211,6 +211,7 @@ export function AddItems() {
       ))}
       <MenuSeparator />
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
+      <ActionItem id="add.empty" title={t.parenting.actions.addEmpty} icon={Crosshair} />
       {/* Assets, instances, areas and scatter (ui/scene). */}
       <SceneAddItems />
     </>
