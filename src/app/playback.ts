@@ -6,6 +6,7 @@ import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, animatedState } from '../core/animati
 import { blendStates, blendWeight, loopFrame } from '../core/clipBlend';
 import { clipLoops } from '../core/clips';
 import { clampFrame, playbackFrame } from '../core/playhead';
+import { showsStaticPose } from '../core/rig/rigMode';
 import type { Animation, DocState } from '../core/types';
 import { services, useApp } from './store';
 
@@ -82,7 +83,7 @@ function tick(now: number): void {
   const { playing, frames } = usePlayback.getState();
   const doc = playing === null ? undefined : useApp.getState().docs[playing];
   // Playback belongs to the document on screen; in edit mode the static pose is shown.
-  if (playing === null || !doc || useApp.getState().activeDocId !== playing || doc.state.edit) return pause();
+  if (playing === null || !doc || useApp.getState().activeDocId !== playing || showsStaticPose(doc.state)) return pause();
   const { fps, frameCount } = animationRange(playing);
   const { frame, ended } = playbackFrame(origin.frame, (now - origin.time) / 1000, fps, frameCount, isLooping(playing));
   if (frame !== frames[playing]) usePlayback.setState({ frames: { ...frames, [playing]: frame } });
@@ -102,7 +103,7 @@ export function play(): void {
   stopBlendPreview();
   const app = useApp.getState();
   const docId = app.activeDocId;
-  if (app.docs[docId]?.state.edit) return;
+  if (app.docs[docId] && showsStaticPose(app.docs[docId].state)) return;
   const { frameCount } = animationRange(docId);
   let frame = frameOf(docId);
   if (frame >= frameCount - 1) frame = 0;
@@ -151,7 +152,8 @@ export function startBlendPreview(from: Animation, to: Animation, duration: numb
   pause();
   const docId = useApp.getState().activeDocId;
   // Like playback, the preview shows the animated pose, not the static one of edit mode.
-  if (useApp.getState().docs[docId]?.state.edit) return stopBlendPreview();
+  const shown = useApp.getState().docs[docId]?.state;
+  if (shown && showsStaticPose(shown)) return stopBlendPreview();
   if (blendRequest) cancelAnimationFrame(blendRequest);
   blendBases = null;
   blendShown = null;
@@ -175,7 +177,7 @@ let blendShown: { state: DocState; elapsed: number; result: DocState } | null = 
 /** The document as the running blend preview shows it, or null when there is none for this document (or it is in edit mode). */
 export function blendPreviewState(docId: string, state: DocState): DocState | null {
   const blend = usePlayback.getState().blend;
-  if (!blend || blend.docId !== docId || state.edit) return null;
+  if (!blend || blend.docId !== docId || showsStaticPose(state)) return null;
   if (blendShown?.state === state && blendShown.elapsed === blend.elapsed) return blendShown.result;
   if (blendBases?.state !== state) blendBases = { state, from: { ...state, animation: blend.from }, to: { ...state, animation: blend.to } };
   // A clip that does not loop holds its last frame, as an engine plays it.
@@ -195,13 +197,13 @@ useApp.subscribe((app) => {
   if (!blend) return;
   const state = app.docs[blend.docId]?.state;
   const at = blendScene;
-  if (app.activeDocId !== blend.docId || !state || state.edit || !at || state.objects !== at.objects || state.animation !== at.animation || state.clips !== at.clips) stopBlendPreview();
+  if (app.activeDocId !== blend.docId || !state || showsStaticPose(state) || !at || state.objects !== at.objects || state.animation !== at.animation || state.clips !== at.clips) stopBlendPreview();
 });
 
 // Playback stops when its document leaves the screen, enters edit mode or is closed; closed documents are forgotten.
 useApp.subscribe((app) => {
   const { playing, frames } = usePlayback.getState();
-  if (playing !== null && (app.activeDocId !== playing || !app.docs[playing] || app.docs[playing].state.edit)) pause();
+  if (playing !== null && (app.activeDocId !== playing || !app.docs[playing] || showsStaticPose(app.docs[playing].state))) pause();
   const gone = Object.keys(frames).filter((id) => !app.docs[id]);
   if (gone.length > 0) {
     const kept = { ...frames };

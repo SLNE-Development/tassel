@@ -5,6 +5,7 @@ import type { DroppedData } from '../core/removedFeatures';
 import { agentToolsDe } from './agentTools';
 import { clipsDe } from './clips.de';
 import { parentingDe } from './parenting.de';
+import { rigDe } from './rig.de';
 import { studioDe } from './studio.de';
 import { viewportNoticesDe } from './viewportNotices.de';
 
@@ -1854,6 +1855,8 @@ export const de = {
   studio: studioDe,
   /** Object hierarchy: parents and children (parenting.de.ts). */
   parenting: parentingDe,
+  /** Armatur: Pose-Modus und Knochen bearbeiten (rig.de.ts). */
+  rig: rigDe,
   /** Clip-Leiste der Timeline (clips.de.ts). */
   clips: clipsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */

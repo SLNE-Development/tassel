@@ -1,6 +1,7 @@
 import { ChevronRight, Eye, EyeOff, Folder, FolderOpen, FolderSymlink } from 'lucide-react';
 import { filteredObjects, InstanceChildren, ObjectKindIcon, OutlinerFilter } from './scene/OutlinerExtras';
 import { useSceneUi } from './scene/sceneUi';
+import { ArmatureBones } from './rig/BoneRows';
 import { Fragment, memo, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectDocState, useApp } from '../app/store';
@@ -525,6 +526,8 @@ export function Outliner() {
                   <Fragment key={row.id}>
                     <ObjectRow id={row.id} depth={row.depth} tabStop={row === tabStop} hasChildren={row.children === true} />
                     <InstanceChildren id={row.id} depth={row.depth} />
+                    {/* The bones of an armature (ui/rig). */}
+                    <ArmatureBones id={row.id} depth={row.depth} />
                   </Fragment>
                 ),
               )}
