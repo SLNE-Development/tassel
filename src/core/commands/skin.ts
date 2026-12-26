@@ -6,7 +6,7 @@ import { REFS_HINT, resolveObjectId, resolveObjectIds } from '../refs';
 import { invert, transformPoint } from '../rig/pose';
 import { findBone, requireArmature, requireBone, tidy } from '../rig/model';
 import { mirrorBoneMap } from '../rig/mirrorNames';
-import { applyStroke, strokeModes } from '../rig/weightPaint';
+import { applyStroke, MAX_STROKE_POINTS, maxStrokePoints, meshDiagonal, strokeModes } from '../rig/weightPaint';
 import { envelopeWeights, influencesOf, noWeights, normalizeWeights, packInfluences, remapWeights } from '../rig/weights';
 import type { AutoWeightsReport } from '../rig/autoWeights';
 import { baseWeights, peekAutoWeights, prepareAutoWeights, reportNotes, takeAutoWeights, type AutoWeightsRequest } from '../rig/autoWeightsJob';
@@ -17,9 +17,6 @@ import { defineCommand, docState, updateDocState, withWarnings, type AnyCommand,
 import { parentingCommands } from './parenting';
 
 const setParent = parentingCommands.find((c) => c.id === 'scene.set_parent')!;
-
-/** Points of one stroke (the app sends about one per 0.3 radius). */
-const MAX_STROKE_POINTS = 20_000;
 
 const armatureRef = z.string().describe('The armature object: its id or exact name.');
 const meshRef = z.string().describe('The bound mesh: its id or exact name.');
@@ -320,7 +317,7 @@ export const skinCommands = [
     id: 'skin.normalize',
     title: 'Gewichte normalisieren',
     description:
-      'Clean up the weights of bound meshes: every vertex is cut to its 4 strongest bones and normalised to add up to 1, weights of 0 or less and indices of bones that do not exist are removed, and bones nobody uses are dropped from the list. Example: { ids: ["Arm"] }. Returns per mesh the number of vertices that changed.',
+      'Clean up the weights of bound meshes: every vertex is cut to its 4 strongest bones (what is cut off goes to the others) and a sum above 1 is scaled down to 1; a sum below 1 stays (the rest follows the armature object, as weight painting leaves it), weights of 0 or less and indices of bones that do not exist are removed, and bones nobody uses are dropped from the list. Example: { ids: ["Arm"] }. Returns per mesh the number of vertices that changed.',
     params: z.object({ ids: z.array(z.string()).optional().describe(`Bound meshes: ${REFS_HINT}. Defaults to the current selection.`) }),
     run(ctx, p) {
       const state = docState(ctx);
@@ -343,7 +340,7 @@ export const skinCommands = [
     description:
       'One brush stroke of weight painting on a bound mesh, as ONE undo step. `points` are positions on the mesh\'s REST surface in its local space (meters, x y z; the same numbers as the mesh\'s positions), in stroke order: the stroke does not depend on the pose, the same call gives the same weights in any pose. ' +
       'Every point stamps a round brush of `radius` meters (smooth falloff, full at the centre, 0 at the rim) on the vertices around it, changing them by `strength` x falloff: "add" raises the weight of `bone`, "subtract" lowers it, "replace" moves it towards the value `strength` (1 = full, 0 = none), "smooth" blends every bone\'s weight towards the average of the vertex and its neighbours (`bone` is not used). ' +
-      'The other bones are scaled so that each vertex still adds up to 1 (at most 4 bones per vertex, the strongest are kept). Bones in `locked` (names or ids) are never changed. With `mirror` every stamp is repeated across the local X plane (x -> -x) for the bone\'s counterpart (Arm.L <-> Arm.R); a bone without one (on the centre line) is painted on both sides. ' +
+      'The other bones are scaled so that each vertex keeps the sum it had up to 1 (at most 4 bones per vertex, the strongest are kept). Where no other bone holds weight the bone simply gets its value: a vertex may add up to LESS than 1 (the rest follows the armature object, as an unweighted vertex does), so a first stroke on unweighted vertices fades in with the falloff, and "subtract" on a lone bone fades it towards rest; skin.normalize and loading keep such partial sums, they only cut to 4 bones and scale a sum above 1 down. Bones in `locked` (names or ids of this armature, unknown ones are an error) are never changed. `bone` must deform. `radius` is cut to the mesh\'s bounding-box diagonal; a stroke with too many points for the mesh size (points x vertices, more with mirror or smooth) is refused: split it. With `mirror` every stamp is repeated across the local X plane (x -> -x) for the bone\'s counterpart (Arm.L <-> Arm.R); a bone without one (on the centre line) is painted on both sides. ' +
       'Space the points about 0.3 x radius apart or closer (the app does this for you). Example: { meshId: "Arm", bone: "Forearm", points: [[0.3, 0, 0], [0.4, 0, 0]], radius: 0.1, strength: 0.5, mode: "add" }. Returns the number of vertices changed.',
     params: z.object({
       meshId: meshRef,
@@ -360,10 +357,17 @@ export const skinCommands = [
       const { obj, armature, weights } = boundMesh(state, p.meshId);
       if (p.mode !== 'smooth' && p.bone === undefined) throw new Error('`bone` is needed for the modes add, subtract and replace');
       const bone = p.bone === undefined ? undefined : requireBone(armature, p.bone);
+      if (bone?.deform === false) throw new Error(`"${bone.name}" does not deform (a control bone), so painting weights for it moves nothing. Paint with a deforming bone`);
       const counterpart = p.mirror && bone ? mirrorBoneMap(armature).get(bone.id) : undefined;
-      const locked = new Set((p.locked ?? []).flatMap((ref) => findBone(armature, ref)?.id ?? []));
+      // A name that is no bone of the armature is an error, not a bone that stays unlocked unnoticed.
+      const locked = new Set((p.locked ?? []).map((ref) => requireBone(armature, ref).id));
+      const count = obj.mesh.positions.length / 3;
+      const most = maxStrokePoints(count, p.mode, p.mirror);
+      if (p.points.length > most) throw new Error(`A stroke of ${p.points.length} points is too much for a mesh of ${count} vertices in mode ${p.mode}${p.mirror ? ' with mirror' : ''} (at most ${most}); split it into several strokes`);
+      // A brush larger than the mesh reaches the same vertices as one that just covers it.
+      const radius = Math.min(p.radius, meshDiagonal(obj.mesh.positions));
       const { weights: next, changed } = applyStroke(
-        { positions: obj.mesh.positions, faces: obj.mesh.faces, weights, bone: bone?.id, mirrorBone: counterpart, radius: p.radius, strength: p.strength, mode: p.mode, mirror: p.mirror, locked },
+        { positions: obj.mesh.positions, faces: obj.mesh.faces, weights, bone: bone?.id, mirrorBone: counterpart, radius, strength: p.strength, mode: p.mode, mirror: p.mirror, locked },
         p.points,
       );
       if (changed.length > 0) updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [obj.id]: withWeights(s.objects[obj.id], next) } }));

@@ -3,7 +3,6 @@
 export const weightPaintDe = {
   target: 'Ziel',
   targets: { texture: 'Textur', weights: 'Gewichte' },
-  panel: 'Gewichte',
   bones: 'Knochen',
   noBones: 'Keine verformenden Knochen',
   noBonesHint: 'Die Armatur hat keinen Knochen, der verformt. Füge Knochen hinzu oder schalte „Verformt“ bei einem Knochen ein.',
@@ -25,7 +24,7 @@ export const weightPaintDe = {
   options: 'Gewichtspinsel',
   size: 'Größe',
   strength: 'Stärke',
-  mirror: 'Spiegeln (X)',
+  mirror: 'Über X spiegeln',
   mirrorTip: 'Malt auch die andere Seite: der Knochen mit .L / .R auf der gespiegelten Seite.',
   normalize: 'Normalisieren',
   normalizeTip: 'Höchstens 4 Knochen pro Punkt, Summe 1, ungenutzte Knochen entfernen.',

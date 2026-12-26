@@ -4,7 +4,6 @@ import type { weightPaintDe } from './weightPaint.de';
 export const weightPaintEn: typeof weightPaintDe = {
   target: 'Target',
   targets: { texture: 'Texture', weights: 'Weights' },
-  panel: 'Weights',
   bones: 'Bones',
   noBones: 'No deforming bones',
   noBonesHint: 'The armature has no bone that deforms. Add bones, or switch on "Deforms" for a bone.',
@@ -26,7 +25,7 @@ export const weightPaintEn: typeof weightPaintDe = {
   options: 'Weight brush',
   size: 'Size',
   strength: 'Strength',
-  mirror: 'Mirror (X)',
+  mirror: 'Mirror across X',
   mirrorTip: 'Also paints the other side: the bone with .L / .R on the mirrored side.',
   normalize: 'Normalize',
   normalizeTip: 'At most 4 bones per vertex, sum 1, unused bones removed.',

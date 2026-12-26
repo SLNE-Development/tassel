@@ -1,6 +1,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Mesh,
   MeshBasicMaterial,
   Vector2,
@@ -65,7 +66,7 @@ function weightFunction(weights: MeshWeights | undefined, bone: string): (v: num
 
 /** The weights of one bone as vertex colours on a copy of the mesh drawn over it: blue 0, red 1. Updated in place while a stroke runs. */
 class WeightOverlay {
-  private readonly material = new MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false });
+  private readonly material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false });
   private mesh: Mesh | null = null;
   private colors: BufferAttribute | null = null;
   private source: BufferGeometry | null = null;
@@ -81,7 +82,8 @@ class WeightOverlay {
     this.hide();
     const { vertexOf } = cornersOf(posed);
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', source.getAttribute('position'));
+    // A copy: disposing this geometry must not free the buffer of the solid, which is still drawn.
+    geometry.setAttribute('position', source.getAttribute('position').clone());
     this.colors = new BufferAttribute(new Float32Array(vertexOf.length * 3), 3);
     geometry.setAttribute('color', this.colors);
     this.mesh = new Mesh(geometry, this.material);

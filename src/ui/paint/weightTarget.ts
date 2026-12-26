@@ -1,6 +1,6 @@
 import { execute, useApp } from '../../app/store';
 import { mirrorBoneMap } from '../../core/rig/mirrorNames';
-import { densify, WeightStroke } from '../../core/rig/weightPaint';
+import { densify, maxStrokePoints, meshDiagonal, WeightStroke } from '../../core/rig/weightPaint';
 import type { StrokeMode } from '../../core/rig/weightPaint';
 import { noWeights } from '../../core/rig/weights';
 import { own } from '../../core/state';
@@ -10,8 +10,6 @@ import type { StrokeTarget } from './strokeTarget';
 
 /** Stamp distance as a fraction of the brush diameter, as for texture painting. */
 export const WEIGHT_SPACING = 0.15;
-/** The most points one stroke sends (the command's limit). */
-const MAX_POINTS = 20_000;
 
 export interface WeightBrush {
   objectId: string;
@@ -37,6 +35,8 @@ interface Stroke {
   last: Vec3 | null;
   /** The tab changed: what the pointer does from now on belongs to another view. */
   left: boolean;
+  /** The most points the command takes for this mesh. */
+  limit: number;
 }
 
 /** What the viewport needs to colour the mesh while a stroke runs. */
@@ -88,19 +88,23 @@ export class VertexTarget implements StrokeTarget<Vec3, WeightBrush> {
     if (!armature) return false;
     const count = obj.mesh.positions.length / 3;
     const weights = obj.mesh.weights && obj.mesh.weights.vertices.length === count ? obj.mesh.weights : noWeights(count);
+    // The same limits as the command, or the preview would differ from what is committed.
+    const radius = Math.min(brush.radius, meshDiagonal(obj.mesh.positions));
+    // Locks of another armature mean nothing here (and the command refuses unknown bones).
+    const locked = brush.locked.filter((id) => armature.bones.some((b) => b.id === id));
     const work = new WeightStroke({
       positions: obj.mesh.positions,
       faces: obj.mesh.faces,
       weights,
       bone: brush.mode === 'smooth' ? undefined : brush.bone,
       mirrorBone: brush.mirror ? mirrorBoneMap(armature).get(brush.bone) : undefined,
-      radius: brush.radius,
+      radius,
       strength: brush.strength,
       mode: brush.mode,
       mirror: brush.mirror,
-      locked: new Set(brush.locked),
+      locked: new Set(locked),
     });
-    this.stroke = { docId: app.activeDocId, brush, work, points: [], last: null, left: false };
+    this.stroke = { docId: app.activeDocId, brush: { ...brush, radius, locked }, work, points: [], last: null, left: false, limit: maxStrokePoints(count, brush.mode, brush.mirror) };
     return true;
   }
 
@@ -113,7 +117,7 @@ export class VertexTarget implements StrokeTarget<Vec3, WeightBrush> {
     }
     const step = stroke.brush.radius * 2 * WEIGHT_SPACING;
     for (const point of points) {
-      const stamps = densify(stroke.last, point, step).slice(0, Math.max(0, MAX_POINTS - stroke.points.length));
+      const stamps = densify(stroke.last, point, step).slice(0, Math.max(0, stroke.limit - stroke.points.length));
       if (stamps.length === 0) return;
       stroke.points.push(...stamps);
       stroke.last = stamps[stamps.length - 1];

@@ -116,11 +116,20 @@ function Bones({ target }: { target: WeightTarget }) {
               }`}
               onClick={() => canPaint && setWeightBone(row.id)}
               onKeyDown={(e) => {
-                if (e.target !== e.currentTarget || !canPaint) return;
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.target !== e.currentTarget) return;
+                if (canPaint && (e.key === 'Enter' || e.key === ' ')) {
                   setWeightBone(row.id);
                   e.preventDefault();
+                  return;
                 }
+                // Arrows, Home and End move between the bones that can be painted with, and choose the one they land on.
+                const rows = Array.from(e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role=option]:not([aria-disabled=true])') ?? []);
+                const at = rows.indexOf(e.currentTarget);
+                const next = e.key === 'ArrowDown' ? rows[Math.min(rows.length - 1, at + 1)] : e.key === 'ArrowUp' ? rows[Math.max(0, at - 1)] : e.key === 'Home' ? rows[0] : e.key === 'End' ? rows[rows.length - 1] : undefined;
+                if (!next) return;
+                e.preventDefault();
+                next.focus();
+                next.click();
               }}
             >
               {active && <span aria-hidden className="absolute top-1 bottom-1 left-0 w-0.5 rounded-full bg-accent" />}

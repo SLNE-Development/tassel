@@ -3,7 +3,7 @@ import { FREE_ONLY } from '../../core/formats';
 import { strokeModes } from '../../core/rig/weightPaint';
 import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
-import { notifyError, notifyInfo, notifySuccess } from '../toast';
+import { notifyError, notifySuccess } from '../toast';
 import { currentWeightTarget, setPaintTarget, setWeightMode, useWeightPaint, weightsActive } from './weightStore';
 
 type Text = (t: Dictionary) => string;
@@ -56,9 +56,6 @@ const weightActionList = (action: Define): Action[] => [
     group: 'paint',
     command: 'skin.auto_weights',
     available: skinned,
-    run: () => {
-      if (!currentWeightTarget()) return notifyInfo(getT().weightPaint.noBone, getT().weightPaint.noBoneHint);
-      return autoWeightsActive();
-    },
+    run: autoWeightsActive,
   }),
 ];

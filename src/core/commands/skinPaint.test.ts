@@ -126,6 +126,35 @@ describe('skin.paint_stroke', () => {
     expect(Array.from({ length: count }, (_, v) => weightOf(mesh, v, 'Spine'))).toEqual(before);
   });
 
+  it('refuses unknown locked bones, a control bone, and a stroke too long for the mesh; a huge radius is cut to the mesh', async () => {
+    const { armature, mesh } = await rig();
+    await expect(stroke(mesh, { locked: ['Spnie'] })).rejects.toThrow(/no bone "Spnie"/);
+    await run('armature.update_bones', { armatureId: armature, items: [{ bone: 'Spine', deform: false }] });
+    await expect(stroke(mesh, { bone: 'Spine' })).rejects.toThrow(/does not deform/);
+    await expect(run('skin.paint_stroke', { meshId: mesh, bone: 'Arm.R', points: Array.from({ length: 20_001 }, () => [0, 0, 0]), radius: 1 })).rejects.toThrow();
+    // A radius of a kilometer does the same as one that just covers the mesh.
+    await stroke(mesh, { radius: 1000, strength: 0.3 });
+    const huge = state().objects[mesh].mesh.weights;
+    await run('history.undo');
+    await stroke(mesh, { radius: 10, strength: 0.3 });
+    expect(huge).toEqual(state().objects[mesh].mesh.weights);
+  });
+
+  it('a first stroke on an empty-bound mesh fades in softly (partial sums stay)', async () => {
+    const { armature } = await rig();
+    const { id: bare } = await run('scene.add_primitive', { type: 'uv_sphere', name: 'Bar', radius: 1.5, position: [0, 1, 0] });
+    await run('skin.bind', { ids: [bare], armatureId: armature, weights: 'empty' });
+    const { rightAt } = ends(bare);
+    await stroke(bare, { bone: 'Arm.R', points: [rightAt], strength: 0.5, radius: 0.8 });
+    const weights = state().objects[bare].mesh.weights!;
+    const sums = weights.vertices.filter((l) => l.length > 0).map((l) => pairsOf(l).reduce((t, [, w]) => t + w, 0));
+    expect(sums.length).toBeGreaterThan(1);
+    expect(Math.max(...sums)).toBeCloseTo(0.5, 9);
+    expect(Math.min(...sums)).toBeLessThan(0.5);
+    // skin.normalize keeps the partial sums.
+    expect((await run('skin.normalize', { ids: [bare] })).meshes[0].changed).toBe(0);
+  });
+
   it('smooth needs no bone; the others do, and it must be a bone of the armature', async () => {
     const { mesh } = await rig();
     await expect(run('skin.paint_stroke', { meshId: mesh, points: [[0, 0, 0]], radius: 1, mode: 'add' })).rejects.toThrow(/bone/);

@@ -50,7 +50,7 @@ export interface WeightTarget {
   bones: readonly Bone[];
   /** The bone painted with. */
   bone: Bone | null;
-  /** `modifiers`: the modifiers change the vertices, so the base vertices that hold the weights are not what is shown. */
+  /** `modifiers`: a modifier is on, so the vertices shown are not the base vertices that hold the weights. */
   problem: 'modifiers' | null;
 }
 
@@ -63,7 +63,8 @@ export function weightTargetOf(state: DocState, ui: Pick<WeightPaintState, 'bone
   const bones = armatureObject.armature.bones.filter((b) => b.deform !== false);
   const bone = bones.find((b) => b.id === ui.bone) ?? bones[0] ?? null;
   const rest = evaluateObject(state, object.id).mesh;
-  const problem = rest.positions.length !== object.mesh.positions.length || rest.faces.length !== object.mesh.faces.length ? 'modifiers' : null;
+  // Weights belong to the base vertices; `evaluateObject` returns the base mesh itself while no modifier is on.
+  const problem = rest !== object.mesh ? 'modifiers' : null;
   return { object, armatureObject: armatureObject as WeightTarget['armatureObject'], bones, bone, problem };
 }
 
@@ -92,6 +93,12 @@ export function toggleLocked(bone: string): void {
 
 export function setWeightSize(size: number): void {
   useWeightPaint.setState({ size: Math.round(Math.min(MAX_WEIGHT_BRUSH, Math.max(MIN_WEIGHT_BRUSH, size))) });
+}
+
+/** One step of `[` / `]` for the weight brush: 10 %, at least 2 px. */
+export function stepWeightSize(direction: 1 | -1): void {
+  const { size } = useWeightPaint.getState();
+  setWeightSize(size + direction * Math.max(2, Math.round(size * 0.1)));
 }
 
 export function setWeightStrength(strength: number): void {

@@ -284,7 +284,7 @@ export class PaintView {
       return;
     }
     const brush = { color: brushColor(ui), size: ui.size, opacity: ui.opacity, hardness: ui.hardness, spacing: SPACING, erase: ui.tool === 'eraser' };
-    if (!paintSession.begin(brush)) return;
+    if (!paintSession.textureTarget.begin(brush)) return;
     this.painting = true;
     this.last = null;
     this.host.canvas.setPointerCapture(event.pointerId);
@@ -301,16 +301,16 @@ export class PaintView {
       if (!this.connected(last, hit)) {
         // Paint up to the seam on this side and from the seam on the other, so the gap stays invisible.
         const [before, after] = this.seam(last, hit);
-        if (before) paintSession.add([this.point(event, before)]);
-        paintSession.split();
-        if (after) paintSession.add([this.point(event, after)]);
+        if (before) paintSession.textureTarget.add([this.point(event, before)]);
+        paintSession.textureTarget.split();
+        if (after) paintSession.textureTarget.add([this.point(event, after)]);
       }
     } else if (this.strokeHasPoints) {
       // Back on the object after leaving it: do not connect across the gap.
-      paintSession.split();
+      paintSession.textureTarget.split();
     }
     this.strokeHasPoints = true;
-    paintSession.add([this.point(event, hit)]);
+    paintSession.textureTarget.add([this.point(event, hit)]);
   }
 
   /** Pens report how hard they press; a mouse always paints at full size. */
@@ -373,7 +373,7 @@ export class PaintView {
     this.painting = false;
     this.strokeHasPoints = false;
     this.last = null;
-    paintSession.end();
+    paintSession.textureTarget.end();
   }
 
   private readonly onPointerLeave = (): void => {

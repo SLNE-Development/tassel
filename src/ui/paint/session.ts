@@ -63,16 +63,22 @@ class PaintSession {
   }
 
   /** The two things a stroke can paint on: the pixels of the texture (this session's own stroke handling) and the vertices of a skinned mesh. */
-  readonly textureTarget: StrokeTarget<StrokePoint, PaintBrush> = {
-    begin: (brush) => this.begin(brush),
-    add: (points) => this.add(points),
-    split: () => this.split(),
-    end: () => this.end(),
-    get painting() {
-      return paintSession.painting;
-    },
-  };
+  readonly textureTarget: StrokeTarget<StrokePoint, PaintBrush> = this.pixelTarget();
   readonly vertexTarget = new VertexTarget();
+
+  private pixelTarget(): StrokeTarget<StrokePoint, PaintBrush> {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const session = this;
+    return {
+      begin: (brush) => session.begin(brush),
+      add: (points) => session.add(points),
+      split: () => session.split(),
+      end: () => session.end(),
+      get painting() {
+        return session.painting;
+      },
+    };
+  }
 
   /** Calls `listener` whenever `pixels` (the buffer or its contents) changed. */
   onChange(listener: () => void): () => void {

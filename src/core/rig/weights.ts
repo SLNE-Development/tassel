@@ -1,8 +1,8 @@
 // Skin weights: the per-vertex influences of bones on a mesh (`PolyMesh.weights`). Normalising, changing the list of
 // bones, repairing untrusted data, and a simple distance-based first guess. DOM-free.
 //
-// `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4 pairs, largest first, sum 1. A vertex without any follows the
-// armature object itself.
+// `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4 pairs, largest first, sum 1 (weight painting may leave less:
+// the rest follows the armature object, `packPartial`). A vertex without any follows the armature object itself.
 import { MAX_INFLUENCES } from '../mesh/attributes';
 import type { Armature, MeshWeights, Vec3 } from '../types';
 import { boneEnds, MAT, poseMatrices } from './pose';
@@ -24,6 +24,22 @@ export function packInfluences(pairs: readonly (readonly [number, number])[]): n
   const best = [...sum].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, MAX_INFLUENCES);
   const total = best.reduce((t, [, weight]) => t + weight, 0);
   return best.flatMap(([bone, weight]) => [bone, weight / total]);
+}
+
+/**
+ * Like `packInfluences`, but a vertex whose weights add up to LESS than 1 keeps that sum: the rest follows the armature
+ * object (see core/rig/skinning.ts). Only a sum above 1 is scaled down. Weight painting makes such vertices, and loading
+ * or normalising must not turn them into full weights.
+ */
+export function packPartial(pairs: readonly (readonly [number, number])[]): number[] {
+  const sum = new Map<number, number>();
+  for (const [bone, weight] of pairs) if (Number.isFinite(weight) && weight > 0) sum.set(bone, (sum.get(bone) ?? 0) + weight);
+  const best = [...sum].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, MAX_INFLUENCES);
+  const kept = best.reduce((t, [, weight]) => t + weight, 0);
+  const all = [...sum.values()].reduce((t, weight) => t + weight, 0);
+  // What was cut off goes to the bones that stay; a sum above 1 is scaled down to 1, one below 1 stays.
+  const scale = kept > 0 ? Math.min(1, all) / kept : 1;
+  return best.flatMap(([bone, weight]) => [bone, weight * scale]);
 }
 
 /** Weights for `count` vertices that none of the bones moves. */
@@ -58,7 +74,10 @@ export function normalizeWeights(weights: MeshWeights): { weights: MeshWeights; 
   let changed = 0;
   const used = new Set<number>();
   const vertices = weights.vertices.map((list) => {
-    const packed = packInfluences(pairsOf(list).filter(([b]) => b >= 0 && b < weights.bones.length));
+    const all = pairsOf(list);
+    const valid = all.filter(([b]) => b >= 0 && b < weights.bones.length);
+    // Indices that point nowhere are removed and the vertex normalised again; otherwise a partial sum stays.
+    const packed = valid.length < all.length ? packInfluences(valid) : packPartial(valid);
     if (packed.length !== list.length || packed.some((x, i) => (i % 2 === 1 ? Math.abs(x - list[i]) > 1e-12 : x !== list[i]))) changed++;
     for (let i = 0; i < packed.length; i += 2) used.add(packed[i]);
     return packed;
@@ -81,12 +100,12 @@ export function repairWeights(bones: unknown, lists: readonly unknown[], vertexC
   const vertices = lists.map((list) => {
     if (!Array.isArray(list)) return [];
     const pairs: [number, number][] = [];
-    // Indices out of range are removed, and the vertex is normalised again.
+    // Indices out of range are removed, and the vertex is normalised again; a list that is all valid keeps a sum below 1.
     for (let i = 0; i + 1 < list.length; i += 2) {
       const [b, w] = [list[i], list[i + 1]];
       if (typeof b === 'number' && Number.isInteger(b) && b >= 0 && b < bones.length && typeof w === 'number') pairs.push([b, w]);
     }
-    return packInfluences(pairs);
+    return pairs.length < Math.floor(list.length / 2) ? packInfluences(pairs) : packPartial(pairs);
   });
   // A bone id that is listed twice is one bone: its entries are added up.
   return remapWeights({ bones: bones as string[], vertices }, (id) => id);

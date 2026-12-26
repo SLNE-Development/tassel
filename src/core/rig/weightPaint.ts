@@ -6,17 +6,43 @@
 // of `strength * falloff` (smoothstep, 1 at the centre, 0 at the rim):
 //   add      the bone's weight grows,   subtract  it shrinks,   replace  it moves towards the value `strength`,
 //   smooth   every bone's weight moves towards the average of the vertex and its neighbours (the bone is not used).
-// The other (unlocked) bones are scaled so that the sum stays 1; locked bones never change. With `mirror`, each stamp is
-// repeated across the local X plane, for the bone's `.L`/`.R` counterpart.
+// The other (unlocked) bones are scaled so that the sum stays what the locked bones leave; locked bones never change.
+// Where no other bone holds weight the painted bone just gets its value: a vertex may add up to LESS than 1, and the rest
+// follows the armature object (core/rig/skinning.ts), so a first stroke on unweighted vertices fades in softly and
+// subtract fades a lone bone out towards rest. With `mirror`, each stamp is repeated across the local X plane for the
+// bone's `.L`/`.R` counterpart; both stamps are computed from the same weights, so the two sides come out alike.
 import { MAX_INFLUENCES } from '../mesh/attributes';
 import type { MeshWeights, Vec3 } from '../types';
-import { packInfluences, pairsOf } from './weights';
+import { pairsOf } from './weights';
 
 export const strokeModes = ['add', 'subtract', 'replace', 'smooth'] as const;
 export type StrokeMode = (typeof strokeModes)[number];
 
 /** Weights at or below this are not kept. */
 const EPS = 1e-9;
+
+/** Most points of one stroke. */
+export const MAX_STROKE_POINTS = 20_000;
+/** Work one stroke may cost: points x vertices (x 2 mirrored, x 10 smoothing); a stroke above it is refused. */
+const WORK_BUDGET = 4e8;
+
+/** The most points a stroke on a mesh with `vertexCount` vertices may have, so that it cannot hold the app up for long. */
+export function maxStrokePoints(vertexCount: number, mode: StrokeMode, mirror: boolean): number {
+  const per = Math.max(1, vertexCount) * (mirror ? 2 : 1) * (mode === 'smooth' ? 10 : 1);
+  return Math.max(1, Math.min(MAX_STROKE_POINTS, Math.floor(WORK_BUDGET / per)));
+}
+
+/** The length of the diagonal of the box around the positions (at least a tiny positive number): a brush larger than this reaches the whole mesh. */
+export function meshDiagonal(positions: ArrayLike<number>): number {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i++) {
+    const k = i % 3;
+    if (positions[i] < min[k]) min[k] = positions[i];
+    if (positions[i] > max[k]) max[k] = positions[i];
+  }
+  return Math.max(1e-6, positions.length === 0 ? 0 : Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]));
+}
 
 export interface StrokeParams {
   /** Vertex positions of the rest mesh, x y z per vertex, local meters. */
@@ -143,52 +169,91 @@ export class WeightStroke {
     return total;
   }
 
-  /** Gives bone `bone` the weight `value` (at most what locked bones leave) and scales the other unlocked bones to make up 1. */
-  private setBone(w: Vector, bone: number, value: number): void {
+  /**
+   * Gives the (distinct, unlocked) bones their weights, at most what locked bones leave, and scales the other unlocked bones
+   * to make up the rest. With no other bone to take it, the rest stays unassigned (it follows the armature object).
+   */
+  private setBones(w: Vector, entries: readonly (readonly [number, number])[]): void {
     const cap = Math.max(0, 1 - this.lockedTotal(w));
+    const mine = new Set(entries.map(([bone]) => bone));
+    const total = entries.reduce((t, [, value]) => t + Math.max(0, value), 0);
+    const k = total > cap && total > 0 ? cap / total : 1;
     let others = 0;
-    for (const [i, x] of w) if (i !== bone && !this.lockedIndex.has(i)) others += x;
-    let own = Math.min(cap, Math.max(0, value));
-    // Nobody to take the rest: the bone has it all.
-    if (others <= EPS) own = cap;
-    const scale = others > EPS ? (cap - own) / others : 0;
-    for (const [i, x] of w) if (i !== bone && !this.lockedIndex.has(i)) w.set(i, x * scale);
-    w.set(bone, own);
+    for (const [i, x] of w) if (!mine.has(i) && !this.lockedIndex.has(i)) others += x;
+    if (others > EPS) {
+      const scale = Math.max(0, cap - total * k) / others;
+      for (const [i, x] of w) if (!mine.has(i) && !this.lockedIndex.has(i)) w.set(i, x * scale);
+    }
+    for (const [bone, value] of entries) w.set(bone, Math.max(0, value) * k);
   }
 
-  private paintBone(bone: number, p: Vec3): number[] {
-    if (this.lockedIndex.has(bone)) return [];
+  /** The weight `bone` gets from one stamp of falloff `f` at a vertex where it has `current`. */
+  private targetOf(current: number, f: number): number {
     const { mode, strength } = this.params;
+    const a = Math.min(1, strength * f);
+    return Math.min(1, Math.max(0, mode === 'add' ? current + a : mode === 'subtract' ? current - a : current + (strength - current) * f));
+  }
+
+  /** Stamps for several (point, bone) pairs at once: all targets come from the weights before them, so overlapping stamps do not depend on their order. */
+  private paintBones(stamps: readonly (readonly [Vec3, number])[]): number[] {
+    const per = new Map<number, [number, number][]>();
+    for (const [p, bone] of stamps) {
+      if (this.lockedIndex.has(bone)) continue;
+      for (const [v, f] of this.reached(p)) {
+        const list = per.get(v);
+        if (list) list.push([bone, f]);
+        else per.set(v, [[bone, f]]);
+      }
+    }
     const touched: number[] = [];
-    for (const [v, f] of this.reached(p)) {
-      const current = this.read(v).get(bone) ?? 0;
-      const a = Math.min(1, strength * f);
-      const target = Math.min(1, Math.max(0, mode === 'add' ? current + a : mode === 'subtract' ? current - a : current + (strength - current) * f));
-      // Taking weight away from a bone that has none, or moving it to where it already is, leaves the vertex as it is.
-      if (Math.abs(target - current) <= EPS) continue;
-      this.setBone(this.edit(v), bone, target);
-      touched.push(v);
+    for (const [v, list] of per) {
+      const current = this.read(v);
+      if (new Set(list.map(([bone]) => bone)).size === list.length) {
+        // Taking weight away from a bone that has none, or moving it to where it already is, leaves the vertex as it is.
+        const changes = list.map(([bone, f]): [number, number] => [bone, this.targetOf(current.get(bone) ?? 0, f)]).filter(([bone, target]) => Math.abs(target - (current.get(bone) ?? 0)) > EPS);
+        if (changes.length === 0) continue;
+        this.setBones(this.edit(v), changes);
+        touched.push(v);
+      } else {
+        // The same bone twice (a centre bone, mirrored): one after the other.
+        let moved = false;
+        for (const [bone, f] of list) {
+          const now = this.read(v).get(bone) ?? 0;
+          const target = this.targetOf(now, f);
+          if (Math.abs(target - now) <= EPS) continue;
+          this.setBones(this.edit(v), [[bone, target]]);
+          moved = true;
+        }
+        if (moved) touched.push(v);
+      }
     }
     return touched;
   }
 
-  private smooth(p: Vec3): number[] {
-    const reached = this.reached(p);
+  /** Smoothing at several points at once (a stamp and its mirror): a vertex in both takes both. */
+  private smooth(points: readonly Vec3[]): number[] {
+    const amount = new Map<number, number>();
+    for (const p of points) {
+      for (const [v, f] of this.reached(p)) {
+        const a = Math.min(1, this.params.strength * f);
+        amount.set(v, 1 - (1 - (amount.get(v) ?? 0)) * (1 - a));
+      }
+    }
     // All averages come from the weights before this stamp, so the order of the vertices does not matter.
-    const next = reached.map(([v, f]): [number, Vector] => {
+    const next = [...amount].map(([v, a]): [number, Vector] => {
       const own = this.read(v);
       const around = [v, ...(this.neighbours[v] ?? [])];
       const mean: Vector = new Map();
       for (const u of around) for (const [b, w] of this.read(u)) mean.set(b, (mean.get(b) ?? 0) + w / around.length);
-      const a = Math.min(1, this.params.strength * f);
       const out: Vector = new Map();
       for (const b of new Set([...own.keys(), ...mean.keys()])) {
         out.set(b, this.lockedIndex.has(b) ? (own.get(b) ?? 0) : (own.get(b) ?? 0) * (1 - a) + (mean.get(b) ?? 0) * a);
       }
+      // Never more than the locked bones leave.
       const cap = Math.max(0, 1 - this.lockedTotal(out));
       let free = 0;
       for (const [b, w] of out) if (!this.lockedIndex.has(b)) free += w;
-      if (free > EPS) for (const [b, w] of out) if (!this.lockedIndex.has(b)) out.set(b, (w * cap) / free);
+      if (free > cap + EPS) for (const [b, w] of out) if (!this.lockedIndex.has(b)) out.set(b, (w * cap) / free);
       return [v, out];
     });
     for (const [v, vector] of next) this.work.set(v, vector);
@@ -200,9 +265,9 @@ export class WeightStroke {
     const touched = new Set<number>();
     const { mode, mirror } = this.params;
     for (const p of points) {
-      const stamps: [Vec3, number][] = [[p, this.boneIndex]];
-      if (mirror) stamps.push([[-p[0], p[1], p[2]], this.mirrorIndex]);
-      for (const [at, bone] of stamps) for (const v of mode === 'smooth' ? this.smooth(at) : this.paintBone(bone, at)) touched.add(v);
+      const mirrored: Vec3 = [-p[0], p[1], p[2]];
+      const reached = mode === 'smooth' ? this.smooth(mirror ? [p, mirrored] : [p]) : this.paintBones(mirror ? [[p, this.boneIndex], [mirrored, this.mirrorIndex]] : [[p, this.boneIndex]]);
+      for (const v of reached) touched.add(v);
     }
     return [...touched];
   }
@@ -213,16 +278,20 @@ export class WeightStroke {
     return i < 0 ? 0 : (this.read(v).get(i) ?? 0);
   }
 
-  /** One vertex's list: at most four bones (locked ones first), strongest first, summing to 1. */
+  /**
+   * One vertex's list: at most four bones (locked ones kept first), strongest first. Weights that were cut off go to the
+   * bones that stay, so the sum is kept (at most 1); locked bones keep exactly their weight.
+   */
   private pack(w: Vector): number[] {
     const pairs = [...w].filter(([, x]) => x > EPS).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-    if (this.lockedIndex.size === 0) return packInfluences(pairs);
     const locked = pairs.filter(([i]) => this.lockedIndex.has(i)).slice(0, MAX_INFLUENCES);
-    const free = pairs.filter(([i]) => !this.lockedIndex.has(i)).slice(0, MAX_INFLUENCES - locked.length);
+    const freeAll = pairs.filter(([i]) => !this.lockedIndex.has(i));
+    const free = freeAll.slice(0, MAX_INFLUENCES - locked.length);
+    const lockedTotal = locked.reduce((t, [, x]) => t + x, 0);
     const freeTotal = free.reduce((t, [, x]) => t + x, 0);
-    const target = 1 - locked.reduce((t, [, x]) => t + x, 0);
-    if (freeTotal <= EPS || target <= EPS) return packInfluences([...locked, ...free]);
-    const scaled = free.map(([i, x]): [number, number] => [i, (x * target) / freeTotal]);
+    const wanted = Math.min(Math.max(0, 1 - lockedTotal), freeAll.reduce((t, [, x]) => t + x, 0));
+    const scale = freeTotal > EPS ? wanted / freeTotal : 1;
+    const scaled = free.map(([i, x]): [number, number] => [i, x * scale]);
     return [...locked, ...scaled].sort((a, b) => b[1] - a[1] || a[0] - b[0]).flat();
   }
 

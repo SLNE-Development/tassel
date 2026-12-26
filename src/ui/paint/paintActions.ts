@@ -4,12 +4,15 @@ import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
 import { notifyError, notifyInfo, notifySuccess } from '../toast';
 import { weightPaintActions } from './weightActions';
+import { stepWeightSize, weightsActive } from './weightStore';
 import { activeLayerOf, brushColor, currentTarget, greyHex, paintTools, stepBrushSize, usePaint, type PaintSlot, type PaintTarget } from './paintStore';
 
 type Text = (t: Dictionary) => string;
 type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: 'paint' }) => Action;
 
 const inPaint = () => useApp.getState().workspace === 'paint';
+/** The texture brush and its layers: not while the Weights target is painted (the texture is hidden then). */
+const inTexture = () => inPaint() && !weightsActive();
 
 /** Runs commands one after the other; a failure becomes a toast. */
 async function run(steps: () => Promise<unknown>): Promise<void> {
@@ -170,18 +173,18 @@ export const paintActions = (action: Define): Action[] => [
       title: (t) => t.paint.toolAction(t.paint.toolNames[tool]),
       group: 'paint',
       keys: [toolKeys[tool]],
-      available: inPaint,
+      available: inTexture,
       run: () => usePaint.setState({ tool }),
     }),
   ),
-  action({ id: 'paint.fill', title: (t) => t.paint.fill, group: 'paint', keys: ['Shift+F'], command: 'paint.fill', available: inPaint, run: fillLayer }),
+  action({ id: 'paint.fill', title: (t) => t.paint.fill, group: 'paint', keys: ['Shift+F'], command: 'paint.fill', available: inTexture, run: fillLayer }),
   // AltGr (Ctrl+Alt) types the brackets on a German keyboard.
-  action({ id: 'paint.size_down', title: (t) => t.paint.sizeDown, group: 'paint', keys: ['[', 'Ctrl+Alt+['], available: inPaint, run: () => stepBrushSize(-1) }),
-  action({ id: 'paint.size_up', title: (t) => t.paint.sizeUp, group: 'paint', keys: [']', 'Ctrl+Alt+]'], available: inPaint, run: () => stepBrushSize(1) }),
-  action({ id: 'paint.create_texture', title: (t) => t.paint.createTexture, group: 'paint', command: 'paint.create_texture', available: () => inPaint() && currentTarget().problem === 'noTexture', run: createTexture }),
-  action({ id: 'paint.add_layer', title: (t) => t.paint.addLayer, group: 'paint', command: 'paint.add_layer', available: inPaint, run: addLayer }),
-  action({ id: 'paint.remove_layer', title: (t) => t.paint.removeLayer, group: 'paint', command: 'paint.remove_layer', available: inPaint, run: removeLayer }),
-  action({ id: 'paint.merge_down', title: (t) => t.paint.mergeDown, group: 'paint', keys: ['Ctrl+E'], command: 'paint.merge_down', available: inPaint, run: mergeDown }),
-  action({ id: 'paint.flatten', title: (t) => t.paint.flatten, group: 'paint', command: 'paint.flatten', available: inPaint, run: flatten }),
+  action({ id: 'paint.size_down', title: (t) => t.paint.sizeDown, group: 'paint', keys: ['[', 'Ctrl+Alt+['], available: inPaint, run: () => (weightsActive() ? stepWeightSize(-1) : stepBrushSize(-1)) }),
+  action({ id: 'paint.size_up', title: (t) => t.paint.sizeUp, group: 'paint', keys: [']', 'Ctrl+Alt+]'], available: inPaint, run: () => (weightsActive() ? stepWeightSize(1) : stepBrushSize(1)) }),
+  action({ id: 'paint.create_texture', title: (t) => t.paint.createTexture, group: 'paint', command: 'paint.create_texture', available: () => inTexture() && currentTarget().problem === 'noTexture', run: createTexture }),
+  action({ id: 'paint.add_layer', title: (t) => t.paint.addLayer, group: 'paint', command: 'paint.add_layer', available: inTexture, run: addLayer }),
+  action({ id: 'paint.remove_layer', title: (t) => t.paint.removeLayer, group: 'paint', command: 'paint.remove_layer', available: inTexture, run: removeLayer }),
+  action({ id: 'paint.merge_down', title: (t) => t.paint.mergeDown, group: 'paint', keys: ['Ctrl+E'], command: 'paint.merge_down', available: inTexture, run: mergeDown }),
+  action({ id: 'paint.flatten', title: (t) => t.paint.flatten, group: 'paint', command: 'paint.flatten', available: inTexture, run: flatten }),
   ...weightPaintActions(action),
 ];
