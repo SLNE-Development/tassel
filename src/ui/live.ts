@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
+import { getJob, useJobs } from '../app/jobs';
 import { executeExclusive, useApp } from '../app/store';
+import type { Job } from '../core/jobs';
 import type { DocState } from '../core/types';
 import type { Dictionary } from '../i18n';
 import { notifyError } from './toast';
@@ -48,6 +50,10 @@ export class LiveEdit {
   busy = false;
   /** Whether the last run changed the document (and so left an undo step). */
   applied = false;
+  /** The job the last run started (the command returned `{ jobId }`), or null. It has changed nothing yet. */
+  jobId: string | null = null;
+  /** How many undo steps the document had when the last run was done. */
+  private pastAfterRun = 0;
   /** The document this edit works on. */
   private readonly docId: string;
   private state: DocState | null = null;
@@ -91,8 +97,9 @@ export class LiveEdit {
         const replace = this.applied && this.untouched();
         if (replace) await exec('history.undo', undefined, options);
         const base = useApp.getState().docs[this.docId].state;
+        let result: unknown;
         try {
-          await exec(id, params, options);
+          result = await exec(id, params, options);
         } catch (error) {
           // Put our previous run back; it stays the one this edit owns.
           if (replace) {
@@ -104,10 +111,26 @@ export class LiveEdit {
         this.state = useApp.getState().docs[this.docId]?.state ?? null;
         this.applied = this.state !== null && this.state !== base;
         this.params = params;
+        const jobId = (result as { jobId?: unknown } | null | undefined)?.jobId;
+        this.jobId = typeof jobId === 'string' ? jobId : null;
+        this.pastAfterRun = useApp.getState().docs[this.docId]?.past.length ?? 0;
       } finally {
         this.busy = false;
       }
     });
+  }
+
+  /**
+   * For a run that started a job: takes the document as it is now as what this edit left behind, if the job has put its result in
+   * as the one undo step on top of what the run left and nothing else has happened since. Then the edit can replace it.
+   */
+  adoptJobResult(): boolean {
+    const doc = useApp.getState().docs[this.docId];
+    if (!doc || doc.past.length !== this.pastAfterRun + 1) return false;
+    this.state = doc.state;
+    this.applied = true;
+    this.jobId = null;
+    return true;
   }
 
   /**
@@ -240,10 +263,39 @@ export interface LastOp {
 export const useLastOp = create<{ op: LastOp | null }>(() => ({ op: null }));
 
 let lastEdit: LiveEdit | null = null;
+/** An operation whose command started a job: it is offered in the panel once the job has put its result in. */
+let jobEdit: LiveEdit | null = null;
 
 function forget(): void {
   lastEdit = null;
+  jobEdit = null;
   if (useLastOp.getState().op) useLastOp.setState({ op: null });
+}
+
+/** Resolves with the job when it is no longer running (undefined if it is gone from the list). */
+function jobEnded(id: string): Promise<Job | undefined> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const job = getJob(id);
+      if (job && job.status === 'running') return;
+      unsubscribe();
+      resolve(job);
+    };
+    const unsubscribe = useJobs.subscribe(check);
+    check();
+  });
+}
+
+/** Offers the operation of `edit` in the panel when its job is done and its result is in (see `adoptJobResult`). */
+async function offerAfterJob(edit: LiveEdit, commandId: string, title?: (t: Dictionary) => string): Promise<void> {
+  const job = await jobEnded(edit.jobId!);
+  // Something else has taken over the panel meanwhile.
+  if (jobEdit !== edit) return;
+  jobEdit = null;
+  const applied = (job?.result as { applied?: unknown } | undefined)?.applied === true;
+  if (job?.status !== 'done' || !applied || !edit.adoptJobResult()) return;
+  lastEdit = edit;
+  useLastOp.setState({ op: { commandId, title, params: edit.params } });
 }
 
 // The panel may only ever redo its own operation: drop it as soon as anything else changes the document.
@@ -256,6 +308,12 @@ export async function runOp(commandId: string, params: Params = {}, title?: (t: 
   forget();
   const edit = new LiveEdit();
   await edit.run(commandId, params);
+  // A command that started a job (a big conformal unwrap) has changed nothing yet: its operation is offered when the job is done.
+  if (edit.jobId) {
+    jobEdit = edit;
+    void offerAfterJob(edit, commandId, title);
+    return;
+  }
   // Offered even if nothing changed: another value (a larger merge distance, say) may well do something.
   lastEdit = edit;
   useLastOp.setState({ op: { commandId, title, params } });
