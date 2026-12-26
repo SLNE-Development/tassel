@@ -159,7 +159,7 @@ function edgesToMark(state: DocState, mesh: PolyMesh, objectId: string, given: r
       ? selectedFaces(mesh, edit).flatMap((f) =>
           mesh.faces[f].flatMap((v, i, face) => (v === face[(i + 1) % face.length] ? [] : [makeEdge(v, face[(i + 1) % face.length])])),
         )
-      : selectedEdges(mesh, edit);
+      : selectedEdges(mesh, edit).filter(([a, b]) => a !== b);
   if (edges.length === 0) throw new Error(`${command}: no edges are selected (select edges, or in face / vertex mode faces / vertices, or pass \`edges\`)`);
   return edges;
 }

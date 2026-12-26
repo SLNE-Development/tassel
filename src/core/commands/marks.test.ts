@@ -116,6 +116,19 @@ describe.each([
     expect(await run(command)).toMatchObject({ total: 3 });
   });
 
+  it('does not take the degenerate edge 1:1 of a face that visits a vertex twice, in any path', async () => {
+    const id = (await run('scene.add_mesh', { name: 'Dreieck', positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], faces: [[0, 1, 1, 2]] })).id;
+    await expect(run(command, { objectId: id, edges: [[1, 1]] })).rejects.toThrow('The mesh has no edge between vertices 1 and 1');
+    await run('edit.enter', { id });
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [0, 1, 2] });
+    expect(await run(command)).toMatchObject({ marked: 3, total: 3 });
+    expect(meshOf(id)[field]).toEqual([[0, 1], [0, 2], [1, 2]]);
+    await run('edit.set_element_mode', { mode: 'edge' });
+    await run('mesh.select', { edges: [[1, 1]] });
+    await expect(run(command)).rejects.toThrow('no edges are selected');
+  });
+
   it('needs edges, or an edit selection to take them from', async () => {
     await expect(run(command)).rejects.toThrow('pass `edges`, or enter edit mode');
     await run('edit.enter');
