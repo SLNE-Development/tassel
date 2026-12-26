@@ -1,6 +1,7 @@
 import {
   Box,
   Brush,
+  ChevronDown,
   Download,
   Globe,
   Grid3x3,
@@ -94,8 +95,19 @@ export function ShortcutsPage() {
     const everything = filter === 'all' && text.trim() === '' && !(byKey && searchKey);
     return everything && !result.some((s) => s.id === 'own') ? [...result, { id: 'own' as const, rows: [] }] : result;
   }, [shown, filter, text, byKey, searchKey]);
+  // A search or a filter opens every section that has a hit; without one the long list of commands stays closed.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<SectionId>>(() => new Set<SectionId>(['commands']));
+  const narrowed = filter !== 'all' || text.trim() !== '' || (byKey && searchKey !== null);
+  const isOpen = (id: SectionId) => narrowed || !collapsed.has(id);
+  const toggleSection = (id: SectionId) =>
+    setCollapsed((set) => {
+      const next = new Set(set);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const rowOf = (id: string) => rows.find((row) => row.id === id);
-  const current = shown.some((row) => row.id === activeId) ? activeId : (shown[0]?.id ?? null);
+  const visible = sections.filter((s) => isOpen(s.id)).flatMap((s) => s.rows);
+  const current = visible.some((row) => row.id === activeId) ? activeId : (visible[0]?.id ?? null);
 
   const say = useCallback((message: string) => setAnnouncement(message), []);
   const stopRecording = (id: string) => {
@@ -351,13 +363,13 @@ export function ShortcutsPage() {
         <div className="min-w-[19rem] flex-[1_1_21rem]">
           <Segmented<FilterId> label={p.filters} value={filter} options={filterOptions} onChange={setFilter} />
         </div>
-        <div className="flex w-44 shrink-0 items-center gap-2">
-          <span className="text-[calc(12px*var(--font-scale))] whitespace-nowrap text-faint">{p.preset}</span>
-          <PickMenu<PresetId> label={p.preset} value={preset} placeholder={p.preset} options={presetIds.map((id) => ({ value: id, title: t.shortcuts.presets[id] }))} onChange={setPreset} />
-        </div>
       </div>
 
-      <div className="flex min-h-7 shrink-0 items-center gap-3 border-b border-line px-6 pb-2 text-[calc(12px*var(--font-scale))] text-faint">
+      <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-6 pb-2 text-[calc(12px*var(--font-scale))] text-faint">
+        <div className="flex w-44 shrink-0 items-center gap-2">
+          <span className="whitespace-nowrap">{p.preset}</span>
+          <PickMenu<PresetId> label={p.preset} value={preset} placeholder={p.preset} options={presetIds.map((id) => ({ value: id, title: t.shortcuts.presets[id] }))} onChange={setPreset} />
+        </div>
         <span className={`min-w-0 flex-1 leading-snug ${barText ? 'text-accent' : ''}`}>{barText}</span>
         <span className="tnum shrink-0">{p.results(shown.length, rows.length)}</span>
         <button type="button" className={smallButton} title={p.importFile} aria-label={p.importFile} onClick={() => void doImport()}>
@@ -380,16 +392,27 @@ export function ShortcutsPage() {
         {sections.map((section) => {
           const Icon = sectionIcons[section.id];
           const headingId = `section-${section.id}`;
+          const open = isOpen(section.id);
           return (
             <section key={section.id} aria-labelledby={headingId} className="px-3">
-              <div className="sticky top-0 z-10 flex h-9 items-center gap-2 bg-panel px-3 pt-1">
-                <Icon size={15} aria-hidden className="shrink-0 text-dim" />
-                <h3 id={headingId} className="shrink-0 text-[calc(13px*var(--font-scale))] font-semibold text-text">
-                  {p.contexts[section.id]}
-                </h3>
-                <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{p.contextHints[section.id]}</span>
+              <div className="sticky top-0 z-10 flex h-9 items-center gap-2 bg-panel pt-1">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  disabled={narrowed}
+                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-left hover:bg-raised/60 disabled:pointer-events-none"
+                  onClick={() => toggleSection(section.id)}
+                >
+                  <ChevronDown size={14} aria-hidden className={`shrink-0 text-faint transition-transform ${open ? '' : '-rotate-90'}`} />
+                  <Icon size={15} aria-hidden className="shrink-0 text-dim" />
+                  <h3 id={headingId} className="shrink-0 text-[calc(13px*var(--font-scale))] font-semibold text-text">
+                    {p.contexts[section.id]}
+                  </h3>
+                  <span className="tnum shrink-0 text-[calc(12px*var(--font-scale))] text-faint">{section.rows.length}</span>
+                  <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{p.contextHints[section.id]}</span>
+                </button>
                 {section.id === 'own' && (
-                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <span className="flex shrink-0 items-center gap-1.5">
                     <button type="button" className={smallButton} disabled={ownCommands.length === 0} onClick={() => void doExportCommands()}>
                       <Download size={12} aria-hidden />
                       {p.ownExport}
@@ -411,8 +434,8 @@ export function ShortcutsPage() {
                 />
               )}
               {section.rows.length === 0 && section.id === 'own' && <p className="px-3 py-2 text-[calc(12.5px*var(--font-scale))] text-faint">{p.ownEmpty}</p>}
-              <ul>
-                {section.rows.map((row) => (
+              <ul hidden={!open}>
+                {(open ? section.rows : []).map((row) => (
                   <ShortcutRow
                     key={row.id}
                     row={row}

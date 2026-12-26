@@ -54,7 +54,7 @@ export function ShortcutRow({
       onFocus={() => onFocusRow(row.id)}
       aria-label={`${row.title}. ${chipText}. ${p.keysOf(keysText)}${conflictText ? `. ${conflictText}` : ''}`}
       aria-describedby={noteId}
-      className="scroll-mt-10 grid min-h-9 items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_2.25rem] [grid-template-areas:'title_keys'_'chip_keys'] grid-cols-[minmax(0,1fr)_auto] hover:bg-raised/60 focus-visible:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @2xl/page:[grid-template-areas:'title_chip_keys'] @2xl/page:grid-cols-[minmax(0,1fr)_11rem_minmax(0,22rem)]"
+      className="scroll-mt-10 grid min-h-9 items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_2.25rem] [grid-template-areas:'title_keys'_'chip_keys'] grid-cols-[minmax(0,1fr)_auto] hover:bg-raised/60 focus-visible:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @3xl/page:[grid-template-areas:'title_chip_keys'] @3xl/page:grid-cols-[minmax(0,1fr)_11rem_minmax(0,22rem)]"
     >
       <span className="min-w-0 [grid-area:title]">
         <span className="block min-w-0 truncate text-[calc(13px*var(--font-scale))] text-text" title={row.id}>
@@ -120,7 +120,7 @@ export function ShortcutRow({
         {own?.disabled ? null : recording ? (
           <span className={`${chip} text-accent ring-accent motion-safe:animate-pulse`}>{p.recording}</span>
         ) : (
-          <button type="button" data-add="" tabIndex={tab} aria-label={p.addKeyFor(row.title)} title={p.addKey} className={`${iconButton} ring-1 ring-line-strong ring-inset`} onClick={() => actions.onRecord(row.id)}>
+          <button type="button" data-add="" tabIndex={tab} aria-label={p.addKeyFor(row.title)} title={p.addKey} className={iconButton} onClick={() => actions.onRecord(row.id)}>
             <Plus size={13} aria-hidden />
           </button>
         )}
