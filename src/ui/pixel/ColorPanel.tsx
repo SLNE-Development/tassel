@@ -301,7 +301,7 @@ export function ColorPanel() {
         <Swatches which={which} onSelect={setWhich} />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <HexInput value={color} onCommit={(hex) => apply(hsvOf(hex))} />
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(calc(4.25rem*var(--font-scale)),1fr))] gap-1">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(calc(3.75rem*var(--font-scale)),1fr))] gap-1">
             {field('H', t.hue, h, 360, (n) => apply([n, s, v]))}
             {field('S', t.saturation, s * 100, 100, (n) => apply([h, n / 100, v]))}
             {field('V', t.value, v * 100, 100, (n) => apply([h, s, n / 100]))}
