@@ -11,6 +11,7 @@ import {
   animationChannels,
   animationSummary,
   cameraAt,
+  carriedIds,
   checkKeyLimit,
   holdsBefore,
   countKeys,
@@ -27,12 +28,18 @@ import { EVALUATE_FILTER_HINT, evaluateFilter, evaluateFilterParams } from '../a
 import { objectsInGroup } from '../groups';
 import { initModifiers } from '../modifiers/evaluate';
 import { instanceVisibility, withAnimatedInstanceSets } from '../instances/report';
+import { layersOf, localOf, parentInfo, parentOf } from '../hierarchy';
+import { everyFrame, everyFrameNote, keyPose, reportedEnds, writeMotion } from '../parentKeys';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
 import { eulerMatrix, keyScale, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
 import { keyInterpolations } from '../types';
 import type { AnimWrite, Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
-import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
+import { armatureIdParam, boneMode, bonesParam, clearBoneKeys, deleteBoneKeys, evaluateBones, getBoneKeys, setBoneKeys, shiftBoneKeys } from './animBones';
+import { defineCommand, docState, updateDocState, withWarnings, type CommandContext } from './registry';
+
+/** Appended to the descriptions of the commands that also work on the keys of bones. */
+const BONES_HINT = ' BONES: with `armatureId` (an armature object) and optionally `bones` (names or ids) the command works on the keys of those bones instead of objects (`ids` / `groupId` must then be left out); bone values are pose offsets from the rest pose in each bone\'s own frame.';
 
 /** Baked rotations get a key at least every this many degrees ... */
 const MAX_BAKE_ANGLE = 5;
@@ -97,7 +104,7 @@ export function rangeWarning(animation: Animation, lastFrame: number): { warning
   if (lastFrame < animation.frameCount) return {};
   return {
     warnings: [
-      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played or exported. Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
+      `Frame ${lastFrame} is beyond the end of the animation (frameCount ${animation.frameCount} = frames 0..${animation.frameCount - 1}), so it is not played, and a glTF export uses it only for the value at frame ${animation.frameCount}, the end of the animation (a key ON that frame closes a loop; keys after it only shape that value and are cut). Extend it with anim.set_range { frameCount: ${lastFrame + 1} }.`,
     ],
   };
 }
@@ -145,6 +152,15 @@ const channelParam = (what: string) =>
     .optional()
     .describe(`${what}, or true to key the object's current static value.`);
 
+/** The animated objects and those that move only because something above them does, in outliner order. */
+function movingIds(state: DocState): string[] {
+  const carried = new Set(carriedIds(state));
+  const animated = animatedObjectIds(state);
+  if (carried.size === 0) return animated;
+  for (const id of animated) carried.add(id);
+  return state.order.filter((id) => carried.has(id));
+}
+
 const keyOut = <T>(k: Key<T>) => ({ frame: k.frame, value: k.value, interpolation: k.interpolation });
 
 export const animCommands = [
@@ -152,8 +168,8 @@ export const animCommands = [
     id: 'anim.set_range',
     title: 'Animationsbereich festlegen',
     description:
-      'Set the frame rate and/or the length of the animation of the document. `fps` = frames per second (1..120, default 24), `frameCount` = number of frames (1..100000, default 120): ' +
-      'the animation plays and exports the frames 0 .. frameCount - 1, so its duration in seconds is frameCount / fps (e.g. 5 s at 24 fps = frameCount 120). ' +
+      'Set the frame rate and/or the length of the ACTIVE clip (every clip has its own fps and length; clip.list shows them, clip.activate switches). `fps` = frames per second (1..120, default 24), `frameCount` = number of frames (1..100000, default 120): ' +
+      'the animation plays the frames 0 .. frameCount - 1, so its duration in seconds is frameCount / fps (e.g. 5 s at 24 fps = frameCount 120); the glTF export (export.file) ends at time frameCount / fps with the value at frame frameCount, so a key on frame frameCount closes a loop, and keys after it are cut. ' +
       'Keys stay on their frame numbers: changing fps changes how fast they play, it does not move them. Shrinking frameCount keeps the keys beyond the new end (they are just not played) and reports them as `keysBeyondEnd`. ' +
       'Returns fps, frameCount, duration (seconds), animatedObjects, cameraKeys, keyCount, firstKeyFrame, lastKeyFrame. One undo step.',
     params: z.object({
@@ -169,6 +185,9 @@ export const animCommands = [
       for (const track of Object.values(animation.tracks)) {
         for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
       }
+      for (const tracks of Object.values(animation.bones ?? {})) {
+        for (const track of Object.values(tracks)) for (const channel of animationChannels) beyond += (track[channel] ?? []).filter((k) => k.frame >= animation.frameCount).length;
+      }
       return {
         ...animationSummary(docState(ctx)),
         keysBeyondEnd: beyond,
@@ -182,44 +201,55 @@ export const animCommands = [
     title: 'Keyframe setzen',
     description:
       `Set keyframes on objects at one frame. ${TIME_HINT} ` +
-      'Channels: `position` (WORLD space, meters, Y up - the object origin), `rotation` (Euler XYZ in degrees), `scale` ([x, y, z] factors, none 0) and `visible` (true / false; visibility switches exactly at its keys, there is no fading). ' +
+      'Channels: `position` (meters, Y up - the object origin), `rotation` (Euler XYZ in degrees), `scale` ([x, y, z] factors, none 0) and `visible` (true / false; visibility switches exactly at its keys, there is no fading). ' +
+      '`space` says what the given values are in: "world" (default) or "local" = the space of the object\'s parent (scene.set_parent; the same without a parent). Keys of an object with a parent are always STORED in the space of the parent: a world value is converted with the place the parent has at `frame`, and from then on the key moves with the parent. ' +
       'Give a value to key that value on EVERY target object, or `true` (position / rotation / scale) to key each object\'s own current static value. ' +
       'With no channel at all, position, rotation and scale of each object are keyed at their current static values - "remember the pose as it is now at this frame". ' +
       'A key already on that frame in the same channel is replaced. `interpolation` says how the value gets from this key to the next one (default smooth). ' +
       'Between keys the value is interpolated, after the last key the last value holds; before the first key position / rotation / scale hold the first value, while visibility shows the object\'s STATIC visibility (so one visible:false key at frame 480 hides it from frame 480 on, not from the start; change this per channel with anim.set_hold_before). Channels without keys keep the static value. For visibility intervals prefer anim.show / anim.hide. ' +
       'Rotation is interpolated along the SHORTEST way between two keys: keys more than 180° apart turn the short way round, so key a long turn in steps below 180° (or use anim.add_motion, which does that for you). ' +
       'For moving or turning objects relative to where they are prefer anim.add_motion, for travelling along a route anim.follow_path. ' +
-      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `ids`, `frame`, `time` (seconds), the `channels` that were keyed and `keyCount` (keys in the document). One undo step.',
+      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `ids`, `frame`, `time` (seconds), the `channels` that were keyed and `keyCount` (keys in the document). One undo step.' +
+      BONES_HINT +
+      ' For bones `space` does not apply, `visible` is refused, and `true` keys the static pose value of each bone. Example: { armatureId: "Armature", bones: ["Forearm"], frame: 12, rotation: [60, 0, 0] }.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       frame: frameParam.describe('Frame of the key (integer, 0 = start).'),
-      position: channelParam('World-space position [x, y, z] in meters'),
-      rotation: channelParam('Euler XYZ in degrees'),
-      scale: channelParam('Scale factors [x, y, z], none of them 0'),
+      position: channelParam('Position [x, y, z] in meters, in `space` (for bones: the offset from the rest position in the bone\'s own frame)'),
+      rotation: channelParam('Euler XYZ in degrees (for bones: relative to the rest rotation, about the bone\'s own axes)'),
+      scale: channelParam('Scale factors [x, y, z], none of them 0 (for bones: factors along the bone\'s own axes, 0 or more)'),
       visible: z.boolean().optional().describe('Whether the object is shown from this frame on.'),
       interpolation: interpolationParam,
+      space: z.enum(['world', 'local']).default('world').describe('Space of the given position / rotation / scale: world, or local = relative to the parent of each object.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return setBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const ids = targets(state, p.ids, p.groupId);
       if (Array.isArray(p.scale) && p.scale.some((s) => s === 0)) throw new Error('scale must not be 0 on any axis');
       const pose = p.position === undefined && p.rotation === undefined && p.scale === undefined && p.visible === undefined;
       const transformChannels = (['position', 'rotation', 'scale'] as const).filter((c) => pose || p[c] !== undefined);
       const animation = animationOf(state);
-      const entries = ids.map((id): [string, ObjectTrack] => {
+      const given = Object.fromEntries(transformChannels.flatMap((c) => (Array.isArray(p[c]) ? [[c, p[c]]] : []))) as Partial<Transform>;
+      const keyed = (draft: DocState, id: string): [string, ObjectTrack] => {
         const obj = state.objects[id];
         const track: TrackDraft = { ...own(animation.tracks, id) };
+        const values = p.space === 'local' ? given : keyPose(draft, id, p.frame, given);
         for (const channel of transformChannels) {
-          const given = p[channel];
-          const value = Array.isArray(given) ? given : obj.transform[channel];
+          const value = given[channel] ? values[channel]! : localOf(state, obj)[channel];
           if (channel === 'scale' && value.some((s) => s === 0)) throw new Error(`Object "${obj.name}" has a scale of 0 on an axis, which cannot be keyed`);
           track[channel] = withKey(track[channel], { frame: p.frame, value, interpolation: p.interpolation });
         }
         if (p.visible !== undefined) track.visible = withKey(track.visible, { frame: p.frame, value: p.visible, interpolation: 'step' });
         return [id, track];
-      });
-      const next = withTracks(animation, entries);
+      };
+      // Parents first: a world value of a child is seen from where the new key puts its parent.
+      let next = animation;
+      for (const layer of layersOf(state, ids)) next = withTracks(next, layer.map((id) => keyed({ ...state, animation: next }, id)));
       commit(ctx, next);
       return {
         ids,
@@ -238,14 +268,20 @@ export const animCommands = [
     description:
       `Delete the keys of objects on one frame. ${TIME_HINT} \`channels\` limits it to some of 'position', 'rotation', 'scale', 'visible' (default: all four). ` +
       'A channel that loses its last key is no longer animated and shows the static value again. Fails if none of the target objects has a key on that frame in those channels (anim.get lists the keys). ' +
-      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `removed` (number of keys deleted) and `ids` of the objects that lost keys. One undo step.',
+      'Targets: `ids` plus all objects inside `groupId`; with neither, the selection. Returns `removed` (number of keys deleted) and `ids` of the objects that lost keys. One undo step.' +
+      BONES_HINT +
+      ' Example: { armatureId: "Armature", bones: ["Forearm"], frame: 12, channels: ["rotation"] }.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       frame: frameParam,
       channels: z.array(z.enum(animationChannels)).min(1).optional().describe('Channels to delete the key from. Default: all.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return deleteBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const ids = targets(state, p.ids, p.groupId);
       const animation = animationOf(state);
@@ -277,26 +313,35 @@ export const animCommands = [
     id: 'anim.clear',
     title: 'Animation entfernen',
     description:
-      'Remove ALL keys of objects, so that they show their static transform and visibility again, and/or all camera keys. ' +
+      'Remove ALL keys of objects in the ACTIVE clip (other clips are not touched), so that they show their static transform and visibility again, and/or all camera keys. ' +
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` removes the camera keys (alone, or together with the given objects); `all: true` removes every object track and the camera keys. ' +
       'With none of these, the tracks of the selected objects are removed. fps and frameCount stay as they are. ' +
-      'Returns `ids` (objects that had keys and lost them), `cameraKeysRemoved` and `removed` (total number of keys deleted). One undo step (nothing happens if there was nothing to remove).',
+      'Returns `ids` (objects that had keys and lost them), `cameraKeysRemoved` and `removed` (total number of keys deleted). One undo step (nothing happens if there was nothing to remove).' +
+      BONES_HINT +
+      ' With `armatureId` only those bones lose their keys (`camera` and `all` do not apply). Example: { armatureId: "Armature" } clears every bone key of that armature in the active clip.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(false).describe('Also remove all camera keys.'),
       all: z.boolean().default(false).describe('Remove the whole animation: all object tracks and all camera keys.'),
     }),
     run(ctx, p) {
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return clearBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const wanted = p.all ? Object.keys(animation.tracks) : p.camera && p.ids === undefined && p.groupId === undefined ? [] : targets(state, p.ids, p.groupId);
       const ids = wanted.filter((id) => own(animation.tracks, id));
       const camera = p.all || p.camera ? animation.camera.length : 0;
       const before = countKeys(animation);
-      if (ids.length === 0 && camera === 0) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
+      // `all` removes the bone keys as well.
+      const withBones = p.all && animation.bones !== undefined;
+      if (ids.length === 0 && camera === 0 && !withBones) return { ids: [], cameraKeysRemoved: 0, removed: 0 };
       const cleared = new Set(ids);
-      const kept: Animation = { ...withTracks(animation, ids.map((id) => [id, {}] as const)), camera: camera > 0 ? [] : animation.camera };
+      const { bones: _bones, ...plain } = withTracks(animation, ids.map((id) => [id, {}] as const));
+      const kept: Animation = { ...(withBones ? plain : { ...plain, ...(animation.bones ? { bones: animation.bones } : {}) }), camera: camera > 0 ? [] : animation.camera };
       // The write log goes with the keys.
       const next = withoutWrites(kept, (w) => (w.id === '' ? camera > 0 : cleared.has(w.id)));
       commit(ctx, next);
@@ -313,10 +358,14 @@ export const animCommands = [
       'Targets: `ids` plus all objects inside `groupId`; `camera: true` shifts the camera keys (alone, or together with the given objects); `all: true` shifts every object track and the camera. With none of these: the selected objects. ' +
       'Nothing is changed and the command fails if a key would land before frame 0, beyond frame 1000000, or - with a negative delta - on or before an earlier key of the same channel that stays where it is (keys never overtake each other). ' +
       'The record of which frames were animated moves along; what would then lie outside frames 0..1000000 is cut off or dropped. ' +
-      'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.',
+      'The animation length (frameCount) is not changed. Returns `moved` (number of keys), `ids` of the objects whose keys moved and `lastKeyFrame`. One undo step.' +
+      BONES_HINT +
+      ' Example: { armatureId: "Armature", fromFrame: 12, delta: 6 } delays the bone keys from frame 12 on by 6 frames.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(false).describe('Also shift the camera keys.'),
       all: z.boolean().default(false).describe('Shift the keys of all objects and of the camera.'),
       fromFrame: frameParam.default(0).describe('Only keys on this frame or later are moved.'),
@@ -324,6 +373,8 @@ export const animCommands = [
     }),
     run(ctx, p) {
       if (p.delta === 0) throw new Error('delta must not be 0');
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return shiftBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const wanted = p.all ? animatedObjectIds(state) : p.camera && p.ids === undefined && p.groupId === undefined ? [] : targets(state, p.ids, p.groupId);
@@ -379,12 +430,14 @@ export const animCommands = [
       'Because the start is the evaluated pose at fromFrame, motions chain: add them in chronological order, each starting where (or after) the previous one ended. ' +
       'Before fromFrame and after toFrame the objects rest (unless other keys say otherwise). ' +
       "`interpolation` shapes the whole move: 'smooth' (default) eases in and out, 'linear' has constant speed, 'step' jumps at toFrame. " +
+      'A `scale` with different factors on an object that is turned against the world axes gives it the closest scale along its own axes; it is not sheared and its rotation stays. ' +
       'Keys written: position always, rotation if `rotate` is given, scale if `scale` is given; existing keys of those channels from fromFrame to toFrame are replaced, other channels and frames are untouched. ' +
       'A move without rotation is two keys per channel. A rotation is BAKED: every object gets a linear key at least every 5 degrees of the turn (more often far from the pivot, so that it stays within 1 mm of its circular arc, ' +
       'and for a smooth move at least every 1/32 of its duration), so objects swing along the arc instead of cutting straight across, and turns of any size work (rotate [0, 360, 0] is a full turn, 720 two turns). ' +
       'Angles of several axes at once are scaled together (the pose at 50 % is the rotation by half of each angle). ' +
+      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along where that gives exactly this motion, and gets a key on every frame otherwise. ' +
       'Targets: `ids` plus all objects inside `groupId` (nested groups included); with neither, the selection. ' +
-      'Returns `ids`, `pivot`, `fromFrame`, `toFrame`, `fromTime` / `toTime` (seconds), `keyFrames` (frames that got keys), `keysWritten` and per object its `from` and `to` transform. One undo step.',
+      'Returns `ids`, `pivot`, `fromFrame`, `toFrame`, `fromTime` / `toTime` (seconds), `keyFrames` (frames that got keys), `keysWritten` and per object its `from` and `to` world transform. One undo step.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
@@ -426,32 +479,46 @@ export const animCommands = [
           { frame: p.toFrame, s: 1 },
         ];
       }
-      const rotations = samples.map(({ s }) => (rotate ? eulerMatrix(s === 1 ? rotate : (rotate.map((a) => a * s) as Vec3)) : null));
-      const poseAt = (start: Transform, i: number): Transform => {
-        const s = samples[i].s;
+      const withRotation = ({ frame, s }: { frame: number; s: number }) => ({ frame, s, turn: rotate ? eulerMatrix(s === 1 ? rotate : (rotate.map((a) => a * s) as Vec3)) : null });
+      type Station = ReturnType<typeof withRotation>;
+      const stations = samples.map(withRotation);
+      const poseAt = (start: Transform, { s, turn }: Station): Transform => {
         if (s === 0) return start;
         let t = start;
         if (scaling) t = scaleAbout(t, pivot, s === 1 ? scaling : (scaling.map((f) => 1 + (f - 1) * s) as Vec3));
-        if (rotations[i]) t = rotateAbout(t, pivot, rotations[i]!);
+        if (turn) t = rotateAbout(t, pivot, turn);
         if (translate) t = { ...t, position: roundVec3(t.position.map((v, a) => v + translate[a] * s)) };
         return t;
       };
 
       const channels = (['position', 'rotation', 'scale'] as const).filter((c) => c === 'position' || (c === 'rotation' ? rotate : scaling));
-      const last = samples.length - 1;
-      const ends: Transform[] = [];
-      const entries = ids.map((id, n): [string, ObjectTrack] => {
-        const poses = samples.map((_, i) => poseAt(starts[n], i));
-        ends.push(poses[last]);
-        const track: TrackDraft = { ...own(animation.tracks, id) };
-        for (const channel of channels) {
-          const keys = samples.map(
-            ({ frame }, i): Key<Vec3> => ({ frame, value: channel === 'scale' ? keyScale(poses[i].scale) : poses[i][channel], interpolation: baked && i < last ? 'linear' : p.interpolation }),
-          );
-          track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
-        }
-        return [id, track];
+      // The same motion with a key on every frame, for children of parents that move by themselves.
+      let allStations: Station[] | null = null;
+      const everyStation = () =>
+        (allStations ??= everyFrame(p.fromFrame, p.toFrame).map((frame) =>
+          withRotation({ frame, s: frame === p.toFrame ? 1 : ease(p.interpolation, (frame - p.fromFrame) / (p.toFrame - p.fromFrame)) }),
+        ));
+      const startOf = new Map(ids.map((id, n) => [id, starts[n]]));
+      const { entries, frames, keysWritten, every } = writeMotion(state, ids, {
+        from: p.fromFrame,
+        to: p.toFrame,
+        unit: true,
+        channels,
+        posesAt(id, all) {
+          const at = all ? everyStation() : stations;
+          return { frames: at.map((station) => station.frame), poses: at.map((station) => poseAt(startOf.get(id)!, station)) };
+        },
+        write(id, { frames: at, poses, how }) {
+          const track: TrackDraft = { ...own(animation.tracks, id) };
+          const between = p.interpolation !== 'step' && (how === 'every' || (how === 'sampled' && baked)) ? 'linear' : p.interpolation;
+          for (const channel of channels) {
+            const keys = at.map((frame, i): Key<Vec3> => ({ frame, value: channel === 'scale' ? keyScale(poses[i].scale) : poses[i][channel], interpolation: i < at.length - 1 ? between : p.interpolation }));
+            track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
+          }
+          return track;
+        },
       });
+      const ends = ids.map((id, n) => ({ id, name: state.objects[id].name, from: starts[n], to: poseAt(starts[n], stations[stations.length - 1]) }));
       const fresh = ids.flatMap((id) => channels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.add_motion' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -459,7 +526,7 @@ export const animCommands = [
       commit(ctx, next);
       const range = rangeWarning(next, p.toFrame);
       return {
-        ...(collisions.length > 0 || range.warnings ? { warnings: [...collisions, ...(range.warnings ?? [])] } : {}),
+        ...withWarnings(collisions, everyFrameNote(state, every), range.warnings),
         ids,
         pivot,
         fromFrame: p.fromFrame,
@@ -467,9 +534,9 @@ export const animCommands = [
         fromTime: seconds(next, p.fromFrame),
         toTime: seconds(next, p.toFrame),
         channels,
-        keyFrames: samples.map((s) => s.frame),
-        keysWritten: samples.length * channels.length * ids.length,
-        objects: ids.map((id, n) => ({ id, name: state.objects[id].name, from: starts[n], to: ends[n] })),
+        keyFrames: frames,
+        keysWritten,
+        objects: reportedEnds({ ...state, animation: next }, ends, p.fromFrame, p.toFrame),
       };
     },
   }),
@@ -488,8 +555,9 @@ export const animCommands = [
       'the pose at fromFrame counts as facing along the first segment, and at each corner the unit turns within one frame - for a rounded turn give several points along the curve. ' +
       'Keys written (linear): position, and rotation with `orient`, at fromFrame, toFrame and on the whole frames around each corner; existing keys of those channels from fromFrame to toFrame are replaced. ' +
       'The motion starts from the pose at fromFrame, so it chains with earlier motions; add motions in chronological order. ' +
+      'An object with a parent (scene.set_parent) moves in WORLD space just the same; its keys are written in the space of the parent. If a parent moves in that range by itself, it gets a key on every frame (see `warnings`); if its parent is one of the targets, it is carried along where that gives exactly this motion, and gets a key on every frame otherwise. ' +
       'Targets: `ids` plus all objects inside `groupId` (nested groups included); with neither, the selection. ' +
-      'Returns `ids`, `anchor` (the world point used), `length` (meters), `speed` (m/s), `keyFrames`, `keysWritten` and per object its `from` and `to` transform. One undo step.',
+      'Returns `ids`, `anchor` (the world point used), `length` (meters), `speed` (m/s), `keyFrames`, `keysWritten` and per object its `from` and `to` world transform. One undo step.',
     params: z.object({
       ids: idsParam,
       groupId: groupParam,
@@ -549,40 +617,63 @@ export const animCommands = [
         base ??= heading;
         headings.push(heading ?? headings[i - 1] ?? NaN);
       }
-      const yawOf = (segment: number) => (p.orient && base !== null && !Number.isNaN(headings[segment]) ? headings[segment] - base : 0);
+      const turnOf = (segment: number) => {
+        const yaw = p.orient && base !== null && !Number.isNaN(headings[segment]) ? headings[segment] - base : 0;
+        return yaw !== 0 ? eulerMatrix([0, yaw, 0]) : null;
+      };
 
-      let segment = 0;
-      const stations = keyFrames.map((frame) => {
-        if (frame === p.fromFrame) return { point: route[0], yaw: yawOf(0) };
-        if (frame === p.toFrame) return { point: route[route.length - 1], yaw: yawOf(route.length - 2) };
-        const d = (length * (frame - p.fromFrame)) / span;
-        // The segment that holds d, a corner counting to the segment that arrives at it.
-        while (segment < route.length - 2 && d > cum[segment + 1] + length * 1e-12) segment++;
-        const a = route[segment];
-        const b = route[segment + 1];
-        const t = (d - cum[segment]) / (cum[segment + 1] - cum[segment]);
-        const point: Vec3 = t >= 1 - 1e-9 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-        return { point, yaw: yawOf(segment) };
-      });
-      const turns = stations.map(({ yaw }) => (yaw !== 0 ? eulerMatrix([0, yaw, 0]) : null));
-
-      const last = keyFrames.length - 1;
-      const result: { id: string; name: string; from: Transform; to: Transform }[] = [];
-      const entries = ids.map((id): [string, ObjectTrack] => {
-        const start = pose.objects[id].transform;
-        const poses = stations.map(({ point }, i): Transform => {
-          const t = turns[i] ? rotateAbout(start, anchor, turns[i]!) : start;
-          return { ...t, position: roundVec3(t.position.map((v, a) => v + point[a] - anchor[a])) };
+      const stationsAt = (at: readonly number[]) => {
+        let segment = 0;
+        return at.map((frame) => {
+          if (frame === p.fromFrame) return { point: route[0], turn: turnOf(0) };
+          if (frame === p.toFrame) return { point: route[route.length - 1], turn: turnOf(route.length - 2) };
+          const d = (length * (frame - p.fromFrame)) / span;
+          // The segment that holds d, a corner counting to the segment that arrives at it.
+          while (segment < route.length - 2 && d > cum[segment + 1] + length * 1e-12) segment++;
+          const a = route[segment];
+          const b = route[segment + 1];
+          const t = (d - cum[segment]) / (cum[segment + 1] - cum[segment]);
+          const point: Vec3 = t >= 1 - 1e-9 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+          return { point, turn: turnOf(segment) };
         });
-        const track: TrackDraft = { ...own(animation.tracks, id) };
-        for (const channel of p.orient ? (['position', 'rotation'] as const) : (['position'] as const)) {
-          const keys = keyFrames.map((frame, i): Key<Vec3> => ({ frame, value: poses[i][channel], interpolation: 'linear' }));
-          track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
+      };
+
+      type Station = ReturnType<typeof stationsAt>[number];
+      const poseAt = (id: string, { point, turn }: Station): Transform => {
+        const start = pose.objects[id].transform;
+        const t = turn ? rotateAbout(start, anchor, turn) : start;
+        return { ...t, position: roundVec3(t.position.map((v, a) => v + point[a] - anchor[a])) };
+      };
+      const stations = stationsAt(keyFrames);
+      // The same route with a key on every frame, for children of parents that move by themselves.
+      let all: { at: number[]; stations: Station[] } | null = null;
+      const everyStation = () => {
+        if (!all) {
+          const at = everyFrame(p.fromFrame, p.toFrame);
+          all = { at, stations: stationsAt(at) };
         }
-        result.push({ id, name: state.objects[id].name, from: poses[0], to: poses[last] });
-        return [id, track];
+        return all;
+      };
+      const pathChannels: ('position' | 'rotation')[] = p.orient ? ['position', 'rotation'] : ['position'];
+      const { entries, frames: writtenFrames, keysWritten, every } = writeMotion(state, ids, {
+        from: p.fromFrame,
+        to: p.toFrame,
+        unit: true,
+        channels: pathChannels,
+        posesAt(id, dense) {
+          const route = dense ? everyStation() : { at: keyFrames, stations };
+          return { frames: route.at, poses: route.stations.map((station) => poseAt(id, station)) };
+        },
+        write(id, { frames: at, poses }) {
+          const track: TrackDraft = { ...own(animation.tracks, id) };
+          for (const channel of pathChannels) {
+            const keys = at.map((frame, i): Key<Vec3> => ({ frame, value: poses[i][channel], interpolation: 'linear' }));
+            track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
+          }
+          return track;
+        },
       });
-      const pathChannels: AnimationChannel[] = p.orient ? ['position', 'rotation'] : ['position'];
+      const ends = ids.map((id) => ({ id, name: state.objects[id].name, from: poseAt(id, stations[0]), to: poseAt(id, stations[stations.length - 1]) }));
       const fresh = ids.flatMap((id) => pathChannels.map((channel): AnimWrite => ({ id, channel, from: p.fromFrame, to: p.toFrame, by: 'anim.follow_path' })));
       const written = withTracks(animation, entries);
       const collisions = collisionWarnings(state, animation, fresh, 'replaced', (w) => own(written.tracks, w.id)?.[w.channel as AnimationChannel] as Key<unknown>[] | undefined);
@@ -590,7 +681,7 @@ export const animCommands = [
       commit(ctx, next);
       const range = rangeWarning(next, p.toFrame);
       return {
-        ...(collisions.length > 0 || range.warnings ? { warnings: [...collisions, ...(range.warnings ?? [])] } : {}),
+        ...withWarnings(collisions, everyFrameNote(state, every), range.warnings),
         ids,
         anchor,
         length: Math.round(length * 1e6) / 1e6,
@@ -599,9 +690,9 @@ export const animCommands = [
         toFrame: p.toFrame,
         fromTime: seconds(next, p.fromFrame),
         toTime: seconds(next, p.toFrame),
-        keyFrames,
-        keysWritten: keyFrames.length * (p.orient ? 2 : 1) * ids.length,
-        objects: result,
+        keyFrames: writtenFrames,
+        keysWritten,
+        objects: reportedEnds({ ...state, animation: next }, ends, p.fromFrame, p.toFrame),
       };
     },
   }),
@@ -715,17 +806,21 @@ export const animCommands = [
     description:
       'Read the animation of the document. Returns `fps`, `frameCount` (the animation shows the frames 0 .. frameCount - 1), `duration` (seconds), `keyCount`, `firstKeyFrame` / `lastKeyFrame` (null without keys), ' +
       '`total` (number of animated objects among the targets) and `objects`: per animated object `{ id, name, channels }` where `channels` has an entry for each animated channel ' +
-      "('position' world meters, 'rotation' Euler XYZ degrees, 'scale', 'visible'): `{ count, firstFrame, lastFrame, keys: [{ frame, value, interpolation }] }`. " +
+      "('position' meters, 'rotation' Euler XYZ degrees, 'scale', 'visible'; in WORLD space, but for an object with a parent in the space of that parent - it then also has `parentId` and `space: 'parent'`): `{ count, firstFrame, lastFrame, keys: [{ frame, value, interpolation }] }`. " +
       '`camera` (unless `camera: false`): `{ count, firstFrame, lastFrame, keys: [{ frame, position, target, fov, interpolation }] }`, count 0 = the camera is not animated. ' +
       'A document that was never animated reports the defaults (24 fps, 120 frames) and no keys. ' +
       'Targets: `ids` plus all objects inside `groupId`; with neither, ALL animated objects. Objects are paged with `offset` / `limit` (more remain while offset + objects.length < total). ' +
       'Baked motions have many keys: `includeKeys: false` leaves the `keys` lists out (counts and frame ranges stay), `fromFrame` / `toFrame` list only the keys in that frame range, ' +
-      'and at most `maxKeys` keys are listed per channel (`truncated: true` marks a shortened list). To see where things ARE at a frame use anim.evaluate. Changes nothing.',
+      'and at most `maxKeys` keys are listed per channel (`truncated: true` marks a shortened list). To see where things ARE at a frame use anim.evaluate. Changes nothing.' +
+      BONES_HINT +
+      ' With `armatureId` it returns `{ id, name, total, bones: [{ id, name, channels, holdBefore }] }` for the animated bones of that armature: COUNTS and frame ranges only, the keys are listed only with `includeKeys: true`, so an armature with 100 bones stays small. Example: { armatureId: "Armature", bones: ["Forearm"], includeKeys: true }.',
     params: z.object({
       ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
       groupId: groupParam,
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       camera: z.boolean().default(true).describe('Include the camera keys.'),
-      includeKeys: z.boolean().default(true).describe('List the keys themselves, not only counts and frame ranges.'),
+      includeKeys: z.boolean().optional().describe('List the keys themselves, not only counts and frame ranges. Default: true for objects, false for bones.'),
       fromFrame: frameParam.optional().describe('Only list keys on this frame or later.'),
       toFrame: frameParam.optional().describe('Only list keys on this frame or earlier.'),
       maxKeys: z.number().int().min(1).max(5000).default(200).describe('Maximum number of keys listed per channel.'),
@@ -734,12 +829,15 @@ export const animCommands = [
     }),
     history: false,
     run(ctx, p) {
+      // `camera` defaults to true here (include the camera keys); it plays no part for bones.
+      const boneArmature = boneMode({ ...p, camera: undefined });
+      if (boneArmature !== null) return getBoneKeys(ctx, { ...p, armatureId: boneArmature });
       const state = docState(ctx);
       const animation = animationOf(state);
       const all = p.ids === undefined && p.groupId === undefined ? animatedObjectIds(state) : targets(state, p.ids, p.groupId).filter((id) => own(animation.tracks, id));
       const list = <K extends { readonly frame: number }, O>(keys: readonly K[], out: (key: K) => O) => {
         const info = { count: keys.length, firstFrame: keys[0]?.frame ?? null, lastFrame: keys[keys.length - 1]?.frame ?? null };
-        if (!p.includeKeys) return info;
+        if (p.includeKeys === false) return info;
         const inRange = keys.filter((k) => k.frame >= (p.fromFrame ?? 0) && k.frame <= (p.toFrame ?? Infinity));
         return { ...info, keys: inRange.slice(0, p.maxKeys).map(out), ...(inRange.length > p.maxKeys ? { truncated: true } : {}) };
       };
@@ -748,6 +846,7 @@ export const animCommands = [
         return {
           id,
           name: state.objects[id].name,
+          ...(parentOf(state, id) ? { parentId: state.objects[id].parentId, space: 'parent' } : {}),
           channels: {
             ...(track.position ? { position: list(track.position, keyOut) } : {}),
             ...(track.rotation ? { rotation: list(track.rotation, keyOut) } : {}),
@@ -780,14 +879,19 @@ export const animCommands = [
       'Where is everything at a given frame? Evaluates the animation without playing it, so that timing can be checked by numbers. ' +
       `\`frame\` is one frame or a list of up to 200 frames (fractional frames are allowed). ${TIME_HINT} ` +
       'Returns `fps`, `frameCount` and `samples`: per frame `{ frame, time (seconds), objects: [{ id, name, animated, visible, transform: { position, rotation (Euler XYZ degrees), scale }, center }], camera }`. ' +
+      '`transform` is in WORLD space, parents and their motion included; an object with a parent also has `parentId` and `localTransform`, its transform in the space of the parent at that frame. `animated` says whether it has keys of its own. ' +
       '`center` is the centre of the object\'s WORLD bounding box at that frame (meters; null for an object without vertices) - compare centres of two objects to see whether they meet. ' +
       '`camera` is the animated camera `{ position, target, fov }` at that frame, or null when there are no camera keys (the viewport camera is used then). ' +
-      'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects. `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
+      'Targets: `ids` plus all objects inside `groupId` (animated or not); with neither, all ANIMATED objects and those that move only with a parent (`animated: false`). `total` is the number of target objects; they are paged with `offset` / `limit`. ' +
       'At most 5000 object samples (objects x frames) per call. `warnings` lists problems of the target objects found by anim.check (two motions writing the same frames of a channel, a single visibility key). Changes nothing. ' +
-      EVALUATE_FILTER_HINT,
+      EVALUATE_FILTER_HINT +
+      BONES_HINT +
+      ' With `armatureId` it returns `samples` of `{ frame, time, bones: [{ id, name, animated, pose: { position, rotation, scale }, head, tail }] }`: `pose` is the offset from rest in the bone\'s frame, `head` / `tail` stand in ARMATURE space (meters). Example: { armatureId: "Armature", bones: ["Forearm"], frame: [0, 12] }.',
     params: z.object({
       frame: z.union([num.min(0).max(MAX_KEY_FRAME), z.array(num.min(0).max(MAX_KEY_FRAME)).min(1).max(200)]).describe('Frame or list of frames to evaluate.'),
-      ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects.`),
+      ids: z.array(z.string()).optional().describe(`Objects. ${refHint} Default (if groupId is not given either): all animated objects and those that move with a parent.`),
+      armatureId: armatureIdParam,
+      bones: bonesParam,
       groupId: groupParam,
       offset: z.number().int().min(0).default(0).describe('Number of target objects to skip.'),
       limit: z.number().int().min(1).max(1000).default(200).describe('Maximum number of objects per frame.'),
@@ -795,9 +899,11 @@ export const animCommands = [
     }),
     history: false,
     async run(ctx, p) {
-      const keep = evaluateFilter(p);
       const frames = typeof p.frame === 'number' ? [p.frame] : p.frame;
-      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, animatedObjectIds(s)) : targets(s, p.ids, p.groupId));
+      const boneArmature = boneMode(p);
+      if (boneArmature !== null) return evaluateBones(ctx, { ...p, armatureId: boneArmature, frames });
+      const keep = evaluateFilter(p);
+      const pick = (s: DocState) => (p.ids === undefined && p.groupId === undefined ? withAnimatedInstanceSets(s, movingIds(s)) : targets(s, p.ids, p.groupId));
       const { state, ids: all } = await settle(ctx, pick);
       const ids = all.slice(p.offset, p.offset + p.limit);
       if (ids.length * frames.length > 5000) {
@@ -824,6 +930,7 @@ export const animCommands = [
                 animated: own(animation.tracks, id) !== undefined,
                 visible: obj.visible,
                 transform: { position: roundVec3(obj.transform.position), rotation: roundVec3(obj.transform.rotation), scale: roundVec3(obj.transform.scale) },
+                ...parentInfo(at, obj),
                 center: bounds ? describeBounds(bounds).center : null,
                 // Instance sets: visibility per instance at this frame (core/instances; instances.evaluate has more).
                 ...instanceVisibility(obj),

@@ -43,11 +43,13 @@ function Mode() {
     return state.edit ? state.objects[state.edit.objectId]?.name : undefined;
   });
   const counts = useMemo(() => (edit && mesh ? elementCounts(edit, mesh) : null), [edit, mesh]);
+  // Pose mode and bone editing of an armature (ui/rig).
+  const rigMode = useApp((s) => selectDocState(s).rig?.mode);
   const t = useT();
   if (!edit || !counts) {
     return (
       <>
-        <span className="shrink-0 text-dim">{t.status.objectMode}</span>
+        {rigMode ? <span className="shrink-0 text-accent">{t.rig.status[rigMode]}</span> : <span className="shrink-0 text-dim">{t.status.objectMode}</span>}
         <div aria-hidden className="h-3 w-px shrink-0 bg-line-strong" />
         <Selection />
       </>

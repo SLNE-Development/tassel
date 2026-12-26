@@ -325,11 +325,17 @@ const cuboidWriters = ids(`
  * to be looked at.
  */
 const others = ids(`
+  armature.create armature.get armature.add_bones armature.update_bones armature.rename_bone armature.delete_bones armature.set_root_bone
+  armature.enter armature.exit armature.select_bones
+  pose.set pose.get pose.reset
+  skin.bind skin.unbind skin.get_weights skin.set_weights skin.normalize skin.paint_stroke skin.auto_weights skin.apply_auto_weights
   anim.set_range anim.set_key anim.delete_key anim.clear anim.shift_keys anim.add_motion anim.follow_path
   anim.set_camera_key anim.delete_camera_key anim.camera_orbit anim.get anim.evaluate anim.set_pose
   anim.move_key anim.show anim.hide anim.set_hold_before anim.preset anim.timeline anim.check anim.clear_warnings
   app.get_state app.set_workspace app.version app.validate_commands app.capabilities
   area.define area.list area.delete
+  clip.list clip.create clip.duplicate clip.rename clip.delete clip.reorder clip.activate clip.update
+  clip.preview_blend clip.stop_preview scene.set_root
   asset.list_generators asset.generate asset.place asset.set_overrides asset.reload asset.list
   asset.list_instances asset.select_instances asset.replace asset.set_tags asset.delete asset.make_thumbnail
   assets.get_minecraft assets.set_minecraft assets.detect_minecraft
@@ -368,6 +374,7 @@ const others = ids(`
   scene.check_overlaps scene.add_primitive scene.add_mesh scene.add_meshes scene.add_tube scene.add_text
   scene.delete_objects scene.set_transform scene.transform_objects scene.rename_object scene.set_visible
   scene.set_smooth scene.select scene.select_by scene.select_all scene.set_meta scene.list_meta
+  scene.set_parent scene.add_empty scene.select_hierarchy
   texture.add texture.remove texture.rename texture.normal_from_height texture.list texture.get texture.link
   texture.unlink texture.add_from_library texture.set_animation texture.export
   uv.get
@@ -454,6 +461,54 @@ describe.each(rows.map((row) => [`${row.command}${row.note ? ` (${row.note})` : 
       expect(loaded.sharp).toEqual(mesh.sharp);
     }
 
+    const steps = row.steps ?? 1;
+    if (steps === 0) return;
+    for (let i = 0; i < steps; i++) await run('history.undo');
+    expect(state().objects[id].mesh).toEqual(before);
+  });
+});
+
+/** Binds the object to a new armature with real weights: vertex v follows bone v % 3 by 0.6 and the next bone by 0.4. */
+function weighted(id: string): void {
+  const doc = activeDoc(app);
+  const bones = [0, 1, 2].map((i) => ({ id: `b${i}`, name: `b${i}`, parentId: i === 0 ? null : `b${i - 1}`, position: [0, i, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], length: 1 }));
+  const armature = { id: 'arm', name: 'Arm', visible: true, transform: { position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number] }, mesh: { positions: [], faces: [] }, modifiers: [], smooth: false, groupId: null, materialId: null, armature: { bones } };
+  const obj = doc.state.objects[id];
+  const count = obj.mesh.positions.length / 3;
+  const vertices = Array.from({ length: count }, (_, v) => [v % 3, 0.6, (v + 1) % 3, 0.4]);
+  const next = { ...obj, skin: { armatureId: 'arm' }, mesh: { ...obj.mesh, weights: { bones: ['b0', 'b1', 'b2'], vertices } } };
+  app = withDoc(app, { ...doc, state: { ...doc.state, objects: { ...doc.state.objects, arm: armature, [id]: next }, order: [...doc.state.order, 'arm'] } });
+}
+
+describe.each(rows.map((row) => [`${row.command}${row.note ? ` (${row.note})` : ''}`, row] as const))('weights: %s', (_, row) => {
+  it('stores weights that fit the vertices, survive save and reopen, and come back with undo', async () => {
+    // The setup of the bridge row replaces the mesh by hand (two joined cubes), so the weights are gone before the command runs.
+    if (row.command === 'mesh.bridge') return;
+    const id = await add();
+    weighted(id);
+    const before = state().objects[id].mesh;
+    const at = await row.apply(id);
+    const object = state().objects[at];
+    const count = object.mesh.positions.length / 3;
+    if (object.skin) {
+      const weights = object.mesh.weights!;
+      expect(weights).toBeDefined();
+      expect(weights.vertices).toHaveLength(count);
+      for (const list of weights.vertices) {
+        expect(list.length).toBeLessThanOrEqual(8);
+        expect(list.length % 2).toBe(0);
+        if (list.length > 0) expect(list.filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+      }
+      for (const compact of [false, true]) {
+        const loaded = parseProject(serializeProject(activeDoc(app), { compact })).state.objects[at].mesh.weights!;
+        expect(loaded.vertices).toHaveLength(count);
+        expect(loaded.bones).toEqual(weights.bones);
+        loaded.vertices.forEach((list, v) => list.forEach((x, i) => expect(x).toBeCloseTo(weights.vertices[v][i], 5)));
+      }
+    } else {
+      // Where the result no longer has a skin (another document, an asset), it has no weights either.
+      expect(object.mesh.weights).toBeUndefined();
+    }
     const steps = row.steps ?? 1;
     if (steps === 0) return;
     for (let i = 0; i < steps; i++) await run('history.undo');

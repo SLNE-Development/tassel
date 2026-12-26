@@ -2,7 +2,7 @@
 import { Matrix3, type Matrix4 } from 'three';
 import { instanceWorldTransform } from '../core/instances/model';
 import { triangulate } from '../core/mesh/polymesh';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { posedMesh } from '../core/rig/skinning';
 import type { BakeRequest, DocState, SceneObject, Transform } from '../core/types';
 import { transformMatrix } from '../io/scene';
 import type { BakeJob, Soup } from './bake';
@@ -60,7 +60,7 @@ function toWorld(soup: WorldSoup, matrix: Matrix4): WorldSoup {
  */
 function copySoups(state: DocState, id: string, smooth: boolean): WorldSoup[] {
   const object = state.objects[id];
-  const soup = triangulate(evaluateObject(state, id).mesh, smooth);
+  const soup = triangulate(posedMesh(state, id), smooth);
   if (!object.instances) return [toWorld(soup, transformMatrix(object.transform))];
   return visibleInstances(object).map((transform) => {
     const copy = { positions: soup.positions.slice(), normals: soup.normals.slice(), uvs: soup.uvs?.slice() };

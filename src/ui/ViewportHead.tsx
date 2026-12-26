@@ -6,7 +6,7 @@ import { shadings } from '../core/types';
 import { shadingActive, shadingSteps, type Renderer, type ShadingChoiceId } from './shadingChoices';
 import { useT } from '../i18n';
 import { dispatch, runAction, shortcutLabel } from './actions';
-import { activeMode, headModes, useHeadModeContext, type HeadMode, type HeadModeContext } from './headModes';
+import { activeMode, shownModes, useHeadModeContext, type HeadMode, type HeadModeContext } from './headModes';
 import { shadingIcons } from './labels';
 import { popupClass } from './menu';
 import { PreviewOptionsButton } from './preview/PreviewOptions';
@@ -172,7 +172,7 @@ function ModeGroup({ form, ghost, context }: { form: Form; ghost: boolean; conte
         <MenuButton ghost={ghost} label={t.workbench.head.modeMenu} icon={current.icon({ size: iconSize })}>
           {(close) => (
             <div role="radiogroup" aria-label={t.modeSwitch.mode} className="flex flex-col gap-px p-1.5">
-              {headModes.map((mode) => {
+              {shownModes(context).map((mode) => {
                 const blocked = mode.blocked?.(context) ?? false;
                 return (
                   <button
@@ -201,7 +201,7 @@ function ModeGroup({ form, ghost, context }: { form: Form; ghost: boolean; conte
   }
   return (
     <div role={ghost ? undefined : 'radiogroup'} aria-label={ghost ? undefined : t.modeSwitch.mode} className={pill}>
-      {headModes.map((mode) => (
+      {shownModes(context).map((mode) => (
         <Segment
           key={mode.id}
           ghost={ghost}

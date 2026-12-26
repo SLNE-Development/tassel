@@ -145,7 +145,8 @@ pub fn native_tools() -> Vec<NativeTool> {
       name: "file_export",
       description: "Export a document to a 3D file on disk for use in other tools and game engines. \
         The file extension chooses the format: .glb (binary glTF 2.0, one self-contained file with materials, \
-        textures, UVs and the group hierarchy - usually what you want), .gltf (the same as JSON text with everything \
+        textures, UVs, the groups and the parents of objects as a node hierarchy, and empties as nodes - usually what \
+        you want), .gltf (the same as JSON text with everything \
         embedded as base64), .obj (Wavefront OBJ: polygons stay polygons; the material library <name>.mtl and the \
         texture images <name>_<texture>.png are written into the same folder, for transparent materials also \
         greyscale alpha images <name>_<texture>_alpha.png), .stl (binary, triangles only, for 3D \
@@ -153,12 +154,24 @@ pub fn native_tools() -> Vec<NativeTool> {
         Minecraft Java block/item model; only from Minecraft Java documents, written for their target version with \
         every element whose export flag is on; texture images are not written; names ending in .factory.json are \
         refused). Exported are the visible objects as they look after their modifiers; .obj, .stl and .ply have no transforms, so they are \
-        written in world space. Set selectionOnly to export just the selected objects. Missing parent folders are \
-        created; existing files are overwritten. Returns { exported, path, format, bytes, files, selectionOnly }; \
-        files lists the absolute path of every file written (the main file first). This does not save the project \
-        - use file_save for that. Writing a .json over a file another open document belongs to detaches that \
-        document from it (listed in detached), and the user is told. Writing a .json is refused while git_pull or \
-        git_switch_branch is rewriting the project the file is in.",
+        written in world space. Set selectionOnly to export just the selected objects. .glb and .gltf contain the \
+        keyframe animation of the document as one glTF animation per clip, named after the clip (position, rotation, \
+        scale and visibility of objects, the duration of a clip is frameCount / fps); clips limits them to the given \
+        clip names or ids; animations false writes the static pose only. Armatures become a glTF skin in .glb and \
+        .gltf: bone nodes in their pose, bound meshes in their rest shape with JOINTS_0 / WEIGHTS_0 and inverse \
+        bind matrices, bone keys as channels on the bone nodes; a clip with rootMotion remove takes the horizontal \
+        movement of the root bone or root object out and notes it in the animation's extras. .obj, .stl, .ply and \
+        .usdz contain the posed mesh. Missing parent \
+        folders are created; existing files are overwritten. Returns { exported, path, format, bytes, files, \
+        selectionOnly } and, if something could not be written (camera keys, animation of single instances, \
+        visibility keys of empties, an animation in which nothing visible moves, any animation in .obj, .stl, \
+        .ply or .usdz; for skins a non-uniform armature scale, a posed bone with a non-uniform scale above other \
+        bones, objects attached to a bone, keys on a bound mesh itself, an armature with scale 0, root motion that \
+        cannot be removed), warnings (a list of sentences); files lists the absolute path of \
+        every file written (the main file first). This does not save the project - use file_save for that. \
+        Writing a .json over a file another open document belongs to detaches that document from it (listed in \
+        detached), and the user is told. Writing a .json is refused while git_pull or git_switch_branch is \
+        rewriting the project the file is in.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -171,6 +184,16 @@ pub fn native_tools() -> Vec<NativeTool> {
             "default": false,
             "description": "Export only the selected objects instead of the whole document."
           },
+          "animations": {
+            "type": "boolean",
+            "default": true,
+            "description": "Only for .glb and .gltf: write the keyframe animation as glTF animations, one per clip. false = the static pose only."
+          },
+          "clips": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Only for .glb and .gltf: which animation clips to write, by id or name (clip_list), e.g. [\"Walk\", \"Run\"]; at least one. Default: all clips, in their order. Ignored when animations is false."
+          },
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -180,9 +203,9 @@ pub fn native_tools() -> Vec<NativeTool> {
     NativeTool {
       name: "file_import",
       description: "Import a file from disk into the document. A 3D model (.glb, .gltf, .obj, .stl, .ply, .fbx) \
-        adds its meshes as new objects, with materials, embedded textures and the node hierarchy (as groups) where \
-        the format has them, as one undo step; the new objects are selected. Only the one file is read: an .obj \
-        comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
+        adds its meshes as new objects, with materials, embedded textures and the node hierarchy where the format \
+        has them (nodes become groups or parent objects, see hierarchy), as one undo step; the new objects are \
+        selected. Only the one file is read: an .obj comes in without its .mtl (materials are created by name with default values), and a .gltf must be \
         self-contained (use .glb otherwise). Triangle formats arrive as triangle meshes; FBX files are converted \
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
         material_update { id, maps: { baseColor: textureId } }. Files up to 192 MB. Returns the ids and names of \
@@ -195,6 +218,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "type": "string",
             "description": "Absolute path of the file to import: .glb, .gltf, .obj, .stl, .ply, .fbx, or an image (.png, .jpg, .jpeg, .webp)."
           },
+          "hierarchy": hierarchy_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -239,6 +263,7 @@ pub fn native_tools() -> Vec<NativeTool> {
             "default": true,
             "description": "Reuse materials of the document that are equal to imported ones (same name and values) instead of adding copies."
           },
+          "hierarchy": hierarchy_schema(),
           "documentId": document_id_schema()
         },
         "required": ["path"],
@@ -586,6 +611,23 @@ fn opt_bool(map: &Map<String, Value>, key: &str) -> Result<Option<bool>, String>
   }
 }
 
+/// An optional list of non-empty strings: absent or null is None.
+fn opt_str_list(map: &Map<String, Value>, key: &str) -> Result<Option<Vec<String>>, String> {
+  match map.get(key) {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::Array(items)) if items.is_empty() => Err(format!("\"{key}\" must be a list of non-empty strings (at least one)")),
+    Some(Value::Array(items)) => items
+      .iter()
+      .map(|item| match item {
+        Value::String(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
+        _ => Err(format!("\"{key}\" must be a list of non-empty strings")),
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(Some),
+    Some(_) => Err(format!("\"{key}\" must be a list of non-empty strings")),
+  }
+}
+
 fn is_vec3(value: &Value) -> bool {
   value.as_array().is_some_and(|items| items.len() == 3 && items.iter().all(Value::is_number))
 }
@@ -701,12 +743,14 @@ struct ExportArgs<'a> {
   path: &'a str,
   format: String,
   selection_only: bool,
+  animations: Option<bool>,
+  clips: Option<Vec<String>>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ExportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_export", &["path", "selectionOnly", "documentId"])?;
+    let map = object(args, "file_export", &["path", "selectionOnly", "animations", "clips", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -725,8 +769,30 @@ impl<'a> ExportArgs<'a> {
       path,
       format,
       selection_only: opt_bool(map, "selectionOnly")?.unwrap_or(false),
+      animations: opt_bool(map, "animations")?,
+      clips: opt_str_list(map, "clips")?,
       document_id: opt_str(map, "documentId")?,
     })
+  }
+}
+
+/// What the nodes of a glTF file become (`importHierarchies` in src/core/types.ts).
+const HIERARCHIES: [&str; 3] = ["auto", "objects", "groups"];
+
+fn hierarchy_schema() -> Value {
+  json!({
+    "type": "string",
+    "enum": HIERARCHIES,
+    "default": "auto",
+    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups."
+  })
+}
+
+fn opt_hierarchy(map: &Map<String, Value>) -> Result<Option<&str>, String> {
+  match map.get("hierarchy") {
+    None | Some(Value::Null) => Ok(None),
+    Some(Value::String(value)) if HIERARCHIES.contains(&value.as_str()) => Ok(Some(value)),
+    Some(_) => Err("\"hierarchy\" must be \"auto\", \"objects\" or \"groups\"".into()),
   }
 }
 
@@ -734,12 +800,13 @@ struct ImportArgs<'a> {
   path: &'a str,
   format: String,
   is_image: bool,
+  hierarchy: Option<&'a str>,
   document_id: Option<&'a str>,
 }
 
 impl<'a> ImportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    let map = object(args, "file_import", &["path", "documentId"])?;
+    let map = object(args, "file_import", &["path", "hierarchy", "documentId"])?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
     let format = files::extension(path);
@@ -755,7 +822,7 @@ impl<'a> ImportArgs<'a> {
       };
       return Err(format!("Cannot import .{format} files. Supported import formats: {IMPORT_FORMATS}.{hint}"));
     }
-    Ok(Self { path, format, is_image, document_id: opt_str(map, "documentId")? })
+    Ok(Self { path, format, is_image, hierarchy: opt_hierarchy(map)?, document_id: opt_str(map, "documentId")? })
   }
 }
 
@@ -769,7 +836,8 @@ struct PlaceArgs<'a> {
 
 impl<'a> PlaceArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
-    const KEYS: [&str; 8] = ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "documentId"];
+    const KEYS: [&str; 9] =
+      ["path", "position", "rotation", "scale", "groupId", "name", "reuseMaterials", "hierarchy", "documentId"];
     let map = object(args, "scene_place_model", &KEYS)?;
     let path = req_str(map, "path")?;
     require_absolute(path)?;
@@ -822,6 +890,9 @@ impl<'a> PlaceArgs<'a> {
     placement.insert("groupName".into(), json!(name));
     if let Some(reuse) = opt_bool(map, "reuseMaterials")? {
       placement.insert("reuseMaterials".into(), json!(reuse));
+    }
+    if let Some(hierarchy) = opt_hierarchy(map)? {
+      placement.insert("hierarchy".into(), json!(hierarchy));
     }
     Ok(Self { path, format, placement, document_id: opt_str(map, "documentId")? })
   }
@@ -1034,7 +1105,7 @@ async fn finish_open<F: Frontend>(frontend: &F, path: &str, locked: Option<bool>
 }
 
 async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ExportArgs { path, format, selection_only, document_id } = ExportArgs::parse(args)?;
+  let ExportArgs { path, format, selection_only, animations, clips, document_id } = ExportArgs::parse(args)?;
 
   // A Minecraft model may be open as a document. Which one is exported is fixed now: the visible tab may change.
   let active = match document_id {
@@ -1042,7 +1113,13 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     _ => None,
   };
   let document_id = document_id.or(active.as_deref());
-  let params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
+  let mut params = json!({ "format": format, "selectionOnly": selection_only, "name": file_stem(path) });
+  if let Some(animations) = animations {
+    params["animations"] = json!(animations);
+  }
+  if let Some(clips) = clips {
+    params["clips"] = json!(clips);
+  }
   let exported = frontend.call("export.file", with_document(params, document_id), FILE_TIMEOUT).await?;
   if format == "json" {
     before_write(frontend, path).await?;
@@ -1085,6 +1162,10 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     "files": written,
     "selectionOnly": selection_only
   });
+  // What the file could not hold (e.g. an animation in a format that has none).
+  if let Some(warnings) = exported.get("warnings").filter(|list| list.as_array().is_some_and(|items| !items.is_empty())) {
+    result["warnings"] = warnings.clone();
+  }
   if format == "json" {
     add_replaced(&mut result, files_replaced(frontend, path, document_id).await);
   }
@@ -1092,7 +1173,7 @@ async fn file_export<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
 }
 
 async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, String> {
-  let ImportArgs { path, format, is_image, document_id } = ImportArgs::parse(args)?;
+  let ImportArgs { path, format, is_image, hierarchy, document_id } = ImportArgs::parse(args)?;
   let bytes = files::read_bytes_limited(path).await?;
   if bytes.is_empty() {
     return Err(format!("\"{path}\" is empty"));
@@ -1111,7 +1192,10 @@ async fn file_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Value, S
     let texture = frontend.call("texture.add", with_document(params, document_id), FILE_TIMEOUT).await?;
     json!({ "texture": texture, "width": width, "height": height })
   } else {
-    let params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
+    let mut params = json!({ "format": format, "name": file_name(path), "base64": files::encode_base64(&bytes) });
+    if let Some(hierarchy) = hierarchy {
+      params["hierarchy"] = json!(hierarchy);
+    }
     frontend.call("import.file", with_document(params, document_id), FILE_TIMEOUT).await?
   };
 

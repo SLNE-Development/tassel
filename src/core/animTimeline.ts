@@ -2,6 +2,7 @@
 // which the value changes, and the spans in which the object is shown or hidden. DOM-free, pure.
 import { animatedObjectIds, holdsBefore } from './animation';
 import { visibilitySpans } from './animVisibility';
+import { localOf } from './hierarchy';
 import { own } from './state';
 import type { Animation, DocState, Key, ObjectTrack, Vec3 } from './types';
 
@@ -72,7 +73,7 @@ export function animationTimeline(state: DocState, from: number, to: number, ids
     for (const channel of ['position', 'rotation', 'scale'] as const) {
       const keys = track[channel];
       if (!keys || keys.length === 0) continue;
-      const moving = movingRanges(keys, object.transform[channel], holdsBefore(track, channel), from, to);
+      const moving = movingRanges(keys, localOf(state, object)[channel], holdsBefore(track, channel), from, to);
       if (moving.length > 0) changes = true;
       entry.channels[channel] = { keys: keys.length, firstFrame: keys[0].frame, lastFrame: keys[keys.length - 1].frame, moving };
     }
