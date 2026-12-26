@@ -38,6 +38,14 @@ export function releasedKeyDrag(moved: KeyMove | null, cameraRow: string, docs: 
 }
 
 /**
+ * What to show when the queued key move failed: the `gone` text if the document it was pressed in was closed
+ * while the move waited in the command queue, else the error itself.
+ */
+export function failedKeyDrag(error: unknown, documentId: string, docs: Readonly<Record<string, unknown>>, gone: string): unknown {
+  return Object.hasOwn(docs, documentId) ? error : new Error(gone);
+}
+
+/**
  * The `anim.move_key` call for a finished drag. The document is the one the key was pressed in, not the
  * one that is active at release, so the move cannot land in another document after a tab switch.
  */

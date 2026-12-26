@@ -18,8 +18,7 @@ import {
   type Object3D,
 } from 'three/webgpu';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BVH_TRIANGLES, nearestHit, perFrame, treeFor } from './paintRaycast';
-import { firstShownBeforeTarget } from './weightPaintView';
+import { BVH_TRIANGLES, firstShownBeforeTarget, nearestHit, perFrame, treeFor } from './paintRaycast';
 
 afterEach(() => vi.restoreAllMocks());
 

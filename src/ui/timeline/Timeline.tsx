@@ -24,7 +24,7 @@ import { notifyError } from '../toast';
 import { ClipBar } from './ClipBar';
 import { boneRowId, boneTrackOf, parseBoneRow } from './boneRows';
 import { toggleLoop } from './clipActions';
-import { keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
+import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
 import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
@@ -361,7 +361,7 @@ function Tracks() {
         useTimeline.setState({ selectedKey: pickKey(moved.row, moved.to, pressedIn) });
         setFrame(moved.to, pressedIn);
       })
-      .catch(notifyError);
+      .catch((error) => notifyError(failedKeyDrag(error, pressedIn, useApp.getState().docs, getT().viewportNotices.keyDragGone)));
   };
 
   const firstRow = Math.floor(scrollTop / ROW_HEIGHT);
