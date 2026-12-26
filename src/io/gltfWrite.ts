@@ -28,20 +28,6 @@ const ELEMENT_ARRAY_BUFFER = 34963;
 const SMOOTH_SAMPLER: Json = { magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 };
 const PIXEL_SAMPLER: Json = { magFilter: 9728, minFilter: 9728, wrapS: 33071, wrapT: 33071 };
 
-/** Which nodes have a world matrix with a negative determinant (an odd number of negative scales from the root down), by node object. */
-function mirroredNodes(plan: NodePlan): Map<Json, boolean> {
-  const mirrored = new Map<Json, boolean>();
-  const visit = (index: number, above: boolean) => {
-    const node = plan.nodes[index];
-    const scale = (node.scale as number[] | undefined) ?? [1, 1, 1];
-    const own = scale[0] * scale[1] * scale[2] < 0;
-    mirrored.set(node, above !== own);
-    for (const child of (node.children as number[] | undefined) ?? []) visit(child, above !== own);
-  };
-  for (const root of plan.roots) visit(root, false);
-  return mirrored;
-}
-
 /** Collects the binary buffer and the bufferViews / accessors that point into it. */
 class Buffer {
   private parts: Uint8Array[] = [];
@@ -217,15 +203,13 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   const meshIds = new Map<object, number>();
   const idOf = (key: object) => meshIds.get(key) ?? (meshIds.set(key, meshIds.size), meshIds.size - 1);
   /** One glTF mesh for the items of one object, a primitive per item. */
-  async function addMesh(parts: readonly ExportItem[], nodeName: string, joints = 0, mirrored = false): Promise<number> {
+  async function addMesh(parts: readonly ExportItem[], nodeName: string, joints = 0): Promise<number> {
     const used: number[] = [];
     for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
-    // A mirrored node writes the tangents turned (see `addPrimitive`): such a mesh is not shared with an unmirrored one.
-    const turned = parts.map((part, i) => mirrored && wantsTangents(part, used[i]));
-    const key = parts.map((part, i) => `${idOf(part.mesh)}:${shadingKey(part.shading)}:${used[i]}${turned[i] ? ':m' : ''}`).join();
+    const key = parts.map((part, i) => `${idOf(part.mesh)}:${shadingKey(part.shading)}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;
-    const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints, turned[i]));
+    const primitives = parts.map((part, i) => addPrimitive(part, used[i], joints));
     const name = plan.names.mesh(nodeName, primitives.length);
     const index = meshes.push({ name, primitives, ...(name === nodeName ? {} : { extras: { tessel: { name: nodeName } } }) }) - 1;
     meshIndex.set(key, index);
@@ -234,22 +218,20 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   /** Tangents are only of use to a primitive whose material has a normal texture, and only with UVs. */
   const wantsTangents = (item: ExportItem, material: number) => item.mesh.uvs !== undefined && materials[material].normalTexture !== undefined;
   /**
-   * `turned`: the node of the mesh mirrors (negative determinant of its world matrix). Viewers then flip the faces but
-   * compute the bitangent as `cross(N, T) * w` from the transformed normal and tangent, which a mirror turns round: w is
-   * negated so that the bitangent keeps pointing to +v there.
+   * TANGENT is a property of the mesh: xyz and the handedness w are MikkTSpace's, in the space of the mesh, with
+   * bitangent = cross(normal, tangent) * w as the glTF spec says. They do not depend on the node (several nodes can share
+   * the mesh), so a node that mirrors does not change them: engines apply the sign of the determinant themselves. Viewers
+   * that build the bitangent from world-space vectors without that term (three.js GLTFLoader) show a mirrored node with an
+   * inverted bitangent; that is a limitation of those viewers.
    */
-  function addPrimitive(item: ExportItem, material: number, joints: number, turned = false): Json {
+  function addPrimitive(item: ExportItem, material: number, joints: number): Json {
     const tangents = wantsTangents(item, material);
     const tris = indexedTriangles(item.mesh, item.shading, item.skin, { tangents });
     const attributes: Json = {
       POSITION: buffer.accessor(tris.positions, 'VEC3', ARRAY_BUFFER, true),
       NORMAL: buffer.accessor(tris.normals, 'VEC3', ARRAY_BUFFER),
     };
-    if (tris.tangents) {
-      const t = turned ? tris.tangents.slice() : tris.tangents;
-      if (turned) for (let i = 3; i < t.length; i += 4) t[i] = -t[i];
-      attributes.TANGENT = buffer.accessor(t, 'VEC4', ARRAY_BUFFER);
-    }
+    if (tris.tangents) attributes.TANGENT = buffer.accessor(tris.tangents, 'VEC4', ARRAY_BUFFER);
     if (tris.uvs) {
       const uvs = new Float32Array(tris.uvs);
       for (let i = 1; i < uvs.length; i += 2) uvs[i] = 1 - uvs[i];
@@ -278,10 +260,8 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   }
 
   // --- Nodes: groups, objects and their parents (gltfNodes.ts) -----------------------------------
-  const mirroring = mirroredNodes(plan);
   for (const { node, parts, name, skin } of plan.meshes) {
-    // A skinned mesh is written in the space of its armature, mirroring included (see gltfSkin.ts): nothing turns it later.
-    node.mesh = await addMesh(parts, name, skin === undefined ? 0 : plan.skins[skin].joints.length, skin === undefined && mirroring.get(node) === true);
+    node.mesh = await addMesh(parts, name, skin === undefined ? 0 : plan.skins[skin].joints.length);
     if (skin !== undefined) node.skin = skin;
   }
   // One skin per armature: the joints and their inverse bind matrices (gltfSkin.ts).

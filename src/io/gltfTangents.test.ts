@@ -1,6 +1,7 @@
 // glTF TANGENT (issue 165): written for primitives whose material has a normal texture and whose mesh has UVs.
-// The files are also loaded with three's GLTFLoader and the bitangent a viewer computes (cross(N, T) * w, from the
-// transformed normal and tangent) is compared with where +v really points in the world.
+// TANGENT is the mesh-space MikkTSpace tangent (the node does not change it). The files are also loaded with three's
+// GLTFLoader and the bitangent a viewer computes (cross(N, T) * w in world space) is compared with where +v points
+// for nodes that do not mirror (three.js shows a mirrored node with an inverted bitangent: a limitation of the viewer).
 import { Matrix3, Matrix4, Vector3, type Mesh, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +11,7 @@ import type { PolyMesh } from '../core/types';
 import { fromBase64 } from './bytes';
 import { createExporter, createImporter } from './index';
 import type { ImageOps } from './imageOps';
+import { triangulate } from '../core/mesh/polymesh';
 import { polygonExtra } from './polygons';
 import { indexedTriangles } from './scene';
 
@@ -209,17 +211,14 @@ async function loaded(t: TestApp): Promise<ReturnType<typeof frames>> {
   return frames(gltf.scene);
 }
 
-describe('tangents of mirrored and rotated objects, as a viewer builds the bitangent', () => {
-  it('B = cross(N, T) * w points to +v for plain, rotated, scaled and mirrored objects', async () => {
+describe('tangents of rotated and mirrored objects', () => {
+  it('a viewer that builds B = cross(N, T) * w in world space gets +v for plain, rotated, stretched and doubly mirrored objects', async () => {
     const t = app();
     const mapped = await material(t, true);
     const objects: [string, Record<string, unknown>][] = [
       ['plain', {}],
       ['rotated', { rotation: [35, 20, 60] }],
       ['stretched', { scale: [3, 0.5, 1] }],
-      ['mirrored x', { scale: [-1, 1, 1] }],
-      ['mirrored y', { scale: [1, -1, 1] }],
-      ['mirrored z and rotated', { scale: [1, 1, -2], rotation: [10, 50, 20] }],
       ['mirrored twice', { scale: [-1, -1, 1] }],
     ];
     for (const [i, [name, transform]] of objects.entries()) {
@@ -231,36 +230,48 @@ describe('tangents of mirrored and rotated objects, as a viewer builds the bitan
     for (const { name, viewer, truth } of all) expect(viewer.dot(truth), name).toBeGreaterThan(0.999);
   });
 
-  it('stays right below a mirrored parent, with and without a mirror of its own', async () => {
+  it('mirrored nodes carry the mesh-space tangent of the mesh, the same as unmirrored ones (the node does not change it)', async () => {
     const t = app();
     const mapped = await material(t, true);
+    const objects: [string, Record<string, unknown>][] = [
+      ['plain', {}],
+      ['mirrored x', { scale: [-1, 1, 1] }],
+      ['mirrored y', { scale: [1, -1, 1] }],
+      ['mirrored z and rotated', { scale: [1, 1, -2], rotation: [10, 50, 20] }],
+    ];
+    const ids: string[] = [];
+    for (const [i, [name, transform]] of objects.entries()) {
+      const id = await addQuad(t, name, mapped);
+      ids.push(id);
+      await t.run('scene.set_transform', { items: [{ id, position: [i * 3, 0, 0], ...transform }] });
+    }
+    // Below a mirrored parent, with and without a mirror of its own.
     const parent = (await t.run('scene.add_empty', { name: 'Mirror' })).id;
-    await t.run('scene.set_transform', { items: [{ id: parent, scale: [-1, 1, 1], position: [0, 0, 0] }] });
-    const a = await addQuad(t, 'child', mapped);
-    const b = await addQuad(t, 'mirrored child', mapped);
-    await t.run('scene.set_transform', { items: [{ id: a, position: [3, 0, 0] }, { id: b, position: [6, 0, 0], scale: [1, -1, 1] }] });
-    await t.run('scene.set_parent', { ids: [a, b], parentObjectId: parent });
-    const all = await loaded(t);
-    expect(all.map((f) => f.name).sort()).toEqual(['child', 'mirrored_child']);
-    for (const { name, viewer, truth } of all) expect(viewer.dot(truth), name).toBeGreaterThan(0.999);
+    await t.run('scene.set_transform', { items: [{ id: parent, scale: [-1, 1, 1], position: [0, 3, 0] }] });
+    const child = await addQuad(t, 'child', mapped);
+    await t.run('scene.set_parent', { ids: [child], parentObjectId: parent });
+    ids.push(child);
+    const glb = await exportGlb(t);
+    expect(glb.json.nodes.some((n: any) => n.scale?.some((x: number) => x < 0))).toBe(true);
+    expect(glb.json.meshes).toHaveLength(ids.length);
+    glb.json.meshes.forEach((mesh: any, i: number) => {
+      const { data } = glb.read(mesh.primitives[0].attributes.TANGENT);
+      // The mesh's own MikkTSpace tangents (u along +x, v up, normal +z): T = +x, w = +1, whatever the node does.
+      const own = triangulate(t.state().objects[ids[i]].mesh, false, { tangents: true }).tangents!;
+      expect([...data.subarray(0, 4)], mesh.name).toEqual([...own.subarray(0, 4)]);
+      for (let v = 0; v < data.length / 4; v++) expect([...data.subarray(v * 4, v * 4 + 4)], `${mesh.name} ${v}`).toEqual([1, 0, 0, 1]);
+    });
   });
 
-  it('writes w = -1 for a mirror and does not share the mesh of a duplicate with the plain one', async () => {
+  it('two mirrored duplicates and a plain one share one mesh', async () => {
     const t = app();
     const mapped = await material(t, true);
     const id = await addQuad(t, 'Quad', mapped);
-    const [copy] = (await t.run('scene.duplicate_objects', { ids: [id], offset: [3, 0, 0] })).objects.map((o: { id: string }) => o.id);
-    await t.run('scene.set_transform', { items: [{ id: copy, scale: [-1, 1, 1] }] });
+    const copies = (await t.run('scene.duplicate_objects', { ids: [id, id], offset: [3, 0, 0] })).objects.map((o: { id: string }) => o.id);
+    await t.run('scene.set_transform', { items: copies.map((c: string, i: number) => ({ id: c, scale: [-1, 1, 1], position: [3 * (i + 1), 0, 0] })) });
     const glb = await exportGlb(t);
-    expect(glb.json.meshes).toHaveLength(2);
-    const w = glb.json.meshes.map((m: any) => glb.read(m.primitives[0].attributes.TANGENT).data[3]);
-    expect(w.sort()).toEqual([-1, 1]);
-    // Two plain duplicates still share one mesh (and a mirrored pair too).
-    const t2 = app();
-    const map2 = await material(t2, true);
-    const first = await addQuad(t2, 'Quad', map2);
-    await t2.run('scene.duplicate_objects', { ids: [first], offset: [3, 0, 0] });
-    expect((await exportGlb(t2)).json.meshes).toHaveLength(1);
+    expect(glb.json.nodes.filter((n: any) => n.mesh !== undefined)).toHaveLength(copies.length + 1);
+    expect(glb.json.meshes).toHaveLength(1);
   });
 });
 
@@ -300,7 +311,8 @@ describe('importing a file with TANGENT', () => {
     const mapped = await material(t, true);
     const quad = await addQuad(t, 'Quad', mapped);
     await t.run('scene.set_transform', { items: [{ id: quad, rotation: [0, 0, 30] }] });
-    await addQuad(t, 'Mirrored', mapped);
+    const mirrored = await addQuad(t, 'Mirrored', mapped);
+    await t.run('scene.set_transform', { items: [{ id: mirrored, position: [3, 0, 0], scale: [-1, 1, 1] }] });
     const { text } = await t.run('export.file', { format: 'gltf' });
     const json = JSON.parse(text);
     expect(json.meshes[0].primitives[0].attributes.TANGENT).toBeDefined();
