@@ -7,7 +7,7 @@ import type { EditState, PolyMesh, Texture } from '../../core/types';
 import { notifyError } from '../toast';
 import { facesInRect, pickFace, uvGeometry, type UvGeometry } from './geometry';
 import { MoveDrag } from './moveDrag';
-import { useUvUi, uvObject, type UvBackground } from './uvStore';
+import { mountUvView, useUvUi, uvObject, type UvBackground } from './uvStore';
 
 /** Device pixels per UV unit and the position of UV (0,0); v points up. */
 interface View {
@@ -138,6 +138,8 @@ export class UvView {
   /** Selection commands run one after the other. */
   private queue: Promise<unknown> = Promise.resolve();
 
+  private readonly unmount = mountUvView();
+
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
 
@@ -191,6 +193,7 @@ export class UvView {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.settle);
+    this.unmount();
     for (const dispose of this.disposers) dispose();
   }
 

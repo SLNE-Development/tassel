@@ -20,11 +20,11 @@ const editing = () => selectDocState(useApp.getState()).edit !== null;
 // The Animation and Render work areas have no context of their own: they show the modelling view, so
 // every key of modelling (object, edit, everywhere) works in them the same way.
 export const contexts = {
-  pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
+  pixel: { rank: 7, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },
   // The knife or slide tool of edit mode while it runs: its keys (confirm, cancel, back) beat the keys of edit mode.
-  // Just above the scene tools: both take Escape, and the knife (edit mode) wins when both are on.
-  mesh_tool: { rank: 5.5, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
+  // Just above the scene tools (whole ranks: `bindingScore` multiplies them): both take Escape, and the knife (edit mode) wins when both are on.
+  mesh_tool: { rank: 6, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
   edit: { rank: 4, group: 'mode', active: editing },
   object: { rank: 3, group: 'mode', active: () => !editing() },
   paint: { rank: 2, group: 'workspace', active: () => workspace() === 'paint' },

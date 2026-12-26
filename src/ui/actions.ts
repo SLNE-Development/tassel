@@ -62,6 +62,8 @@ export interface Action {
    * the focus (the settings of a tool leave the tool with Escape too).
    */
   fieldsWithin?: string;
+  /** Its Escape key works with any modifier held too (Shift+Escape cancels a stroke as well); other keys are exact. */
+  escapeWithModifiers?: boolean;
   /**
    * A hold action: it acts for as long as its key is down (`start` on the key down, `stop` on the key up, the window
    * losing the focus or a dialog opening) and never runs as a one-shot. Its keys are matched on the physical key and
@@ -573,7 +575,7 @@ function buildBindings(overrides: KeymapOverrides) {
       ? [...(defaultKeys(action.id, action.keys) ?? []), ...(defaultKeys(action.id, action.editKeys) ?? [])].map((k) => normalizeCombo(k).toLowerCase())
       : null;
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) =>
-      (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.includes(normalizeCombo(k).toLowerCase()) }));
+      (keys ?? []).map((k) => ({ combo: parseCombo(k), loose: !!action.escapeWithModifiers && normalizeCombo(k) === 'Escape', action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.includes(normalizeCombo(k).toLowerCase()) }));
     return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
@@ -648,12 +650,10 @@ function altCodeMatch(comboKey: string, event: KeyEvent): boolean {
 }
 
 /** Whether a key press is this combo (modifiers and key), whatever action it belongs to. */
-function comboFits(combo: Combo, event: KeyEvent): boolean {
+function comboFits(combo: Combo, event: KeyEvent, anyModifiers = false): boolean {
   const code = event.code.toLowerCase();
   return (
-    combo.ctrl === (event.ctrlKey || event.metaKey) &&
-    (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
-    combo.alt === event.altKey &&
+    (anyModifiers || (combo.ctrl === (event.ctrlKey || event.metaKey) && (isSymbol(combo.key) || combo.shift === event.shiftKey) && combo.alt === event.altKey)) &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
     (combo.key.startsWith('numpad') ? combo.key === code : !code.startsWith('numpad') && (combo.key === event.key.toLowerCase() || altCodeMatch(combo.key, event)))
   );
@@ -667,15 +667,19 @@ function comboFits(combo: Combo, event: KeyEvent): boolean {
  */
 export function matchesAction(event: KeyEvent, id: string): boolean {
   const action = findAction(id);
-  return !!action && !action.hold && isAllowedHere(action) && bindings.some((b) => b.action.id === id && comboFits(b.combo, event));
+  return !!action && !action.hold && isAllowedHere(action) && bindings.some((b) => b.action.id === id && comboFits(b.combo, event, b.loose));
 }
 
 /** The action bound to a key event, or to a mouse or wheel trigger of the same shape, if any. */
 export function matchShortcut(event: KeyEvent): Action | undefined {
+  return oneShot(event)?.action;
+}
+
+/** The binding of the one-shot action a key press runs. Hold actions have a path of their own (`matchHold`). */
+function oneShot(event: KeyEvent) {
   const mode: Mode = inEditMode() ? 'edit' : 'object';
-  // Hold actions have a path of their own (`matchHold`): a key press never runs them.
-  const fits = ({ combo, action }: (typeof bindings)[number]) => !action.hold && isAllowedHere(action) && (action.available?.() ?? true) && comboFits(combo, event);
-  return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)))?.action;
+  const fits = ({ combo, loose, action }: (typeof bindings)[number]) => !action.hold && isAllowedHere(action) && (action.available?.() ?? true) && comboFits(combo, event, loose);
+  return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)));
 }
 
 // --- Hold keys -------------------------------------------------------------------------------
@@ -719,5 +723,10 @@ export function matchHold(event: HoldEvent): { action: Action; modifier?: HoldMo
   const fits = ({ combo, action, contexts: ids }: (typeof bindings)[number]) =>
     !!action.hold && isAllowedHere(action) && (action.available?.() ?? true) && ids.some((id) => contexts[id].active()) && holdFits(combo, event);
   const found = best(bindings.filter(fits));
-  return found && { action: found.action, modifier: modifierKeys[found.combo.key] };
+  if (!found) return undefined;
+  // A one-shot action that is stronger on the same key keeps it (the shortcut list ranks holds like every other action):
+  // a hold the user put on G does not take Move away in edit mode, but a user key beats a default one as always.
+  const shot = oneShot(event);
+  if (shot && bindingScore(shot.contexts, shot.assigned) > bindingScore(found.contexts, found.assigned)) return undefined;
+  return { action: found.action, modifier: modifierKeys[found.combo.key] };
 }

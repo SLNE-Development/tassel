@@ -7,6 +7,7 @@ export const shortcutsEn: typeof shortcutsDe = {
     middle: 'The middle button moves the camera (settings: Navigation).',
     right: 'The right button moves the camera (settings: Navigation).',
     wheel: 'The wheel zooms. Hold Ctrl, Shift or Alt with it.',
+    hold: 'A hold action needs a key that stays down. Press a key on the keyboard.',
   },
   page: {
     search: 'Search an action or press a key',

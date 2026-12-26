@@ -56,6 +56,7 @@ export function sceneActions(action: ActionFactory): Action[] {
       title: (t) => t.shortcuts.keyActions.leaveTool,
       group: 'tool',
       keys: ['Escape'],
+      escapeWithModifiers: true,
       hidden: true,
       fieldsWithin: SCENE_TOOL_PANEL,
       available: () => useSceneUi.getState().tool !== null,

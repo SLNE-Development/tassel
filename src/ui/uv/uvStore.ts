@@ -31,6 +31,20 @@ export const useUvUi = create<UvUiState>(() => ({
   dropped: {},
 }));
 
+let mountedViews = 0;
+
+/** The UV view (not the cuboid UV editor of Minecraft documents) is on screen: the zoom actions are offered. Returns the unmount. */
+export function mountUvView(): () => void {
+  mountedViews++;
+  let done = false;
+  return () => {
+    if (!done) mountedViews--;
+    done = true;
+  };
+}
+
+export const uvViewMounted = (): boolean => mountedViews > 0;
+
 /** The object whose UVs the editor shows: the one being edited, else the active one. */
 export function uvObject(state: DocState): SceneObject | undefined {
   const id = state.edit?.objectId ?? state.activeId;

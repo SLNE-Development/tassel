@@ -4,7 +4,7 @@ import { getT, type Dictionary } from '../../i18n';
 import type { Action } from '../actions';
 import { runOp } from '../live';
 import { notifyInfo } from '../toast';
-import { pointer, useUvUi, uvObject } from './uvStore';
+import { pointer, useUvUi, uvObject, uvViewMounted } from './uvStore';
 
 type Text = (t: Dictionary) => string;
 type Define = (action: Omit<Action, 'title' | 'group'> & { title: Text; group: 'uv' }) => Action;
@@ -70,7 +70,8 @@ export const uvActions = (action: Define): Action[] => [
       group: 'uv',
       keys: direction === 1 ? ['+', 'NumpadAdd'] : ['-', 'NumpadSubtract'],
       hidden: true,
-      available: () => useApp.getState().workspace === 'uv',
+      // Only where the UV view is on screen (a Minecraft document shows the cuboid UV editor, which has no such zoom).
+      available: () => useApp.getState().workspace === 'uv' && uvViewMounted(),
       run: () => useUvUi.setState((s) => ({ zoomRequests: { count: s.zoomRequests.count + 1, direction } })),
     }),
   ),

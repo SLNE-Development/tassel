@@ -4,6 +4,7 @@
 import { MINECRAFT_ONLY } from '../../core/formats';
 import type { Dictionary } from '../../i18n';
 import type { Action } from '../actions';
+import { pixelEditorControl } from '../pixel/pixelEditorControl';
 import { holdFlag } from './holds';
 
 type Text = (t: Dictionary) => string;
@@ -20,7 +21,7 @@ export const HOLD_SNAP_FINER = 'hold.snap_finer';
  * as it is held (see viewport/snapping.ts): it snaps when snapping is off and frees the gizmo when it is on.
  */
 export const holdActions = (action: Define): Action[] => [
-  action({ id: HOLD_PIXEL_PAN, title: (t) => t.shortcuts.keyActions.pixelPan, group: 'paint', keys: [' '], formats: MINECRAFT_ONLY, hold: holdFlag(HOLD_PIXEL_PAN), hidden: true, run: () => undefined }),
+  action({ id: HOLD_PIXEL_PAN, title: (t) => t.shortcuts.keyActions.pixelPan, group: 'paint', keys: [' '], formats: MINECRAFT_ONLY, hold: holdFlag(HOLD_PIXEL_PAN), hidden: true, available: () => !!pixelEditorControl()?.hovered(), run: () => undefined }),
   action({ id: HOLD_SNAP_FINE, title: (t) => t.shortcuts.keyActions.snapFine, group: 'view', keys: ['Shift'], hold: holdFlag(HOLD_SNAP_FINE), hidden: true, run: () => undefined }),
   action({ id: HOLD_SNAP_FINER, title: (t) => t.shortcuts.keyActions.snapFiner, group: 'view', keys: ['Ctrl'], hold: holdFlag(HOLD_SNAP_FINER), hidden: true, run: () => undefined }),
 ];

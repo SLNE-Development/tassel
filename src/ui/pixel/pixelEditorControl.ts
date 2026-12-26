@@ -4,6 +4,8 @@
 export interface PixelEditorControl {
   zoomBy(direction: 1 | -1): void;
   fit(): void;
+  /** The pointer is over the editor: Space pans only there (elsewhere it is the timeline's play key). */
+  hovered(): boolean;
   /** A brush stroke is in progress (the pointer is down and painting). */
   stroking(): boolean;
   /** Takes the stroke back, as if it had not been painted. */

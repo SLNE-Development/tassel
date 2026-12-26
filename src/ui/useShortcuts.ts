@@ -156,10 +156,11 @@ type HoldKeyEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' |
  * its default then, a lone modifier has none). A lone modifier is no typing, so it also works while a field has the focus;
  * a modal dialog stops every hold.
  */
-export function holdKeyDown(event: HoldKeyEvent, target: TargetLike | null, env: ShortcutEnv): { took: boolean; modifier: boolean } {
+export function holdKeyDown(event: HoldKeyEvent, target: TargetLike | null, env: () => ShortcutEnv): { took: boolean; modifier: boolean } {
   const hold = matchHold(event);
+  // The environment (DOM queries) is only read for a key that is a hold's.
   if (!hold) return { took: false, modifier: false };
-  if (shortcutBlocked(hold.action, event, hold.modifier ? null : target, env)) return { took: false, modifier: false };
+  if (shortcutBlocked(hold.action, event, hold.modifier ? null : target, env())) return { took: false, modifier: false };
   startHold(hold.action as HoldAction, physicalKeyOf(event), hold.modifier);
   return { took: true, modifier: hold.modifier !== undefined };
 }
@@ -198,8 +199,10 @@ export function useShortcuts(): void {
         // A modifier that went up unseen (the window was behind) ends its hold with the next key of any kind.
         syncModifierHolds(event);
         if (event.defaultPrevented || event.isComposing) return;
-        const env = currentEnv(tracker);
-        const hold = holdKeyDown(event, event.target instanceof Element ? event.target : null, { ...env, modalOpen: env.modalOpen || uiDialogOpen() });
+        const hold = holdKeyDown(event, event.target instanceof Element ? event.target : null, () => {
+          const env = currentEnv(tracker);
+          return { ...env, modalOpen: env.modalOpen || uiDialogOpen() };
+        });
         if (hold.took) {
           // A plain key (Space) keeps its browser default (scrolling, pressing a button) from; a modifier has none.
           if (!hold.modifier) event.preventDefault();

@@ -27,6 +27,7 @@ let kit: {
   createAppState: (typeof import('../../core/state'))['createAppState'];
   cuboid: typeof import('../uv/cuboidUv');
   ids: typeof import('./holdActions');
+  pixel: typeof import('../pixel/pixelEditorControl');
 };
 
 beforeAll(async () => {
@@ -41,6 +42,7 @@ beforeAll(async () => {
     createAppState: (await import('../../core/state')).createAppState,
     cuboid: await import('../uv/cuboidUv'),
     ids: await import('./holdActions'),
+    pixel: await import('../pixel/pixelEditorControl'),
   };
 }, 60_000);
 
@@ -51,15 +53,22 @@ function situation(format: 'free' | 'minecraft_java', workspace: 'modeling' | 'p
   kit.useApp.setState({ ...app, workspace, docs: { [doc.id]: { ...doc, state: { ...doc.state, ...(format === 'free' ? {} : { format }) } } } }, true);
 }
 
-const down = (event: ReturnType<typeof keyEvent>, target: typeof inInput | null = null, env = idle) => kit.shortcuts.holdKeyDown(event, target, env);
+const down = (event: ReturnType<typeof keyEvent>, target: typeof inInput | null = null, env = idle) => kit.shortcuts.holdKeyDown(event, target, () => env);
+
+// The pixel editor on screen, with the pointer over it or not.
+let pointerOver = true;
+let unregisterEditor = () => {};
 
 beforeEach(() => {
   kit.keymap.resetKeymap();
   kit.holds.stopAllHolds();
   situation('minecraft_java', 'paint');
+  pointerOver = true;
+  unregisterEditor = kit.pixel.registerPixelEditor({ hovered: () => pointerOver, zoomBy: () => {}, fit: () => {}, stroking: () => false, cancelStroke: () => {} });
 });
 
 afterEach(() => {
+  unregisterEditor();
   kit.actions.setLayoutMap(null);
   kit.holds.stopAllHolds();
 });
@@ -125,6 +134,32 @@ describe('the lifecycle of a hold', () => {
     expect(down(space()).took).toBe(false);
     situation('minecraft_java', 'paint');
     expect(down(space()).took).toBe(true);
+  });
+
+  it('pans only while the pointer is over the pixel editor, so Space stays free elsewhere', () => {
+    pointerOver = false;
+    expect(down(space()).took).toBe(false);
+    unregisterEditor();
+    pointerOver = true;
+    // No editor on screen at all.
+    expect(down(space()).took).toBe(false);
+  });
+
+  it('does not take a key from a stronger one-shot action, and does from a weaker one', () => {
+    // "B" is the brush of the pixel editor (context pixel, the strongest). A hold on the everywhere context does not take it.
+    kit.keymap.setActionKeys('hold.snap_fine', ['B']);
+    expect(kit.actions.matchShortcut(keyEvent('b', 'KeyB'))?.id).toBe('pixel.tool_brush');
+    expect(down(keyEvent('b', 'KeyB')).took).toBe(false);
+    expect(kit.holds.isHeld('hold.snap_fine')).toBe(false);
+    // "G" is Move in every context (default): a key the user gave the hold is stronger, as for every action.
+    situation('free', 'modeling');
+    kit.keymap.setActionKeys('hold.snap_fine', ['G']);
+    expect(kit.actions.matchShortcut(keyEvent('g', 'KeyG'))?.id).not.toBe('hold.snap_fine');
+    expect(down(keyEvent('g', 'KeyG')).took).toBe(true);
+    kit.shortcuts.holdKeyUp(keyEvent('g', 'KeyG'));
+    // A key no one-shot uses starts.
+    kit.keymap.setActionKeys('hold.snap_fine', ['Shift']);
+    expect(down(shift()).took).toBe(true);
   });
 
   it('keeps holding when the context goes away, and ends on the key up', () => {

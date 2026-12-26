@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { press } from './testKit';
 
 // The UI modules read `window` while loading; tests run in node.
@@ -44,6 +44,12 @@ function situation(workspace: 'modeling' | 'uv' | 'paint', format: 'free' | 'min
   kit.useApp.setState({ ...app, workspace, docs: { [doc.id]: { ...doc, state: { ...doc.state, ...(format === 'free' ? {} : { format }) } } } }, true);
 }
 
+let afterUv = () => {};
+afterEach(() => {
+  afterUv();
+  afterUv = () => {};
+});
+
 beforeEach(() => {
   kit.keymap.resetKeymap();
   kit.scene.useSceneUi.setState({ tool: null });
@@ -55,6 +61,16 @@ describe('scene_tool.cancel', () => {
     expect(kit.actions.matchShortcut(press('Escape'))).toBeUndefined();
     kit.scene.useSceneUi.setState({ tool: 'brush' });
     expect(kit.actions.matchShortcut(press('Escape'))?.id).toBe('scene_tool.cancel');
+  });
+
+  it('is Escape with any modifier held too', () => {
+    kit.scene.useSceneUi.setState({ tool: 'brush' });
+    for (const mods of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      expect(kit.actions.matchShortcut(press('Escape', mods))?.id, JSON.stringify(mods)).toBe('scene_tool.cancel');
+    }
+    // Only the Escape key: a user key on another key is exact.
+    kit.keymap.setActionKeys('scene_tool.cancel', ['Q']);
+    expect(kit.actions.matchShortcut(press('Q', { shiftKey: true }))).toBeUndefined();
   });
 
   it('leaves the tool', async () => {
@@ -85,7 +101,18 @@ describe('scene_tool.cancel', () => {
 });
 
 describe('uv.zoom_in and uv.zoom_out', () => {
+  it('are offered only where the UV view is on screen', () => {
+    situation('uv');
+    expect(kit.actions.matchShortcut({ ...press('+'), code: 'Equal' })).toBeUndefined();
+    const unmount = kit.uv.mountUvView();
+    expect(kit.actions.matchShortcut({ ...press('+'), code: 'Equal' })?.id).toBe('uv.zoom_in');
+    unmount();
+    expect(kit.actions.matchShortcut({ ...press('+'), code: 'Equal' })).toBeUndefined();
+  });
+
   it('are + and - (also on the numeric pad) in the UV work area of a free document, and free elsewhere', () => {
+    const unmount = kit.uv.mountUvView();
+    afterUv = unmount;
     situation('uv');
     for (const [key, code, id] of [
       ['+', 'Equal', 'uv.zoom_in'],
@@ -100,6 +127,7 @@ describe('uv.zoom_in and uv.zoom_out', () => {
   });
 
   it('ask the view for one step each', async () => {
+    afterUv = kit.uv.mountUvView();
     situation('uv');
     const before = kit.uv.useUvUi.getState().zoomRequests;
     await kit.actions.runAction('uv.zoom_in');

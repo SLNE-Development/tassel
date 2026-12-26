@@ -33,7 +33,7 @@ describe('shortcuts of the pixel actions', () => {
     useApp.setState({ workspace: 'paint' });
     // Zoom, fit and cancel ask the editor on screen, and cancel needs a stroke: a stand-in editor that is painting.
     const { registerPixelEditor } = await import('./pixelEditorControl');
-    const unregister = registerPixelEditor({ zoomBy: () => {}, fit: () => {}, stroking: () => true, cancelStroke: () => {} });
+    const unregister = registerPixelEditor({ hovered: () => true, zoomBy: () => {}, fit: () => {}, stroking: () => true, cancelStroke: () => {} });
     try {
       // The keys of a focused layer row are the row's own (rowKeys.ts), not global.
       const bound = pixel.filter((a) => !a.id.includes('.layer_row_')).flatMap((a) => (a.keys ?? []).map((k) => [k, a.id] as const));
@@ -50,18 +50,23 @@ describe('shortcuts of the pixel actions', () => {
     const { registerPixelEditor } = await import('./pixelEditorControl');
     expect(resolve('Escape')).toBeUndefined();
     expect(resolve('+')).toBeUndefined();
+    const homeBefore = resolve('Home');
     let stroking = false;
     const calls: string[] = [];
-    const unregister = registerPixelEditor({ zoomBy: (d) => calls.push(`zoom ${d}`), fit: () => calls.push('fit'), stroking: () => stroking, cancelStroke: () => calls.push('cancel') });
+    const unregister = registerPixelEditor({ hovered: () => true, zoomBy: (d) => calls.push(`zoom ${d}`), fit: () => calls.push('fit'), stroking: () => stroking, cancelStroke: () => calls.push('cancel') });
     try {
       expect(resolve('Escape')).toBeUndefined();
       expect(resolve('+')).toBe('pixel.zoom_in');
       expect(resolve('NumpadAdd')).toBe('pixel.zoom_in');
       expect(resolve('-')).toBe('pixel.zoom_out');
       expect(resolve('NumpadSubtract')).toBe('pixel.zoom_out');
-      expect(resolve('Home')).toBe('pixel.fit');
+      // Home keeps what it ran before the editor was there.
+      expect(resolve('Home')).toBe(homeBefore);
+      expect(resolve('Home')).not.toBe('pixel.fit');
       stroking = true;
       expect(resolve('Escape')).toBe('pixel.cancel_stroke');
+      // The old handler took any Escape: with a modifier held too.
+      for (const combo of ['Shift+Escape', 'Alt+Escape', 'Ctrl+Escape', 'Ctrl+Shift+Escape']) expect(resolve(combo), combo).toBe('pixel.cancel_stroke');
       for (const id of ['pixel.zoom_in', 'pixel.zoom_out', 'pixel.fit', 'pixel.cancel_stroke']) await actions.find((a) => a.id === id)!.run();
       expect(calls).toEqual(['zoom 1', 'zoom -1', 'fit', 'cancel']);
     } finally {

@@ -7,6 +7,7 @@ export const shortcutsDe = {
     middle: 'Die mittlere Maustaste steuert die Kamera (Einstellungen: Navigation).',
     right: 'Die rechte Maustaste steuert die Kamera (Einstellungen: Navigation).',
     wheel: 'Das Mausrad zoomt. Halte Strg, Umschalt oder Alt dazu.',
+    hold: 'Eine Halte-Aktion braucht eine Taste, die gedrückt bleibt. Drücke eine Taste der Tastatur.',
   },
   page: {
     search: 'Aktion suchen oder Taste drücken',

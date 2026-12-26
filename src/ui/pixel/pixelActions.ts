@@ -228,13 +228,14 @@ export function pixelActionDefs(): Action[] {
     // rebindable; elsewhere nothing is offered, hence no global `run`.
     define({ formats: MINECRAFT_ONLY, available: () => false, hidden: true, id: 'pixel.layer_row_rename', title: (t) => t.paint.layerRowRenamePixel, keys: ['F2'], run: () => undefined }),
     // Escape while a stroke is painted takes the stroke back. Not tied to a mode: the pointer decides when a stroke exists.
-    define({ formats: MINECRAFT_ONLY, id: 'pixel.cancel_stroke', title: (t) => t.shortcuts.keyActions.cancelStroke, keys: ['Escape'], hidden: true, available: () => inPixelPaint() && !!pixelEditorControl()?.stroking(), run: () => pixelEditorControl()?.cancelStroke() }),
+    define({ formats: MINECRAFT_ONLY, id: 'pixel.cancel_stroke', title: (t) => t.shortcuts.keyActions.cancelStroke, keys: ['Escape'], escapeWithModifiers: true, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl()?.stroking(), run: () => pixelEditorControl()?.cancelStroke() }),
     // The steps of the wheel zoom, for the keyboard. The wheel itself stays with the editor.
     ...(
       [
         ['pixel.zoom_in', 'pixelZoomIn', ['+', 'NumpadAdd'], (c: PixelEditorControl) => c.zoomBy(1)],
         ['pixel.zoom_out', 'pixelZoomOut', ['-', 'NumpadSubtract'], (c: PixelEditorControl) => c.zoomBy(-1)],
-        ['pixel.fit', 'pixelFit', ['Home'], (c: PixelEditorControl) => c.fit()],
+        // No default key: Home stays what it was (the timeline's "to start").
+        ['pixel.fit', 'pixelFit', [], (c: PixelEditorControl) => c.fit()],
       ] as const
     ).map(([id, text, keys, run]) =>
       define({ formats: MINECRAFT_ONLY, id, title: (t) => t.shortcuts.keyActions[text], keys, hidden: true, available: () => inPixelPaint() && !!pixelEditorControl(), run: () => { const c = pixelEditorControl(); if (c) run(c); } }),

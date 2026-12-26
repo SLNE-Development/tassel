@@ -473,8 +473,18 @@ export function PixelEditor() {
       fit: fitNow,
     };
     // The keys of the shortcuts (zoom, fit, Escape while painting) reach the editor through this.
+    let over = false;
+    const onEnter = () => {
+      over = true;
+    };
+    const onExit = () => {
+      over = false;
+    };
+    box.addEventListener('pointerenter', onEnter);
+    box.addEventListener('pointerleave', onExit);
     const unregister = registerPixelEditor({
       ...api.current,
+      hovered: () => over,
       stroking: () => drag?.kind === 'paint',
       cancelStroke: onCancel,
     });
@@ -521,6 +531,8 @@ export function PixelEditor() {
       el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('wheel', onWheel);
       unregister();
+      box.removeEventListener('pointerenter', onEnter);
+      box.removeEventListener('pointerleave', onExit);
       stopHolds();
       if (drag?.kind === 'paint') pixelTools.cancel();
     };
