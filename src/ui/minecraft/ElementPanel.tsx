@@ -52,11 +52,18 @@ function ToggleRow({ title, checked, onChange }: { title: string; checked: boole
   );
 }
 
-function ToolButton({ action, icon, title }: { action: string; icon?: ReactNode; title: string }) {
+/** A tool button; `text` is what it shows when the full title ("Spiegeln X") does not fit three to a row (the title stays its name and tooltip). */
+function ToolButton({ action, icon, title, text }: { action: string; icon?: ReactNode; title: string; text?: string }) {
   return (
-    <button className={smallButton} title={title} aria-label={title} onClick={() => void runAction(action)}>
+    // A long title wraps to a second line instead of being cut off.
+    <button
+      className="flex min-h-7 min-w-0 items-center justify-center gap-1.5 rounded-md border border-line-strong px-2 py-0.5 text-center text-[calc(12px*var(--font-scale))] leading-tight text-text hover:border-accent hover:text-accent disabled:pointer-events-none disabled:text-faint/60"
+      title={title}
+      aria-label={title}
+      onClick={() => void runAction(action)}
+    >
       {icon}
-      <span className="truncate">{title}</span>
+      <span className="min-w-0 wrap-anywhere">{text ?? title}</span>
     </button>
   );
 }
@@ -68,7 +75,7 @@ function Tools() {
     <div className="flex flex-col gap-1.5">
       <div className="grid grid-cols-3 gap-1">
         {(['x', 'y', 'z'] as const).map((axis) => (
-          <ToolButton key={axis} action={`mc.flip_${axis}`} icon={<FlipHorizontal2 size={13} strokeWidth={1.75} />} title={t.flipShort(axis.toUpperCase())} />
+          <ToolButton key={axis} action={`mc.flip_${axis}`} icon={<FlipHorizontal2 size={13} strokeWidth={1.75} />} title={t.flipShort(axis.toUpperCase())} text={axis.toUpperCase()} />
         ))}
       </div>
       <div className="grid grid-cols-3 gap-1">
@@ -172,7 +179,7 @@ export function ElementPanel({ id }: { id: string }) {
                 role="radio"
                 aria-checked={c.color === i}
                 aria-label={`${t.element.color} ${i + 1}`}
-                className={`size-4 rounded-full ring-offset-1 ring-offset-panel ${c.color === i ? 'ring-2 ring-text' : 'hover:ring-1 hover:ring-faint'}`}
+                className={`size-3.5 rounded-full ring-offset-1 ring-offset-panel ${c.color === i ? 'ring-2 ring-text' : 'hover:ring-1 hover:ring-faint'}`}
                 style={{ background: color }}
                 onClick={() => update({ color: i })}
               />

@@ -11,6 +11,7 @@ import { meshToolIcons, toolIcons } from './labels';
 import { MenuPopup } from './menu';
 import { AddItems, MergeItems } from './MenuBar';
 import { PaintRail } from './paint/PaintRail';
+import { useWeightPaint, useWeightTarget } from './paint/weightStore';
 import { PixelRail } from './pixel/PixelRail';
 import { RailContent, RailContext, RailGroup, railButtonClass, RailSeparator, useRailLook, type RailLook } from './RailParts';
 import { Tip } from './Tip';
@@ -143,6 +144,10 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
   const animating = useApp((s) => s.workspace === 'animation');
   const labels = useApp((s) => s.preferences.toolLabels);
   const minecraft = useIsMinecraft();
+  const weightTarget = useWeightTarget();
+  const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
+  // Nothing to show (the display workspace, painting weights): the rail is gone, not an empty strip.
+  const empty = displaying || (painting && !minecraft && weights);
   const t = useT();
   const vertical = position !== 'top';
   const look = useMemo<RailLook>(() => ({ vertical, labels, side: position === 'left' ? 'right' : position === 'right' ? 'left' : 'bottom' }), [vertical, labels, position]);
@@ -152,7 +157,7 @@ export function ToolRail({ position }: { position: 'left' | 'top' | 'right' }) {
         aria-label={t.toolRail.tools}
         data-dock-rail={vertical ? 'side' : 'top'}
         data-surface
-        className={`no-scrollbar flex shrink-0 gap-2 rounded-md bg-panel ${
+        className={`no-scrollbar shrink-0 gap-2 rounded-md bg-panel ${empty ? 'hidden' : 'flex'} ${
           vertical ? `flex-col overflow-x-hidden overflow-y-auto px-1 py-2 ${labels ? 'items-stretch' : 'items-center'}` : 'flex-row items-center overflow-x-auto overflow-y-hidden px-2 py-1'
         }`}
       >

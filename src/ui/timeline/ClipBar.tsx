@@ -106,7 +106,7 @@ function BlendControl({ ids }: { ids: readonly ClipRow[] }) {
   return (
     <div role="group" aria-label={t.blend} className="flex items-center gap-1.5">
       <Blend size={14} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-      <div className="w-28">
+      <div className="w-[calc(8.5rem*var(--font-scale))]">
         <PickMenu label={t.blendTo} value={target?.id ?? null} options={others.map((r) => ({ value: r.id, title: r.name }))} placeholder={t.blendNone} onChange={(id) => useClipBar.setState({ blendTo: id })} />
       </div>
       <div className="w-[8.5rem]">
@@ -181,7 +181,7 @@ function BlendGhost() {
   return (
     <div className="flex items-center gap-1.5">
       <span className="size-3.5 shrink-0" />
-      <div className="w-28" />
+      <div className="w-[calc(8.5rem*var(--font-scale))]" />
       <div className="w-[8.5rem]" />
       <span className={buttonClass()}>
         <Play size={15} strokeWidth={1.75} />

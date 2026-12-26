@@ -43,7 +43,7 @@ export function Segmented<T extends string | number>({
             role="radio"
             aria-checked={active}
             aria-label={option.ariaLabel}
-            className={`tnum min-w-0 flex-1 truncate rounded px-[4px] text-[calc(12px*var(--font-scale))] ${
+            className={`tnum min-w-0 flex-1 truncate rounded px-[2px] text-[calc(12px*var(--font-scale))] ${
               active ? 'bg-raised text-text shadow-[0_0_0_1px_var(--line-strong)]' : 'text-dim hover:text-text'
             }`}
             onClick={() => !active && onChange(option.value)}
