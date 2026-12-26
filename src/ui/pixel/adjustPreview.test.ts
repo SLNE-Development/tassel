@@ -117,6 +117,29 @@ describe('the notice when the dialog closes itself', () => {
     expect(gone).toHaveBeenCalledOnce();
     expect(told()).toHaveLength(1);
     expect([en.pixel.panel.adjustClosed, de.pixel.panel.adjustClosed]).toContain(told()[0]);
+    expect([en.pixel.panel.adjustClosedHint, de.pixel.panel.adjustClosedHint]).toContain(vi.mocked(notifyInfo).mock.calls[0][1]);
+  });
+
+  it('is shown when the adjusted texture is removed from outside', async () => {
+    const { a, gone } = await open();
+    await addTexture('b');
+    await execute('texture.remove', { id: a });
+    expect(gone).toHaveBeenCalledOnce();
+    expect(told()).toHaveLength(1);
+  });
+
+  it('is not shown when the user picks another layer', async () => {
+    const a = await addTexture('a');
+    await execute('paint.add_layer', { textureId: a, name: 'one' });
+    await execute('paint.add_layer', { textureId: a, name: 'two' });
+    usePixel.setState({ textureId: a });
+    await settled(a);
+    const gone = vi.fn();
+    openAdjustPreview(undefined, gone).show(invert);
+    const [first] = state().textures[a].layers!;
+    usePixel.setState((s) => ({ activeLayer: { ...s.activeLayer, [a]: first.id } }));
+    expect(gone).toHaveBeenCalledOnce();
+    expect(told()).toEqual([]);
   });
 
   it('is not shown when the user chooses another texture', async () => {

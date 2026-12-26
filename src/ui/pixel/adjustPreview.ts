@@ -51,7 +51,13 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
   // The frame under the preview stays, as while it is painted on.
   usePixel.setState({ playing: false });
   const target = wanted();
-  const pickedTexture = () => JSON.stringify([useApp.getState().activeDocId, currentPixelTexture()?.id]);
+  // What the user picks (document, texture, layer), not what that resolves to: a texture removed from outside is no choice.
+  const pickedTexture = () => {
+    const { textureId, activeLayer } = usePixel.getState();
+    const { activeDocId, docs } = useApp.getState();
+    return JSON.stringify([activeDocId, textureId, textureId ? null : docs[activeDocId]?.state.activeId, activeLayer[openedTexture ?? '']]);
+  };
+  const openedTexture = currentPixelTexture()?.id;
   const picked = pickedTexture();
   const still = !currentPixelTexture()?.animation;
   let limited = framed;
@@ -108,7 +114,7 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
   const check = () => {
     if (!open || !stale()) return;
     // Another texture or document is the user's own choice; the same one changing is not, and gets a word.
-    if (pickedTexture() === picked) notifyInfo(getT().pixel.panel.adjustClosed);
+    if (pickedTexture() === picked) notifyInfo(getT().pixel.panel.adjustClosed, getT().pixel.panel.adjustClosedHint);
     end();
   };
   const offs = [
