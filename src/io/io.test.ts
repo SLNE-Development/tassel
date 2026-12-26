@@ -66,6 +66,9 @@ const fakeOps: ImageOps & { packCalls: (string | null)[][] } = {
     this.packCalls.push([roughness?.id ?? null, metallic?.id ?? null]);
     return { mimeType: 'image/png', data: packedPng, width: 2, height: 2 };
   },
+  async alphaMap() {
+    return null;
+  },
   async splitChannels(_image, channels) {
     // Occlusion (R) is white, metallic (B) is white: only roughness comes back.
     return channels.map((c) => (c === 'g' ? { mimeType: 'image/png' as const, data: roughnessPng, width: 2, height: 2 } : null));
@@ -673,6 +676,7 @@ Objects:  {
 		Properties70:  {
 			P: "DiffuseColor", "Color", "", "A",0,0,1
 			P: "Shininess", "double", "Number", "",30
+			P: "Opacity", "double", "Number", "",0.5
 		}
 	}
 }
@@ -697,6 +701,7 @@ Connections:  {
     expect(material.name).toBe('Blau');
     expect(material.baseColor).toBe('#0000ff');
     expect(material.roughness).toBeCloseTo(0.25);
+    expect(material).toMatchObject({ alphaMode: 'blend', opacity: 0.5 });
     expect(result.warnings.join(' ')).toContain('1 cm per unit');
   });
 
