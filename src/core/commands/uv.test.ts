@@ -52,7 +52,7 @@ beforeEach(async () => {
 
 describe('registration', () => {
   it('the uv commands are registered, documented and have English titles', () => {
-    expect(uvCommands.map((c) => c.id)).toEqual(['uv.unwrap', 'uv.clear', 'uv.transform', 'uv.pack', 'uv.get']);
+    expect(uvCommands.map((c) => c.id)).toEqual(['uv.unwrap', 'uv.clear', 'uv.transform', 'uv.pack', 'uv.seams_from_islands', 'uv.get']);
     for (const command of uvCommands) {
       expect(commands).toContain(command);
       expect(command.description.length).toBeGreaterThan(60);

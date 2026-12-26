@@ -383,6 +383,35 @@ export function uvCharts(mesh: PolyMesh, faces?: readonly number[] | null): numb
   return islands(mesh, mesh.uvs, checkedFaces(mesh, faces));
 }
 
+/**
+ * The edges where UV islands meet: interior edges (two faces or more) at which two of the faces have different
+ * UVs at one of the ends, by the same tolerance `uvCharts` uses. Edges on the outline of the mesh are not
+ * included, nor are edges whose faces agree. Sorted, [low, high].
+ */
+export function uvSeamEdges(mesh: PolyMesh): [number, number][] {
+  const uvs = mesh.uvs;
+  if (!uvs) return [];
+  const byEdge = new Map<string, [number, number, number, number][]>();
+  mesh.faces.forEach((face, f) => {
+    for (let i = 0; i < face.length; i++) {
+      const j = (i + 1) % face.length;
+      if (face[i] === face[j]) continue;
+      const [lo, hi] = face[i] < face[j] ? [i, j] : [j, i];
+      const key = edgeKey(face[i], face[j]);
+      const entry: [number, number, number, number] = [uvs[f][lo * 2], uvs[f][lo * 2 + 1], uvs[f][hi * 2], uvs[f][hi * 2 + 1]];
+      const list = byEdge.get(key);
+      if (list) list.push(entry);
+      else byEdge.set(key, [entry]);
+    }
+  });
+  const seams: [number, number][] = [];
+  for (const [key, list] of byEdge) {
+    const differs = list.some((a, i) => list.slice(i + 1).some((b) => !a.every((x, k) => Math.abs(x - b[k]) <= SAME_UV)));
+    if (differs) seams.push(key.split(':').map(Number) as [number, number]);
+  }
+  return seams.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
 function islands(mesh: PolyMesh, uvs: readonly (readonly number[])[], faces: readonly number[]): number[][] {
   const parent = new Map<number, number>(faces.map((f) => [f, f]));
   const find = (f: number): number => {

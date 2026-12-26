@@ -161,7 +161,10 @@ describe('edit mode', () => {
 });
 
 describe('everything else requires edit mode', () => {
-  const needEdit = meshCommands.map((c) => c.id).filter((id) => !['edit.enter', 'edit.exit', 'edit.toggle'].includes(id));
+  // The mark commands also work in object mode when they are given `edges` (see 'mesh.mark_seam').
+  const needEdit = meshCommands
+    .map((c) => c.id)
+    .filter((id) => !['edit.enter', 'edit.exit', 'edit.toggle', 'mesh.mark_seam', 'mesh.mark_sharp'].includes(id));
 
   it('covers every command of the contract', () => {
     expect(meshCommands.map((c) => c.id).sort()).toEqual(
@@ -172,6 +175,7 @@ describe('everything else requires edit mode', () => {
         'mesh.extrude', 'mesh.inset', 'mesh.bevel', 'mesh.loop_cut', 'mesh.subdivide', 'mesh.merge', 'mesh.merge_by_distance',
         'mesh.delete', 'mesh.transform', 'mesh.flip_normals', 'mesh.fill',
         'mesh.dissolve', 'mesh.rip', 'mesh.slide', 'mesh.bridge', 'mesh.connect', 'mesh.knife',
+        'mesh.mark_seam', 'mesh.mark_sharp',
       ].sort(),
     );
     for (const c of meshCommands) {
@@ -181,7 +185,7 @@ describe('everything else requires edit mode', () => {
   });
 
   it('selection, query and mode commands are not undoable, operations are', () => {
-    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide', 'bridge', 'connect', 'knife'];
+    const operations = ['extrude', 'inset', 'bevel', 'loop_cut', 'subdivide', 'merge', 'merge_by_distance', 'delete', 'transform', 'flip_normals', 'fill', 'dissolve', 'rip', 'slide', 'bridge', 'connect', 'knife', 'mark_seam', 'mark_sharp'];
     for (const c of meshCommands) {
       expect(c.history !== false, c.id).toBe(operations.includes(c.id.replace('mesh.', '')) && c.id.startsWith('mesh.'));
     }
