@@ -311,7 +311,7 @@ describe('smart unwrap of a fan around one vertex', () => {
 });
 
 describe('chartTurner keeps nothing of an earlier chart', () => {
-  const meshes: Record<string, PolyMesh> = { ramp: ramp(12), bump: bump(24), soup: soup(2, 14, 200, false) };
+  const meshes: Record<string, PolyMesh> = { ramp: ramp(12), bump: bump(24), soup: soup(2, 400, 200, false) };
   const normals: [number, number, number][] = [
     [0.6, 0.8, 0],
     [0, 0, 1],
@@ -326,15 +326,18 @@ describe('chartTurner keeps nothing of an earlier chart', () => {
       const charts = [all.slice(0, half), all.slice(half), all.filter((f) => f % 3 === 0), all.slice(Math.floor(half / 2), half + Math.floor(half / 2))];
       for (const n of normals) {
         for (const chart of charts) {
-          const turn = chartTurner(mesh);
-          turn(all, [0.6, 0.8, 0]);
-          const got = turn(chart, n);
-          const want = chartTurner(mesh)(chart, n);
-          expect(got.bounds.every((x, i) => Object.is(x, want.bounds[i]))).toBe(true);
-          const vertices = new Set(chart.flatMap((f) => mesh.faces[f]));
-          for (const v of vertices) {
-            expect(Object.is(got.flat[v * 2], want.flat[v * 2])).toBe(true);
-            expect(Object.is(got.flat[v * 2 + 1], want.flat[v * 2 + 1])).toBe(true);
+          // After one chart, and after two (all faces, then every third face, then the chart).
+          for (const before of [[all], [all, charts[2]]]) {
+            const turn = chartTurner(mesh);
+            for (const earlier of before) turn(earlier, [0.6, 0.8, 0]);
+            const got = turn(chart, n);
+            const want = chartTurner(mesh)(chart, n);
+            // `toBe` compares with Object.is: the numbers must be bit-identical.
+            expect(got.bounds).toEqual(want.bounds);
+            for (const v of new Set(chart.flatMap((f) => mesh.faces[f]))) {
+              expect(got.flat[v * 2]).toBe(want.flat[v * 2]);
+              expect(got.flat[v * 2 + 1]).toBe(want.flat[v * 2 + 1]);
+            }
           }
         }
       }
