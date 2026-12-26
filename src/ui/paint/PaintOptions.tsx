@@ -51,7 +51,7 @@ function Value() {
   return (
     <>
       <span aria-hidden className="size-[28px] shrink-0 rounded-md ring-1 ring-line-strong ring-inset" style={{ background: greyHex(value) }} />
-      <div className="w-28 shrink-0">
+      <div className="w-[calc(7rem*var(--font-scale))] shrink-0">
         <UnitSlider label={t.value} value={value} onScrub={(next) => set({ value: next })} onScrubEnd={noop} />
       </div>
     </>
@@ -84,7 +84,7 @@ export function PaintOptions() {
         <div className={`flex items-center gap-1.5 ${erasing ? 'opacity-40' : ''}`}>{scalar ? <Value /> : <Color />}</div>
         <Divider />
         <Tip label={t.size} shortcut={keys}>
-          <div className="w-25 shrink-0">
+          <div className="w-[calc(6.25rem*var(--font-scale))] shrink-0">
             <ScrubField
               wide
               label={t.size}
@@ -100,10 +100,10 @@ export function PaintOptions() {
             />
           </div>
         </Tip>
-        <div className="w-30 shrink-0">
+        <div className="w-[calc(7.5rem*var(--font-scale))] shrink-0">
           <UnitSlider label={t.opacity} value={opacity} onScrub={(next) => set({ opacity: next })} onScrubEnd={noop} />
         </div>
-        <div className="w-26 shrink-0">
+        <div className="w-[calc(6.5rem*var(--font-scale))] shrink-0">
           <UnitSlider label={t.hardness} value={hardness} onScrub={(next) => set({ hardness: next })} onScrubEnd={noop} />
         </div>
         {/* The shading of the view stays reachable here, where the viewport head is not shown. */}

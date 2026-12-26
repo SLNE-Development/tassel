@@ -36,7 +36,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <span className={`${labelClass} truncate`}>{label}</span>
+      {/* A label longer than its column ("Frame everything") takes a second line. */}
+      <span className={`${labelClass} min-w-0 leading-tight wrap-anywhere`}>{label}</span>
       <div className="flex min-h-7 min-w-0 items-center justify-end gap-1.5">{children}</div>
     </>
   );
