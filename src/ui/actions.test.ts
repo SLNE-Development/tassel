@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Action } from './actions';
 
 // The UI modules read `window` while loading (the pointer position of the unwrap menu); tests run in node.
@@ -180,7 +180,13 @@ describe('clip actions', () => {
   });
 });
 
-describe('the viewport switch (mode.toggle / mode.edit)', () => {
+describe('the viewport switch (mode.toggle / mode.edit / mode.object)', () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    const { useApp } = await import('../app/store');
+    useApp.setState({ workspace: 'modeling' });
+  });
+
   const setup = async () => {
     const { execute, selectDocState, useApp } = await import('../app/store');
     const { toastManager } = await import('./toast');
@@ -200,7 +206,35 @@ describe('the viewport switch (mode.toggle / mode.edit)', () => {
     byId('mode.toggle').run();
     await vi.waitFor(() => expect(doc().rig).toBeUndefined());
     expect(add).not.toHaveBeenCalled();
-    add.mockRestore();
+  });
+
+  it('mode.edit is not offered during bone editing and mode.object leaves pose mode and bone editing', async () => {
+    const { run, select, doc } = await setup();
+    const arm = (await run('armature.create', { name: 'Skelett', bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })).id;
+    await select(arm);
+    expect(isAvailable(byId('mode.object'))).toBe(false);
+    expect(isAvailable(byId('mode.edit'))).toBe(true);
+    byId('mode.edit').run();
+    await vi.waitFor(() => expect(doc().rig?.mode).toBe('edit'));
+    expect(isAvailable(byId('mode.edit'))).toBe(false);
+    expect(isAvailable(byId('mode.object'))).toBe(true);
+    byId('mode.object').run();
+    await vi.waitFor(() => expect(doc().rig).toBeUndefined());
+    await run('armature.enter', { id: arm, mode: 'pose' });
+    expect(isAvailable(byId('mode.object'))).toBe(true);
+    byId('mode.object').run();
+    await vi.waitFor(() => expect(doc().rig).toBeUndefined());
+  });
+
+  it('does not start bone editing in the paint workspace (a toast says so)', async () => {
+    const { run, select, doc, add } = await setup();
+    const { useApp } = await import('../app/store');
+    const { rigDe } = await import('../i18n/rig.de');
+    await select((await run('armature.create', { name: 'Skelett', bones: [{ name: 'Root', head: [0, 0, 0], tail: [0, 1, 0] }] })).id);
+    useApp.setState({ workspace: 'paint' });
+    byId('mode.toggle').run();
+    expect(doc().rig).toBeUndefined();
+    expect(add.mock.calls.map(([toast]) => toast.title)).toEqual([rigDe.toasts.paintNoBones]);
   });
 
   it('refuses an empty with a translated toast and starts nothing', async () => {
@@ -214,7 +248,8 @@ describe('the viewport switch (mode.toggle / mode.edit)', () => {
     const { rigEn } = await import('../i18n/rig.en');
     expect(add.mock.calls[0][0].title).toBe(rigDe.toasts.emptyNoEdit);
     expect(rigDe.toasts.emptyNoEdit).not.toBe(rigEn.toasts.emptyNoEdit);
-    add.mockRestore();
+    // Not the English error of edit.enter.
+    expect(String(add.mock.calls[0][0].description)).not.toMatch(/is an empty/);
   });
 
   it('still starts mesh editing on a mesh', async () => {
@@ -226,6 +261,5 @@ describe('the viewport switch (mode.toggle / mode.edit)', () => {
     await vi.waitFor(() => expect(doc().edit).toBeNull());
     expect(doc().rig).toBeUndefined();
     expect(add).not.toHaveBeenCalled();
-    add.mockRestore();
   });
 });

@@ -29,6 +29,8 @@ export const rigEn: typeof rigDe = {
   toasts: {
     noArmature: 'No armature',
     noArmatureHint: 'Select an armature: pose mode and bone editing only exist for it.',
+    paintNoBones: 'Bone editing only exists in Modelling',
+    paintNoBonesHint: 'Switch to the Modelling workspace to edit the bones of the armature.',
     emptyNoEdit: 'An empty cannot be edited',
     emptyNoEditHint: 'An empty has no mesh. Select a mesh to edit it, or an armature to edit its bones.',
     noBones: 'No bone selected',

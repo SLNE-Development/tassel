@@ -379,6 +379,9 @@ describe('the project file', () => {
         { id: 'D\u0000', name: 'Bad nul' },
         { id: 'E\u007f', name: 'Bad del' },
         { id: 'F\u0085', name: 'Bad C1' },
+        { id: 'G ', name: 'Bad line separator' },
+        { id: 'H‮', name: 'Bad bidi override' },
+        { id: '﻿I', name: 'Bad BOM' },
         { id: 'Ünï ok', name: 'Fine', parentId: 'A' },
       ],
       pose: { 'B\n': { rotation: [0, 0, 5] }, A: { rotation: [0, 0, 1] } },
@@ -388,6 +391,20 @@ describe('the project file', () => {
     expect(repaired.bones[1].connected).toBeUndefined();
     expect(repaired.pose).toEqual({ A: { rotation: [0, 0, 1] } });
     expect(repaired.rootBone).toBeUndefined();
+  });
+
+  it.each([false, true])('loading a project with a control-character bone id leaves no dangling reference (compact: %s)', (compact) => {
+    const state = rig(mesh, armature);
+    const withBone: DocState = { ...state, objects: { ...state.objects, body: { ...state.objects.body, parentId: 'arm', parentBone: 'B' } } };
+    // Bone B becomes "B\n" everywhere it is mentioned: bone list, parentId, pose, weights, parentBone.
+    const text = serializeProject(docWith(withBone), { compact }).replaceAll('"B"', '"B\\n"');
+    expect(text).toContain('B\\n');
+    const loaded = parseProject(text).state.objects;
+    expect(loaded.arm.armature!.bones.map((b) => b.id)).toEqual(['A']);
+    expect(loaded.arm.armature!.pose).toBeUndefined();
+    expect(loaded.body.parentBone).toBeUndefined();
+    expect(loaded.body.mesh.weights?.bones.some((b) => /\n/.test(b))).not.toBe(true);
+    expect(JSON.stringify(loaded)).not.toContain('B\\n');
   });
 
   it('a Minecraft document drops all rig data', () => {
