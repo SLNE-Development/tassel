@@ -19,6 +19,14 @@ describe('the fields of the last-action panel', () => {
     expect(shown['uv.seams_from_islands']({})).toEqual(['replace']);
   });
 
+  it('offer the method and, by method, angle, margin or axis of an unwrap; the conformal one only the margin', async () => {
+    const { shown } = await import('./LastOpPanel');
+    expect(shown['uv.unwrap']({ method: 'smart' })).toEqual(['method', 'angle', 'margin']);
+    expect(shown['uv.unwrap']({ method: 'box' })).toEqual(['method', 'margin']);
+    expect(shown['uv.unwrap']({ method: 'lscm' })).toEqual(['method', 'margin']);
+    expect(shown['uv.unwrap']({ method: 'cylinder' })).toEqual(['method', 'axis']);
+  });
+
   it('hide the clean-up switch of dissolve when vertices are dissolved', async () => {
     const { shown } = await import('./LastOpPanel');
     const { execute } = await import('../app/store');

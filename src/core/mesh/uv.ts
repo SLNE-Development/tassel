@@ -1,11 +1,12 @@
 // UV unwrapping, packing and editing. Deterministic and DOM-free.
 // UVs are stored per face corner (`PolyMesh.uvs`), v pointing up, rounded to 6 decimals.
 import type { PolyMesh, Vec3 } from '../types';
+import { flattenPart, lscmParts, type LscmPart } from './lscm';
 import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
 import { triangleTree } from './uvGrid';
 
-export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere'] as const;
+export const unwrapMethods = ['smart', 'box', 'planar', 'cylinder', 'sphere', 'lscm'] as const;
 export type UnwrapMethod = (typeof unwrapMethods)[number];
 export type UvAxis = 'x' | 'y' | 'z';
 
@@ -13,7 +14,7 @@ export interface UnwrapOptions {
   method: UnwrapMethod;
   /** smart: largest angle in degrees (below 90) between a face normal and the normal of the face its chart started from. */
   angle?: number;
-  /** smart / box: gap between charts and to the border, as a fraction of the 0..1 square. */
+  /** smart / box / lscm: gap between charts and to the border, as a fraction of the 0..1 square. */
   margin?: number;
   /** planar: projection direction; cylinder / sphere: the axis to wrap around. */
   axis?: UvAxis;
@@ -29,6 +30,18 @@ export interface UvResult {
   coverage: number;
   /** Where charts were packed: the margin really used, which is smaller than the requested one for many charts. */
   margin?: number;
+  /** lscm only: parts the faces were cut into at seams and open edges (= `charts`). */
+  parts?: number;
+  /** lscm only: edges cut because they have three or more faces or run the same way in both of theirs. */
+  cutEdges?: number;
+  /** lscm only: triangles without an area, left out of the flattening. */
+  degenerate?: number;
+  /** lscm only: triangles that came out turned the other way round than their part. */
+  flipped?: number;
+  /** lscm only: parts in which triangles cover each other. */
+  overlapping?: number;
+  /** lscm only: hints, e.g. parts with holes. */
+  notes?: string[];
 }
 
 export interface UvTransform {
@@ -854,13 +867,134 @@ function coverage(uvs: readonly (readonly number[])[], faces: readonly number[])
   return round(Math.min(1, sum));
 }
 
+/** The triangles of a flattened part that came out turned the wrong way, and whether any two of them cover each other. */
+function flipsAndOverlaps(part: LscmPart, flat: Float64Array): { flipped: number; overlaps: boolean } {
+  const tri = part.triangles;
+  let [minU, maxU, minV, maxV] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let c = 0; c < part.classCount; c++) {
+    minU = Math.min(minU, flat[c * 2]);
+    maxU = Math.max(maxU, flat[c * 2]);
+    minV = Math.min(minV, flat[c * 2 + 1]);
+    maxV = Math.max(maxV, flat[c * 2 + 1]);
+  }
+  const extent = Math.max(maxU - minU, maxV - minV);
+  if (!(extent > 0) || !Number.isFinite(extent)) return { flipped: 0, overlaps: false };
+  const eps = extent * 1e-6;
+  const tree = triangleTree(minU, maxU, minV, maxV, eps);
+  let flipped = 0;
+  let overlaps = false;
+  let lookup = 0;
+  for (let i = 0; i < tri.length; i += 3) {
+    const [a, b, c] = [tri[i] * 2, tri[i + 1] * 2, tri[i + 2] * 2];
+    const t = [flat[a], flat[a + 1], flat[b], flat[b + 1], flat[c], flat[c + 1]];
+    const area2 = (t[2] - t[0]) * (t[5] - t[1]) - (t[4] - t[0]) * (t[3] - t[1]);
+    if (area2 < -1e-12 * extent * extent) flipped++;
+    if (overlaps) continue;
+    // Triangles thinner than the tolerance cover nothing.
+    const sides = [t[2] - t[0], t[3] - t[1], t[4] - t[2], t[5] - t[3], t[0] - t[4], t[1] - t[5]];
+    const longest = Math.sqrt(Math.max(sides[0] * sides[0] + sides[1] * sides[1], sides[2] * sides[2] + sides[3] * sides[3], sides[4] * sides[4] + sides[5] * sides[5]));
+    if (Math.abs(area2) <= eps * longest) continue;
+    t.push(Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5]), 0);
+    lookup++;
+    for (const list of tree.near(t)) {
+      for (const other of list) {
+        if (other[10] === lookup) continue;
+        other[10] = lookup;
+        if (trianglesOverlap(t, other, eps)) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) break;
+    }
+    if (!overlaps) tree.add(t);
+  }
+  return { flipped, overlaps };
+}
+
+/** What `lscmCharts` found besides the charts. */
+type LscmStats = Required<Pick<UvResult, 'parts' | 'cutEdges' | 'degenerate' | 'flipped' | 'overlapping'>> & { notes: string[] };
+
+/** The longest list of notes about parts with holes. */
+const MAX_NOTES = 3;
+
+/**
+ * Conformal charts: the faces are cut into parts at seams and at open, non-manifold and inconsistently oriented edges (see
+ * lscm.ts), every part is flattened with LSCM, and the UVs of its faces are written to `uvs` unpacked. A part without a
+ * boundary or with handles cannot be laid flat: the whole call then fails and names them.
+ */
+function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly number[]): { charts: number[][]; stats: LscmStats } {
+  const { parts, problems, cutEdges } = lscmParts(mesh, faces);
+  const refusals: string[] = [];
+  if (problems.closed.length > 0) {
+    refusals.push(
+      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part is' : 'parts are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
+        'Mark seams (mesh.mark_seam, or uv.seams_from_islands after a box or smart unwrap) so that every part can be laid flat.',
+    );
+  }
+  if (problems.handles.length > 0) {
+    const [first] = problems.handles;
+    refusals.push(
+      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part has' : 'parts have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
+    );
+  }
+  if (refusals.length > 0) throw new Error(`The conformal unwrap needs seams. ${refusals.join(' ')}`);
+
+  const stats: LscmStats = { parts: parts.length, cutEdges, degenerate: 0, flipped: 0, overlapping: 0, notes: [] };
+  for (const hole of problems.holes.slice(0, MAX_NOTES)) {
+    stats.notes.push(
+      `The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`} (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).`,
+    );
+  }
+  if (problems.holes.length > MAX_NOTES) stats.notes.push(`${problems.holes.length - MAX_NOTES} more parts have holes.`);
+
+  let turn: ReturnType<typeof chartTurner> | undefined;
+  for (const part of parts) {
+    const result = flattenPart(part);
+    stats.degenerate += result.degenerate;
+    if (result.flat) {
+      // No triangle has an area: project the part flat onto the plane of its faces.
+      turn ??= chartTurner(mesh);
+      let sum: Vec3 = [0, 0, 0];
+      for (const f of part.faces) {
+        const n = newell(mesh.positions, mesh.faces[f]);
+        sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+      }
+      const length = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+      const { flat } = turn(part.faces, length > 0 ? [sum[0] / length, sum[1] / length, sum[2] / length] : [0, 1, 0]);
+      for (const f of part.faces) uvs[f] = mesh.faces[f].flatMap((v) => [flat[v * 2], flat[v * 2 + 1]]);
+      stats.notes.push(`The part with face ${part.faces[0]} has no area and was projected flat.`);
+      continue;
+    }
+    part.faces.forEach((f, k) => {
+      const out = new Array<number>(mesh.faces[f].length * 2);
+      for (let i = 0; i < mesh.faces[f].length; i++) {
+        const c = part.cornerClass[part.faceStart[k] + i];
+        out[i * 2] = result.uv[c * 2];
+        out[i * 2 + 1] = result.uv[c * 2 + 1];
+      }
+      uvs[f] = out;
+    });
+    const { flipped, overlaps } = flipsAndOverlaps(part, result.uv);
+    stats.flipped += flipped;
+    if (overlaps) stats.overlapping++;
+  }
+  return { charts: parts.map((part) => [...part.faces]), stats };
+}
+
 /** Creates UVs for the mesh (or for some of its faces) with the given method. */
 export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
   const faces = checkedFaces(mesh, options.faces);
   const uvs = editableUvs(mesh);
   let charts: number;
   let margin: number | undefined;
-  if (options.method === 'smart' || options.method === 'box') {
+  let stats: LscmStats | undefined;
+  if (options.method === 'lscm') {
+    const found = lscmCharts(mesh, uvs, faces);
+    stats = found.stats;
+    margin = packCharts(mesh, uvs, found.charts, options.margin ?? 0.02);
+    charts = found.charts.length;
+  } else if (options.method === 'smart' || options.method === 'box') {
     const list = options.method === 'smart' ? smartCharts(mesh, uvs, faces, options.angle ?? 66) : boxCharts(mesh, uvs, faces);
     margin = packCharts(mesh, uvs, list, options.margin ?? 0.02);
     charts = list.length;
@@ -868,7 +1002,15 @@ export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
     project(mesh, uvs, faces, options.method, options.axis ?? 'y');
     charts = islands(mesh, uvs, faces).length;
   }
-  return { mesh: { positions: mesh.positions, faces: mesh.faces, uvs }, charts, coverage: coverage(uvs, faces), ...(margin !== undefined && { margin }) };
+  const { notes, ...counts } = stats ?? { notes: [] };
+  return {
+    mesh: { positions: mesh.positions, faces: mesh.faces, uvs },
+    charts,
+    coverage: coverage(uvs, faces),
+    ...(margin !== undefined && { margin }),
+    ...counts,
+    ...(notes.length > 0 && { notes }),
+  };
 }
 
 /** Re-packs the existing charts (connected UV islands) of the mesh, or of some of its faces, into 0..1. */
