@@ -70,6 +70,21 @@ fn status_reports_branch_and_changed_files() {
 }
 
 #[test]
+fn reading_the_status_does_not_write_the_index() {
+  let team = team("git-status-readonly");
+  // Same content, newer time: the index entry is stale, which git2 0.22 would refresh and write back.
+  let file = team.alice.join("chair.tessel");
+  std::fs::write(&file, "{\"v\":1}").unwrap();
+  let later = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+  std::fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
+  let index = team.alice.join(".git").join("index");
+  let before = std::fs::read(&index).unwrap();
+  assert!(status(&team.alice).unwrap().files.is_empty());
+  assert!(status_map(&team.alice).is_empty());
+  assert_eq!(std::fs::read(&index).unwrap(), before);
+}
+
+#[test]
 fn leftovers_of_saving_are_neither_listed_nor_committed() {
   let team = team("git-leftovers");
   write(&team.alice, ".0123456789abcdef.tessel-tmp", "half");
