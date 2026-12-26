@@ -10,6 +10,7 @@ import { PickMenu, Segmented, Switch } from './controls';
 import { modifierIcons } from './labels';
 import { useLiveEdit } from './live';
 import { itemClass, popupClass } from './menu';
+import { useLengthUnit } from './numberFormat';
 import { ScrubField } from './ScrubField';
 import { Tip } from './Tip';
 
@@ -36,6 +37,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
   const order = useApp((s) => selectDocState(s).order);
   const objects = useApp((s) => selectDocState(s).objects);
   const t = useT().modifiers;
+  const lengthUnit = useLengthUnit();
   const params = (change: Record<string, unknown>) => ({ objectId, modifierId: modifier.id, ...change });
   const update = (change: Record<string, unknown>) => void dispatch('modifier.update', params(change));
   /** Scrub handlers: live preview that ends up as one undo step. */
@@ -68,7 +70,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
               })}
             </div>
           </Row>
-          <ScrubField wide label={t.mergeDistance} ariaLabel={t.mergeDistance} color="var(--dim)" value={modifier.mergeDistance} step={0.001} min={0} {...scrub((v) => ({ mergeDistance: v }))} />
+          <ScrubField wide label={t.mergeDistance} ariaLabel={t.mergeDistance} color="var(--dim)" value={modifier.mergeDistance} length step={0.001} min={0} {...scrub((v) => ({ mergeDistance: v }))} />
         </>
       );
     case 'subdivision':
@@ -84,7 +86,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
           <div role="group" aria-label={t.offset}>
             <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
               <span className="text-dim">{t.offset}</span>
-              <span className="text-faint">m</span>
+              <span className="text-faint">{lengthUnit}</span>
             </div>
             <div className="grid grid-cols-3 gap-1">
               {axes.map((axis, i) => (
@@ -94,6 +96,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
                   ariaLabel={`${t.offset} ${axis.label}`}
                   color={axis.color}
                   value={modifier.offset[i]}
+                  length
                   step={0.01}
                   {...scrub((v) => ({ offset: modifier.offset.map((old, j) => (j === i ? v : old)) as Vec3 }))}
                 />
@@ -119,7 +122,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
               <div key={key} role="group" aria-label={title}>
                 <div className="mb-1 flex items-baseline gap-1.5 text-[calc(12px*var(--font-scale))]">
                   <span className="text-dim">{title}</span>
-                  <span className="text-faint">{unit}</span>
+                  <span className="text-faint">{key === 'pivot' ? lengthUnit : unit}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   {axes.map((axis, i) => (
@@ -129,6 +132,7 @@ function Params({ objectId, modifier }: { objectId: string; modifier: Modifier }
                       ariaLabel={`${title} ${axis.label}`}
                       color={axis.color}
                       value={value[i]}
+                      length={key === 'pivot'}
                       step={step}
                       {...scrub((v) => ({ [key]: value.map((old, j) => (j === i ? v : old)) }))}
                     />

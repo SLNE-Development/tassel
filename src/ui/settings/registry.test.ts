@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultLocal, localSchema } from '../../app/localSettings';
+import { dataFields, defaultLocal, localSchema } from '../../app/localSettings';
 import { densityPresets } from '../../core/appearance';
 import { defaultPreferences, keptOnReset, preferencesSchema } from '../../core/preferences';
 import { themeColorKeys } from '../../core/themes';
@@ -31,10 +31,15 @@ describe('the settings registry', () => {
   });
 
   it('has the local fields it lists, and none of them is a preference', () => {
-    expect(Object.keys(localSchema.shape).sort()).toEqual(['cloneFolder', 'parentMode']);
+    const local = ['cloneFolder', 'confirmDelete', 'exportFolder', 'imageFolder', 'parentMode', 'projectsFolder', 'recentFiles', 'startup'];
+    expect(Object.keys(localSchema.shape).sort()).toEqual(local);
     for (const field of Object.keys(localSchema.shape)) expect(Object.keys(preferencesSchema.shape), `"${field}" is local and a preference`).not.toContain(field);
+    // The recent files are remembered data, not a setting: a row that only clears the list, no reset, and reset-all leaves them.
     const used = settings.filter((s) => s.store === 'local').flatMap(fieldsOf);
-    expect(used.sort()).toEqual(['cloneFolder', 'parentMode']);
+    expect(used.sort()).toEqual(local);
+    expect(settingById('recentFiles')!.noReset).toBe(true);
+    expect(resetPlan([settingById('recentFiles')!]).local).toEqual([]);
+    expect(dataFields).toEqual(['recentFiles']);
   });
 
   it('has unique ids, known categories and a label and a hint in both languages', () => {

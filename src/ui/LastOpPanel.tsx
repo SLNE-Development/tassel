@@ -6,6 +6,7 @@ import { commandTitle, useT } from '../i18n';
 import { PickMenu, Switch } from './controls';
 import { BUILTIN_FONT, FontPicker } from './FontPicker';
 import { tweakOp, useLastOp } from './live';
+import { useLengthUnit } from './numberFormat';
 import { ScrubField } from './ScrubField';
 import { XyzRow } from './XyzRow';
 
@@ -23,6 +24,7 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
       arc: ['innerRadius', 'outerRadius', 'height', 'angle', 'startAngle', 'segments'],
     }[params.type as string] ?? []),
     'position',
+    'smooth',
   ],
   // Bold and italic are styles of an installed font; the built-in one has neither.
   'scene.add_text': (params) => [
@@ -45,6 +47,16 @@ export const shown: Record<string, (params: Record<string, unknown>) => readonly
   'uv.unwrap': (params) => ['method', ...({ smart: ['angle', 'margin'], box: ['margin'] }[params.method as string] ?? ['axis'])],
   'uv.pack': () => ['margin'],
   'uv.transform': () => ['rotate'],
+};
+
+/** Parameters that are lengths in meters (shown in the unit of the setting `lengthUnit`), by command. */
+export const lengthParams: Record<string, readonly string[]> = {
+  'scene.add_primitive': ['size', 'dimensions', 'radius', 'height', 'minorRadius', 'innerRadius', 'outerRadius', 'position'],
+  'scene.add_text': ['size', 'depth', 'position'],
+  'mesh.extrude': ['distance'],
+  'mesh.inset': ['thickness', 'depth'],
+  'mesh.bevel': ['width'],
+  'mesh.merge_by_distance': ['distance'],
 };
 
 type Field =
@@ -155,6 +167,7 @@ function TextParam({ label, value, lines, maxLength, onCommit }: { label: string
 export function LastOpPanel() {
   const op = useLastOp((s) => s.op);
   const t = useT();
+  const lengthUnit = useLengthUnit();
   const fields = useMemo(() => (op ? fieldsOf(op.commandId) : []), [op?.commandId]);
   if (!op) return null;
 
@@ -186,14 +199,17 @@ export function LastOpPanel() {
             const label = paramLabels[field.key] ?? field.key;
             const value = op.params[field.key] ?? field.fallback;
             if (field.kind === 'number') {
+              const isLength = lengthParams[op.commandId]?.includes(field.key) ?? false;
               return (
                 <ScrubField
                   key={field.key}
                   wide
-                  label={label}
+                  // A length in cm or mm says so in the label (meters are the unit nobody asks about).
+                  label={isLength && lengthUnit !== 'm' ? `${label} (${lengthUnit})` : label}
                   ariaLabel={label}
                   color="var(--dim)"
                   value={value as number}
+                  length={lengthParams[op.commandId]?.includes(field.key)}
                   step={field.integer ? 0.1 : 0.01}
                   integer={field.integer}
                   min={field.min}
@@ -254,6 +270,7 @@ export function LastOpPanel() {
               <XyzRow
                 key={field.key}
                 title={label}
+                length={lengthParams[op.commandId]?.includes(field.key)}
                 values={vec as [number, number, number]}
                 step={0.01}
                 className="pt-0.5"

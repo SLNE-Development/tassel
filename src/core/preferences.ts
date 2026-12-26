@@ -3,6 +3,7 @@ import { displayPreferenceFields, MAX_DISPLAY_PRESETS } from './minecraft/displa
 import { MAX_CAMERA_ANGLES, previewPreferenceFields } from './preview';
 import { appearancePreferenceFields } from './appearance';
 import { defaultNavigationOwn, navigationOwnSchema, navigationPresets } from './navigation';
+import { lengthUnits } from './units';
 import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice, themeSchema } from './themes';
 
 // App-wide preferences: not part of any document, not undoable, persisted between launches.
@@ -88,6 +89,25 @@ export const preferencesSchema = z.object({
     .default(defaultNavigationOwn)
     .describe('The mapping used by navigationPreset "own": for orbit, pan and zoom a drag button (middle or right) and a modifier (none, shift, ctrl, alt). preferences_set merges: only the movements and parts given change.'),
   undoSteps: z.number().int().min(10).max(1000).default(200).describe('Undo steps kept per document.'),
+  // Editing (src/ui/settings). The defaults of operations apply to the editor UI only: commands called over MCP keep their documented defaults.
+  freeSnap: z.boolean().default(false).describe('Snap the move / rotate / scale gizmo in free documents to freeSnapMove / freeSnapRotate / freeSnapScale. Holding Ctrl while dragging does the opposite. Minecraft documents always snap to model pixels.'),
+  freeSnapMove: z.number().min(0.001).max(100).default(0.1).describe('Step of snapped moving in free documents, in meters.'),
+  freeSnapRotate: z.number().min(0.5).max(90).default(15).describe('Step of snapped rotating in free documents, in degrees.'),
+  freeSnapScale: z.number().min(0.01).max(10).default(0.1).describe('Step of snapped scaling in free documents (1 = original size).'),
+  numberDecimals: z.number().int().min(1).max(6).default(3).describe('Decimals the number fields show (display only: the value itself is not rounded).'),
+  lengthUnit: z.enum(lengthUnits).default('m').describe('Unit of the length fields in free documents: "m", "cm" or "mm". Display and typing only: documents and commands always use meters.'),
+  scrubSpeed: z.number().min(0.25).max(4).default(1).describe('Sensitivity of dragging a number field by its label (1 = default, lower is finer).'),
+  pickTolerance: z.number().int().min(4).max(30).default(10).describe('How close in pixels a click has to be to a vertex or an edge to pick it in edit mode.'),
+  doubleClickEdit: z.boolean().default(true).describe('Double-clicking an object in the 3D view enters edit mode.'),
+  extrudeDistance: z.number().min(-100).max(100).default(0.5).describe('Distance in meters the editor UI extrudes faces by (the "Extrude" action).'),
+  insetThickness: z.number().min(0).max(100).default(0.2).describe('Width in meters of the ring the editor UI insets faces by (the "Inset" action).'),
+  bevelWidth: z.number().min(0.001).max(100).default(0.1).describe('Width in meters the editor UI bevels edges by (the "Bevel" action).'),
+  bevelSegments: z.number().int().min(1).max(32).default(1).describe('Segments of a bevel made by the editor UI.'),
+  loopCuts: z.number().int().min(1).max(100).default(1).describe('Loops the editor UI inserts with "Loop cut".'),
+  subdivideCuts: z.number().int().min(1).max(10).default(1).describe('Cuts per edge the editor UI subdivides with.'),
+  mergeDistance: z.number().min(0).max(10).default(0.0001).describe('Distance in meters below which the editor UI merges vertices ("Merge by distance").'),
+  newObjectSize: z.number().min(0.01).max(100).default(2).describe('Size of objects added from the editor UI menu: the edge length of a cube or plane; other shapes scale with it (2 = default size). Free documents.'),
+  newObjectSmooth: z.boolean().default(false).describe('Objects added from the editor UI menu start with smooth shading.'),
   // Viewport preview options and the Minecraft assets source (src/core/preview.ts).
   ...previewPreferenceFields,
   // Display workspace view options and display presets (src/core/minecraft/display.ts).

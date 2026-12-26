@@ -27,7 +27,7 @@ describe('the local settings', () => {
     storage.setItem('tessel.parentMode', 'merge');
     storage.setItem('tessel.projects.cloneFolder', 'D:/clones');
     const { getLocal } = await load();
-    expect(getLocal()).toEqual({ parentMode: 'merge', cloneFolder: 'D:/clones' });
+    expect(getLocal()).toMatchObject({ parentMode: 'merge', cloneFolder: 'D:/clones' });
   });
 
   it('ignore a stored value that does not fit', async () => {
@@ -46,10 +46,24 @@ describe('the local settings', () => {
     expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({});
   });
 
+  it('store the new fields as one JSON text, only what differs from the default, and refuse what does not fit', async () => {
+    const { getLocal, setLocal } = await load();
+    setLocal({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
+    expect(JSON.parse(storage.getItem('tessel.local')!)).toEqual({ confirmDelete: true, startup: 'recent', projectsFolder: 'D:/p', recentFiles: ['D:/a.tessel'] });
+    setLocal({ startup: 'sideways' as never, recentFiles: 'x' as never, confirmDelete: false });
+    expect(getLocal()).toMatchObject({ startup: 'recent', recentFiles: ['D:/a.tessel'], confirmDelete: false });
+    expect(JSON.parse(storage.getItem('tessel.local')!)).not.toHaveProperty('confirmDelete');
+  });
+
+  it('keep the paths and the recent files out of what an export carries', async () => {
+    const { pathFields } = await load();
+    expect([...pathFields].sort()).toEqual(['cloneFolder', 'exportFolder', 'imageFolder', 'projectsFolder', 'recentFiles']);
+  });
+
   it('refuse values that do not fit and reset to the defaults', async () => {
     const { getLocal, setLocal, resetLocal } = await load();
     setLocal({ parentMode: 'nonsense' as never, cloneFolder: 'D:/y' });
-    expect(getLocal()).toEqual({ parentMode: 'ask', cloneFolder: 'D:/y' });
+    expect(getLocal()).toMatchObject({ parentMode: 'ask', cloneFolder: 'D:/y' });
     resetLocal(['cloneFolder']);
     expect(getLocal().cloneFolder).toBe('');
   });

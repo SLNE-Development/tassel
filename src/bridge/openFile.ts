@@ -5,6 +5,7 @@ import { execute, useApp } from '../app/store';
 import { noteAgentActivity } from '../app/agentActivity';
 import type { Doc } from '../core/types';
 import { samePath } from '../ui/projects/projectModel';
+import { noteRecentFile } from './recentFiles';
 import { changedOnDisk, diskTime, rememberFileTime } from './fileTimes';
 
 export interface OpenedProject {
@@ -41,6 +42,8 @@ export interface OpenOptions {
 export async function openOrActivate(path: string, read: () => Promise<string>, options: OpenOptions): Promise<OpenedProject> {
   const open = findOpenDoc(path);
   if (open) {
+    // Opened again: it is the most recent file even though no document got a new path.
+    noteRecentFile(path);
     if (options.activate !== false) await execute('document.switch', { id: open.id }, options.transaction === undefined ? undefined : { transaction: options.transaction });
     return { id: open.id, name: open.name, active: useApp.getState().activeDocId === open.id, activated: true };
   }

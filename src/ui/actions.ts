@@ -11,7 +11,9 @@ import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat,
 import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
 import { activeFormat } from './format';
+import { deleteObjects } from './deleteObjects';
 import { runOp } from './live';
+import { newPrimitiveParams, withOpDefaults } from './opDefaults';
 import { cancelKnife, confirmKnife, removeLastKnifePoint, startKnife } from './knifeTool';
 import { cancelSlide, confirmSlide, slideActive, startSlide } from './slideTool';
 import { minecraftActions } from './minecraft/minecraftActions';
@@ -124,7 +126,8 @@ const meshOp = (id: string, title: Text, command: string, keys?: readonly string
     when: 'edit',
     command,
     covers: params === undefined,
-    run: () => runOp(command, params, panelTitle),
+    // What the user set as the default of the operation (settings) goes into the call; the action's own parameters win.
+    run: () => runOp(command, withOpDefaults(command, params, useApp.getState().preferences), panelTitle),
   });
 
 const toolActive = () => useUi.getState().knife !== null || useUi.getState().slide !== null;
@@ -268,7 +271,7 @@ export const actions: readonly Action[] = [
   action({ id: 'edit.undo', title: (t) => t.actions.undo, group: 'edit', keys: ['Ctrl+Z'], command: 'history.undo', covers: true, run: () => execute('history.undo') }),
   action({ id: 'edit.redo', title: (t) => t.actions.redo, group: 'edit', keys: ['Ctrl+Shift+Z', 'Ctrl+Y'], command: 'history.redo', covers: true, run: () => execute('history.redo') }),
   action({ id: 'edit.duplicate', when: 'object', title: (t) => t.actions.duplicate, group: 'edit', keys: ['Ctrl+D', 'Shift+D'], command: 'scene.duplicate_objects', covers: true, run: onSelection(() => execute('scene.duplicate_objects')) }),
-  action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', covers: true, run: onSelection(() => execute('scene.delete_objects')) }),
+  action({ id: 'edit.delete', when: 'object', title: (t) => t.actions.delete, group: 'edit', keys: ['X', 'Delete'], command: 'scene.delete_objects', covers: true, run: onSelection(() => deleteObjects()) }),
   action({ id: 'edit.select_all', when: 'object', title: (t) => t.actions.selectAll, group: 'edit', keys: ['Ctrl+A', 'A'], command: 'scene.select_all', covers: true, run: () => execute('scene.select_all') }),
   action({ id: 'edit.deselect', when: 'object', title: (t) => t.actions.deselect, group: 'edit', keys: ['Alt+A'], run: () => execute('scene.select', { ids: [] }) }),
   action({ id: 'edit.group', when: 'object', title: (t) => t.grouping.group, group: 'edit', keys: ['Ctrl+G'], command: 'group.create', covers: true, run: groupSelection }),
@@ -341,7 +344,7 @@ export const actions: readonly Action[] = [
       group: 'add',
       formats: FREE_ONLY,
       // The new object is named in the UI language; the command's own default name is German.
-      run: () => runOp('scene.add_primitive', { type, name: getT().primitives[type] }, (t) => t.primitives[type]),
+      run: () => runOp('scene.add_primitive', { type, name: getT().primitives[type], ...newPrimitiveParams(type, useApp.getState().preferences) }, (t) => t.primitives[type]),
     }),
   ),
   action({
