@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dissectionOrder, Ldl, type SymmetricMatrix } from './sparseLdl';
+import { dissectionOrder, FactorTooBigError, Ldl, NotPositiveDefiniteError, type SymmetricMatrix } from './sparseLdl';
 
 /** A deterministic pseudo random number in [0, 1). */
 function random(seed: number): () => number {
@@ -80,16 +80,54 @@ describe('Ldl', () => {
     }
   });
 
+  it('agrees with a dense Cholesky solve to 1e-10 on a seeded random matrix (n = 200)', () => {
+    const n = 200;
+    const { matrix, dense } = randomMatrix(n, 4, 21);
+    const next = random(77);
+    const b = Float64Array.from({ length: n }, () => next() - 0.5);
+    // Dense Cholesky A = L L^T, then two substitutions.
+    const l = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j <= i; j++) {
+        let s = dense[i][j];
+        for (let k = 0; k < j; k++) s -= l[i][k] * l[j][k];
+        l[i][j] = i === j ? Math.sqrt(s) : s / l[j][j];
+      }
+    }
+    const y = new Array<number>(n).fill(0);
+    for (let i = 0; i < n; i++) {
+      let s = b[i];
+      for (let k = 0; k < i; k++) s -= l[i][k] * y[k];
+      y[i] = s / l[i][i];
+    }
+    const expected = new Array<number>(n).fill(0);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = y[i];
+      for (let k = i + 1; k < n; k++) s -= l[k][i] * expected[k];
+      expected[i] = s / l[i][i];
+    }
+    const x = new Float64Array(n);
+    Ldl.factor(matrix, dissectionOrder(matrix, points(n, 21))).solve(b, x, new Float64Array(n));
+    for (let i = 0; i < n; i++) expect(Math.abs(x[i] - expected[i])).toBeLessThan(1e-10);
+  });
+
   it('refuses a matrix that is not positive definite', () => {
     const { matrix } = randomMatrix(20, 3, 5, -100);
-    expect(() => Ldl.factor(matrix, Int32Array.from({ length: 20 }, (_, i) => i))).toThrow(/not positive definite/);
+    expect(() => Ldl.factor(matrix, Int32Array.from({ length: 20 }, (_, i) => i))).toThrow(NotPositiveDefiniteError);
   });
 
   it('refuses a factor that would get too big', () => {
     // A dense graph fills L completely.
     const n = 40;
     const { matrix } = randomMatrix(n, n, 7);
-    expect(() => Ldl.factor(matrix, Int32Array.from({ length: n }, (_, i) => i), undefined, undefined, 100)).toThrow(/too tangled/);
+    const factor = () => Ldl.factor(matrix, Int32Array.from({ length: n }, (_, i) => i), undefined, undefined, 100);
+    expect(factor).toThrow(FactorTooBigError);
+    try {
+      factor();
+    } catch (error) {
+      expect((error as FactorTooBigError).limit).toBe(100);
+      expect((error as FactorTooBigError).entries).toBeGreaterThan(100);
+    }
   });
 
   it('reports its progress', () => {
