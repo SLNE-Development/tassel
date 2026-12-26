@@ -16,7 +16,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// What 0.3.0 wrote.
+// A stored keymap.
 const stored = { 'view.frame': ['F', 'NumpadDecimal', 'Ctrl++'], 'render.open': ['Ctrl+Shift+R', 'Ctrl+Alt+R'], 'activity.toggle': [] };
 
 describe('the stored shortcuts', () => {

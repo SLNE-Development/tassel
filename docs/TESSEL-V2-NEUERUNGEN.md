@@ -45,7 +45,7 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 - Tiefe: Reversed-Z, Near/Far automatisch pro Bild.
 
 ## 7 Animation
-- Sichtbarkeit: vor dem ersten Key gilt der statische Wert (`holdBefore`, alte Dateien sehen gleich aus);
+- Sichtbarkeit: vor dem ersten Key gilt der statische Wert;
   `anim_show`/`anim_hide { from, to }`.
 - `anim_preset` (fallen, umkippen, aufploppen, hüpfen, wackeln, schweben),
   `anim_timeline`, `anim_check` (Überlappungen, einzelner Sichtbarkeits-Key).
@@ -54,7 +54,7 @@ und die genannten Kürzel öffnen. Alle Kürzel sind unter **Hilfe › Tastenkü
 - `asset_generate`.
 
 ## 9/10 Dateien, Installation, Updates
-- Kompaktes `.tessel`-Format, ab 1 MB gzip; alte Dateien laden weiter.
+- Kompaktes `.tessel`-Format, ab 1 MB gzip.
 - Installer pro Benutzer ohne Adminrechte, `.tessel`-Verknüpfung, eine Instanz (Doppelklick öffnet im laufenden Tessel).
 - Auto-Updater: Prüfung beim Start, Kanal stabil/beta, „Jetzt / Beim nächsten Start / Überspringen“, nie während
   Render/Batch/gesperrtem Dokument, Rollback-Angebot; `app_version`.
