@@ -96,6 +96,23 @@ export function relativePath(root: string, path: string): string | null {
   return p.slice(r.length + 1);
 }
 
+/**
+ * An absolute path spelled one way, for comparing: '/' as the separator, no ".", ".." or repeated
+ * separators. A drive ("C:") or share ("//host/share") stays, and ".." does not climb above it. The verbatim
+ * and device prefixes of Windows ("\\?\C:", "\\.\C:", "\\?\UNC\host") are dropped.
+ */
+export function normalisePath(path: string): string {
+  const slashed = path.replace(/\\/g, '/').replace(/^\/\/[?.]\/UNC\//i, '//').replace(/^\/\/[?.]\/(?=[a-z]:)/i, '');
+  const prefix = /^(\/\/[^/]+\/+[^/]+|[a-z]:|)/i.exec(slashed)![0];
+  const parts: string[] = [];
+  for (const part of slashed.slice(prefix.length).split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  const root = prefix.startsWith('//') ? `//${prefix.split('/').filter(Boolean).join('/')}` : prefix;
+  return parts.length === 0 && root.startsWith('//') ? root : `${root}/${parts.join('/')}`;
+}
+
 /** Joins an absolute folder and a '/'-separated relative path in the folder's style. */
 export function joinPath(folder: string, rel: string): string {
   const sep = folder.includes('\\') ? '\\' : '/';

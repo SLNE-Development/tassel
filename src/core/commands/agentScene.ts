@@ -2,6 +2,7 @@
 // queries and scene checks. The logic is in core/agent; this file only defines the commands.
 import { z } from 'zod';
 import { animatedState } from '../animation';
+import { materialsOf } from '../assets/model';
 import { describeBounds, objectWorldBounds } from '../bounds';
 import { checkRules, defaultCheckOptions, runChecks } from '../agent/checks';
 import { emitAgentEvent } from '../agent/events';
@@ -143,7 +144,7 @@ export const agentSceneCommands = [
       'Find objects by place and properties in one call. ' +
       REGION_HINT +
       ' "where" filters by name (glob), groupId (nested groups included), materialId, visible, kind and meta (exact values; "*" = the key exists). "frame": evaluate positions and visibility at that animation frame (default: the static pose). ' +
-      '"fields" chooses what is reported per object: id, name, group ({ id, name }), material ({ id, name }), visible, transform, bounds ({ min, max }), center, size, meta, vertices, faces (default: id, name, center). transform is in WORLD space; an object with a parent then also has parentId and localTransform (in the space of that parent). ' +
+      '"fields" chooses what is reported per object: id, name, group ({ id, name }), material ({ id, name }; for a placed asset the first part\'s, plus "materials": [{ id, name }] for all its parts), visible, transform, bounds ({ min, max }), center, size, meta, vertices, faces (default: id, name, center). transform is in WORLD space; an object with a parent then also has parentId and localTransform (in the space of that parent). ' +
       'Returns { total, objects } in outliner order, paged with offset / limit. Changes nothing.',
     params: z.object({
       inside: regionSchema.optional(),
@@ -175,7 +176,10 @@ export const agentSceneCommands = [
         if (fields.has('id')) out.id = id;
         if (fields.has('name')) out.name = o.name;
         if (fields.has('group')) out.group = o.groupId ? { id: o.groupId, name: state.groups[o.groupId]?.name ?? null } : null;
-        if (fields.has('material')) out.material = o.materialId ? { id: o.materialId, name: state.materials[o.materialId]?.name ?? null } : null;
+        if (fields.has('material')) {
+          out.material = o.materialId ? { id: o.materialId, name: state.materials[o.materialId]?.name ?? null } : null;
+          if (o.asset) out.materials = [...materialsOf(state, o)].map((id) => ({ id, name: state.materials[id]?.name ?? null }));
+        }
         if (fields.has('visible')) out.visible = o.visible;
         if (fields.has('transform')) Object.assign(out, { transform: { position: roundVec3(o.transform.position), rotation: roundVec3(o.transform.rotation), scale: roundVec3(o.transform.scale) } }, parentInfo(state, o));
         if (fields.has('bounds')) out.bounds = described ? { min: described.min, max: described.max } : null;

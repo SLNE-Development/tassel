@@ -52,6 +52,7 @@ function commit(ctx: CommandContext, before: Texture, after: Texture, update: (s
   if (own(docState(ctx).textures, before.id) !== before) {
     throw new Error(`Texture "${before.name}" was changed or removed while this command was working, so nothing was changed. Run one paint command at a time.`);
   }
+  // Painted pixels compress worse than the image they started from; a larger file would not open again.
   if (after !== before) updateDocState(ctx, (s) => update({ ...s, textures: { ...s.textures, [after.id]: after } }));
 }
 

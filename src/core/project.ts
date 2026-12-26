@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
+import { repairAssetMaterials } from './assets/model';
 import { allClips, normalizeClips } from './clips';
 import { encodeItems, encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
@@ -9,14 +10,14 @@ import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
-import { base64ImageSize } from './imageInfo';
-import { MAX_TEXTURE_SIZE, alphaFields, materialFields, repairMaterials, textureDataProblem, textureSizeProblem, withoutAlphaDefaults } from './materials';
+import { alphaFields, materialFields, repairMaterials, textureProblem, withoutAlphaDefaults } from './materials';
 import { parseRenderSettings } from './render';
 import { repairParents } from './hierarchy';
 import { metaSchema } from './meta';
-import { newId } from './state';
+import { newId, reserveIds } from './state';
+import { noRepairs, repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
 import { blendModes, docFormats, emptyDisplays, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
@@ -65,39 +66,8 @@ const textureSchema = z
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
   })
   .superRefine((texture, ctx) => {
-    const fail = (message: string) => ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${message}` });
-    const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
-    if (!validSize(texture.width) || !validSize(texture.height)) {
-      fail(`width and height must be integers from 1 to ${MAX_TEXTURE_SIZE}`);
-    }
-    const problem = textureDataProblem(texture.mimeType, texture.data);
-    if (problem === 'empty') fail('has no image data');
-    else if (problem === 'tooLarge') fail('image data is larger than 64 MB');
-    else if (problem === 'notBase64') fail('image data is not valid base64');
-    else if (problem === 'signature') fail(`image data is not an image of type ${texture.mimeType}`);
-    // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
-    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
-    else {
-      const header = textureSizeProblem(texture.data, texture.width, texture.height);
-      if (header && header !== 'unreadable') {
-        fail(`is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`);
-      }
-    }
-    if (texture.animation && texture.height % texture.width !== 0) {
-      fail(`is animated, so its height (${texture.height}) must be a whole number of square frames of its width (${texture.width})`);
-    }
-    if (!texture.layers) return;
-    // Layers are PNGs of exactly the texture's size, and the texture's own image is then the flattened PNG.
-    if (texture.layers.length === 0) fail('has an empty list of paint layers');
-    if (texture.mimeType !== 'image/png') fail('has paint layers but its image is not a PNG');
-    if (new Set(texture.layers.map((layer) => layer.id)).size !== texture.layers.length) fail('has two paint layers with the same id');
-    for (const layer of texture.layers) {
-      const size = textureDataProblem('image/png', layer.data) ? null : base64ImageSize(layer.data);
-      if (!size) fail(`paint layer "${layer.name}" is not a valid PNG image`);
-      else if (size.width !== texture.width || size.height !== texture.height) {
-        fail(`paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`);
-      }
-    }
+    const problem = textureProblem(texture);
+    if (problem) ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${problem}` });
   });
 
 const materialSchema = z.object({
@@ -234,6 +204,9 @@ const projectSchema = z.object({
 
 export const PROJECT_EXTENSION = 'tessel';
 
+/** Whether a path names a project file; only such a file is ever written with project text. */
+export const isProjectPath = (path: string): boolean => path.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`);
+
 /**
  * The document as project file text. `compact`: meshes and instance transforms as base64 typed arrays
  * (core/fileFormat.ts), what saving to disk writes; the default is the plain JSON form. Placed assets never
@@ -292,12 +265,14 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   raw = kept.raw;
   // Skin weights are taken out before the mesh is expanded and validated: they are read on their own and never reject a file.
   const weightsRaw = Array.isArray((raw as { objects?: unknown })?.objects) ? (raw as { objects: unknown[] }).objects.map(rawWeights) : [];
+  const repairs = noRepairs();
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
-    raw = expandCompact(raw);
+    raw = expandCompact(raw, repairs);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  repairFileValues(raw, repairs);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -305,6 +280,8 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
+  // Before anything gets a new id: an earlier run may have counted through the numbers this one is at.
+  reserveIds(fileIds(parsed.data));
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
   for (const [index, raw] of parsed.data.objects.entries()) {
@@ -348,7 +325,9 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);
   const grouped = repairGroups(objects, groups);
-  const repaired = repairMaterials(repairSkins(repairRig(repairParents(grouped.objects))), materials, textures);
+  const repairedObjects = repairMaterials(repairSkins(repairRig(repairParents(grouped.objects))), materials, textures);
+  const repairedAssets = repairAssetMaterials(repairedObjects.objects, assets, materials);
+  const repaired = { objects: repairedAssets.objects, materials: repairedObjects.materials };
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {
@@ -356,9 +335,10 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const dropped = [...kept.dropped, ...repairedData(repairs)];
   return {
     name: parsed.data.name,
-    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
+    dropped, warnings: dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,
@@ -373,7 +353,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       ...readRootObject(parsed.data.rootObject, repaired.objects, minecraft),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
-      ...(Object.keys(assets).length > 0 ? { assets } : {}),
+      ...(Object.keys(assets).length > 0 ? { assets: repairedAssets.assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
@@ -428,6 +408,24 @@ function readClips(active: z.infer<typeof animationSchema> | undefined, others: 
   const count = allClips(state).reduce((sum, clip) => sum + countKeys(clip), 0);
   if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
   return state;
+}
+
+/** Every id of a file that `newId` may have made (instance ids are numbered per set). */
+function* fileIds(data: z.infer<typeof projectSchema>): Iterable<string> {
+  const { objects, groups, materials, textures, assets = [], areas = [] } = data;
+  for (const list of [objects, groups, materials, textures, assets, areas]) for (const entry of list) yield entry.id;
+  for (const object of objects) for (const modifier of object.modifiers) yield modifier.id;
+  for (const texture of textures) for (const layer of texture.layers ?? []) yield layer.id;
+  // Bones (their armature is read leniently, so look at it defensively) and clips also take ids from `newId`.
+  for (const object of objects) {
+    const bones = (object.armature as { bones?: unknown } | null | undefined)?.bones;
+    if (Array.isArray(bones)) for (const bone of bones) if (typeof (bone as { id?: unknown } | null)?.id === 'string') yield (bone as { id: string }).id;
+  }
+  if (data.animation?.clip) yield data.animation.clip.id;
+  for (const [id, clip] of Object.entries(data.clips?.others ?? {})) {
+    yield id;
+    if (clip.clip) yield clip.clip.id;
+  }
 }
 
 /** The assets of a file by id (a duplicate id keeps the first). */

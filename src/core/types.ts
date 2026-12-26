@@ -670,6 +670,8 @@ export interface Doc {
   readonly filePath: string | null;
   readonly dirty: boolean;
   readonly state: DocState;
+  /** The state whose content is in the document's file (core/savedState.ts); absent if not known. */
+  readonly savedState?: DocState;
   readonly past: readonly DocState[];
   readonly future: readonly DocState[];
   /** What produced `state`. */
@@ -879,9 +881,17 @@ export interface ImportedScene {
     armature?: Armature;
     /** `key` of the armature object that deforms this mesh (`mesh.weights` names the bones of that armature); dropped if it is not part of the scene. */
     skinKey?: string;
+    meta?: Readonly<Record<string, MetaValue>>;
+    /** A placed asset: `id` is one of `assets`, the values of `overrides` are `materialKeys`. */
+    asset?: AssetRef;
+    instances?: InstanceSet;
+    /** Animation keys of the object, in the frames of `animation.fps`. */
+    track?: ObjectTrack;
+    /** Minecraft elements; the faces' textures are `textureKeys`. */
+    cuboid?: Cuboid;
   }[];
   /** Parents come before their children. */
-  groups: { name: string; parent: number | null }[];
+  groups: { name: string; parent: number | null; pivot?: Vec3 }[];
   /** True: groups without objects are added too (a merged project). Default: only groups that hold objects. */
   keepEmptyGroups?: boolean;
   /**
@@ -890,6 +900,16 @@ export interface ImportedScene {
    */
   materials: (Omit<Material, 'id' | 'maps'> & { maps: Partial<Record<TextureSlot, number>>; nameOnly?: boolean })[];
   textures: Omit<Texture, 'id'>[];
+  // What only a Tessel project (another document) has; importers of other formats leave it out.
+  /** The source's ids of `materials` and `textures`, parallel to them: what asset parts, overrides and faces name. */
+  materialKeys?: readonly string[];
+  textureKeys?: readonly string[];
+  /** Asset definitions of the source; their parts name `materialKeys`. */
+  assets?: readonly AssetDef[];
+  /** Timing of the source's animation. */
+  animation?: { fps: number; frameCount: number };
+  /** UV size of a Minecraft source (the units of cuboid face UVs). */
+  uvSize?: readonly [number, number];
   /** Things the file had that were not imported, in English. */
   warnings: string[];
 }

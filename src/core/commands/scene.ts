@@ -7,11 +7,13 @@ import { posedMesh } from '../rig/skinning';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';
+import { objectWorldBounds } from '../bounds';
 import { composeTransform, inheritsScale, localOf, localTransform, parentInfo, parentOf, tidyTransform } from '../hierarchy';
-import { transformMatrix } from '../modifiers/boolean';
+import { copyModifiers } from '../modifiers/copy';
 import { withTransform } from '../modifiers/worldOffsets';
 import { REFS_HINT, globMatcher, resolveGroupId, resolveMaterialId, resolveObjectId, resolveObjectIds } from '../refs';
-import { newId, uniqueName } from '../state';
+import { materialsOf } from '../assets/model';
+import { nameAllocator, newId, uniqueName } from '../state';
 import type { DocState, SceneObject, Transform, Vec3 } from '../types';
 import { defineCommand, docState, updateDocState, vec3, withWarnings, type CommandContext } from './registry';
 import { boundsResult, objectResults } from './results';
@@ -53,6 +55,8 @@ function summary(state: DocState, obj: SceneObject) {
     visible: obj.visible,
     groupId: obj.groupId,
     materialId: obj.materialId,
+    // A placed asset shows one material per part (and overrides): all of them, while materialId is the first part's.
+    ...(obj.asset ? { materials: [...materialsOf(state, obj)] } : {}),
     transform: obj.transform,
     ...parentInfo(state, obj),
     ...(obj.empty ? { empty: obj.empty } : {}),
@@ -81,7 +85,7 @@ const objectFilters = {
     .min(1)
     .optional()
     .describe('Only objects whose name matches this glob (* = any run of characters, ? = one character; case-sensitive, whole name), e.g. "Belt *".'),
-  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name); null = only objects without a material.'),
+  materialId: z.string().nullable().optional().describe('Only objects with this material (id or name; placed assets when one of their parts shows it); null = only objects without a material.'),
   groupId: z
     .string()
     .nullable()
@@ -104,30 +108,12 @@ function filterObjects(state: DocState, filter: ObjectFilter): string[] {
   return state.order.filter((id) => {
     const obj = state.objects[id];
     if (matchesName && !matchesName(obj.name)) return false;
-    if (materialId !== undefined && obj.materialId !== materialId) return false;
+    if (materialId !== undefined && !(materialId === null ? materialsOf(state, obj).size === 0 : materialsOf(state, obj).has(materialId))) return false;
     if (filter.groupId === null && obj.groupId !== null) return false;
     if (groups && (obj.groupId === null || !groups.has(obj.groupId))) return false;
     if (filter.visible !== undefined && obj.visible !== filter.visible) return false;
     return true;
   });
-}
-
-/** World-space bounding box of the object as displayed (after its modifiers), or null if it has no vertices. */
-function worldBounds(state: DocState, obj: SceneObject): { min: Vec3; max: Vec3 } | null {
-  const { positions } = posedMesh(state, obj.id);
-  if (positions.length === 0) return null;
-  const m = transformMatrix(obj.transform);
-  const min: Vec3 = [Infinity, Infinity, Infinity];
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < positions.length; i += 3) {
-    const [x, y, z] = [positions[i], positions[i + 1], positions[i + 2]];
-    for (let axis = 0; axis < 3; axis++) {
-      const v = m[axis * 4] * x + m[axis * 4 + 1] * y + m[axis * 4 + 2] * z + m[axis * 4 + 3];
-      if (v < min[axis]) min[axis] = v;
-      if (v > max[axis]) max[axis] = v;
-    }
-  }
-  return { min, max };
 }
 
 /** Combines `ids` with the object selection as scene.select does and stores the result. */
@@ -150,7 +136,7 @@ export const sceneCommands = [
     id: 'scene.list_objects',
     title: 'Objekte auflisten',
     description:
-      'List the objects of the active document in outliner order, each with id, name, visible, transform (WORLD space: position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list). An object with a parent (scene.set_parent) also has parentId and localTransform, its transform in the space of that parent; an empty has empty { display, size }. Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
+      'List the objects of the active document in outliner order, each with id, name, visible, transform (WORLD space: position in meters, rotation as Euler XYZ degrees, scale), base mesh statistics, groupId (the group it is in, null at top level; see group.list for the group tree) and materialId (its material or null; see material.list; for a placed asset the first part\'s material, with "materials" listing the material ids of all its parts). An object with a parent (scene.set_parent) also has parentId and localTransform, its transform in the space of that parent; an empty has empty { display, size }. Without parameters all objects are listed (up to limit). Filters combine with AND: name (glob), groupId (recursive: everything inside the group and the groups nested in it), materialId, visible, where (metadata, e.g. { kind: "baum" }; see scene.set_meta). Paging: offset and limit apply after filtering; "total" is the number of objects that pass the filters, "objects" the requested page, so more remain while offset + objects.length < total. includeBounds adds "bounds": { min, max } in world space of each object as displayed (after modifiers), null for an object without vertices. "selection" is the current object selection (ids) of the whole document, independent of the filters.',
     params: z.object({
       ...objectFilters,
       visible: z.boolean().optional().describe('Only visible (true) or only hidden (false) objects.'),
@@ -171,7 +157,7 @@ export const sceneCommands = [
       const state = docState(ctx);
       const objects = page
         .filter((id) => state.objects[id] !== undefined)
-        .map((id) => ({ ...summary(state, state.objects[id]), ...(p.includeBounds ? { bounds: worldBounds(state, state.objects[id]) } : {}) }));
+        .map((id) => ({ ...summary(state, state.objects[id]), ...(p.includeBounds ? { bounds: objectWorldBounds(state, id) } : {}) }));
       return { total: ids.length, objects, selection: state.selection };
     },
   }),
@@ -180,7 +166,7 @@ export const sceneCommands = [
     id: 'scene.get_object',
     title: 'Objekt abfragen',
     description:
-      'Get one object: transform (WORLD space; with a parent also parentId and localTransform in the space of the parent), groupId (its group or null), materialId (its material or null), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
+      'Get one object: transform (WORLD space; with a parent also parentId and localTransform in the space of the parent), groupId (its group or null), materialId (its material or null; for a placed asset the first part\'s, with "materials" listing those of all parts), base mesh statistics and local bounding box, its modifiers, smooth shading flag, and "evaluated": the statistics of the mesh after all enabled modifiers (what is rendered and exported). "errors" maps modifier ids to the reason why that modifier is currently skipped. Set includeMesh to also get the vertex positions and faces of the base mesh.',
     params: z.object({ id: objectRef, includeMesh: z.boolean().default(false) }),
     async run(ctx, p) {
       // Booleans can only be evaluated once the WASM is there; a load failure shows up in `errors`.
@@ -272,11 +258,11 @@ export const sceneCommands = [
     id: 'scene.duplicate_objects',
     title: 'Objekte duplizieren',
     description:
-      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Parent links among the duplicated objects point to the copies; the copy of a child whose parent is not duplicated is attached to the same parent. Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
+      'Duplicate objects (defaults to the current selection) and select the copies. Each copy stays in the group of its original and shares its material; animation keys of the original are copied too (position keys moved by `offset`). Parent links among the duplicated objects point to the copies; the copy of a child whose parent is not duplicated is attached to the same parent. Modifiers get new ids, and a boolean modifier whose target is duplicated in the same call points at the copy of the target (otherwise it keeps its target). Returns `objects` (id, name, transform and world-space bounds { min, max, center, size } of every copy) and `bounds`, the box around all copies.',
     params: z.object({ ids: idsParam, offset: vec3.default([0, 0, 0]).describe('Translation applied to the copies, in WORLD space (meters).') }),
     run(ctx, p) {
       const state = docState(ctx);
-      const taken = names(state);
+      const nextName = nameAllocator(names(state));
       // Each entry is resolved on its own: an object that is given twice is copied twice, as it always was.
       const sources = p.ids ? p.ids.flatMap((ref) => resolveObjectIds(state, [ref])) : targetIds(state, undefined);
       if (sources.length === 0) throw new Error('No objects given and nothing is selected');
@@ -288,8 +274,7 @@ export const sceneCommands = [
       const keyOffsets: Vec3[] = [];
       const copies = sources.map((id, i): SceneObject => {
         const src = state.objects[id];
-        const name = uniqueName(taken, src.name);
-        taken.push(name);
+        const name = nextName(src.name);
         const [x, y, z] = src.transform.position;
         const transform: Transform = { ...src.transform, position: [x + p.offset[0], y + p.offset[1], z + p.offset[2]] };
         const parent = parentOf(state, id);
@@ -310,6 +295,8 @@ export const sceneCommands = [
           ...(parentCopies ? { parentId: parentCopies[Math.min(nth, parentCopies.length - 1)] } : {}),
           // A copied mesh is bound to the copy of its armature when that is copied with it.
           ...(src.skin && copiesOf.has(src.skin.armatureId) ? { skin: { ...src.skin, armatureId: copiesOf.get(src.skin.armatureId)![Math.min(nth, copiesOf.get(src.skin.armatureId)!.length - 1)] } } : {}),
+          // The n-th copy of an object goes with the n-th copy of its boolean target (the first, if there are fewer).
+          modifiers: copyModifiers(src.modifiers, (target) => copiesOf.get(target)?.[nth] ?? copiesOf.get(target)?.[0] ?? target),
         };
       });
       updateDocState(ctx, (s) =>
@@ -437,7 +424,7 @@ export const sceneCommands = [
     id: 'scene.select_by',
     title: 'Nach Eigenschaft auswählen',
     description:
-      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
+      'Select objects by property instead of by id. Filters combine with AND and at least one is required: name (glob such as "Belt *"), materialId (objects using that material, placed assets when one of their parts shows it; null = objects without one), groupId (everything inside that group including nested groups; null = objects in no group). mode: replace (default; the matches become the selection, so no match deselects everything), add, remove or toggle (each match individually). The last match becomes the active object. Leaves edit mode unless the edited object stays the active one. Not an undo step. Returns "matched" (ids of the objects that passed the filters, in outliner order), the new "selection" and "activeId".',
     params: z.object({ ...objectFilters, mode: selectMode }),
     history: false,
     run(ctx, p) {

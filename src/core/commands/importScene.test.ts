@@ -110,9 +110,11 @@ describe('import.file with a project file', () => {
 
     const [body, cutter, hidden] = result.objects.map((o: { id: string }) => s.objects[o.id]);
     // Modifiers are kept; the boolean points at the merged copy of its target.
+    const modifierIds = source.objects[built.body].modifiers.map((m) => m.id);
+    for (const modifier of body.modifiers) expect(modifierIds).not.toContain(modifier.id);
     expect(body.modifiers).toEqual([
-      { ...source.objects[built.body].modifiers[0], targetId: cutter.id },
-      source.objects[built.body].modifiers[1],
+      { ...source.objects[built.body].modifiers[0], id: expect.any(String), targetId: cutter.id },
+      { ...source.objects[built.body].modifiers[1], id: expect.any(String) },
     ]);
     expect(body.mesh).toEqual(source.objects[built.body].mesh);
     expect(body.transform).toEqual(source.objects[built.body].transform);
@@ -217,8 +219,7 @@ describe('import.file with a project file', () => {
       ['{"format":"tessel","version":2,"name":"x","objects":[]}', 'Not a valid Tessel file'],
       [text((p) => (p.objects = [])), 'contains no objects'],
       [text((p) => (p.objects[0].mesh.faces = [[0, 1, 99]])), 'face references a vertex that does not exist'],
-      [text((p) => (p.objects[0].transform.position = [0, null, 0])), 'Not a valid Tessel file'],
-      [text((p) => (p.textures[0].data = 'AAAA')), 'texture "scratches.png"'],
+      [text((p) => (p.objects[0].transform.position = [0, '1', 0])), 'Not a valid Tessel file'],
       [text((p) => (p.objects[0].modifiers[0].operation = 'explode')), 'Not a valid Tessel file'],
     ];
     for (const [file, message] of failing) await expect(run('import.file', { format: 'tessel', name: 'x.tessel', text: file }), message).rejects.toThrow(message);
@@ -244,7 +245,7 @@ describe('import.file with a project file', () => {
     const result = await run('import.file', { format: 'tessel', name: 'x.tessel', text: hostile });
     const s = state();
     expect(result.objects.length).toBeGreaterThanOrEqual(2);
-    for (const { id } of [...result.objects, ...result.groups, ...result.materials, ...result.textures]) expect(id).toMatch(/^[0-9a-f]{8}$/);
+    for (const { id } of [...result.objects, ...result.groups, ...result.materials, ...result.textures]) expect(id).toMatch(/^[0-9a-f]{12}$/);
     for (const id of s.order) {
       const object = s.objects[id];
       expect(object.groupId === null || Object.hasOwn(s.groups, object.groupId)).toBe(true);

@@ -28,6 +28,18 @@ const extra: AnyCommand[] = [
       return { id: doc.id };
     },
   }),
+  // Opens and activates another document, then fails: its rollback has to take the tab back too.
+  defineCommand({
+    id: 'test.open_then_fail',
+    title: 'x',
+    description: 'x',
+    params: z.object({}),
+    history: false,
+    run(ctx) {
+      ctx.set((app) => addDoc(app, createDoc('Half')));
+      throw new Error('half done');
+    },
+  }),
   // Somebody else (the user) works elsewhere while the script runs: edits another tab and opens a new one.
   defineCommand({
     id: 'test.user_activity',
@@ -41,6 +53,20 @@ const extra: AnyCommand[] = [
       await runCommandOn(add, ctx, { type: 'cube', name: 'UserEdit' }, other.id);
       const active = app.activeDocId;
       app = { ...addDoc(app, createDoc('UserNew')), activeDocId: active };
+      return { ok: true };
+    },
+  }),
+  // The user closes the tab the script runs in while it works.
+  defineCommand({
+    id: 'test.close_start',
+    title: 'x',
+    description: 'x',
+    params: z.object({}),
+    history: false,
+    run() {
+      const start = app.docOrder[0];
+      const { [start]: _closed, ...docs } = app.docs;
+      app = { ...app, docs, docOrder: app.docOrder.filter((id) => id !== start), activeDocId: app.docOrder.find((id) => id !== start)! };
       return { ok: true };
     },
   }),
@@ -138,6 +164,42 @@ describe('script.run and other documents', () => {
   });
 });
 
+describe('script rollback and the saved state (#123)', () => {
+  const save = `const s = await tessel.execute('document_serialize'); await tessel.execute('document_mark_saved', { filePath: 'a.tessel', revision: s.revision });`;
+  async function saveDoc(): Promise<void> {
+    const { revision } = (await runCommand(all.find((c) => c.id === 'document.serialize')!, ctx, {})) as { revision: string };
+    await runCommand(all.find((c) => c.id === 'document.mark_saved')!, ctx, { filePath: 'a.tessel', revision });
+  }
+
+  it('leaves the document unsaved when the script saved it before failing', async () => {
+    await runCommand(sceneCommands.find((c) => c.id === 'scene.add_primitive')!, ctx, { type: 'cube' });
+    await saveDoc();
+    expect(doc().dirty).toBe(false);
+    const before = doc().state;
+    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube', name: 'B' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    expect(doc().state).toBe(before);
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('leaves the document unsaved when the script saved it for the first time', async () => {
+    await expect(runScript({ code: `await tessel.execute('scene_add_primitive', { type: 'cube' }); ${save} throw new Error('boom');` })).rejects.toThrow(/boom/);
+    expect(doc().filePath).toBe('a.tessel');
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('keeps a document open when the user closed the start tab and the script opened one', async () => {
+    const start = doc().id;
+    await expect(
+      runScript({
+        code: `await tessel.execute('test_open_doc'); await tessel.execute('test_close_start'); throw new Error('boom');`,
+      }),
+    ).rejects.toThrow(/closed/);
+    expect(app.docs[start]).toBeUndefined();
+    expect(app.docOrder).toHaveLength(1);
+    expect(app.docs[app.activeDocId]).toBeDefined();
+  });
+});
+
 describe('script rollback is limited to the script', () => {
   it('keeps edits and documents of somebody else made meanwhile', async () => {
     const start = doc().id;
@@ -199,6 +261,24 @@ describe('script.run for a document that is not the visible one', () => {
     await expect(
       runCommandOn(scriptRun, ctx, { code: `await tessel.execute('test_open_doc'); throw new Error('boom');` }, target.id),
     ).rejects.toThrow(/boom/);
+    expect(app.docOrder).toEqual([visible, target.id]);
+    expect(app.activeDocId).toBe(visible);
+  });
+});
+
+describe('script.run and a failed command the script caught', () => {
+  it('puts the visible tab back when the command opened and activated a document', async () => {
+    const start = doc().id;
+    await runScript({ code: `try { await tessel.execute('test_open_then_fail'); } catch {}` });
+    expect(app.docOrder).toEqual([start]);
+    expect(app.activeDocId).toBe(start);
+  });
+
+  it('does the same for a script working in a document that is not the visible one', async () => {
+    const visible = doc().id;
+    const target = createDoc('Target');
+    app = { ...addDoc(app, target), activeDocId: visible };
+    await runCommandOn(scriptRun, ctx, { code: `try { await tessel.execute('test_open_then_fail'); } catch {}` }, target.id);
     expect(app.docOrder).toEqual([visible, target.id]);
     expect(app.activeDocId).toBe(visible);
   });

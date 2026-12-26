@@ -287,7 +287,7 @@ export const assetCommands = [
     id: 'asset.reload',
     title: 'Asset neu laden',
     description:
-      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
+      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay, except those for parts the asset no longer has or materials that no longer exist, which are dropped). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const asset = resolveAsset(docState(ctx), p.asset);

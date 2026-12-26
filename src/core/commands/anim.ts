@@ -32,7 +32,7 @@ import { layersOf, localOf, parentInfo, parentOf } from '../hierarchy';
 import { everyFrame, everyFrameNote, keyPose, reportedEnds, writeMotion } from '../parentKeys';
 import { resolveGroupId, resolveObjectIds } from '../refs';
 import { own } from '../state';
-import { eulerMatrix, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
+import { eulerMatrix, keyScale, rotateAbout, roundVec3, scaleAbout } from '../transformMath';
 import { keyInterpolations } from '../types';
 import type { AnimWrite, Animation, CameraKey, DocState, Key, ObjectTrack, Transform, Vec3 } from '../types';
 import { armatureIdParam, boneMode, bonesParam, clearBoneKeys, deleteBoneKeys, evaluateBones, getBoneKeys, setBoneKeys, shiftBoneKeys } from './animBones';
@@ -512,7 +512,7 @@ export const animCommands = [
           const track: TrackDraft = { ...own(animation.tracks, id) };
           const between = p.interpolation !== 'step' && (how === 'every' || (how === 'sampled' && baked)) ? 'linear' : p.interpolation;
           for (const channel of channels) {
-            const keys = at.map((frame, i): Key<Vec3> => ({ frame, value: poses[i][channel], interpolation: i < at.length - 1 ? between : p.interpolation }));
+            const keys = at.map((frame, i): Key<Vec3> => ({ frame, value: channel === 'scale' ? keyScale(poses[i].scale) : poses[i][channel], interpolation: i < at.length - 1 ? between : p.interpolation }));
             track[channel] = replaceRange(track[channel], p.fromFrame, p.toFrame, keys);
           }
           return track;
