@@ -24,7 +24,7 @@ export function createExporter(ops: ImageOps = browserImageOps): ExportService {
         case 'gltf':
           return { text: await writeGltf(state, items, ops) };
         case 'obj':
-          return writeObj(state, items, name);
+          return writeObj(state, items, name, ops);
         case 'stl':
           return { base64: toBase64(writeStl(items)) };
         case 'ply':
