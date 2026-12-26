@@ -59,6 +59,27 @@ describe('scale keys near 0 (#332)', () => {
     opens();
   });
 
+  it('a smallest scale key below a huge new parent stays a scale, not 0', async () => {
+    const parent = await cube();
+    const child = await cube();
+    await run('scene.set_transform', { items: [{ id: parent, scale: [1e9, 1e9, 1e9] }] });
+    await run('anim.set_key', { ids: [child], frame: 0, scale: [1e-6, 1e-6, 1e-6] });
+    await run('scene.set_parent', { ids: [child], parentObjectId: parent });
+    expect(nonZero(scaleKeys(child))).toBe(true);
+    opens();
+  });
+
+  it('a tiny local scale key keeps a scale when its tiny parent is removed', async () => {
+    const parent = await cube();
+    const child = await cube();
+    await run('scene.set_parent', { ids: [child], parentObjectId: parent });
+    await run('scene.set_transform', { items: [{ id: parent, scale: [1e-8, 1e-8, 1e-8] }] });
+    await run('anim.set_key', { ids: [child], frame: 0, scale: [1e-7, 1e-7, 1e-7], space: 'local' });
+    await run('scene.set_parent', { ids: [child], parentObjectId: null });
+    expect(nonZero(scaleKeys(child))).toBe(true);
+    opens();
+  });
+
   it('keeps the sign of a mirrored object', async () => {
     const id = await cube([-0.001, 1, 1]);
     await run('anim.add_motion', { ids: [id], fromFrame: 0, toFrame: 10, scale: 1e-9 });

@@ -179,7 +179,7 @@ export function textureProblem(texture: Omit<Texture, 'id' | 'name' | 'java' | '
     if (problem === 'notBase64') return 'image data is not valid base64';
     if (problem === 'signature') return `image data is not an image of type ${texture.mimeType}`;
     // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
-    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
+    // (A header this reader cannot make sense of is let through: the geometry of a file matters more.)
     const header = textureSizeProblem(texture.data, texture.width, texture.height);
     if (header && header !== 'unreadable') return `is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`;
   }

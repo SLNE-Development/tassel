@@ -257,8 +257,8 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
  * JSON.stringify replacer: transforms and animation key values are plain JSON numbers, and commands can push
  * them past the double range (1e308 + 1e308). JSON would write null for that and the loader refuses null, so
  * no file may ever carry a non-finite number: infinities clamp to the largest finite double, NaN becomes 0 -
- * except on an axis of a scale key (`scale: [{ frame, value, interpolation }]`), which the loader refuses as 0:
- * there NaN becomes MIN_SCALE.
+ * except on an axis of a scale key (`scale: [{ frame, value, interpolation }]`): the loader refuses 0 in an
+ * object's scale key, so there NaN becomes MIN_SCALE (valid for bone and instance scale keys as well).
  */
 function finiteNumbers(key: string, value: unknown): unknown {
   if (key === 'scale' && Array.isArray(value)) return value.map(scaleKeyWithoutNaN);
