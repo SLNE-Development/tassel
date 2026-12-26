@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Loads keymap.ts anew with a stored value, as at app start.
 async function start(stored: string | null) {
-  const items = new Map<string, string>(stored === null ? [] : [['tessel.keymap', stored]]);
+  const items = new Map<string, string>(stored === null ? [] : [['lowpo.keymap', stored]]);
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => void items.set(key, value),
@@ -28,7 +28,7 @@ describe('the stored shortcuts', () => {
   it('are kept when another shortcut is recorded', async () => {
     const { items, keymap } = await start(JSON.stringify(stored));
     keymap.setActionKeys('edit.group', ['Ctrl+B']);
-    expect(JSON.parse(items.get('tessel.keymap')!)).toEqual({ ...stored, 'edit.group': ['Ctrl+B'] });
+    expect(JSON.parse(items.get('lowpo.keymap')!)).toEqual({ ...stored, 'edit.group': ['Ctrl+B'] });
     expect(items.size).toBe(1);
   });
 
@@ -37,24 +37,24 @@ describe('the stored shortcuts', () => {
     const { items, keymap } = await start(broken);
     expect(keymap.useKeymap.getState().overrides).toEqual({});
     // Nothing is written just because the app started.
-    expect([...items]).toEqual([['tessel.keymap', broken]]);
+    expect([...items]).toEqual([['lowpo.keymap', broken]]);
     keymap.setActionKeys('edit.group', ['Ctrl+B']);
-    expect(items.get('tessel.keymap.broken')).toBe(broken);
-    expect(JSON.parse(items.get('tessel.keymap')!)).toEqual({ 'edit.group': ['Ctrl+B'] });
+    expect(items.get('lowpo.keymap.broken')).toBe(broken);
+    expect(JSON.parse(items.get('lowpo.keymap')!)).toEqual({ 'edit.group': ['Ctrl+B'] });
     keymap.resetKeymap();
-    expect(items.get('tessel.keymap.broken')).toBe(broken);
+    expect(items.get('lowpo.keymap.broken')).toBe(broken);
   });
 
   it('does not replace the first backup with a second unreadable value', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const first = await start('{first');
     first.keymap.setActionKeys('edit.group', ['Ctrl+B']);
-    first.items.set('tessel.keymap', '{second');
+    first.items.set('lowpo.keymap', '{second');
     vi.resetModules();
     const keymap = await import('./keymap');
     keymap.setActionKeys('edit.group', ['Ctrl+B']);
-    expect(first.items.get('tessel.keymap.broken')).toBe('{first');
-    expect(first.items.get('tessel.keymap.broken.2')).toBe('{second');
+    expect(first.items.get('lowpo.keymap.broken')).toBe('{first');
+    expect(first.items.get('lowpo.keymap.broken.2')).toBe('{second');
   });
 
   it('starts with no shortcuts when storage is blocked', async () => {

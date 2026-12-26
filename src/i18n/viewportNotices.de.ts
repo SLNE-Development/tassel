@@ -10,7 +10,7 @@ export const viewportNoticesDe = {
   deviceLost: (detail: string) => `Die Verbindung zur Grafikkarte ist verloren gegangen (${detail}).`,
   unknownReason: 'Grund unbekannt',
   initFailed: (detail: string) => `Die 3D-Ansicht konnte nicht gestartet werden: ${detail}`,
-  restartHint: 'Starte Tessel neu.',
+  restartHint: 'Starte Lowpo neu.',
   rebuilding: 'Die 3D-Ansicht wird neu aufgebaut.',
-  givenUp: (times: number) => `Die 3D-Ansicht wurde schon ${times}-mal neu aufgebaut und bleibt jetzt aus. Starte Tessel neu.`,
+  givenUp: (times: number) => `Die 3D-Ansicht wurde schon ${times}-mal neu aufgebaut und bleibt jetzt aus. Starte Lowpo neu.`,
 };

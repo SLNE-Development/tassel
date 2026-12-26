@@ -95,12 +95,12 @@ export function openScatter(): void {
   useSceneUi.setState({ scatterOpen: true });
 }
 
-/** Opens a .tessel file as a new asset (desktop app). */
+/** Opens a .lowpo file as a new asset (desktop app). */
 export async function defineAssetFromFile(): Promise<void> {
   const { isTauri } = await import('@tauri-apps/api/core');
   if (!isTauri()) throw new Error(getT().files.desktopOnly);
   const { open } = await import('@tauri-apps/plugin-dialog');
-  const path = await open({ multiple: false, directory: false, defaultPath: openPath('projectsFolder'), filters: [{ name: getT().files.project, extensions: ['tessel'] }] });
+  const path = await open({ multiple: false, directory: false, defaultPath: openPath('projectsFolder'), filters: [{ name: getT().files.project, extensions: ['lowpo'] }] });
   if (!path) return;
   // Choosing a linked file again reads it again: that is how a refused network link is relinked.
   const linked = Object.values(selectDocState(useApp.getState()).assets ?? {}).find((a) => a.path && sameFile(a.path, path));
@@ -131,4 +131,4 @@ export async function defineAssetFromSelection(): Promise<void> {
 }
 
 /** MIME type of an asset dragged from the asset browser (the asset id as data). */
-export const ASSET_DRAG_TYPE = 'application/x-tessel-asset';
+export const ASSET_DRAG_TYPE = 'application/x-lowpo-asset';

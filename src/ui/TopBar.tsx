@@ -12,13 +12,27 @@ import { Tip } from './Tip';
 import { topBarLevel, type TopBarLevel, type TopBarWidths } from './topBarLayout';
 import { dragWindow, WindowControls } from './WindowControls';
 
-/** The Tessel mark: a cube tessellated into three facets, the top one in the accent colour. */
+/** The facets of the Lowpo mark (240 x 240 space): [points, colour]. */
+const markFacets: readonly (readonly [string, string])[] = [
+  ['82.4,199.3 82.4,90.4 12.5,124.3', '#18ab9c'],
+  ['82.4,199.3 82.4,90.4 181.0,146.5', '#149083'],
+  ['82.4,199.3 68.0,201.2 172.0,215.0', '#0e645b'],
+  ['82.4,199.3 68.0,201.2 12.5,124.3', '#0e645b'],
+  ['82.4,199.3 172.0,215.0 181.0,146.5', '#0e645b'],
+  ['82.4,90.4 68.0,25.0 172.0,38.8', '#55c8bd'],
+  ['82.4,90.4 68.0,25.0 12.5,124.3', '#4fc6ba'],
+  ['82.4,90.4 172.0,38.8 181.0,146.5', '#19b3a3'],
+  ['172.0,215.0 227.5,115.7 181.0,146.5', '#0e645b'],
+  ['172.0,38.8 227.5,115.7 181.0,146.5', '#0e685f'],
+];
+
+/** The Lowpo mark: a low-poly sphere. Decorative, the name next to it is the label. */
 function Mark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 64 64" aria-hidden strokeWidth="2" strokeLinejoin="round">
-      <polygon points="32,7.82 51.36,19 32,30.18 12.64,19" fill="var(--accent)" stroke="var(--accent)" />
-      <polygon points="11.06,21.73 30.42,32.91 30.42,55.27 11.06,44.09" fill="var(--text)" stroke="var(--text)" />
-      <polygon points="52.94,21.73 52.94,44.09 33.58,55.27 33.58,32.91" fill="var(--dim)" stroke="var(--dim)" />
+    <svg width="18" height="18" viewBox="0 0 240 240" aria-hidden strokeWidth="1">
+      {markFacets.map(([points, colour]) => (
+        <polygon key={points} points={points} fill={colour} stroke={colour} />
+      ))}
     </svg>
   );
 }
@@ -189,7 +203,7 @@ export function TopBar() {
         <div className="flex min-w-0 items-center gap-[8px] justify-self-start">
           <div ref={brand} className="flex shrink-0 items-center gap-[8px] pr-[4px]">
             <Mark />
-            <span className="font-display text-[calc(14px*var(--font-scale))] font-semibold tracking-[0.01em]">Tessel</span>
+            <span className="font-display text-[calc(14px*var(--font-scale))] font-semibold tracking-[0.01em]">Lowpo</span>
           </div>
           <div ref={menus} className="shrink-0">
             <MenuBar collapsed={level >= 3} />

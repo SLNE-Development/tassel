@@ -3,10 +3,10 @@
 import { create } from 'zustand';
 import { presetIds, presets, type PresetId } from './shortcuts/presets';
 
-const STORAGE_KEY = 'tessel.keymap';
+const STORAGE_KEY = 'lowpo.keymap';
 /** Where a stored value that cannot be read goes before it is overwritten. */
-const BROKEN_KEY = 'tessel.keymap.broken';
-const PRESET_KEY = 'tessel.keymap.preset';
+const BROKEN_KEY = 'lowpo.keymap.broken';
+const PRESET_KEY = 'lowpo.keymap.preset';
 const MODIFIERS = ['Ctrl', 'Shift', 'Alt'] as const;
 
 /** Action id -> the shortcuts that replace the action's default `keys` (an empty list removes them). */

@@ -51,7 +51,7 @@ describe('resetting everything', () => {
     await actions.dispatch('preferences.set', { showGrid: false, language: 'en', density: 'roomy', minecraftAssets: 'C:/x.jar', previewSkin: 'C:/s.png' });
     await actions.dispatch('preferences.theme_save', { name: 'Mine' });
     await actions.dispatch('preferences.set', { cameraAngles: [{ name: 'a', position: [0, 0, 5], target: [0, 0, 0], projection: 'perspective' }] });
-    local.setLocal({ parentMode: 'merge', cloneFolder: 'D:/x', projectsFolder: 'D:/p', startup: 'recent', confirmDelete: true, recentFiles: ['D:/a.tessel'] });
+    local.setLocal({ parentMode: 'merge', cloneFolder: 'D:/x', projectsFolder: 'D:/p', startup: 'recent', confirmDelete: true, recentFiles: ['D:/a.lowpo'] });
     updater.setUpdateSettings({ channel: 'beta', checkOnStart: false });
     const command = own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
     keymap.setActionKeys('edit.undo', ['Ctrl+Alt+Z']);
@@ -66,7 +66,7 @@ describe('resetting everything', () => {
     expect(prefs().customThemes).toHaveLength(1);
     expect(prefs().cameraAngles).toHaveLength(1);
     // The settings are back; the list of recent files is remembered data and stays.
-    expect(local.getLocal()).toEqual({ ...local.defaultLocal, recentFiles: ['D:/a.tessel'] });
+    expect(local.getLocal()).toEqual({ ...local.defaultLocal, recentFiles: ['D:/a.lowpo'] });
     expect(updater.useUpdater.getState().settings).toMatchObject({ channel: 'stable', checkOnStart: true });
     expect(own.useOwnCommands.getState().commands).toHaveLength(1);
     expect(keymap.useKeymap.getState().overrides).toEqual({ [command.id]: ['Ctrl+Alt+Q'] });

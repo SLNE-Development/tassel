@@ -26,7 +26,7 @@ const playhead = () => frameOf(useApp.getState().activeDocId);
 // Presets: click or drag & drop
 
 /** Data type of a preset being dragged (onto the viewport or the timeline). */
-export const PRESET_MIME = 'application/x-tessel-anim-preset';
+export const PRESET_MIME = 'application/x-lowpo-anim-preset';
 
 export const isPresetDrag = (event: { dataTransfer: DataTransfer | null }): boolean => !!event.dataTransfer && Array.from(event.dataTransfer.types).includes(PRESET_MIME);
 

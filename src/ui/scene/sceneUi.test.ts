@@ -4,7 +4,7 @@ import { serializeProject } from '../../core/project';
 import { createDoc, emptyDocState } from '../../core/state';
 
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
-const path = String.raw`\\nas\models\chair.tessel`;
+const path = String.raw`\\nas\models\chair.lowpo`;
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }));
 const picked = vi.hoisted(() => ({ path: '' }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => picked.path }));
@@ -45,14 +45,14 @@ describe('defineAssetFromFile', () => {
 
   it('knows a Windows path again in another spelling, and reads the stored one', async () => {
     read.mockClear();
-    picked.path = '//NAS/Models/Chair.tessel';
+    picked.path = '//NAS/Models/Chair.lowpo';
     await sceneUi.defineAssetFromFile();
     expect(read).toHaveBeenCalledWith(path);
     expect(assets()).toHaveLength(1);
   });
 
   it('tells paths apart by case where the file system does', async () => {
-    for (picked.path of ['/home/me/chair.tessel', '/home/me/Chair.tessel']) await sceneUi.defineAssetFromFile();
+    for (picked.path of ['/home/me/chair.lowpo', '/home/me/Chair.lowpo']) await sceneUi.defineAssetFromFile();
     expect(assets()).toHaveLength(3);
   });
 });

@@ -21,7 +21,7 @@ export const textureSizes = paintTextureSizes;
 
 export const MIN_BRUSH = 1;
 export const MAX_BRUSH = 1024;
-const HINT_KEY = 'tessel.paint.hintSeen';
+const HINT_KEY = 'lowpo.paint.hintSeen';
 
 function hintSeen(): boolean {
   try {

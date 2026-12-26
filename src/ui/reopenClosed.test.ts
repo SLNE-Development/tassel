@@ -38,7 +38,7 @@ const { installShellWatch, reopenClosed } = await import('./shellState');
 const { rememberFileTime } = await import('../bridge/fileTimes');
 installShellWatch();
 
-const PATH = 'C:/a.tessel';
+const PATH = 'C:/a.lowpo';
 
 /** A PNG header (signature + IHDR) of the given size; `tag` makes images of the same size differ. */
 function png(tag: number): string {

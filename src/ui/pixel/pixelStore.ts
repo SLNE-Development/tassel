@@ -85,7 +85,7 @@ export interface PixelUiState {
   selection: PixelSelection | null;
 }
 
-const PALETTE_KEY = 'tessel.pixel.palette';
+const PALETTE_KEY = 'lowpo.pixel.palette';
 
 function storedPalette(): readonly string[] {
   try {

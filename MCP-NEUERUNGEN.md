@@ -1,6 +1,6 @@
-# Tessel 0.2.1 – Neuerungen am MCP-Server
+# Lowpo 0.2.1 – Neuerungen am MCP-Server
 
-Antwort auf `Tessel-MCP-Feedback.md`. Zum Weitergeben an eine Session, die über MCP mit Tessel arbeitet.
+Antwort auf `Lowpo-MCP-Feedback.md`. Zum Weitergeben an eine Session, die über MCP mit Lowpo arbeitet.
 Konventionen wie bisher: Y ist oben, Meter, Euler XYZ in Grad. Der Server bietet jetzt 150+ Tools.
 
 ## Das Wichtigste zuerst: so baut man jetzt schnell
@@ -53,8 +53,8 @@ Command = { tool, params?, as? }
 | Tool | Beispiel |
 |---|---|
 | `document_new { name?, activate = true }` → `{ id, name, active }` | `{ "name": "Baum", "activate": false }` |
-| `file_open { path, activate = true }` | `{ "path": "C:\\m\\baum.tessel", "activate": false }` |
-| `file_save { path?, documentId? }` → `{ saved, path, name, objectCount, renamedFrom? }` | `{ "path": "C:\\m\\baum.tessel", "documentId": "<id>" }` |
+| `file_open { path, activate = true }` | `{ "path": "C:\\m\\baum.lowpo", "activate": false }` |
+| `file_save { path?, documentId? }` → `{ saved, path, name, objectCount, renamedFrom? }` | `{ "path": "C:\\m\\baum.lowpo", "documentId": "<id>" }` |
 | `file_export { path, selectionOnly?, documentId? }` → `files` mit vollen Pfaden | `{ "path": "C:\\m\\baum.glb" }` |
 | `app_get_state { documentId? }` → Arbeitsdokument, `visibleDocumentId`, alle Dokumente mit `objectCount` | `{ "documentId": "<id>" }` |
 | `app_validate_commands { commands: [{ command, params? }] }` | meist über `batch { validateOnly }` |
@@ -63,11 +63,11 @@ Command = { tool, params?, as? }
 
 | Tool | Beispiel |
 |---|---|
-| `scene_place_model { path, position?, rotation?, scale?, groupId?, name?, reuseMaterials = true }` – setzt `.tessel .glb .gltf .obj .stl .ply .fbx` als EINE Gruppe; gleiche Materialien werden wiederverwendet | `{ "path": "C:\\m\\presse.tessel", "position": [10, 0, 5], "rotation": [0, 90, 0], "name": "Presse 1" }` |
+| `scene_place_model { path, position?, rotation?, scale?, groupId?, name?, reuseMaterials = true }` – setzt `.lowpo .glb .gltf .obj .stl .ply .fbx` als EINE Gruppe; gleiche Materialien werden wiederverwendet | `{ "path": "C:\\m\\presse.lowpo", "position": [10, 0, 5], "rotation": [0, 90, 0], "name": "Presse 1" }` |
 | `scene_transform_objects { ids?, groupId?, translate?, rotate?, scale?, pivot? }` – RELATIV, Weltkoordinaten, Reihenfolge Skalieren → Drehen → Verschieben; Pivot-Standard: Mitte der Bounding-Box | `{ "groupId": "Presse 1", "rotate": [0, 90, 0], "translate": [0, 0, 5] }` |
 | `scene_mirror_objects { ids?, axis, pivot = [0,0,0], duplicate = true, groupId? }` | `{ "ids": ["Rad L"], "axis": "x" }` |
 | `scene_apply_transform { ids?, position = false, rotation = true, scale = true }` | `{ "ids": ["Wand*"] }` |
-| `material_import { path, names? }` – Materialien aus anderer `.tessel` | `{ "path": "C:\\m\\lib.tessel", "names": ["Stahl", "Lack *"] }` |
+| `material_import { path, names? }` – Materialien aus anderer `.lowpo` | `{ "path": "C:\\m\\lib.lowpo", "names": ["Stahl", "Lack *"] }` |
 | `material_replace { from, to, ids? }` | `{ "from": "Stahl", "to": "Gummi" }` |
 
 ## Geometrie in einem Aufruf
@@ -145,4 +145,4 @@ Weiche Interpolation hält an jedem Key kurz an.
 - Verlinkte Instanzen: `scene_place_model` setzt Kopien.
 - Sweep mit freiem Profil, Screw-Modifier: Bogen, Rohr und radiales Array decken die genannten Fälle ab.
 - `parentName` / „aktive Gruppe“: durch Batch-Referenzen und Gruppennamen erledigt.
-- Quads aus fremden GLBs zurückgewinnen: Tessel-eigene GLBs behalten Polygone und Namen exakt.
+- Quads aus fremden GLBs zurückgewinnen: Lowpo-eigene GLBs behalten Polygone und Namen exakt.

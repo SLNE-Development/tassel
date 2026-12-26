@@ -3,7 +3,7 @@ import { defaultNavigationOwn, mappingOf } from '../../core/navigation';
 import { memoryStorage, press } from './testKit';
 
 vi.stubGlobal('window', { innerWidth: 1000, innerHeight: 800, addEventListener: () => {} });
-const storage = memoryStorage({ 'tessel.keymap': JSON.stringify({ 'palette.open': ['Ctrl+Shift+P'], 'gone.action': ['Ctrl+G'] }) });
+const storage = memoryStorage({ 'lowpo.keymap': JSON.stringify({ 'palette.open': ['Ctrl+Shift+P'], 'gone.action': ['Ctrl+G'] }) });
 vi.stubGlobal('localStorage', storage);
 
 let actions: typeof import('../actions');
@@ -35,7 +35,7 @@ describe('presets', () => {
   it('apply under the stored keymap, which wins', () => {
     expect(actions.matchShortcut(press('F3'))).toBeUndefined();
     keymap.setPreset('blender');
-    expect(storage.items.get('tessel.keymap.preset')).toBe('blender');
+    expect(storage.items.get('lowpo.keymap.preset')).toBe('blender');
     expect(actions.matchShortcut(press('w'))?.id).toBe('tool.select');
     expect(actions.matchShortcut(press('F3'))).toBeUndefined();
     expect(actions.matchShortcut(press('p', { ctrlKey: true, shiftKey: true }))?.id).toBe('palette.open');

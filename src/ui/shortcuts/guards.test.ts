@@ -97,12 +97,12 @@ describe('guards', () => {
 });
 
 describe('own commands', () => {
-  it('are validated when saved and kept in tessel.commands', () => {
+  it('are validated when saved and kept in lowpo.commands', () => {
     expect(() => own.addOwnCommand('Broken', 'scene.add_primitive', { type: 'banana' })).toThrow(/type/);
     expect(() => own.addOwnCommand('Unknown param', 'scene.select_all', { nope: 1 })).toThrow(/nope/);
     expect(() => own.addOwnCommand('Plumbing', 'document.lock', {})).toThrow();
     own.addOwnCommand('Cube', 'scene.add_primitive', { type: 'cube' });
-    expect(JSON.parse(storage.items.get('tessel.commands')!)).toMatchObject([{ title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } }]);
+    expect(JSON.parse(storage.items.get('lowpo.commands')!)).toMatchObject([{ title: 'Cube', command: 'scene.add_primitive', params: { type: 'cube' } }]);
   });
 
   it('run with their values', async () => {

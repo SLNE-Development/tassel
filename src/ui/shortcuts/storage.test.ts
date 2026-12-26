@@ -19,25 +19,25 @@ const entry = { id: 'own:a', title: 'Cube', command: 'scene.add_primitive', para
 
 describe('stored values that cannot be read', () => {
   it.each(['{"nope"', '{}', '[{"id":"bad"}]'])('keeps the own commands %s aside, next to an earlier backup', async (broken) => {
-    const { items, own } = await start({ 'tessel.commands': broken, 'tessel.commands.broken': 'older' });
+    const { items, own } = await start({ 'lowpo.commands': broken, 'lowpo.commands.broken': 'older' });
     expect(own.useOwnCommands.getState().commands).toEqual([]);
-    expect(items.get('tessel.commands')).toBe(broken);
+    expect(items.get('lowpo.commands')).toBe(broken);
     own.setOwnCommands([entry]);
-    expect(items.get('tessel.commands.broken')).toBe('older');
-    expect(items.get('tessel.commands.broken.2')).toBe(broken);
+    expect(items.get('lowpo.commands.broken')).toBe('older');
+    expect(items.get('lowpo.commands.broken.2')).toBe(broken);
   });
 
   it('keeps an unknown preset aside instead of overwriting it', async () => {
-    const { items, keymap } = await start({ 'tessel.keymap.preset': 'maya' });
+    const { items, keymap } = await start({ 'lowpo.keymap.preset': 'maya' });
     expect(keymap.useKeymap.getState().preset).toBe('lowpo');
     expect(items.size).toBe(1);
     keymap.setPreset('blender');
-    expect(items.get('tessel.keymap.preset')).toBe('blender');
-    expect(items.get('tessel.keymap.preset.broken')).toBe('maya');
+    expect(items.get('lowpo.keymap.preset')).toBe('blender');
+    expect(items.get('lowpo.keymap.preset.broken')).toBe('maya');
   });
 
   it('loads what is stored', async () => {
-    const { keymap, own } = await start({ 'tessel.commands': JSON.stringify([entry]), 'tessel.keymap.preset': 'blender' });
+    const { keymap, own } = await start({ 'lowpo.commands': JSON.stringify([entry]), 'lowpo.keymap.preset': 'blender' });
     expect(own.useOwnCommands.getState().commands).toEqual([entry]);
     expect(keymap.useKeymap.getState().preset).toBe('blender');
   });

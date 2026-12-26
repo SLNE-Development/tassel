@@ -75,10 +75,10 @@ async function checkUpdatesNow(): Promise<void> {
   if (!isTauri()) return notifyInfo(getT().updates.unsupported);
   const status = await checkForUpdates(true);
   if (status.phase === 'error') throw new Error(status.error ?? getT().updates.error);
-  if (!status.available) notifySuccess(getT().updates.upToDate, `Tessel ${status.current}`);
+  if (!status.available) notifySuccess(getT().updates.upToDate, `Lowpo ${status.current}`);
 }
 
 function about(): void {
   const { current } = useUpdater.getState();
-  notifyInfo(`Tessel ${current || ''}`.trim(), getT().updates.aboutText);
+  notifyInfo(`Lowpo ${current || ''}`.trim(), getT().updates.aboutText);
 }

@@ -47,7 +47,7 @@ describe('dragging a material', () => {
   });
 
   it('ignores other drags', () => {
-    const other = event({ 'application/x-tessel-anim-preset': 'pop' });
+    const other = event({ 'application/x-lowpo-anim-preset': 'pop' });
     expect(ui.isMaterialDrag(other)).toBe(false);
     expect(ui.droppedMaterial(other)).toBeNull();
     expect(ui.isMaterialDrag({ dataTransfer: null })).toBe(false);

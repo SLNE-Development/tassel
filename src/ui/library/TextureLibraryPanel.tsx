@@ -242,7 +242,7 @@ function Tree({ tree }: { tree: ReturnType<typeof libraryTree> }) {
   );
 }
 
-/** Default namespace and folder of the project (tessel.project.json), shared with the team through git. */
+/** Default namespace and folder of the project (lowpo.project.json), shared with the team through git. */
 function ProjectDefaults() {
   const t = useT().library;
   const [config, setConfig] = useState<{ project: string | null; namespace: string; folder: string } | null>(null);
@@ -316,7 +316,7 @@ export function TextureLibraryPanel() {
 
   useEffect(() => {
     void refreshLibrary(false);
-    // Files change outside Tessel too: rescan when the window gets the focus back.
+    // Files change outside Lowpo too: rescan when the window gets the focus back.
     const onFocus = () => void refreshLibrary(true);
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);

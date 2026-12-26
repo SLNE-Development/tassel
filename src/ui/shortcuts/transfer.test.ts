@@ -127,7 +127,7 @@ describe('commands that take a place on disk', () => {
   it('cannot be reached over MCP or from a script: nothing there imports keymap or own commands', () => {
     const sources = import.meta.glob<string>(['../../core/**/*.ts', '../../bridge/**/*.ts', '../../agentTools/**/*.ts'], { query: '?raw', import: 'default', eager: true });
     expect(Object.keys(sources).length).toBeGreaterThan(50);
-    const reaching = Object.entries(sources).filter(([, text]) => /ui\/(keymap|shortcuts)|tessel\.(keymap|commands)/.test(text));
+    const reaching = Object.entries(sources).filter(([, text]) => /ui\/(keymap|shortcuts)|lowpo\.(keymap|commands)/.test(text));
     expect(reaching.map(([file]) => file)).toEqual([]);
   });
 });

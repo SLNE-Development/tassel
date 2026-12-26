@@ -46,7 +46,7 @@ describe('i18n', () => {
     expect(documentName({ name: 'Untitled', filePath: null }, de)).toBe('Unbenannt');
     expect(documentName({ name: 'Untitled.002', filePath: null }, de)).toBe('Unbenannt.002');
     expect(documentName({ name: 'Untitled', filePath: null }, en)).toBe('Untitled');
-    expect(documentName({ name: 'Untitled', filePath: 'C:/a/Untitled.tessel' }, de)).toBe('Untitled');
+    expect(documentName({ name: 'Untitled', filePath: 'C:/a/Untitled.lowpo' }, de)).toBe('Untitled');
     expect(documentName({ name: 'Untitled house', filePath: null }, de)).toBe('Untitled house');
   });
 });

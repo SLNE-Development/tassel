@@ -145,7 +145,7 @@ export const settingsEn: typeof settingsDe = {
     imageFolder: 'Folder for images',
     imageFolderHint: 'The dialogs for saving images and renders and for choosing a skin start here.',
     startup: 'At start',
-    startupHint: 'What Tessel shows when it starts without a file. “Last documents” opens up to three of the projects saved or opened last that still exist.',
+    startupHint: 'What Lowpo shows when it starts without a file. “Last documents” opens up to three of the projects saved or opened last that still exist.',
     recentFiles: 'Recent projects',
     recentFilesHint: 'The list “Last documents” opens from at start. Reset all keeps it, and it is never exported.',
     recentCount: (count: number) => (count === 0 ? 'Empty' : count === 1 ? '1 project' : `${count} projects`),

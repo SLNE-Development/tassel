@@ -1,5 +1,5 @@
 {
-  "name": "tessel",
+  "name": "lowpo",
   "version": "0.3.0",
   "description": "Moderner 3D-Editor mit MCP-Integration",
   "scripts": {

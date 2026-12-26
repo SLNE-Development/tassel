@@ -19,9 +19,9 @@ export interface GalleryImage {
 export const SCRIPT_EXAMPLE = `// 100 Häuser in einem Schritt
 for (let i = 0; i < 100; i++) {
   const x = (i % 10) * 12, z = Math.floor(i / 10) * 12;
-  tessel.addMesh({ name: 'Haus ' + i, ...tessel.box(8, 6 + (i % 3) * 3, 8), position: [x, 0, z], meta: { kind: 'building' } });
+  lowpo.addMesh({ name: 'Haus ' + i, ...lowpo.box(8, 6 + (i % 3) * 3, 8), position: [x, 0, z], meta: { kind: 'building' } });
 }
-return (await tessel.state()).objects.length;
+return (await lowpo.state()).objects.length;
 `;
 
 interface AgentToolsUi {

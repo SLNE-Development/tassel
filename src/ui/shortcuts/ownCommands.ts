@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { keepAside, setActionKeys, useKeymap } from '../keymap';
 import { validateParams } from './params';
 
-const STORAGE_KEY = 'tessel.commands';
-const BROKEN_KEY = 'tessel.commands.broken';
+const STORAGE_KEY = 'lowpo.commands';
+const BROKEN_KEY = 'lowpo.commands.broken';
 
 export const ownCommandSchema = z.object({
   id: z.string().regex(/^own:[\w-]{1,60}$/),

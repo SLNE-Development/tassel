@@ -20,7 +20,7 @@ const { execute, services, useApp } = await import('../app/store');
 const { installShellWatch, reopenClosed } = await import('./shellState');
 installShellWatch();
 
-const PATH = 'C:/a.tessel';
+const PATH = 'C:/a.lowpo';
 const location = 'surf_textures:block/rock';
 const ROCK = png(16, 16, 1);
 const NEW = png(16, 16, 5);

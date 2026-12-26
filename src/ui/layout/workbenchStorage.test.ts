@@ -55,7 +55,7 @@ describe('stored layouts', () => {
     const layout = s.useLayout.getState().layout;
     expect(tabs(layout, 'left')).toEqual([[['outliner'], ['materials', 'assets']]]);
     expect(tabs(layout, 'right')).toEqual([[['properties', 'mesh', 'material', 'render', 'paint', 'pixel', 'display']]]);
-    expect(JSON.parse(storage.getItem('tessel.layout.v2') ?? '{"areas":{}}').areas).toEqual({});
+    expect(JSON.parse(storage.getItem('lowpo.layout.v2') ?? '{"areas":{}}').areas).toEqual({});
   });
 
   it('keep every work area of a stored layout and add the panels to each', async () => {
@@ -64,7 +64,7 @@ describe('stored layouts', () => {
     const old = dockDefaults(defs);
     const modeling = model.openPanel(model.defaultLayout(old, 'modeling'), 'assets');
     const uv = model.closePanel(model.defaultLayout(old, 'uv'), 'properties');
-    storage.setItem('tessel.layout.v2', JSON.stringify({ version: 2, areas: { modeling, uv }, saved: { Mine: modeling }, current: 'Mine' }));
+    storage.setItem('lowpo.layout.v2', JSON.stringify({ version: 2, areas: { modeling, uv }, saved: { Mine: modeling }, current: 'Mine' }));
     const s = await start();
     s.showArea('modeling');
     let layout = s.useLayout.getState().layout;
@@ -87,7 +87,7 @@ describe('stored layouts', () => {
     const first = await start();
     vi.resetModules();
     const modeling = model.closePanel(model.defaultLayout(first.defs, 'modeling'), 'timeline');
-    storage.setItem('tessel.layout.v2', JSON.stringify({ version: 2, areas: { modeling }, saved: {}, current: null }));
+    storage.setItem('lowpo.layout.v2', JSON.stringify({ version: 2, areas: { modeling }, saved: {}, current: null }));
     const s = await start();
     const { useLayout } = s;
     const front = (id: string) => model.locatePanel(useLayout.getState().layout, id)?.group.active;
@@ -111,7 +111,7 @@ describe('stored layouts', () => {
     expect(model.isPanelOpen(useLayout.getState().layout, 'timeline')).toBe(true);
     // Nothing about the two new areas is stored until the user changes them.
     vi.advanceTimersByTime(300);
-    expect(Object.keys(JSON.parse(storage.getItem('tessel.layout.v2')!).areas).sort()).toEqual(['modeling']);
+    expect(Object.keys(JSON.parse(storage.getItem('lowpo.layout.v2')!).areas).sort()).toEqual(['modeling']);
   });
 
   it('has the render panel behind the others in modelling, in free documents only', async () => {

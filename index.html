@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="dark" />
     <script>
       // Paint the blank window in the theme's colour right away, so a start never flashes another one.
-      // The app writes tessel.first_paint; without it the default theme's colour is used.
+      // The app writes lowpo.first_paint; without it the default theme's colour is used.
       try {
-        var p = JSON.parse(localStorage.getItem('tessel.first_paint') || 'null') || { dark: '#1d2022', light: '#1d2022', scheme: 'dark' };
+        var p = JSON.parse(localStorage.getItem('lowpo.first_paint') || 'null') || { dark: '#1d2022', light: '#1d2022', scheme: 'dark' };
         var scheme = p.scheme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p.scheme === 'light' ? 'light' : 'dark';
         var root = document.documentElement;
         root.dataset.theme = scheme;
@@ -18,7 +18,7 @@
       } catch (e) {}
     </script>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-    <title>Tessel</title>
+    <title>Lowpo</title>
   </head>
   <body>
     <div id="root"></div>
