@@ -56,8 +56,9 @@ export class EditMaterials {
     polygonOffsetUnits: -4,
   });
   /** Seams and sharp edges: in front of the edge lines, but behind the selection highlight. */
-  readonly seam = markMaterial();
-  readonly sharp = markMaterial();
+  readonly seam = markMaterial(3.5);
+  /** Thinner than the seam and drawn after it, so an edge that is both shows a cyan line inside a red one. */
+  readonly sharp = markMaterial(1.5);
   /**
    * Vertices as instanced screen-sized squares (WebGPU has no sized point primitives): dark with a
    * light rim, so they show on the clay as well as against the background; `instanceSelected`
@@ -103,9 +104,9 @@ export class EditMaterials {
   }
 }
 
-function markMaterial(): Line2NodeMaterial {
+function markMaterial(linewidth: number): Line2NodeMaterial {
   return new Line2NodeMaterial({
-    linewidth: 2.5,
+    linewidth,
     worldUnits: false,
     polygonOffset: true,
     polygonOffsetFactor: -0.5,
@@ -427,6 +428,7 @@ export class EditView {
       this.copyPositions(buffer.array as Float32Array, this.highlightVertices, null);
       buffer.needsUpdate = true;
     }
+
 
     for (const m of this.marks) m.update(vp);
 

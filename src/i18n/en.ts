@@ -591,7 +591,7 @@ export const en: Dictionary = {
       segments: 'Segments',
       cuts: 'Cuts',
       cleanup: 'Dissolve Vertices',
-      replace: 'Replace Seams',
+      replace: 'Replace',
       at: 'Merge At',
       kind: 'Elements',
       size: 'Size',

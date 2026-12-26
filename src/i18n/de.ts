@@ -673,7 +673,7 @@ export const de = {
       segments: 'Segmente',
       cuts: 'Schnitte',
       cleanup: 'Eckpunkte mit auflösen',
-      replace: 'Nähte ersetzen',
+      replace: 'Ersetzen',
       at: 'Ziel',
       kind: 'Elemente',
       size: 'Größe',

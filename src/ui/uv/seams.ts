@@ -1,5 +1,4 @@
 // The seams of a mesh as line segments in UV space, for the UV editor.
-import { edgeKey } from '../../core/mesh/topology';
 import type { PolyMesh } from '../../core/types';
 
 /**
@@ -10,14 +9,17 @@ import type { PolyMesh } from '../../core/types';
 export function seamSegments(mesh: PolyMesh): number[] {
   const { seams, uvs } = mesh;
   if (!seams || seams.length === 0 || !uvs) return [];
-  const wanted = new Set(seams.map(([a, b]) => edgeKey(a, b)));
+  // Numeric edge keys: this runs over every corner of the mesh.
+  const count = mesh.positions.length / 3;
+  const key = (a: number, b: number) => (a < b ? a * count + b : b * count + a);
+  const wanted = new Set(seams.map(([a, b]) => key(a, b)));
   const out: number[] = [];
   mesh.faces.forEach((face, f) => {
     const uv = uvs[f];
     if (!uv) return;
     for (let i = 0; i < face.length; i++) {
       const j = (i + 1) % face.length;
-      if (face[i] === face[j] || !wanted.has(edgeKey(face[i], face[j]))) continue;
+      if (face[i] === face[j] || !wanted.has(key(face[i], face[j]))) continue;
       if (uv.length < face.length * 2) continue;
       out.push(uv[i * 2], uv[i * 2 + 1], uv[j * 2], uv[j * 2 + 1]);
     }
