@@ -6,7 +6,7 @@ import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
 import { samePath } from '../ui/projects/projectModel';
-import { assertNotRewriting } from '../ui/projects/projectsStore';
+import { assertNotRewriting, detachReplaced } from '../ui/projects/projectsStore';
 import { suggestedFileName } from './fileNames';
 import { rememberDiskTime } from './fileTimes';
 import { openOrActivate } from './openFile';
@@ -68,6 +68,8 @@ export async function saveProject(opts?: {
   onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void;
   /** What the save did not write of the linked library textures (not called when it wrote all or none was to be written). */
   onLibraryNotWritten?: (documentId: string, library: LibrarySaveReport) => void;
+  /** Linked textures whose skipped painting keeps the document unsaved: saving again does not help, only writing them to the library does. */
+  onLibraryUnsaved?: (textures: { textureId: string; location: string }[]) => void;
 }): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
@@ -96,11 +98,17 @@ export async function saveProject(opts?: {
   const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string; revision: string };
   assertNotRewriting([path]);
   await invoke('write_text_file', { path, contents: doc.json });
+  // Other tabs of this file hold its old content: saving one of them must not undo this write.
+  detachReplaced([path], doc.id);
   await rememberDiskTime(doc.id, path);
   // With the revision, what changed while the file was written stays unsaved.
-  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as { library?: LibrarySaveReport };
+  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as {
+    library?: LibrarySaveReport;
+    unsavedTextures?: { textureId: string; location: string }[];
+  };
   if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
   if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
+  if (marked.unsavedTextures?.length) opts?.onLibraryUnsaved?.(marked.unsavedTextures);
   if (opts?.changedOnDisk) opts.onSavedAsCopy?.(path);
   return true;
 }

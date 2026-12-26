@@ -17,7 +17,7 @@ export type SaveAllResult =
       failed: { name: string; message: string }[];
       /** The other documents that are still unsaved. */
       unsaved: string[];
-      /** Linked textures whose library file was not written; their documents count as saved all the same. */
+      /** Linked textures whose library file was not written: failed writes (their documents count as saved all the same) and painting that was skipped (its document stays unsaved). */
       textures: string[];
       copies?: string[];
     };
@@ -44,6 +44,8 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   const previous = app.activeDocId;
   const failed = new Map<string, { name: string; message: string }>();
   const notWritten = new Map<string, string[]>();
+  /** Linked textures whose skipped painting keeps a document unsaved, by document id. */
+  const kept = new Map<string, string[]>();
   /** By document id (names may repeat): "name (file name)" of each copy a changed file was saved as. */
   const copies = new Map<string, string>();
   let cancelled = false;
@@ -53,16 +55,19 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
       // Taken now: the document may be closed while it is saved.
       const name = nameOf(id);
       try {
-        // Once more if it is still unsaved: it changed while the file was written.
-        for (let attempt = 0; attempt < 2 && !cancelled && isDirty(id); attempt++) {
+        // Once more if it is still unsaved: it changed while the file was written. Not for skipped library painting:
+        // a second save would mark that saved, and the painting would be replaced by the library file when the file is opened.
+        for (let attempt = 0; attempt < 2 && !cancelled && isDirty(id) && !kept.has(id); attempt++) {
           cancelled = stop();
           if (cancelled) break;
           await execute('document.switch', { id });
           notWritten.delete(id);
+          kept.delete(id);
           cancelled = !(await saveActiveDoc(
             false,
             (textures) => notWritten.set(id, textures),
             (path) => copies.set(id, `${name} (${path.split(/[\\/]/).pop() ?? path})`),
+            (textures) => kept.set(id, textures),
           ));
         }
       } catch (error) {
@@ -77,9 +82,9 @@ export async function saveAllDocuments(stop: () => boolean = () => false): Promi
   }
   const unsaved = useApp
     .getState()
-    .docOrder.filter((id) => isDirty(id) && !failed.has(id))
+    .docOrder.filter((id) => isDirty(id) && !failed.has(id) && !kept.has(id))
     .map(nameOf);
-  const textures = [...notWritten.values()].flat();
+  const textures = [...notWritten.values(), ...kept.values()].flat();
   const copied = [...copies.values()];
   const withCopies = copied.length > 0 ? { copies: copied } : {};
   if (!cancelled && failed.size === 0 && unsaved.length === 0 && textures.length === 0) return { status: 'saved', ...withCopies };

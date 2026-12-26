@@ -211,11 +211,19 @@ fn file_save_reports_the_rename_and_the_object_count() {
 
   // What the editor says about the save reaches the caller.
   let library = json!({ "written": [], "failed": [], "skipped": [{ "textureId": "t1", "location": "a:block/b", "reason": "newer" }] });
-  let marked = json!({ "ok": true, "unsavedChanges": true, "library": library });
+  let unsaved = json!([{ "textureId": "t1", "location": "a:block/b" }]);
+  let marked = json!({ "ok": true, "unsavedChanges": true, "unsavedTextures": unsaved, "library": library });
   let reported = Mock::with(move |command, _| (command == "document.mark_saved").then(|| Ok(marked.clone())));
   let output = call(&reported, "file_save", json!({ "path": same }));
   assert_eq!(output.value["unsavedChanges"], json!(true));
+  assert_eq!(output.value["unsavedTextures"], unsaved);
   assert_eq!(output.value["library"], library);
+
+  // The description tells skipped library painting apart from changes made while saving: "save again" is only for the latter.
+  let tool = native_tools().into_iter().find(|tool| tool.name == "file_save").unwrap();
+  assert!(tool.description.contains("unsavedTextures"));
+  assert!(tool.description.contains("Without unsavedTextures these were made while saving: save again."));
+  assert!(tool.description.contains("saving again does not help"));
 
   // The document's own path must be a project file too: nothing is written over another one.
   let model = dir.path("block.json");

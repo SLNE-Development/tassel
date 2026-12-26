@@ -620,6 +620,37 @@ describe('projects panel', () => {
     expect(useProjects.getState().status?.branch).toBe('main');
   });
 
+  it('names the library textures a save into the project skipped, like Ctrl+S, instead of only "saved"', async () => {
+    const { FakeLibrary, png } = await import('../../core/libraryTesting');
+    const { resetLibraryNotices } = await import('../library/libraryNotices');
+    resetLibraryNotices();
+    const location = 'surf_textures:block/rock';
+    const lib = new FakeLibrary();
+    lib.put(location, png(16, 16, 1));
+    services.textureLibrary = lib;
+    const toasts: { title?: unknown; description?: unknown }[] = [];
+    const spy = vi.spyOn(toastManager, 'add').mockImplementation((toast) => (toasts.push(toast), ''));
+    try {
+      const { id } = (await execute('texture.add_from_library', { location })) as { id: string };
+      await execute('document.mark_saved', { filePath: `${ROOT}\\models\\Lamp.tessel` });
+      lib.put(location, png(16, 16, 5));
+      useApp.setState((app) => {
+        const current = app.docs[app.activeDocId];
+        const texture = { ...current.state.textures[id], data: png(16, 16, 3) };
+        return { docs: { ...app.docs, [current.id]: { ...current, dirty: true, state: { ...current.state, textures: { ...current.state.textures, [id]: texture } } } } };
+      });
+      expect(await store.saveIntoProject('models', 'Lamp')).toBe(true);
+      const t = getT();
+      expect(toasts.map((n) => n.title)).toContain(t.library.notWrittenTitle);
+      expect(toasts.map((n) => n.title)).toContain(t.toasts.savedStillUnsaved);
+      expect(toasts.map((n) => n.title)).not.toContain(t.toasts.saved);
+      expect(doc().dirty).toBe(true);
+    } finally {
+      spy.mockRestore();
+      services.textureLibrary = undefined;
+    }
+  });
+
   it('saves the active document into the project and keeps it tied to the file', async () => {
     await execute('scene.add_primitive', { type: 'cube' });
     expect(await store.saveIntoProject('models/props', 'Lamp')).toBe(true);

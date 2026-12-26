@@ -1,6 +1,6 @@
 import type { SyncReport } from '../../core/commands/library';
 import { getT } from '../../i18n';
-import { notifyInfo } from '../toast';
+import { notifyInfo, notifySuccess } from '../toast';
 
 // Lasting notices about library files that were not overwritten. A notice stays until it is closed and is
 // shown once per document, texture and file content: the same file found again (a refresh, the next save)
@@ -29,6 +29,18 @@ export function notifyDiffers(differs: SyncReport['differs']): void {
   if (items.length === 0) return;
   const t = getT().library;
   notifyInfo(t.differsTitle, t.differsKept([...new Set(items.map((d) => d.location))].sort().join(', ')), 0);
+}
+
+/**
+ * The toast after a save: "saved", or what the save left open (library textures that failed to write, changes the
+ * document does not hold). `doc` is the document after the save; `label` is the toast's description.
+ */
+export function notifySavedResult(doc: { dirty: boolean; state: { textures: Record<string, { name: string } | undefined> } } | undefined, failed: readonly { textureId: string; location: string }[], label: string | undefined): void {
+  const t = getT().toasts;
+  const names = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
+  if (names.length > 0) notifyInfo(`${t.savedTexturesNotWritten(names)}${doc?.dirty ? `. ${t.savedStillUnsaved}` : ''}`, label);
+  else if (doc?.dirty) notifyInfo(t.savedStillUnsaved, label);
+  else notifySuccess(t.saved, label);
 }
 
 /** Files a save did not overwrite. (Writes that failed are named by the toast of the save itself.) */
