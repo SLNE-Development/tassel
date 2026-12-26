@@ -9,8 +9,8 @@ import { notifyError, notifyInfo } from '../toast';
 import { openSettings } from '../uiStore';
 import { useCommandDialogs, type FormRequest } from './dialogs';
 import { runGuarded } from './guards';
-import { addOwnCommand } from './ownCommands';
-import { buildParams, fieldsOf, validateParams, type Draft, type Field, type ParamIssue } from './params';
+import { addOwnCommand, updateOwnCommand, useOwnCommands } from './ownCommands';
+import { buildParams, draftsOf, fieldsOf, validateParams, type Draft, type Field, type ParamIssue } from './params';
 
 const input = 'h-8 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset focus:ring-accent';
 const button = 'h-8 shrink-0 rounded-md px-3.5 text-[calc(13px*var(--font-scale))] font-medium';
@@ -137,8 +137,10 @@ function FormDialog({ request }: { request: FormRequest }) {
   const t = useT();
   const def = commandsById.get(request.commandId)!;
   const fields = useMemo(() => fieldsOf(request.commandId), [request.commandId]);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [name, setName] = useState(() => commandTitle(def));
+  // Editing an own command starts from what it holds.
+  const editing = useOwnCommands.getState().commands.find((c) => c.id === request.editId);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => (editing ? draftsOf(fields, editing.params) : {}));
+  const [name, setName] = useState(() => editing?.title ?? commandTitle(def));
   const [issues, setIssues] = useState<ParamIssue[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -163,6 +165,7 @@ function FormDialog({ request }: { request: FormRequest }) {
 
   const run = (event: FormEvent) => {
     event.preventDefault();
+    if (editing?.disabled) return;
     const params = collect();
     if (!params) return;
     setBusy(true);
@@ -180,11 +183,13 @@ function FormDialog({ request }: { request: FormRequest }) {
     const params = collect();
     if (!params) return;
     try {
-      addOwnCommand(name, request.commandId, params);
+      if (editing) updateOwnCommand(editing.id, name, params);
+      else addOwnCommand(name, request.commandId, params);
     } catch (error) {
       return notifyError(error);
     }
-    notifyInfo(t.shortcuts.form.saved, t.shortcuts.form.savedHint);
+    if (editing) notifyInfo(t.shortcuts.form.updated, editing.disabled ? t.shortcuts.form.updatedDisabled : undefined);
+    else notifyInfo(t.shortcuts.form.saved, t.shortcuts.form.savedHint);
     close();
   };
 
@@ -216,16 +221,19 @@ function FormDialog({ request }: { request: FormRequest }) {
           <div className="flex gap-2">
             <input aria-label={t.shortcuts.form.name} className={input} value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
             <button type="button" className={quiet} onClick={save}>
-              {t.shortcuts.form.save}
+              {editing ? t.shortcuts.form.update : t.shortcuts.form.save}
             </button>
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" className={`${button} mr-auto text-dim hover:bg-raised hover:text-text`} onClick={close}>
               {t.dialogs.cancel}
             </button>
-            <button type="submit" disabled={busy} className={`${primary} disabled:opacity-50`}>
-              {t.shortcuts.form.run}
-            </button>
+            {/* An imported command does not run before the user has enabled it in the list. */}
+            {!editing?.disabled && (
+              <button type="submit" disabled={busy} className={`${primary} disabled:opacity-50`}>
+                {t.shortcuts.form.run}
+              </button>
+            )}
           </div>
         </footer>
       </form>
@@ -261,7 +269,7 @@ export function CommandDialogs() {
   const result = useCommandDialogs((s) => s.result);
   return (
     <>
-      {form && <FormDialog key={form.commandId} request={form} />}
+      {form && <FormDialog key={`${form.commandId}:${form.editId ?? ''}`} request={form} />}
       {result && <ResultDialog key={result.title} title={result.title} value={result.value} />}
     </>
   );
