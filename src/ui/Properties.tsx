@@ -12,6 +12,7 @@ import { MinecraftProperties } from './minecraft/MinecraftProperties';
 import { Materials } from './Materials';
 import { Modifiers } from './Modifiers';
 import { ScrubField } from './ScrubField';
+import { BoneSection } from './rig/BoneSection';
 import { ObjectExtras } from './scene/ObjectExtras';
 import { ParentSection, TransformSpaceSwitch } from './scene/ParentSection';
 import { transformIn } from './scene/parentLogic';
@@ -172,6 +173,7 @@ function ObjectProperties({ id }: { id: string }) {
   const mesh = useApp((s) => selectDocState(s).objects[id]?.mesh);
   const smooth = useApp((s) => selectDocState(s).objects[id]?.smooth ?? false);
   const editing = useApp((s) => selectDocState(s).edit !== null);
+  const armature = useApp((s) => selectDocState(s).objects[id]?.armature !== undefined);
   const t = useT();
   return (
     <div className="flex flex-col gap-4 px-3 pb-4">
@@ -180,7 +182,9 @@ function ObjectProperties({ id }: { id: string }) {
       {editing ? mesh && <ElementSelection mesh={mesh} /> : <TransformRows id={id} />}
       {/* Parent object, scale inheritance (ui/scene). */}
       {!editing && <ParentSection id={id} />}
-      {mesh && (
+      {/* The mode and the active bone of an armature (ui/rig); it has no mesh, materials or modifiers to show. */}
+      {armature && <BoneSection id={id} />}
+      {mesh && !armature && (
         <div>
           <h3 className="mb-1.5 border-t border-line pt-3 text-[calc(12px*var(--font-scale))] font-semibold text-dim">{t.properties.mesh}</h3>
           <MeshStats mesh={mesh} />
@@ -191,8 +195,8 @@ function ObjectProperties({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {!editing && <Materials id={id} />}
-      <Modifiers id={id} />
+      {!editing && !armature && <Materials id={id} />}
+      {!armature && <Modifiers id={id} />}
       {/* Asset, instance set and metadata (ui/scene). */}
       {!editing && <ObjectExtras id={id} />}
     </div>

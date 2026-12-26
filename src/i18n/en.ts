@@ -3,6 +3,7 @@ import { agentToolCommandTitles, agentToolsEn } from './agentTools';
 import type { Dictionary } from './de';
 import { clipsEn } from './clips.en';
 import { parentingEn } from './parenting.en';
+import { rigEn } from './rig.en';
 import { studioCommandTitles, studioEn } from './studio.en';
 import { viewportNoticesEn } from './viewportNotices.en';
 
@@ -1770,6 +1771,7 @@ export const en: Dictionary = {
   agentTools: agentToolsEn,
   studio: studioEn,
   parenting: parentingEn,
+  rig: rigEn,
   clips: clipsEn,
   prefabs: {
     menu: 'Assets & Instances',
@@ -2028,6 +2030,9 @@ export const commandTitles: Record<string, string> = {
   'armature.rename_bone': 'Rename Bone',
   'armature.delete_bones': 'Delete Bones',
   'armature.set_root_bone': 'Set Root Bone',
+  'armature.enter': 'Enter Armature Mode',
+  'armature.exit': 'Leave Armature Mode',
+  'armature.select_bones': 'Select Bones',
   'pose.set': 'Set Pose',
   'pose.get': 'Get Pose',
   'pose.reset': 'Reset Pose',

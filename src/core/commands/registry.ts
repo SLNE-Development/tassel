@@ -6,6 +6,7 @@ import { originStep, stepDetail } from '../history';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { syncCuboids } from '../minecraft/cuboid';
 import { repairRig } from '../rig/edit';
+import { pruneRig } from '../rig/rigMode';
 import { activeDoc, own, withDoc } from '../state';
 import type { AppState, DocFormat, DocState, HistoryStep, Services } from '../types';
 
@@ -80,7 +81,9 @@ export function updateDocState(ctx: CommandContext, update: (state: DocState) =>
     // The root object of root motion cannot outlive its object either.
     const next = animated.rootObject !== undefined && animated.objects !== doc.state.objects ? pruneRootObject(animated) : animated;
     // Edit mode cannot outlive its object (deleted, or removed by undoing its creation elsewhere).
-    const state = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
+    const edited = next.edit && !own(next.objects, next.edit.objectId) ? { ...next, edit: null } : next;
+    // So can pose mode and bone editing (its armature gone, another object active, mesh edit mode entered).
+    const state = pruneRig(edited);
     checkDocumentKeys(doc.state, state);
     return withDoc(app, { ...doc, state });
   });

@@ -494,6 +494,21 @@ export interface ClipInfo {
   readonly rootMotion?: 'keep' | 'remove';
 }
 
+/** The two modes of working on an armature: moving its bones in the pose, or editing the bones themselves at rest. */
+export const rigModes = ['pose', 'edit'] as const;
+export type RigMode = (typeof rigModes)[number];
+
+/** Pose mode or bone editing of one armature object. */
+export interface RigState {
+  /** The armature object. */
+  readonly objectId: string;
+  readonly mode: RigMode;
+  /** The selected bones (ids), in the order of the armature's bone list. */
+  readonly bones: readonly string[];
+  /** The bone the gizmo and the Properties panel work on; one of `bones` or null. */
+  readonly activeBone: string | null;
+}
+
 /** The undoable part of a document. */
 export interface DocState {
   readonly objects: Readonly<Record<string, SceneObject>>;
@@ -511,6 +526,11 @@ export interface DocState {
   readonly activeId: string | null;
   /** Set while in edit mode, null in object mode. */
   readonly edit: EditState | null;
+  /**
+   * Pose mode or bone editing of one armature (core/rig/rigMode.ts); absent in object mode. Undoable with the state, never
+   * saved. Excludes `edit` (mesh edit mode) and ends with the armature being the active object.
+   */
+  readonly rig?: RigState;
   /** Keyframe animation; absent = nothing is animated. `objects` always holds the static (un-animated) values. */
   readonly animation?: Animation;
   /**

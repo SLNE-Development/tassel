@@ -9,6 +9,7 @@ import { clipboardCommands } from './clipboard';
 import { clipCommands } from './clip';
 import { parentingCommands } from './parenting';
 import { armatureCommands } from './armature';
+import { rigModeCommands } from './rigMode';
 import { poseCommands } from './pose';
 import { skinCommands } from './skin';
 import { cuboidCommands } from './cuboid';
@@ -56,6 +57,7 @@ export const commands: readonly AnyCommand[] = [
   ...sceneOpsCommands,
   ...parentingCommands,
   ...armatureCommands,
+  ...rigModeCommands,
   ...poseCommands,
   ...skinCommands,
   ...shapeCommands,

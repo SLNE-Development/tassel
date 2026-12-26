@@ -23,7 +23,7 @@ import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { isMarker } from '../core/rig/model';
 import { posedMesh } from '../core/rig/skinning';
-import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import type { AppState, Armature, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
 import { armatureMarker } from './bones';
 import { addPartGroups, createInstancedMesh, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
@@ -185,7 +185,8 @@ export class DocScene {
       const mesh = shownMesh(state, obj);
       if (entry.geometry.mesh !== mesh || entry.geometry.smooth !== obj.smooth) this.swapGeometry(entry, mesh, obj.smooth);
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
-      const highlight: Highlight = app.workspace === 'paint' ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
+      // The armature in pose mode or bone editing shows the selection per bone (boneOverlay.ts), not as a whole.
+      const highlight: Highlight = app.workspace === 'paint' || state.rig?.objectId === id ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
       // Cuboid elements show their faces' own textures: one material per face (see `addFaceGroups`).
       const faces = obj.cuboid ? looks.surfaces.cuboidMaterials(app, state, obj) : null;
       if (faces) addFaceGroups(entry.geometry);
@@ -197,6 +198,38 @@ export class DocScene {
       this.applyLook(entry, app.shading, highlight, edit !== null, surface);
     }
     this.version++;
+  }
+
+  /**
+   * Shows an armature in another pose while a drag runs, before the document has it: the armature's marker and the meshes
+   * bound to it take their shape from `armature`. `state` is what is displayed, and the scene is not synchronised during a drag.
+   */
+  previewArmature(state: DocState, id: string, armature: Armature): void {
+    const object = state.objects[id];
+    if (!object?.armature) return;
+    const next: DocState = { ...state, objects: { ...state.objects, [id]: { ...object, armature } } };
+    for (const other of state.order) {
+      if (other !== id && state.objects[other].skin?.armatureId !== id) continue;
+      const entry = this.entries.get(other);
+      if (entry && !entry.edit) this.reshape(entry, shownMesh(next, next.objects[other]));
+    }
+  }
+
+  /** Gives an entry another mesh and keeps its wire and outline (which `swapGeometry` takes away); the crease lines of x-ray pictures come back with the next sync. */
+  private reshape(entry: Entry, mesh: PolyMesh): void {
+    const [wire, outline] = [entry.wire, entry.outline];
+    this.swapGeometry(entry, mesh, entry.obj.smooth);
+    if (wire) {
+      entry.wire = new LineSegments(entry.geometry.wire, wire.material);
+      entry.wire.visible = wire.visible;
+      entry.group.add(entry.wire);
+    }
+    const lines = outline ? entry.geometry.outline : null;
+    if (outline && lines) {
+      entry.outline = new LineSegments2(lines, outline.material);
+      entry.outline.visible = outline.visible;
+      entry.group.add(entry.outline);
+    }
   }
 
   /** Bumped by every sync; the cached world box belongs to one version. */

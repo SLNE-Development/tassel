@@ -33,6 +33,7 @@ import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
 import { sceneActions } from './scene/register';
 import { parentActions } from './scene/parentActions';
+import { rigActions } from './rig/rigActions';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -208,6 +209,9 @@ async function importIntoActiveDoc() {
 export const actions: readonly Action[] = [
   // Pixel-Malen (Minecraft): first, so that its keys win in the paint workspace of Minecraft documents.
   ...pixelActionDefs(),
+
+  // Armatur: Pose-Modus und Knochen bearbeiten. Vor den Objektaktionen, deren Tasten (A, X, Entf, Strg+P, Alt+A, Tab) sie im jeweiligen Modus übernehmen.
+  ...rigActions(action),
 
   // Datei
   action({ id: 'file.new', title: (t) => t.actions.new, group: 'file', keys: ['Ctrl+N'], inInputs: true, command: 'document.new', run: () => useUi.setState({ newDocOpen: true }) }),

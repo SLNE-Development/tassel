@@ -147,6 +147,24 @@ describe('unlinking a placed asset', () => {
   });
 });
 
+describe('armature actions', () => {
+  const rigIds = ['rig.pose_mode', 'rig.edit_bones', 'rig.exit', 'rig.reset_position', 'rig.reset_rotation', 'rig.reset_scale', 'rig.reset_pose', 'rig.key_bones', 'rig.delete_bone_keys', 'rig.extrude', 'rig.add_bone', 'rig.delete_bones', 'rig.parent_bones', 'rig.select_all', 'rig.select_none', 'rig.bones_in_front', 'rig.auto_key'];
+
+  it('exist and are offered in free documents only', () => {
+    const free = allowedIn('free');
+    const minecraft = allowedIn('minecraft_java');
+    for (const id of rigIds) {
+      expect(byId(id), id).toBeDefined();
+      expect(free.has(id), `${id} in free`).toBe(true);
+      expect(minecraft.has(id), `${id} in minecraft`).toBe(false);
+    }
+  });
+
+  it('are not available in object mode, so that their keys keep their meaning there', () => {
+    for (const id of rigIds) expect(isAvailable(byId(id)), id).toBe(false);
+  });
+});
+
 describe('clip actions', () => {
   const clipIds = ['clip.new', 'clip.duplicate', 'clip.rename', 'clip.delete', 'clip.next', 'clip.previous', 'clip.toggle_loop', 'clip.toggle_root_motion', 'clip.set_root', 'clip.blend_preview', 'clip.stop_preview'];
 
