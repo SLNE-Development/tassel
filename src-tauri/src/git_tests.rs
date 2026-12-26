@@ -30,6 +30,12 @@ fn team(name: &str) -> Team {
   Team { _dir: dir, remote, alice, bob }
 }
 
+/// Both halves of a pull in one go: fetches `origin` and brings the branch up to date.
+fn pull(path: &std::path::Path, token: Option<&str>, identity: Option<&Identity>) -> Result<PullResult, String> {
+  let branch = fetch_branch(path, token)?;
+  apply_fetched(path, &branch, identity)
+}
+
 fn write(path: &std::path::Path, name: &str, text: &str) {
   let file = path.join(name);
   std::fs::create_dir_all(file.parent().unwrap()).unwrap();

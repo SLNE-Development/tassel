@@ -604,14 +604,6 @@ pub fn fetch_branch(path: &Path, token: Option<&str>) -> Result<String, String> 
   Ok(branch)
 }
 
-/// Fetches the current branch from `origin` and brings it up to date: fast-forward when possible,
-/// otherwise a merge commit. Nothing changes when both sides edited the same files or uncommitted
-/// changes would be overwritten; the error says which files.
-pub fn pull(path: &Path, token: Option<&str>, identity: Option<&Identity>) -> Result<PullResult, String> {
-  let branch = fetch_branch(path, token)?;
-  apply_fetched(path, &branch, identity)
-}
-
 /// Second half of a pull: brings the branch up to date with what `fetch_branch` downloaded, without
 /// any network access. Checkout is safe: a file changed meanwhile that the update would overwrite stops it.
 pub fn apply_fetched(path: &Path, fetched: &str, identity: Option<&Identity>) -> Result<PullResult, String> {
