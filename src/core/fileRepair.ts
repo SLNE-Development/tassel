@@ -208,9 +208,17 @@ export function repairFileValues(raw: unknown, repairs: Repairs): void {
       repairs.flipbooks++;
     }
   }
-  const animation = raw.animation;
+  // The active animation and the other clips (`clips.others`) are written alike.
+  repairAnimationValues(raw.animation, repairs);
+  if (isRecord(raw.clips)) for (const clip of values(raw.clips.others)) repairAnimationValues(clip, repairs);
+}
+
+/** The values of one `animation` entry of a file: object tracks, the pose tracks of bones and the write log. */
+function repairAnimationValues(animation: unknown, repairs: Repairs): void {
   if (!isRecord(animation)) return;
   for (const track of values(animation.tracks)) keyValues(track, repairs, MIN_SCALE);
+  // A bone may be scaled to 0 (its pose is an offset), so a 0 stays.
+  for (const armature of values(animation.bones)) for (const track of values(armature)) keyValues(track, repairs);
   for (const write of records(animation.writes)) {
     if (typeof write.by === 'string' && write.by.length > MAX_WRITE_BY) {
       write.by = write.by.slice(0, MAX_WRITE_BY);

@@ -98,7 +98,8 @@ export function buildAsset(
     faceStart += mesh.faces.length;
     meshes.push(mesh);
   }
-  const mesh = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
+  // An asset mesh is shared by its placed objects, which have no skin: it carries no weights.
+  const { weights: _weights, ...mesh } = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
   const smooth = sources.length > 0 && sources.every((s) => s.smooth);
   // One angle and weighting for the whole mesh: kept if every source has the same ones, else left out (the
   // sharp edges they carry still apply).

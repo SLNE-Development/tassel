@@ -3,7 +3,7 @@ import { Matrix3, type Matrix4 } from 'three';
 import { instanceWorldTransform } from '../core/instances/model';
 import { needsCornerNormals, shadingOf, type NormalShading } from '../core/mesh/normals';
 import { triangulate } from '../core/mesh/polymesh';
-import { evaluateObject } from '../core/modifiers/evaluate';
+import { posedMesh } from '../core/rig/skinning';
 import type { BakeRequest, DocState, PolyMesh, SceneObject, Transform } from '../core/types';
 import { transformMatrix } from '../io/scene';
 import type { BakeJob, Soup } from './bake';
@@ -72,7 +72,7 @@ function toWorld(soup: WorldSoup, matrix: Matrix4): WorldSoup {
  */
 function copySoups(state: DocState, id: string, shading: boolean | NormalShading, frame?: NormalShading): WorldSoup[] {
   const object = state.objects[id];
-  const mesh = evaluateObject(state, id).mesh;
+  const mesh = posedMesh(state, id);
   const split = frame !== undefined && needsCornerNormals(mesh, frame);
   const soup: WorldSoup = triangulate(split && mesh.sharp ? withoutSharp(mesh) : mesh, shading);
   if (split) soup.frameNormals = triangulate(mesh, frame).normals;
