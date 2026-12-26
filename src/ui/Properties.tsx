@@ -189,7 +189,9 @@ export function MeshPanel() {
   const activeId = useApp((s) => selectDocState(s).activeId);
   const mesh = useApp((s) => {
     const state = selectDocState(s);
-    return state.activeId ? state.objects[state.activeId]?.mesh : undefined;
+    const object = state.activeId ? state.objects[state.activeId] : undefined;
+    // An armature or an empty has no mesh of its own (what is drawn for it is a marker).
+    return object && !object.armature && !object.empty ? object.mesh : undefined;
   });
   const t = useT();
   return (

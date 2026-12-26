@@ -49,6 +49,7 @@ export const workbenchDe = {
     materials: 'Materialien',
     surface: 'Oberfläche',
     noMesh: 'Das aktive Objekt hat kein Netz.',
+    noMaterial: 'Eine Armatur hat kein Material.',
     materialHint: 'Wähle ein Objekt aus, um sein Material zu sehen, oder ein Material in der Liste „Materialien“.',
     notAssigned: (name: string) => `„${name}“: nicht zugewiesen`,
   },
