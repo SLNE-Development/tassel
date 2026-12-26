@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { shadingOf } from '../core/mesh/normals';
 import { createPrimitive } from '../core/mesh/primitives';
-import type { SceneObject } from '../core/types';
-import { geometryIsStale } from './docScene';
+import type { DocState, SceneObject } from '../core/types';
+import { forceWebGL, tangentsMode } from './devFlags';
+import { geometryIsStale, wantsTangents } from './docScene';
 import { GeometryStore } from './geometry';
 
 const mesh = createPrimitive('cylinder', { segments: 16 });
@@ -50,6 +51,79 @@ describe('GeometryStore', () => {
     const plain = store.acquire(mesh, { smooth: true });
     expect([...marked.solid.getAttribute('normal').array]).not.toEqual([...plain.solid.getAttribute('normal').array]);
     expect(store.acquire(sharp, { smooth: false })).not.toBe(marked);
+  });
+});
+
+describe('geometry with tangents', () => {
+  const unwrapped = { ...mesh, uvs: mesh.faces.map((face) => face.flatMap((_, i) => [i % 2, Math.floor(i / 2) % 2])) };
+
+  it('keeps its own cache entry under the key with :t and carries a tangent attribute of four floats', () => {
+    const store = new GeometryStore();
+    const plain = store.acquire(unwrapped, { smooth: true });
+    const tangent = store.acquire(unwrapped, { smooth: true }, true);
+    expect(tangent).not.toBe(plain);
+    expect([plain.key, tangent.key, store.acquire(unwrapped, { smooth: true, autoSmooth: 30 }, true).key]).toEqual(['s', 's:t', 's:a30:t']);
+    expect(plain.solid.hasAttribute('tangent')).toBe(false);
+    const attribute = tangent.solid.getAttribute('tangent');
+    expect(attribute.itemSize).toBe(4);
+    expect(attribute.count).toBe(tangent.solid.getAttribute('position').count);
+    expect(store.acquire(unwrapped, { smooth: true }, true)).toBe(tangent);
+    // What the plain geometry has, the other has bit for bit.
+    for (const name of ['position', 'normal', 'uv']) expect([...tangent.solid.getAttribute(name).array]).toEqual([...plain.solid.getAttribute(name).array]);
+  });
+
+  it('gives a mesh without UVs no attribute, and releases by its own key', () => {
+    const store = new GeometryStore();
+    const bare = store.acquire(mesh, { smooth: true }, true);
+    expect(bare.solid.hasAttribute('tangent')).toBe(false);
+    const plain = store.acquire(mesh, { smooth: true });
+    store.release(bare);
+    expect(store.acquire(mesh, { smooth: true })).toBe(plain);
+    expect(store.acquire(mesh, { smooth: true }, true)).not.toBe(bare);
+  });
+
+  it('is stale when the tangents asked for change', () => {
+    const store = new GeometryStore();
+    const smooth = object({ smooth: true });
+    const plain = store.acquire(unwrapped, shadingOf(smooth));
+    const tangent = store.acquire(unwrapped, shadingOf(smooth), true);
+    expect(geometryIsStale(plain, unwrapped, smooth)).toBe(false);
+    expect(geometryIsStale(plain, unwrapped, smooth, true)).toBe(true);
+    expect(geometryIsStale(tangent, unwrapped, smooth, true)).toBe(false);
+    expect(geometryIsStale(tangent, unwrapped, smooth, false)).toBe(true);
+  });
+});
+
+describe('wantsTangents', () => {
+  const state = (maps: Record<string, string>) =>
+    ({
+      materials: { m: { id: 'm', maps }, other: { id: 'other', maps: {} } },
+      textures: { t: { id: 't' } },
+      assets: {},
+    }) as unknown as DocState;
+  const textured = object({ materialId: 'm' });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is off without the dev flag, whatever the material has', () => {
+    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(false);
+  });
+
+  it('with the flag: a normal map whose texture exists, and nothing else', () => {
+    vi.stubGlobal('location', { search: '?tangents' });
+    expect(wantsTangents(state({ normal: 't' }), textured)).toBe(true);
+    expect(wantsTangents(state({ normal: 'gone' }), textured)).toBe(false);
+    expect(wantsTangents(state({ baseColor: 't' }), textured)).toBe(false);
+    expect(wantsTangents(state({ normal: 't' }), object({ materialId: 'other' }))).toBe(false);
+    expect(wantsTangents(state({ normal: 't' }), object({ materialId: null }))).toBe(false);
+  });
+
+  it('the other flag values pick the other frames', () => {
+    vi.stubGlobal('location', { search: '?tangents=three&webgl2' });
+    expect(tangentsMode()).toBe('three');
+    expect(forceWebGL()).toBe(true);
+    vi.stubGlobal('location', { search: '' });
+    expect([tangentsMode(), forceWebGL()]).toEqual(['off', false]);
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PolyMesh, Vec3 } from '../types';
 import { asShading, cornerNormals, needsCornerNormals, newell, vertexNormals as oldVertexNormals, type NormalShading } from './normals';
+import { soupTangents } from './tangents';
 import { markedEdges } from './topology';
 
 /** Validates untrusted mesh data (project files, MCP input). */
@@ -67,6 +68,13 @@ export interface TriangleSoup {
   triToFace: Uint32Array;
   /** Texture coordinates, 6 floats per triangle (u, v per corner, same corner order as positions). Only if the mesh has UVs. */
   uvs?: Float32Array;
+  /** MikkTSpace tangents, 4 floats (x, y, z, w) per corner in the order of positions; see `soupTangents`. Only if asked for and the mesh has UVs. */
+  tangents?: Float32Array;
+}
+
+export interface TriangulateOptions {
+  /** Also compute `tangents` (needs UVs). Without it the result is exactly what it always was. */
+  tangents?: boolean;
 }
 
 export { newell };
@@ -179,7 +187,7 @@ export function triangulateFace(mesh: PolyMesh, face: readonly number[], out: nu
  * vertex (area weighted) as long as the mesh has no sharp edges and the shading no angle or weighting;
  * otherwise they are per corner group (see `cornerNormals`).
  */
-export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = false): TriangleSoup {
+export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = false, options: TriangulateOptions = {}): TriangleSoup {
   const mode = asShading(shading);
   let triCount = 0;
   for (const f of mesh.faces) triCount += f.length - 2;
@@ -187,6 +195,8 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
   const normals = new Float32Array(triCount * 9);
   const triToFace = new Uint32Array(triCount);
   const uvs = mesh.uvs ? new Float32Array(triCount * 6) : undefined;
+  // Which polygon corner each soup corner is, only for the tangents.
+  const cornerOf = uvs && options.tangents ? new Uint32Array(triCount * 3) : undefined;
   const p = mesh.positions;
 
   const grouped = mode.smooth && needsCornerNormals(mesh, mode) ? cornerNormals(mesh, mode) : null;
@@ -203,6 +213,7 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
     for (let c = 0; c < corners.length; c++) {
       const src = face[corners[c]] * 3;
       const dst = t * 9 + (c % 3) * 3;
+      if (cornerOf) cornerOf[t * 3 + (c % 3)] = cornerStart + corners[c];
       if (uv) {
         uvs[t * 6 + (c % 3) * 2] = uv[corners[c] * 2];
         uvs[t * 6 + (c % 3) * 2 + 1] = uv[corners[c] * 2 + 1];
@@ -224,7 +235,9 @@ export function triangulate(mesh: PolyMesh, shading: boolean | NormalShading = f
     }
     cornerStart += face.length;
   });
-  return uvs ? { positions, normals, triToFace, uvs } : { positions, normals, triToFace };
+  if (!uvs) return { positions, normals, triToFace };
+  const soup = { positions, normals, triToFace, uvs };
+  return cornerOf ? { ...soup, tangents: soupTangents(soup, cornerOf) } : soup;
 }
 
 /** Unique edges as vertex index pairs [a, b] with a < b. */

@@ -21,8 +21,8 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
-import { partMaterial } from '../core/assets/model';
-import { shadingKey, shadingOf, type NormalShading } from '../core/mesh/normals';
+import { materialsOf, partMaterial } from '../core/assets/model';
+import { shadingOf, type NormalShading } from '../core/mesh/normals';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import { isMarker } from '../core/rig/model';
 import { posedMesh } from '../core/rig/skinning';
@@ -32,7 +32,8 @@ import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances, 
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
 import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
-import type { GeometryStore, MeshGeometry } from './geometry';
+import { tangentsMode } from './devFlags';
+import { geometryKey, type GeometryStore, type MeshGeometry } from './geometry';
 import { GroundGrid } from './grid';
 import { surfaceAlpha } from './surfacePick';
 import type { SurfaceMaterials } from './surfaces';
@@ -109,8 +110,21 @@ export function releaseObjects(root: Object3D): void {
 }
 
 /** Whether an object's geometry has to be swapped: its evaluated mesh changed, or the shading it is built with (flat, smooth, angle, weighting). */
-export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, mesh: PolyMesh, obj: SceneObject): boolean {
-  return geometry.mesh !== mesh || geometry.key !== shadingKey(shadingOf(obj));
+export function geometryIsStale(geometry: Pick<MeshGeometry, 'mesh' | 'key'>, mesh: PolyMesh, obj: SceneObject, tangents = false): boolean {
+  return geometry.mesh !== mesh || geometry.key !== geometryKey(shadingOf(obj), tangents);
+}
+
+/**
+ * Whether an object's geometry carries MikkTSpace tangents: one of its materials has a normal map whose texture exists.
+ * Only behind the dev flag `?tangents` for now (devFlags.ts); without it no object gets tangents and nothing changes.
+ */
+export function wantsTangents(state: DocState, obj: SceneObject): boolean {
+  if (tangentsMode() === 'off') return false;
+  for (const id of materialsOf(state, obj)) {
+    const texture = state.materials[id]?.maps.normal;
+    if (texture !== undefined && state.textures[texture]) return true;
+  }
+  return false;
 }
 
 /**
@@ -228,7 +242,8 @@ export class DocScene {
 
       this.disposeEdit(entry);
       const mesh = shownMesh(state, obj);
-      if (geometryIsStale(entry.geometry, mesh, obj)) this.swapGeometry(entry, mesh, shadingOf(obj));
+      const tangents = wantsTangents(state, obj);
+      if (geometryIsStale(entry.geometry, mesh, obj, tangents)) this.swapGeometry(entry, mesh, shadingOf(obj), tangents);
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
       // The armature in pose mode or bone editing shows the selection per bone (boneOverlay.ts), not as a whole.
       const highlight: Highlight = app.workspace === 'paint' || state.rig?.objectId === id ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
@@ -256,14 +271,14 @@ export class DocScene {
     for (const other of state.order) {
       if (other !== id && state.objects[other].skin?.armatureId !== id) continue;
       const entry = this.entries.get(other);
-      if (entry && !entry.edit) this.reshape(entry, shownMesh(next, next.objects[other]));
+      if (entry && !entry.edit) this.reshape(entry, shownMesh(next, next.objects[other]), wantsTangents(next, next.objects[other]));
     }
   }
 
   /** Gives an entry another mesh and keeps its wire and outline (which `swapGeometry` takes away); the crease lines of x-ray pictures come back with the next sync. */
-  private reshape(entry: Entry, mesh: PolyMesh): void {
+  private reshape(entry: Entry, mesh: PolyMesh, tangents: boolean): void {
     const [wire, outline] = [entry.wire, entry.outline];
-    this.swapGeometry(entry, mesh, shadingOf(entry.obj));
+    this.swapGeometry(entry, mesh, shadingOf(entry.obj), tangents);
     if (wire) {
       entry.wire = new LineSegments(entry.geometry.wire, wire.material);
       entry.wire.visible = wire.visible;
@@ -352,7 +367,7 @@ export class DocScene {
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 
   private createEntry(state: DocState, obj: SceneObject): Entry {
-    const geometry = this.looks.geometries.acquire(shownMesh(state, obj), shadingOf(obj));
+    const geometry = this.looks.geometries.acquire(shownMesh(state, obj), shadingOf(obj), wantsTangents(state, obj));
     const group = new Group();
     applyTransform(group, obj.transform);
     const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
@@ -383,8 +398,8 @@ export class DocScene {
     this.entries.delete(id);
   }
 
-  private swapGeometry(entry: Entry, mesh: PolyMesh, shading: NormalShading): void {
-    const next = this.looks.geometries.acquire(mesh, shading);
+  private swapGeometry(entry: Entry, mesh: PolyMesh, shading: NormalShading, tangents: boolean): void {
+    const next = this.looks.geometries.acquire(mesh, shading, tangents);
     this.looks.geometries.release(entry.geometry);
     entry.geometry = next;
     entry.solid.geometry = next.solid;

@@ -4,6 +4,11 @@ import { asShading, shadingKey, type NormalShading } from '../core/mesh/normals'
 import { faceNormal, triangulate, wireframePositions } from '../core/mesh/polymesh';
 import type { PolyMesh } from '../core/types';
 
+/** What the cache and the scene compare to see whether a geometry is still the one an object needs: the normals (`shadingKey`) and whether it carries tangents. */
+export function geometryKey(shading: NormalShading, tangents: boolean): string {
+  return tangents ? `${shadingKey(shading)}:t` : shadingKey(shading);
+}
+
 /** GPU geometry of one PolyMesh with flat or smooth normals. Edge geometries are built on first use. */
 export class MeshGeometry {
   readonly solid: BufferGeometry;
@@ -15,20 +20,23 @@ export class MeshGeometry {
   private creaseGeometry: BufferGeometry | null | undefined;
 
   readonly shading: NormalShading;
-  /** `shadingKey(shading)`: what the cache and the scene compare to see whether the normals are still right. */
+  /** `geometryKey(shading, tangents)`. */
   readonly key: string;
 
   constructor(
     readonly mesh: PolyMesh,
     shading: boolean | NormalShading,
+    /** Also build the `tangent` attribute (MikkTSpace, 4 floats per corner) of a mesh with UVs; the frame a normal map is read in. */
+    readonly tangents = false,
   ) {
     this.shading = asShading(shading);
-    this.key = shadingKey(this.shading);
-    const soup = triangulate(mesh, this.shading);
+    this.key = geometryKey(this.shading, tangents);
+    const soup = triangulate(mesh, this.shading, { tangents });
     this.solid = new BufferGeometry();
     this.solid.setAttribute('position', new BufferAttribute(soup.positions, 3));
     this.solid.setAttribute('normal', new BufferAttribute(soup.normals, 3));
     if (soup.uvs) this.solid.setAttribute('uv', new BufferAttribute(soup.uvs, 2));
+    if (soup.tangents) this.solid.setAttribute('tangent', new BufferAttribute(soup.tangents, 4));
     this.solid.computeBoundingBox();
     this.solid.computeBoundingSphere();
   }
@@ -127,17 +135,18 @@ export function featureEdgePositions(mesh: PolyMesh): Float32Array {
  * that share a mesh (duplicates) share its buffers. Flat shading is one entry whatever angle is set.
  */
 export class GeometryStore {
-  /** Per `shadingKey`. */
+  /** Per `geometryKey`. */
   private readonly caches = new Map<string, Map<PolyMesh, MeshGeometry>>();
 
-  acquire(mesh: PolyMesh, shading: boolean | NormalShading): MeshGeometry {
+  /** `tangents`: a geometry with a `tangent` attribute (only objects with a normal map need one). */
+  acquire(mesh: PolyMesh, shading: boolean | NormalShading, tangents = false): MeshGeometry {
     const mode = asShading(shading);
-    const key = shadingKey(mode);
+    const key = geometryKey(mode, tangents);
     let cache = this.caches.get(key);
     if (!cache) this.caches.set(key, (cache = new Map()));
     let geometry = cache.get(mesh);
     if (!geometry) {
-      geometry = new MeshGeometry(mesh, mode);
+      geometry = new MeshGeometry(mesh, mode, tangents);
       cache.set(mesh, geometry);
     }
     geometry.refs++;
