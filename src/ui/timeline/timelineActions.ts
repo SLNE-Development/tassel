@@ -24,7 +24,15 @@ export interface PickedKey {
   frame: number;
 }
 
-export const useTimeline = create<{ selectedKey: PickedKey | null }>(() => ({ selectedKey: null }));
+/** A request of the keyboard to zoom the timeline (`count` tells a new request from an old one). */
+export interface ZoomRequest {
+  count: number;
+  kind: 'in' | 'out' | 'fit';
+}
+
+export const useTimeline = create<{ selectedKey: PickedKey | null; zoomRequest: ZoomRequest }>(() => ({ selectedKey: null, zoomRequest: { count: 0, kind: 'fit' } }));
+
+const requestZoom = (kind: ZoomRequest['kind']) => useTimeline.setState((s) => ({ zoomRequest: { count: s.zoomRequest.count + 1, kind } }));
 
 const docState = (): DocState => selectDocState(useApp.getState());
 const playhead = () => frameOf(useApp.getState().activeDocId);
@@ -180,6 +188,16 @@ export const timelineActions = (action: Define): Action[] => [
   action({ id: 'timeline.delete_key', title: (t) => t.timeline.deleteKey, group: 'animation', keys: ['Alt+K'], when: 'object', command: 'anim.delete_key', run: deleteKey }),
   action({ id: 'timeline.set_camera_key', title: (t) => t.timeline.setCameraKey, group: 'animation', keys: ['Shift+K'], command: 'anim.set_camera_key', run: setCameraKey }),
   action({ id: 'timeline.camera_view', title: (t) => t.timeline.cameraView, group: 'animation', keys: ['Numpad0'], run: toggleCameraView }),
+  // The steps of the wheel zoom of the time line, for the keyboard (no default key: the keys that fit are taken); the wheel stays.
+  ...(
+    [
+      ['timeline.zoom_in', 'timelineZoomIn', 'in'],
+      ['timeline.zoom_out', 'timelineZoomOut', 'out'],
+      ['timeline.fit', 'timelineFit', 'fit'],
+    ] as const
+  ).map(([id, text, kind]) =>
+    action({ id, title: (t) => t.shortcuts.keyActions[text], group: 'animation', hidden: true, available: () => usePlayback.getState().timelineOpen, run: () => requestZoom(kind) }),
+  ),
   // Animation tools (presets, dope sheet, checks) and visibility intervals.
   action({ id: 'animtools.toggle', title: (t) => t.animTools.toggle, group: 'view', command: 'anim.preset', run: () => togglePanel(ANIM_TOOLS_PANEL) }),
   action({ id: 'timeline.show_from_here', title: (t) => t.animTools.showFromHere, group: 'animation', when: 'object', command: 'anim.show', run: () => visibilityFromHere(true) }),

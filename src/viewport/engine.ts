@@ -66,6 +66,8 @@ import { worldBoxOf } from './instancing';
 import { RendererGuard, type Unavailable } from './rendererGuard';
 import { dragCommand, editDragCommand, groupDragItems, objectDragItems, toVec3, type EditDragStart, type TransformItem } from './dragCommit';
 import { notifyError } from '../ui/toast';
+import { HOLD_SNAP_FINE, HOLD_SNAP_FINER } from '../ui/shortcuts/holdActions';
+import { isHeld, subscribeHolds } from '../ui/shortcuts/holds';
 import { SurfaceMaterials } from './surfaces';
 import { setSelectionTint } from './instancing';
 import { paletteOf, type ViewportPalette } from './theme';
@@ -145,6 +147,7 @@ export class ViewportEngine {
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
   private readonly unsubscribeAppearance: () => void;
+  private readonly unsubscribeHolds: () => void;
   private readonly unsubscribePlayback: () => void;
   /** Named areas and the outline the area tool draws (areaOverlay.ts). */
   private readonly areaOverlay = new AreaOverlay();
@@ -384,8 +387,9 @@ export class ViewportEngine {
     this.resizeObserver.observe(container);
     // A change of the interface zoom changes the device pixel ratio, not always the viewport's size.
     window.addEventListener('resize', this.onWindowResize);
-    window.addEventListener('keydown', this.onModifierKey);
-    window.addEventListener('keyup', this.onModifierKey);
+    // The hold actions of finer snapping (Shift and Ctrl by default; the shortcuts own the keys, see holds.ts).
+    this.unsubscribeHolds = subscribeHolds(this.onHoldChange);
+    this.onHoldChange();
     this.applyAppearance();
     this.unsubscribeAppearance = onAppearanceChange(this.applyAppearance);
     this.applyPreferences(useApp.getState().preferences);
@@ -448,8 +452,7 @@ export class ViewportEngine {
     this.areaOverlay.dispose();
     this.tools.dispose();
     window.removeEventListener('resize', this.onWindowResize);
-    window.removeEventListener('keydown', this.onModifierKey);
-    window.removeEventListener('keyup', this.onModifierKey);
+    this.unsubscribeHolds();
     this.resizeObserver.disconnect();
     this.container.removeEventListener('pointerdown', this.onNavigationDown, true);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
@@ -795,9 +798,13 @@ export class ViewportEngine {
     this.gizmo.setScaleSnap(next ? next.scale : null);
   }
 
-  private readonly onModifierKey = (event: KeyboardEvent): void => {
-    const shift = event.shiftKey;
-    const ctrl = event.ctrlKey || event.metaKey;
+  /**
+   * A hold action of snapping started or ended. The first one (Shift) makes the steps a quarter, the second (Ctrl) a
+   * tenth, and in a free document it inverts snapping: the same two flags `gizmoSnap` always took as "shift" and "ctrl".
+   */
+  private readonly onHoldChange = (): void => {
+    const shift = isHeld(HOLD_SNAP_FINE);
+    const ctrl = isHeld(HOLD_SNAP_FINER);
     if (shift === this.fine.shift && ctrl === this.fine.ctrl) return;
     this.fine = { shift, ctrl };
     this.applySnapping();

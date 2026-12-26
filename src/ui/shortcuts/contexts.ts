@@ -23,7 +23,8 @@ export const contexts = {
   pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },
   // The knife or slide tool of edit mode while it runs: its keys (confirm, cancel, back) beat the keys of edit mode.
-  mesh_tool: { rank: 5, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
+  // Just above the scene tools: both take Escape, and the knife (edit mode) wins when both are on.
+  mesh_tool: { rank: 5.5, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
   edit: { rank: 4, group: 'mode', active: editing },
   object: { rank: 3, group: 'mode', active: () => !editing() },
   paint: { rank: 2, group: 'workspace', active: () => workspace() === 'paint' },
@@ -43,6 +44,12 @@ const explicit: Readonly<Record<string, readonly ContextId[]>> = {
   'mesh.tool_confirm': ['mesh_tool'],
   'mesh.tool_cancel': ['mesh_tool'],
   'mesh.tool_back': ['mesh_tool'],
+  // Escape of a viewport tool of the scene (brush, eraser, lasso, area): leaves the tool.
+  'scene_tool.cancel': ['scene_tool'],
+  // Hold keys: Space pans the pixel editor; Shift and Ctrl snap finer wherever the gizmo or a UV rectangle is dragged.
+  'hold.pixel_pan': ['pixel'],
+  'hold.snap_fine': ['everywhere'],
+  'hold.snap_finer': ['everywhere'],
 };
 
 /** Families whose members are tied to a workspace when they have an `available` condition. */

@@ -129,6 +129,8 @@ describe('the list of bindables', () => {
 
   it('can bind every action, and the key runs it', async () => {
     for (const [i, action] of kit.actions.entries()) {
+      // A hold action is started by the key down and ended by the key up, not run: holds.test.ts binds and holds each one.
+      if (action.hold) continue;
       const format = kit.actionAllowedIn(action, 'free') ? 'free' : 'minecraft_java';
       situation(format, action.when === 'edit');
       const spies = [vi.spyOn(action, 'run').mockImplementation(() => undefined)];

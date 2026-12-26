@@ -15,6 +15,8 @@ export interface UvUiState {
   clearConfirmOpen: boolean;
   /** Counts requests to frame the 0..1 square. */
   fitRequests: number;
+  /** The last request to zoom the view one step about its centre (keyboard) and how many came so far. */
+  zoomRequests: { count: number; direction: 1 | -1 };
   /** Objects that lost their UVs to a mesh operation and have not been unwrapped again. */
   dropped: Readonly<Record<string, true>>;
 }
@@ -25,6 +27,7 @@ export const useUvUi = create<UvUiState>(() => ({
   unwrapMenuAt: null,
   clearConfirmOpen: false,
   fitRequests: 0,
+  zoomRequests: { count: 0, direction: 1 },
   dropped: {},
 }));
 

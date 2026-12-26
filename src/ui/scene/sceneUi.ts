@@ -71,6 +71,9 @@ export function activeInstanceSet(): string | null {
   return id && state.objects[id]?.instances ? id : null;
 }
 
+/** The marker of a tool's own panel (its fields are inside): Escape leaves the tool also while one of them has the focus. */
+export const SCENE_TOOL_PANEL = '[data-scene-tool-panel]';
+
 /** Switches a viewport tool on (or off when it is on already). Brush, eraser and lasso need an instance set. */
 export function toggleTool(tool: SceneTool): void {
   const current = useSceneUi.getState().tool;

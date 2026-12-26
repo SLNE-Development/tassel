@@ -1,7 +1,7 @@
 // Waiting for the next key, mouse button or wheel step of the user, for recording a shortcut and for
 // searching by key. The listeners sit on the window in the capture phase so that no shortcut runs the key.
 import { useEffect, useRef } from 'react';
-import { comboFromEvent } from '../../keymap';
+import { comboFromEvent, holdComboFromEvent } from '../../keymap';
 import { comboOfTrigger, mouseTrigger, refusedTrigger, wheelTrigger, type Refusal, type TriggerEvent } from '../../shortcuts/triggers';
 
 export interface Capture {
@@ -46,14 +46,17 @@ export function swallowRelease(button: number): void {
  * While `active`, hands every pressed key, mouse button 4/5/middle and modified wheel step to `onCapture`
  * and Escape to `onCancel`. Without a modifier the wheel still scrolls the list.
  */
-export function useCapture(active: boolean, onCapture: (capture: Capture) => void, onCancel: () => void): void {
-  const handlers = useRef({ onCapture, onCancel });
-  handlers.current = { onCapture, onCancel };
+export function useCapture(active: boolean, onCapture: (capture: Capture) => void, onCancel: () => void, hold = false): void {
+  const handlers = useRef({ onCapture, onCancel, hold });
+  handlers.current = { onCapture, onCancel, hold };
   useEffect(() => (active ? attachCapture(handlers) : undefined), [active]);
 }
 
-/** Puts the capture listeners on the window; returns the function that takes them off. */
-export function attachCapture(handlers: { current: { onCapture(capture: Capture): void; onCancel(): void } }): () => void {
+/**
+ * Puts the capture listeners on the window; returns the function that takes them off. `hold`: the key is for a hold
+ * action, so a lone modifier ("Shift", "Ctrl") is a key like any other (it records nothing for the other actions).
+ */
+export function attachCapture(handlers: { current: { onCapture(capture: Capture): void; onCancel(): void; hold?: boolean } }): () => void {
   const offer = (trigger: TriggerEvent) => {
     const combo = comboOfTrigger(trigger);
     handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
@@ -63,7 +66,7 @@ export function attachCapture(handlers: { current: { onCapture(capture: Capture)
     event.stopPropagation();
     if (event.key === 'Escape') return handlers.current.onCancel();
     if (isDeadKey(event.key)) return handlers.current.onCapture({ combo: '', refusal: null, ignored: true });
-    const combo = comboFromEvent(event);
+    const combo = handlers.current.hold ? holdComboFromEvent(event) : comboFromEvent(event);
     if (combo) handlers.current.onCapture({ combo, refusal: refusedTrigger(combo) });
   };
   const onMouse = (event: MouseEvent) => {

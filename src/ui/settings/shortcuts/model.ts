@@ -33,6 +33,8 @@ export interface Row {
   dead: readonly string[];
   /** A plain command: an own command can be made from it. */
   commandId?: string;
+  /** A hold action: it acts while its key is down; a lone modifier or a plain key can be its key. */
+  hold?: boolean;
   /** `known`: the command still exists, so the form can open it. */
   own?: { command: string; params: Record<string, unknown>; disabled: boolean; broken: boolean; known: boolean };
   /** Lower case text the search looks in. */
@@ -89,6 +91,7 @@ export function buildRows({ list, overrides, ownCommands, names }: RowInput): Ro
       also: titles(clash?.also),
       dead: keys.filter((k) => refusedTrigger(k)),
       commandId: b.kind === 'command' ? b.command : undefined,
+      hold: b.hold ? true : undefined,
       own: own && { command: own.command, params: own.params, disabled: !!own.disabled, broken: !!b.broken, known: !!bindableCommand(own.command) },
       search: [
         b.title,

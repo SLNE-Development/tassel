@@ -53,6 +53,21 @@ describe('the capture of a key, a mouse button or a wheel step', () => {
     expect(event.defaultPrevented && event.stopped).toBe(true);
   });
 
+  it('records a lone modifier only for a hold action', () => {
+    win.emit('keydown', { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    expect(captured).toEqual([]);
+    detach();
+    detach = attachCapture({ current: { onCapture: (c) => captured.push(c), onCancel: () => void cancelled++, hold: true } });
+    win.emit('keydown', { key: 'Shift', code: 'ShiftLeft', shiftKey: true });
+    win.emit('keydown', { key: 'Control', code: 'ControlLeft', ctrlKey: true });
+    win.emit('keydown', { key: ' ', code: 'Space' });
+    expect(captured).toEqual([
+      { combo: 'Shift', refusal: null },
+      { combo: 'Ctrl', refusal: null },
+      { combo: ' ', refusal: null },
+    ]);
+  });
+
   it('ends on Escape without recording it', () => {
     win.emit('keydown', { key: 'Escape', code: 'Escape' });
     expect(cancelled).toBe(1);

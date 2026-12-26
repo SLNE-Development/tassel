@@ -62,4 +62,16 @@ export const uvActions = (action: Define): Action[] => [
     available: () => useApp.getState().workspace === 'uv',
     run: () => useUvUi.setState((s) => ({ fitRequests: s.fitRequests + 1 })),
   }),
+  // The steps of the wheel zoom, for the keyboard; the wheel itself stays with the view.
+  ...([1, -1] as const).map((direction) =>
+    action({
+      id: direction === 1 ? 'uv.zoom_in' : 'uv.zoom_out',
+      title: (t) => (direction === 1 ? t.shortcuts.keyActions.uvZoomIn : t.shortcuts.keyActions.uvZoomOut),
+      group: 'uv',
+      keys: direction === 1 ? ['+', 'NumpadAdd'] : ['-', 'NumpadSubtract'],
+      hidden: true,
+      available: () => useApp.getState().workspace === 'uv',
+      run: () => useUvUi.setState((s) => ({ zoomRequests: { count: s.zoomRequests.count + 1, direction } })),
+    }),
+  ),
 ];

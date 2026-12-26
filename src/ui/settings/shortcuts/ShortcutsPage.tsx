@@ -161,7 +161,8 @@ export function ShortcutsPage() {
       say(p.saidCancelled);
     }
   };
-  useCapture(byKey || recordingId !== null, onCapture, onCancel);
+  // A hold action takes a lone modifier or a plain key as its key; the others record a key press with its modifiers.
+  useCapture(byKey || recordingId !== null, onCapture, onCancel, !byKey && !!recordingId && !!rowOf(recordingId)?.hold);
 
   // The key search says how many actions it found.
   useEffect(() => {

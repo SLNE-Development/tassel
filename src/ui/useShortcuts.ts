@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { matchShortcut, runAction } from './actions';
+import { matchHold, matchShortcut, physicalKeyOf, runAction } from './actions';
 // Also registers the shortcuts of commands and own commands.
 import './shortcuts/bindables';
+import { startHold, stopAllHolds, stopHoldsOfKey, syncModifierHolds, type HoldAction } from './shortcuts/holds';
 import { comboOfTrigger, createWheelSteps, mouseTrigger, refusedTrigger, wheelTrigger, type TriggerEvent } from './shortcuts/triggers';
 import { useUi } from './uiStore';
 
@@ -52,17 +53,21 @@ export interface ShortcutEnv {
 }
 
 type GuardEvent = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>;
-type GuardAction = { id: string; inInputs?: boolean };
+type GuardAction = { id: string; inInputs?: boolean; fieldsWithin?: string };
 
-/** `inInputs` shortcuts may run while typing only as Ctrl/Cmd combos or function keys; plain keys are text. */
-function allowedWhileTyping(action: GuardAction, event: GuardEvent): boolean {
+/**
+ * `inInputs` shortcuts may run while typing only as Ctrl/Cmd combos or function keys; plain keys are text. Escape
+ * also runs an action while a field inside the widget the action names (`fieldsWithin`) has the focus.
+ */
+function allowedWhileTyping(action: GuardAction, event: GuardEvent, target: TargetLike | null): boolean {
+  if (action.fieldsWithin && event.key === 'Escape' && target?.closest(action.fieldsWithin)) return true;
   return !!action.inInputs && (event.ctrlKey || event.metaKey || /^F\d{1,2}$/.test(event.key));
 }
 
 /** Whether a key press must be left to the browser or the focused widget instead of running `action`. */
 export function shortcutBlocked(action: GuardAction, event: GuardEvent, target: TargetLike | null, env: ShortcutEnv): boolean {
   if (env.modalOpen && !(action.id === 'palette.open' && env.paletteOpen)) return true;
-  if (!allowedWhileTyping(action, event) && (target?.closest(typingSelector) || target?.closest(widgetSelector))) return true;
+  if (!allowedWhileTyping(action, event, target) && (target?.closest(typingSelector) || target?.closest(widgetSelector))) return true;
   const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
   // Only a keyboard-focused control keeps Space/Tab: after a mouse click the focus is just left lying there.
   if (plain && target && env.focusVisible && event.key === ' ' && target.closest(controlSelector)) return true;
@@ -134,6 +139,28 @@ export function triggerShortcut(trigger: TriggerEvent, target: TargetLike | null
   return true;
 }
 
+/** The part of a key event the hold path reads. */
+type HoldKeyEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
+
+/**
+ * Starts the hold action a key down is bound to. Returns whether a hold took the key (the caller keeps a plain key from
+ * its default then, a lone modifier has none). A lone modifier is no typing, so it also works while a field has the focus;
+ * a modal dialog stops every hold.
+ */
+export function holdKeyDown(event: HoldKeyEvent, target: TargetLike | null, env: ShortcutEnv): { took: boolean; modifier: boolean } {
+  const hold = matchHold(event);
+  if (!hold) return { took: false, modifier: false };
+  if (shortcutBlocked(hold.action, event, hold.modifier ? null : target, env)) return { took: false, modifier: false };
+  startHold(hold.action as HoldAction, physicalKeyOf(event), hold.modifier);
+  return { took: true, modifier: hold.modifier !== undefined };
+}
+
+/** A key went up: the holds of that physical key end, and a modifier hold whose modifier is up ends with any key. */
+export function holdKeyUp(event: HoldKeyEvent): void {
+  syncModifierHolds(event);
+  stopHoldsOfKey(physicalKeyOf(event));
+}
+
 /** Runs a shortcut's action. A command that is still running is not started again. */
 export function createShortcutRunner(run: (id: string) => Promise<void>): (id: string) => void {
   const running = new Set<string>();
@@ -159,7 +186,15 @@ export function useShortcuts(): void {
     const onFocusIn = () => tracker.focusIn();
     const onKeyDown = (event: KeyboardEvent) => {
       try {
+        // A modifier that went up unseen (the window was behind) ends its hold with the next key of any kind.
+        syncModifierHolds(event);
         if (event.defaultPrevented || event.isComposing) return;
+        const hold = holdKeyDown(event, event.target instanceof Element ? event.target : null, currentEnv(tracker));
+        if (hold.took) {
+          // A plain key (Space) keeps its browser default (scrolling, pressing a button) from; a modifier has none.
+          if (!hold.modifier) event.preventDefault();
+          return;
+        }
         const action = matchShortcut(event);
         if (!action) return;
         const target = event.target instanceof Element ? event.target : null;
@@ -174,6 +209,19 @@ export function useShortcuts(): void {
         tracker.keyHandled();
       }
     };
+    const onKeyUp = (event: KeyboardEvent) => holdKeyUp(event);
+    const endHolds = () => stopAllHolds();
+    const onVisibility = () => {
+      if (document.hidden) stopAllHolds();
+    };
+    // A dialog that opens takes the keys (and their release) away from the page: nothing stays held.
+    const root = document.getElementById('root');
+    const watchDialogs = () => {
+      if (modalDialogOpen() || useUi.getState().paletteOpen) stopAllHolds();
+    };
+    const dialogObserver = typeof MutationObserver === 'undefined' || !root ? null : new MutationObserver(watchDialogs);
+    dialogObserver?.observe(root!, { attributes: true, attributeFilter: ['aria-hidden'] });
+    const stopWatchingPalette = useUi.subscribe((s, p) => s.paletteOpen && !p.paletteOpen && stopAllHolds());
     const elementOf = (event: Event) => (event.target instanceof Element ? event.target : null);
     const env = () => currentEnv(tracker);
     const run = (id: string) => {
@@ -217,7 +265,16 @@ export function useShortcuts(): void {
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', endHolds);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      stopAllHolds();
+      dialogObserver?.disconnect();
+      stopWatchingPalette();
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', endHolds);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('wheel', onWheel, wheelOptions);
