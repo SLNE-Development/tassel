@@ -7,6 +7,7 @@ import type { EditState, PolyMesh, Texture } from '../../core/types';
 import { notifyError } from '../toast';
 import { facesInRect, pickFace, uvGeometry, type UvGeometry } from './geometry';
 import { MoveDrag } from './moveDrag';
+import { seamSegments } from './seams';
 import { useUvUi, uvObject, type UvBackground } from './uvStore';
 
 /** Device pixels per UV unit and the position of UV (0,0); v points up. */
@@ -56,6 +57,7 @@ function readColors() {
     line: token('--line'),
     lineStrong: token('--line-strong'),
     accent: token('--accent'),
+    seam: token('--seam'),
     // Cool, quiet tints from the existing tokens, so the brass selection stays the only warm colour.
     tints: [blue, mixHex(blue, green, 0.5), green, mixHex(blue, red, 0.5), dim],
   };
@@ -127,6 +129,8 @@ export class UvView {
   private selection: readonly number[] = [];
   private selected = new Uint8Array(0);
   private selectionPaths: Path2D[] = [];
+  /** The seams of the mesh in UV space; null without seams. */
+  private seamPath: Path2D | null = null;
   private background: UvBackground = useUvUi.getState().background;
   private texture: Texture | null = null;
   private fitRequests = useUvUi.getState().fitRequests;
@@ -216,6 +220,16 @@ export class UvView {
       const started = performance.now();
       this.geometry = mesh ? uvGeometry(mesh) : null;
       uvPerf.geometry = performance.now() - started;
+      stale = true;
+    }
+    if (mesh?.seams !== this.mesh?.seams || mesh?.uvs !== this.mesh?.uvs || mesh?.faces !== this.mesh?.faces) {
+      const segments = mesh ? seamSegments(mesh) : [];
+      const path = segments.length > 0 ? new Path2D() : null;
+      for (let i = 0; path && i < segments.length; i += 4) {
+        path.moveTo(segments[i], segments[i + 1]);
+        path.lineTo(segments[i + 2], segments[i + 3]);
+      }
+      this.seamPath = path;
       stale = true;
     }
     if (ui.background !== this.background || texture !== this.texture) {
@@ -333,6 +347,14 @@ export class UvView {
         ctx.globalAlpha = 0.85;
         for (const path of tint) ctx.stroke(path);
       });
+      if (this.seamPath) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = colors.seam;
+        ctx.lineWidth = (2 * px) / scale;
+        ctx.lineCap = 'round';
+        ctx.stroke(this.seamPath);
+        ctx.lineCap = 'butt';
+      }
     }
     this.baseValid = true;
     uvPerf.base = performance.now() - started;

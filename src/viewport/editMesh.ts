@@ -55,6 +55,9 @@ export class EditMaterials {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -4,
   });
+  /** Seams and sharp edges: in front of the edge lines, but behind the selection highlight. */
+  readonly seam = markMaterial();
+  readonly sharp = markMaterial();
   /**
    * Vertices as instanced screen-sized squares (WebGPU has no sized point primitives): dark with a
    * light rim, so they show on the clay as well as against the background; `instanceSelected`
@@ -67,6 +70,8 @@ export class EditMaterials {
 
   constructor() {
     this.highlight.fog = false;
+    this.seam.fog = false;
+    this.sharp.fog = false;
     const selected = attribute('instanceSelected', 'float');
     const corner = positionGeometry.xy;
     const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(attribute('instancePosition', 'vec3'), 1));
@@ -85,14 +90,72 @@ export class EditMaterials {
     this.wire[1].color.set(palette.wire);
     this.tint.color.set(accent);
     this.highlight.color.set(accent);
+    this.seam.color.set(palette.editSeam);
+    this.sharp.color.set(palette.editSharp);
     this.vertexColor.value.set(palette.editVertex);
     this.vertexRimColor.value.set(palette.editVertexRim);
     this.accentColor.value.set(accent);
   }
 
   dispose(): void {
-    const all: Material[] = [...this.wire, this.tint, this.highlight, this.points];
+    const all: Material[] = [...this.wire, this.tint, this.highlight, this.seam, this.sharp, this.points];
     all.forEach((m) => m.dispose());
+  }
+}
+
+function markMaterial(): Line2NodeMaterial {
+  return new Line2NodeMaterial({
+    linewidth: 2.5,
+    worldUnits: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -0.5,
+    polygonOffsetUnits: -2,
+  });
+}
+
+/** The thick lines of one kind of marked edge. Built only for meshes that have such marks. */
+class MarkLines {
+  readonly lines: LineSegments2;
+  /** Vertex index per endpoint. */
+  private readonly vertices: Uint32Array;
+
+  private constructor(vertices: Uint32Array, positions: Float32Array, material: Line2NodeMaterial) {
+    this.vertices = vertices;
+    this.lines = new LineSegments2(new LineSegmentsGeometry().setPositions(this.positionsOf(positions)), material);
+    this.lines.frustumCulled = false;
+  }
+
+  /** The lines for `edges`, or null if there is none to draw (no marks: nothing is built). */
+  static create(edges: readonly (readonly [number, number])[] | undefined, positions: Float32Array, material: Line2NodeMaterial): MarkLines | null {
+    if (!edges || edges.length === 0) return null;
+    const vertexCount = positions.length / 3;
+    const ends: number[] = [];
+    for (const [a, b] of edges) if (a !== b && a < vertexCount && b < vertexCount) ends.push(a, b);
+    return ends.length > 0 ? new MarkLines(Uint32Array.from(ends), positions, material) : null;
+  }
+
+  /** Moves the lines to the current vertex positions (during a drag preview). */
+  update(positions: Float32Array): void {
+    // instanceStart and instanceEnd share one interleaved buffer, 6 floats per segment.
+    const buffer = (this.lines.geometry.getAttribute('instanceStart') as unknown as { data: BufferAttribute }).data;
+    const target = buffer.array as Float32Array;
+    this.vertices.forEach((v, i) => {
+      target[i * 3] = positions[v * 3];
+      target[i * 3 + 1] = positions[v * 3 + 1];
+      target[i * 3 + 2] = positions[v * 3 + 2];
+    });
+    buffer.needsUpdate = true;
+  }
+
+  dispose(): void {
+    // The renderer's per-object data is freed by `releaseObjects` (docScene.ts) on the group.
+    this.lines.geometry.dispose();
+  }
+
+  private positionsOf(positions: Float32Array): Float32Array {
+    const out = new Float32Array(this.vertices.length * 3);
+    this.vertices.forEach((v, i) => out.set(positions.subarray(v * 3, v * 3 + 3), i * 3));
+    return out;
   }
 }
 
@@ -137,6 +200,8 @@ export class EditView {
   private readonly tint: Mesh;
   private readonly points: Mesh;
   private highlight: LineSegments2 | null = null;
+  /** Seams and sharp edges; empty for a mesh without them. */
+  private readonly marks: readonly MarkLines[];
   /** Vertex index per endpoint of the highlight lines. */
   private highlightVertices = new Uint32Array(0);
   /** Triangles of face f: faceTris[faceTriStart[f] .. faceTriStart[f + 1]]. */
@@ -242,6 +307,12 @@ export class EditView {
       this.group.add(o);
     }
     this.tint.renderOrder = 1;
+
+    // Marked edges, under the selection highlight (which is added later and has a stronger depth offset).
+    this.marks = [MarkLines.create(mesh.seams, vp, materials.seam), MarkLines.create(mesh.sharp, vp, materials.sharp)].filter(
+      (m): m is MarkLines => m !== null,
+    );
+    for (const m of this.marks) this.group.add(m.lines);
   }
 
   setLook(shading: Shading, mode: ElementMode): void {
@@ -357,6 +428,8 @@ export class EditView {
       buffer.needsUpdate = true;
     }
 
+    for (const m of this.marks) m.update(vp);
+
     // Flat normals of the faces that changed shape (Newell's method on the previewed positions).
     const normal = this.solidGeometry.getAttribute('normal') as BufferAttribute;
     const normals = normal.array as Float32Array;
@@ -401,6 +474,7 @@ export class EditView {
   dispose(): void {
     this.group.removeFromParent();
     this.highlight?.geometry.dispose();
+    for (const m of this.marks) m.dispose();
     this.solidGeometry.dispose();
     this.wireGeometry.dispose();
     this.tintGeometry.dispose();
