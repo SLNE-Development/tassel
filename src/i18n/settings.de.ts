@@ -186,7 +186,7 @@ export const settingsDe = {
   },
 
   rendering: {
-    newDocumentHint: 'Startwert der Render-Einstellungen von Dokumenten, die mit dem Neues-Modell-Dialog angelegt werden. Bestehende Dokumente, das erste Dokument beim Start und Befehle über MCP behalten ihre.',
+    newDocumentHint: 'Startwert der Render-Einstellungen von Dokumenten, die mit dem Neues-Modell-Dialog angelegt werden. Bestehende Dokumente, das erste Dokument beim Start, das Dokument, das den zuletzt geschlossenen Tab ersetzt, und Befehle über MCP behalten ihre.',
     renderWidth: 'Renderbreite',
     renderHeight: 'Renderhöhe',
     renderSamples: 'Render-Samples',

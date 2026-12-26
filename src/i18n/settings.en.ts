@@ -185,7 +185,7 @@ export const settingsEn: typeof settingsDe = {
   },
 
   rendering: {
-    newDocumentHint: 'What the render settings of documents made with the New model dialog start with. Existing documents, the first document at start and commands over MCP keep theirs.',
+    newDocumentHint: 'What the render settings of documents made with the New model dialog start with. Existing documents, the first document at start, the one that replaces the last closed tab and commands over MCP keep theirs.',
     renderWidth: 'Render width',
     renderHeight: 'Render height',
     renderSamples: 'Render samples',
