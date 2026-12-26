@@ -2,7 +2,7 @@
 //! lead to another machine when it is on exactly such a share (`is_remote_path` refuses the rest).
 //!
 //! Only Rust records a choice: what a native dialog returns (through the file system plugin's scope, see
-//! `lib.rs`) and the files the system starts Tessel with. No command adds to the list, and it lives in memory
+//! `lib.rs`) and the files the system starts Lowpo with. No command adds to the list, and it lives in memory
 //! only. Files dropped on the window reach the webview without a path (`dragDropEnabled` is off), so they are
 //! not a choice Rust sees.
 
@@ -61,10 +61,10 @@ impl Shares {
     }
     // Choosing a file helps only where its share can count at all.
     let relink = match share_of(path) {
-      Some(_) => " Tessel opens it from a file only after you have chosen a file from the same network share in a file dialog in this session; to relink it, choose that file again.",
+      Some(_) => " Lowpo opens it from a file only after you have chosen a file from the same network share in a file dialog in this session; to relink it, choose that file again.",
       None => "",
     };
-    Err(format!("\"{path}\" is a network or device path. Tessel does not open such paths when they come from a file.{relink}"))
+    Err(format!("\"{path}\" is a network or device path. Lowpo does not open such paths when they come from a file.{relink}"))
   }
 }
 
@@ -94,9 +94,9 @@ mod tests {
 
   #[test]
   fn files_on_a_chosen_share_are_allowed() {
-    let shares = chosen_from(&[r"\\nas\models\chairs\a.tessel"]);
+    let shares = chosen_from(&[r"\\nas\models\chairs\a.lowpo"]);
     let allowed = [
-      r"\\nas\models\chairs\a.tessel",
+      r"\\nas\models\chairs\a.lowpo",
       r"\\nas\models\other\b.png",
       r"\\NAS\Models\b.png",
       "//nas/models/b.png",
@@ -112,10 +112,10 @@ mod tests {
 
   #[test]
   fn everything_else_that_is_remote_stays_refused() {
-    let shares = chosen_from(&[r"\\nas\models\a.tessel"]);
+    let shares = chosen_from(&[r"\\nas\models\a.lowpo"]);
     let refused = [
-      r"\\other\models\a.tessel",
-      r"\\nas\other\a.tessel",
+      r"\\other\models\a.lowpo",
+      r"\\nas\other\a.lowpo",
       r"\\nas\models2\a",
       r"\\nas\model\a",
       r"\\nas.local\models\a",
@@ -166,7 +166,7 @@ mod tests {
 
   #[test]
   fn admin_shares_count_only_as_themselves_and_pipes_never() {
-    let shares = chosen_from(&[r"\\nas\C$\Users\a.tessel", r"\\nas\IPC$\x", r"\\nas\pipe\x"]);
+    let shares = chosen_from(&[r"\\nas\C$\Users\a.lowpo", r"\\nas\IPC$\x", r"\\nas\pipe\x"]);
     assert!(!shares.refuses(r"\\nas\c$\b.png"));
     for path in [r"\\nas\D$\b", r"\\nas\ADMIN$\b", r"\\nas\C\b", r"\\nas\IPC$\x", r"\\nas\pipe\x"] {
       assert!(shares.refuses(path), "{path}");
@@ -175,16 +175,16 @@ mod tests {
 
   #[test]
   fn only_a_choice_on_a_share_is_remembered() {
-    let shares = chosen_from(&[r"\\?\UNC\nas\models\a.tessel"]);
+    let shares = chosen_from(&[r"\\?\UNC\nas\models\a.lowpo"]);
     assert!(!shares.refuses(r"\\nas\models\b"));
-    for path in [r"C:\a.tessel", r"\\?\C:\a.tessel", r"\\.\nas\models\a", r"\??\UNC\nas\models\a", r"\\nas@SSL\models\a", "/home/a", r"\\nas"] {
+    for path in [r"C:\a.lowpo", r"\\?\C:\a.lowpo", r"\\.\nas\models\a", r"\??\UNC\nas\models\a", r"\\nas@SSL\models\a", "/home/a", r"\\nas"] {
       assert!(chosen_from(&[path]).0.is_empty(), "{path}");
     }
   }
 
   #[test]
   fn choosing_a_file_is_only_advised_where_it_helps() {
-    for path in [r"\\.\C:\a.tessel", r"\\?\UNC\nas\models\a.tessel", r"\\nas@SSL\models\a.tessel"] {
+    for path in [r"\\.\C:\a.lowpo", r"\\?\UNC\nas\models\a.lowpo", r"\\nas@SSL\models\a.lowpo"] {
       let message = Shares::default().check(path).unwrap_err();
       assert!(message.contains("network or device path") && !message.contains("choose"), "{message}");
     }
@@ -267,11 +267,11 @@ mod tests {
   /// The check of linked files, their polled times and `open_path`.
   #[test]
   fn linked_paths_pass_on_a_chosen_share_and_are_refused_elsewhere() {
-    let shares = chosen_from(&[r"\\nas\models\a.tessel"]);
-    assert_eq!(shares.check(r"\\nas\models\chair.tessel"), Ok(()));
-    assert_eq!(shares.check("/home/me/chair.tessel"), Ok(()));
-    let message = shares.check(r"\\other\share\a.tessel").unwrap_err();
-    for part in [r"\\other\share\a.tessel", "network", "choose that file again"] {
+    let shares = chosen_from(&[r"\\nas\models\a.lowpo"]);
+    assert_eq!(shares.check(r"\\nas\models\chair.lowpo"), Ok(()));
+    assert_eq!(shares.check("/home/me/chair.lowpo"), Ok(()));
+    let message = shares.check(r"\\other\share\a.lowpo").unwrap_err();
+    for part in [r"\\other\share\a.lowpo", "network", "choose that file again"] {
       assert!(message.contains(part), "{part}: {message}");
     }
   }

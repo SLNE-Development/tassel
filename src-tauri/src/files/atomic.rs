@@ -20,8 +20,8 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The extension of temporary files. Nothing in Tessel lists, opens, converts or commits such files.
-const TEMP_EXTENSION: &str = "tessel-tmp";
+/// The extension of temporary files. Nothing in Lowpo lists, opens, converts or commits such files.
+const TEMP_EXTENSION: &str = "lowpo-tmp";
 
 /// Whether `name` is that of a temporary file, which a crash can leave behind.
 pub fn is_temp(name: &str) -> bool {

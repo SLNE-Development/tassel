@@ -151,10 +151,10 @@ pub fn list_model_files(folder: &str, recursive: bool) -> Result<Vec<String>, St
   Ok(out)
 }
 
-/// Writes a converted model (.tessel or .json); an existing file is only replaced with `overwrite`.
+/// Writes a converted model (.lowpo or .json); an existing file is only replaced with `overwrite`.
 pub async fn write_model_file(path: &str, contents: &str, overwrite: bool) -> Result<(), String> {
-  if !matches!(files::extension(path).as_str(), "tessel" | "json") {
-    return Err(format!("\"{path}\" must end in .tessel or .json"));
+  if !matches!(files::extension(path).as_str(), "lowpo" | "json") {
+    return Err(format!("\"{path}\" must end in .lowpo or .json"));
   }
   if !Path::new(path).is_absolute() {
     return Err(format!("\"{path}\" is not an absolute path"));
@@ -196,7 +196,7 @@ mod tests {
   use crate::shares::Shares;
 
   fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("tessel-model-files-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-model-files-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -304,7 +304,7 @@ mod tests {
       assert!(listed.iter().any(|p| p.ends_with("thing.bbmodel")));
       assert_eq!(list_model_files(&dir.to_string_lossy(), false).unwrap().len(), 1);
 
-      let out = dir.join("out").join("thing.tessel").to_string_lossy().to_string();
+      let out = dir.join("out").join("thing.lowpo").to_string_lossy().to_string();
       write_model_file(&out, "{}", false).await.unwrap();
       assert!(write_model_file(&out, "{}", false).await.unwrap_err().contains("already exists"));
       write_model_file(&out, "{ }", true).await.unwrap();

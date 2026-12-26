@@ -17,7 +17,7 @@ use serde::Serialize;
 /// Name and e-mail for commits when the repository and the user's git config have none.
 pub type Identity = (String, String);
 
-const NO_IDENTITY: &str = "Nothing was committed: git does not know who you are. Sign in to GitHub in Tessel (Projects panel; \
+const NO_IDENTITY: &str = "Nothing was committed: git does not know who you are. Sign in to GitHub in Lowpo (Projects panel; \
   if you are signed in, check the connection) or set user.name and user.email in your git configuration.";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -349,14 +349,14 @@ fn refuse_lfs_content(repo: &Repository, diff: &Diff) -> Result<(), String> {
   files.retain(|file| !staged.contains(file));
   if files.is_empty() {
     return Err(format!(
-      "Nothing was committed: git-lfs has already staged {}, but Tessel cannot check that the staged pointer still \
+      "Nothing was committed: git-lfs has already staged {}, but Lowpo cannot check that the staged pointer still \
        matches the file. Commit it with git.",
       staged.join(", ")
     ));
   }
   files.extend(staged);
   Err(format!(
-    "Nothing was committed: {} must be stored with Git LFS, which Tessel cannot do. Commit these files with git and \
+    "Nothing was committed: {} must be stored with Git LFS, which Lowpo cannot do. Commit these files with git and \
      git-lfs installed, or leave them out of the commit.",
     files.join(", ")
   ))
@@ -741,7 +741,7 @@ fn remote_error(error: git2::Error, action: &str) -> String {
   let message = error.message().to_lowercase();
   if error.code() == ErrorCode::Auth || message.contains("authentication") || message.contains("401") || message.contains("403") {
     format!(
-      "GitHub refused access while trying to {action}. Sign in to GitHub in Tessel (Projects panel) with an account \
+      "GitHub refused access while trying to {action}. Sign in to GitHub in Lowpo (Projects panel) with an account \
        that has access to this repository, or sign out and in again if the login expired."
     )
   } else if error.code() == ErrorCode::NotFastForward || message.contains("non-fastforward") || message.contains("not present locally") {

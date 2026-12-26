@@ -15,21 +15,21 @@ use serde_json::{Value, json};
 /// Client id of the maintainers' GitHub OAuth App (Device Flow enabled). A client id is public, not
 /// a secret, and there is no client secret anywhere: every user signs in with their own account.
 const DEFAULT_CLIENT_ID: &str = "Ov23liulC5lI5lRloweb";
-/// The client id compiled in: `TESSEL_GITHUB_CLIENT_ID` at build time (the release workflow sets it),
+/// The client id compiled in: `LOWPO_GITHUB_CLIENT_ID` at build time (the release workflow sets it),
 /// otherwise the maintainers' default. A client id set in the app (GitHub dialog → Settings) wins
 /// over it; with none at all the dialog offers the personal-access-token sign-in only.
-pub const BUILT_IN_CLIENT_ID: Option<&str> = match option_env!("TESSEL_GITHUB_CLIENT_ID") {
+pub const BUILT_IN_CLIENT_ID: Option<&str> = match option_env!("LOWPO_GITHUB_CLIENT_ID") {
   Some(id) if !id.is_empty() => Some(id),
   _ => Some(DEFAULT_CLIENT_ID),
 };
 /// `repo`: read and write access to the user's public and private repositories (incl. organisation ones).
 pub const SCOPES: &str = "repo";
 
-const KEYRING_SERVICE: &str = "Tessel";
+const KEYRING_SERVICE: &str = "Lowpo";
 const KEYRING_USER: &str = "github-token";
 const OAUTH: &str = "https://github.com/login";
 const API: &str = "https://api.github.com";
-const USER_AGENT: &str = concat!("Tessel/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Lowpo/", env!("CARGO_PKG_VERSION"));
 
 /// Where the token lives. The real one is the OS credential store; tests use memory.
 pub trait TokenStore: Send + Sync {
@@ -563,7 +563,7 @@ fn api_error(status: u16, body: &Value) -> String {
     .collect();
   match status {
     403 if message.to_lowercase().contains("rate limit") => "GitHub's rate limit is reached; try again in a few minutes.".into(),
-    403 => format!("GitHub denied the request: {message}. The organisation may have to approve Tessel (OAuth App access)."),
+    403 => format!("GitHub denied the request: {message}. The organisation may have to approve Lowpo (OAuth App access)."),
     404 => "Not found on GitHub (or your account has no access).".into(),
     _ if details.is_empty() => format!("GitHub: {message} ({status})"),
     _ => format!("GitHub: {message}: {}", details.join("; ")),

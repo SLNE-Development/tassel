@@ -26,7 +26,7 @@ use bridge::Bridge;
 use tauri::Manager;
 use tauri_plugin_fs::FsExt;
 
-/// The files the system starts Tessel with (a double-click). The user chose them, so their shares count.
+/// The files the system starts Lowpo with (a double-click). The user chose them, so their shares count.
 fn started_with(files: Vec<String>) -> Vec<String> {
   files.iter().for_each(|file| shares::record(file.as_ref()));
   files
@@ -42,7 +42,7 @@ pub fn run() {
   #[cfg(target_os = "macos")]
   let builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::handle);
   builder
-    // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
+    // A second start (double-click on a .lowpo file while Lowpo runs) hands its files to the running editor.
     .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
       updater::open_files(app, started_with(updater::file_arguments(&args, std::path::Path::new(&cwd))));
     }))
@@ -175,7 +175,7 @@ pub fn run() {
       agent_tools::script_run_python,
     ])
     .build(tauri::generate_context!())
-    .expect("error while running Tessel")
+    .expect("error while running Lowpo")
     .run(|_app, _event| {
       // macOS does not pass opened files as arguments but as an event.
       #[cfg(target_os = "macos")]
@@ -191,14 +191,14 @@ mod tests {
 
   #[cfg(windows)]
   #[test]
-  fn the_share_of_a_file_tessel_is_started_with_counts_as_chosen() {
+  fn the_share_of_a_file_lowpo_is_started_with_counts_as_chosen() {
     let start = |args: &[&str], cwd: &str| {
-      let args: Vec<String> = std::iter::once("tessel.exe").chain(args.iter().copied()).map(String::from).collect();
+      let args: Vec<String> = std::iter::once("lowpo.exe").chain(args.iter().copied()).map(String::from).collect();
       started_with(updater::file_arguments(&args, cwd.as_ref()))
     };
     // A relative argument is on the share of the folder the process was started in.
-    assert_eq!(start(&["chair.tessel"], r"\\start-relative\models\x"), [r"\\start-relative\models\x\chair.tessel"]);
-    start(&[r"\\start-absolute\models\chair.tessel", r"\\start-other\models\notes.txt"], r"C:\work");
+    assert_eq!(start(&["chair.lowpo"], r"\\start-relative\models\x"), [r"\\start-relative\models\x\chair.lowpo"]);
+    start(&[r"\\start-absolute\models\chair.lowpo", r"\\start-other\models\notes.txt"], r"C:\work");
     let shares = shares::chosen();
     assert!(!shares.refuses(r"\\start-relative\models\oak.png"));
     assert!(!shares.refuses(r"\\start-absolute\models\oak.png"));

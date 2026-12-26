@@ -112,7 +112,7 @@ impl Mock {
         "id": params.get("id").cloned().unwrap_or(json!("doc1")),
         "name": "Model",
         "filePath": null,
-        "json": "{\"tessel\":1}"
+        "json": "{\"lowpo\":1}"
       })),
       "document.mark_saved" => Ok(Value::Null),
       "projects.before_write" => Ok(Value::Null),
@@ -209,7 +209,7 @@ pub struct TempDir(pub PathBuf);
 
 impl TempDir {
   pub fn new(name: &str) -> Self {
-    let path = std::env::temp_dir().join(format!("tessel-test-{}-{name}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lowpo-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
     Self(path)

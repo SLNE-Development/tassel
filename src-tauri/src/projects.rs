@@ -1,4 +1,4 @@
-//! Projects: folders (usually git repositories) that Tessel remembers, and file access scoped to them.
+//! Projects: folders (usually git repositories) that Lowpo remembers, and file access scoped to them.
 //!
 //! The webview may read and write any file of the project kinds below inside a registered project
 //! root, but nothing outside it: every relative path is checked lexically (no `..`, no drive letters,
@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::files;
 
-/// File kinds that belong in a project: Tessel documents, Minecraft models and resource-pack data
-/// (`.json`, `.mcmeta`), images (textures), and the 3D formats Tessel imports and exports.
+/// File kinds that belong in a project: Lowpo documents, Minecraft models and resource-pack data
+/// (`.json`, `.mcmeta`), images (textures), and the 3D formats Lowpo imports and exports.
 pub const PROJECT_EXTENSIONS: [&str; 15] =
-  ["tessel", "json", "bbmodel", "mcmeta", "png", "jpg", "jpeg", "webp", "glb", "gltf", "obj", "mtl", "stl", "ply", "fbx"];
+  ["lowpo", "json", "bbmodel", "mcmeta", "png", "jpg", "jpeg", "webp", "glb", "gltf", "obj", "mtl", "stl", "ply", "fbx"];
 /// Largest file read as text or bytes through the project commands.
 pub const MAX_PROJECT_FILE_BYTES: u64 = files::MAX_IMPORT_BYTES;
 /// Starts the error of `write_new_bytes` for an existing file; src/bridge/projects.ts matches it.
@@ -185,7 +185,7 @@ fn new_id() -> Result<String, String> {
 
 // ---- path scoping ------------------------------------------------------------------------------
 
-/// Whether `name` can be a file or folder name on every platform Tessel runs on.
+/// Whether `name` can be a file or folder name on every platform Lowpo runs on.
 pub fn valid_name(name: &str) -> bool {
   const FORBIDDEN: &str = "<>:\"/\\|?*";
   if name.is_empty() || name == "." || name == ".." || name.ends_with(['.', ' ']) || name.starts_with(' ') {

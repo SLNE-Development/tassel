@@ -26,7 +26,7 @@ use crate::tools::{self, ToolOutput};
 pub const PORT: u16 = 4737;
 const PATH: &str = "/mcp";
 
-const INSTRUCTIONS: &str = "Tessel is a desktop 3D editor for polygon modeling; this server controls the running editor \
+const INSTRUCTIONS: &str = "Lowpo is a desktop 3D editor for polygon modeling; this server controls the running editor \
 window, so the user sees every change you make live. Start with app_get_state to learn which documents are open, \
 what is selected and where the camera is. Every editor action is a tool (scene_*, mesh_*, uv_*, material_*, \
 texture_*, group_*, modifier_*, view_*, document_*, history_*), and each change is one undo step. \
@@ -47,7 +47,7 @@ Wherever a tool takes an object, group or material id you can also pass its name
 \"Leg*\" (* and ?, case-sensitive); a single-object parameter must match exactly one. \
 Tag objects with scene_set_meta { ids, meta: { kind: \"baum\" } } and address them as \"@meta:kind=baum\" (or all \
 instances of an asset as \"@asset:Fenster\") wherever ids are accepted. Repeated models (windows, trees, lamps): \
-define them once as an asset (asset_define from a .tessel file or from objects) and place references (asset_place), \
+define them once as an asset (asset_define from a .lowpo file or from objects) and place references (asset_place), \
 or many copies as ONE instance set (instances_add, scatter) - files stay small and asset_reload updates every copy. \
 The user can switch tabs at any time. To keep working on your model regardless of what the user looks at, take \
 your document's id once (from document_new, file_open, document_list or app_get_state) and pass it as documentId \
@@ -57,15 +57,15 @@ remembered camera, not the user's. Use activate: false when creating or opening 
 file_open) so you do not pull the user away from what they are looking at. Calls without documentId act on \
 whatever tab is visible at that moment. Only view_set_tool and view_set_shading, which change what the user \
 sees, refuse a document in the background (view_screenshot has its own shading option). \
-Files (absolute paths): file_save / file_open for .tessel project files; file_export writes .glb, .gltf, .obj \
+Files (absolute paths): file_save / file_open for .lowpo project files; file_export writes .glb, .gltf, .obj \
 (+ .mtl and textures), .stl, .ply or .usdz; file_import reads .glb, .gltf, .obj, .stl, .ply or .fbx models and \
-.png / .jpg / .webp images as textures; scene_place_model puts a model file (also a .tessel project) into the \
-scene as one group at a position; material_import copies materials from another .tessel project. Prefer these \
+.png / .jpg / .webp images as textures; scene_place_model puts a model file (also a .lowpo project) into the \
+scene as one group at a position; material_import copies materials from another .lowpo project. Prefer these \
 file tools over export_file / import_file / texture_get, which pass whole files through the conversation. \
 Team projects: project_list shows the project folders (git repositories, e.g. one per Minecraft server); \
-project_files lists their model files, project_open / project_save open and save .tessel documents by a path \
+project_files lists their model files, project_open / project_save open and save .lowpo documents by a path \
 relative to the project, and git_status, git_commit, git_pull, git_push, git_branches and git_switch_branch share \
-the work with the team through the GitHub account signed in to Tessel. git_pull and git_switch_branch change \
+the work with the team through the GitHub account signed in to Lowpo. git_pull and git_switch_branch change \
 files under open documents: they refuse while one has unsaved changes, and their result lists the documents that \
 were reloaded (under a new id) or detached from their file.";
 
@@ -120,7 +120,7 @@ fn router(bridge: Arc<Bridge>) -> Router {
     .with_json_response(true)
     .with_max_request_body_bytes(MAX_REQUEST_BYTES);
   let service = StreamableHttpService::new(
-    move || Ok(TesselServer { bridge: bridge.clone() }),
+    move || Ok(LowpoServer { bridge: bridge.clone() }),
     Arc::new(LocalSessionManager::default()),
     config,
   );
@@ -229,11 +229,11 @@ fn is_port(port: Option<&str>) -> bool {
   port.is_some_and(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-struct TesselServer {
+struct LowpoServer {
   bridge: Arc<Bridge>,
 }
 
-impl TesselServer {
+impl LowpoServer {
   fn tools(&self) -> Vec<Tool> {
     let native = tools::native_tools();
     let mut list: Vec<Tool> = self
@@ -263,13 +263,13 @@ fn schema_object(schema: Value) -> JsonObject {
   }
 }
 
-impl ServerHandler for TesselServer {
+impl ServerHandler for LowpoServer {
   fn get_info(&self) -> ServerConfig {
     ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
       .with_server_info(
-        Implementation::new("tessel", env!("CARGO_PKG_VERSION"))
-          .with_title("Tessel")
-          .with_description("Tessel 3D editor"),
+        Implementation::new("lowpo", env!("CARGO_PKG_VERSION"))
+          .with_title("Lowpo")
+          .with_description("Lowpo 3D editor"),
       )
       .with_instructions(INSTRUCTIONS)
   }

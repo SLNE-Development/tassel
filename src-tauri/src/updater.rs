@@ -109,7 +109,7 @@ fn save_installer(parent: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, St
   let failed = |e: &dyn std::fmt::Display| format!("Could not save the installer: {e}");
   let mut random = [0u8; 16];
   getrandom::fill(&mut random).map_err(|e| failed(&e))?;
-  let dir = parent.join(format!("tessel-rollback-{:032x}", u128::from_ne_bytes(random)));
+  let dir = parent.join(format!("lowpo-rollback-{:032x}", u128::from_ne_bytes(random)));
   // Fails if it exists already, as does `create_new` below.
   std::fs::create_dir(&dir).map_err(|e| failed(&e))?;
   let target = dir.join(name);
@@ -246,7 +246,7 @@ pub fn record_start(app: &AppHandle) {
 
 fn client() -> Result<reqwest::Client, String> {
   limited(reqwest::Client::builder(), READ_TIMEOUT)
-    .user_agent("Tessel-Updater")
+    .user_agent("Lowpo-Updater")
     .build()
     .map_err(|e| format!("Could not set up the download: {e}"))
 }
@@ -383,14 +383,14 @@ pub async fn update_rollback_prepare(app: AppHandle, state: State<'_, UpdaterSta
   Ok(())
 }
 
-/// Second step: runs the prepared installer and closes Tessel. The installer and the health record stay
+/// Second step: runs the prepared installer and closes Lowpo. The installer and the health record stay
 /// until it was started, so that a failed attempt can be repeated.
 #[tauri::command]
 pub fn update_rollback_start(app: AppHandle, state: State<'_, UpdaterState>) -> Result<(), String> {
   let slot = state.rollback.lock().unwrap();
   let prepared = slot.as_ref().ok_or("The previous version has not been downloaded yet")?;
   check_rollback(&app, &prepared.version)?;
-  let target = save_installer(&std::env::temp_dir(), &format!("Tessel_{}_setup.exe", prepared.version), &prepared.installer)?;
+  let target = save_installer(&std::env::temp_dir(), &format!("Lowpo_{}_setup.exe", prepared.version), &prepared.installer)?;
   if let Err(e) = std::process::Command::new(&target).spawn() {
     if let Some(dir) = target.parent() {
       let _ = std::fs::remove_dir_all(dir);
@@ -405,7 +405,7 @@ pub fn update_rollback_start(app: AppHandle, state: State<'_, UpdaterState>) -> 
   Ok(())
 }
 
-/// Files handed to Tessel by the system (command line, a second start, macOS opening a file): queued until
+/// Files handed to Lowpo by the system (command line, a second start, macOS opening a file): queued until
 /// the editor asks for them once it is up, sent to it as `app://open-files` from then on.
 #[derive(Default)]
 pub struct StartupFiles(Mutex<Queue>);
@@ -437,7 +437,7 @@ impl StartupFiles {
 
 fn opens_in_editor(path: &str) -> bool {
   let lower = path.to_ascii_lowercase();
-  [".tessel", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
+  [".lowpo", ".json", ".bbmodel"].iter().any(|ext| lower.ends_with(ext))
 }
 
 /// `path` without `.` and `..`, resolved by name only (no canonicalize, which gives \\?\ paths on Windows), so
@@ -466,7 +466,7 @@ fn normalized(path: &Path) -> PathBuf {
 }
 
 /// The full path of a file argument of a process that was started in `cwd`. None for a drive-relative one
-/// (`D:x.tessel`) on another drive than `cwd`: the folder it means is not known here.
+/// (`D:x.lowpo`) on another drive than `cwd`: the folder it means is not known here.
 fn argument_path(arg: &Path, cwd: &Path) -> Option<PathBuf> {
   let mut parts = arg.components();
   if let Some(Component::Prefix(drive)) = parts.next()
@@ -544,10 +544,10 @@ mod tests {
 
   // Made with a throwaway key (`tauri signer`) for the payload below; the private key is not kept.
   const PAYLOAD: &[u8] = b"not an installer\n";
-  const NAME: &str = "Tessel_0.3.0_x64-setup.exe";
-  const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDExNUIzQ0FFMjcwRjZCNTIKUldSU2F3OG5yanhiRVdtMWtXbDc1aFdXQUdsTkxQSndKTVdBY081TlRna09TWm5zbE9CaGZlMUwK";
+  const NAME: &str = "Lowpo_0.3.0_x64-setup.exe";
+  const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdFOTgwODI1NTMyRDYyRDcKUldUWFlpMVRKUWlZZmx4d0dUM1pXUTdyOHBYYVlEa1N0Lzljc1hDUmlXeUY0NzN2dTk4ampXaW0K";
   const OTHER_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFCQjNFNTczQTAyMjNCMUEKUldRYU95S2djK1d6cTVjdDVFM2xJd2FjRzlSU1YrWWtFYndhZllGbkFvZVBJZDAwZEpDNkErR3UK";
-  const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSU2F3OG5yanhiRWY4by93alJrejF3eWovam9ZN29uRUhSQWtqRFBJdlkxemFXSCtPeTBSRUwra1RTWk5xdm9FTkFwUFlxdW1CeUo2NlVicGtXN1Z4eDRYdGxPSHJsNXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTk4MDA4CWZpbGU6VGVzc2VsXzAuMy4wX3g2NC1zZXR1cC5leGUKR1V0T2lqMVcyMG9sbGtiOWM1cVlxcGZWbGFkWCtZSnowcTE4K0lnSWUvU1c3UmVBWjcxOFgvdkFUWjUrUGJldyt5RGI0N21YQUlsYXMvM1JzTDllQmc9PQo=";
+  const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWFlpMVRKUWlZZmpvVXBCU3J0MkUwMEJudy9vZTNlVys5Sm1GYnd1TlIxc1FQNGtsanNPcDhpYjRBeE05Qm94QWU0YWwxNHpEbnlvNFB6b3hKTVF0Q2R5bEVCS1I4SkFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mjk1NDk2CWZpbGU6TG93cG9fMC4zLjBfeDY0LXNldHVwLmV4ZQovaG0wVHMvZlg3S215dUk2TUYzdjRVVThPV1k3SUVkUFlhMkNSNW51dVQwMkFuRnFJbjB0QlN2b0E0RDNFU2tUWTFwY3lvY1AyaHFtbmhTbXJtMzJDdz09Cg==";
 
   #[test]
   fn accepts_an_installer_only_with_its_own_signature() {
@@ -559,7 +559,7 @@ mod tests {
     assert!(verify_installer(PAYLOAD, NAME, "<html>Not Found</html>", PUBLIC_KEY).is_err());
     assert!(verify_installer(PAYLOAD, NAME, "", PUBLIC_KEY).is_err());
     // A genuine signature of another (older) installer under a new name.
-    assert!(verify_installer(PAYLOAD, "Tessel_0.4.0_x64-setup.exe", SIGNATURE, PUBLIC_KEY).is_err());
+    assert!(verify_installer(PAYLOAD, "Lowpo_0.4.0_x64-setup.exe", SIGNATURE, PUBLIC_KEY).is_err());
   }
 
   #[test]
@@ -602,7 +602,7 @@ mod tests {
 
   #[test]
   fn saves_the_installer_into_a_new_folder_every_time() {
-    let parent = std::env::temp_dir().join(format!("tessel-updater-test-{}", std::process::id()));
+    let parent = std::env::temp_dir().join(format!("lowpo-updater-test-{}", std::process::id()));
     std::fs::create_dir_all(&parent).unwrap();
     let first = save_installer(&parent, "setup.exe", b"one").unwrap();
     let second = save_installer(&parent, "setup.exe", b"two").unwrap();
@@ -618,7 +618,7 @@ mod tests {
 
   #[test]
   fn keeps_the_record_of_before_when_installing_fails() {
-    let dir = std::env::temp_dir().join(format!("tessel-record-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lowpo-record-test-{}", std::process::id()));
     let path = dir.join("update-state.json");
     let new = Health { from: Some("0.3.0".into()), to: Some("0.4.0".into()), starts: 0 };
     let fail = || Err("no".to_string());
@@ -664,34 +664,34 @@ mod tests {
   fn resolves_dots_in_paths_by_name() {
     let base = std::env::temp_dir().join("work");
     let cwd = base.join("a");
-    let args = ["tessel", "../x.tessel", "./b/../y.tessel"].map(String::from);
-    let expected = vec![base.join("x.tessel").to_string_lossy().into_owned(), cwd.join("y.tessel").to_string_lossy().into_owned()];
+    let args = ["lowpo", "../x.lowpo", "./b/../y.lowpo"].map(String::from);
+    let expected = vec![base.join("x.lowpo").to_string_lossy().into_owned(), cwd.join("y.lowpo").to_string_lossy().into_owned()];
     assert_eq!(file_arguments(&args, &cwd), expected);
-    let absolute = ["tessel".to_string(), cwd.join("..").join("x.tessel").to_string_lossy().into_owned()];
+    let absolute = ["lowpo".to_string(), cwd.join("..").join("x.lowpo").to_string_lossy().into_owned()];
     assert_eq!(file_arguments(&absolute, &cwd), expected[..1]);
   }
 
   #[cfg(windows)]
   #[test]
   fn writes_drive_letters_in_upper_case() {
-    let args = ["tessel", "c:\\a\\x.tessel", "C:\\a\\x.tessel", "x.tessel"].map(String::from);
-    assert_eq!(file_arguments(&args, Path::new("c:\\a")), ["C:\\a\\x.tessel"; 3]);
+    let args = ["lowpo", "c:\\a\\x.lowpo", "C:\\a\\x.lowpo", "x.lowpo"].map(String::from);
+    assert_eq!(file_arguments(&args, Path::new("c:\\a")), ["C:\\a\\x.lowpo"; 3]);
   }
 
   #[cfg(windows)]
   #[test]
   fn resolves_drive_relative_arguments_only_on_the_drive_of_the_start() {
-    let args = ["tessel", "c:chair.tessel", "D:lamp.tessel", "\\root.tessel"].map(String::from);
-    assert_eq!(file_arguments(&args, Path::new("C:\\work")), ["C:\\work\\chair.tessel", "C:\\root.tessel"]);
+    let args = ["lowpo", "c:chair.lowpo", "D:lamp.lowpo", "\\root.lowpo"].map(String::from);
+    assert_eq!(file_arguments(&args, Path::new("C:\\work")), ["C:\\work\\chair.lowpo", "C:\\root.lowpo"]);
     assert_eq!(file_arguments(&args[..3], Path::new("")), Vec::<String>::new());
   }
 
   #[test]
   fn finds_project_files_in_the_arguments() {
     let dir = std::env::temp_dir();
-    let stadt = dir.join("Stadt.tessel").to_string_lossy().into_owned();
+    let stadt = dir.join("Stadt.lowpo").to_string_lossy().into_owned();
     let model = dir.join("model.JSON").to_string_lossy().into_owned();
-    let args = ["tessel", "--flag", &stadt, &model, "notes.txt"].map(String::from);
+    let args = ["lowpo", "--flag", &stadt, &model, "notes.txt"].map(String::from);
     // Absolute paths stay exactly as they were passed, wherever the second start came from.
     assert_eq!(file_arguments(&args, &dir.join("elsewhere")), vec![stadt, model]);
   }
@@ -699,32 +699,32 @@ mod tests {
   #[test]
   fn takes_relative_arguments_from_the_folder_of_the_start() {
     let cwd = std::env::temp_dir().join("work");
-    let args = ["tessel", "chair.tessel", "./table.tessel", "sub/lamp.json"].map(String::from);
-    let expected: Vec<String> = [cwd.join("chair.tessel"), cwd.join("table.tessel"), cwd.join("sub").join("lamp.json")]
+    let args = ["lowpo", "chair.lowpo", "./table.lowpo", "sub/lamp.json"].map(String::from);
+    let expected: Vec<String> = [cwd.join("chair.lowpo"), cwd.join("table.lowpo"), cwd.join("sub").join("lamp.json")]
       .map(|path| path.to_string_lossy().into_owned())
       .into();
     assert_eq!(file_arguments(&args, &cwd), expected);
     // Without a known folder the argument is passed on as it is.
-    assert_eq!(file_arguments(&args[..2], Path::new("")), vec!["chair.tessel".to_string()]);
+    assert_eq!(file_arguments(&args[..2], Path::new("")), vec!["chair.lowpo".to_string()]);
   }
 
   #[test]
   fn queues_files_until_the_editor_asked_for_them() {
     let files = StartupFiles::default();
-    assert!(files.add(vec!["a.tessel".into()]).is_empty());
-    assert!(files.add(vec!["b.tessel".into()]).is_empty());
-    assert_eq!(files.take(), vec!["a.tessel".to_string(), "b.tessel".to_string()]);
-    assert_eq!(files.add(vec!["c.tessel".into()]), vec!["c.tessel".to_string()]);
+    assert!(files.add(vec!["a.lowpo".into()]).is_empty());
+    assert!(files.add(vec!["b.lowpo".into()]).is_empty());
+    assert_eq!(files.take(), vec!["a.lowpo".to_string(), "b.lowpo".to_string()]);
+    assert_eq!(files.add(vec!["c.lowpo".into()]), vec!["c.lowpo".to_string()]);
     assert!(files.take().is_empty());
   }
 
   #[test]
   fn reads_the_paths_of_opened_file_urls() {
-    let path = std::env::temp_dir().join("Ein Stuhl.tessel");
+    let path = std::env::temp_dir().join("Ein Stuhl.lowpo");
     let urls = [
       Url::from_file_path(&path).unwrap(),
       Url::from_file_path(std::env::temp_dir().join("notes.txt")).unwrap(),
-      Url::parse("https://example.com/x.tessel").unwrap(),
+      Url::parse("https://example.com/x.lowpo").unwrap(),
     ];
     assert_eq!(file_urls(&urls), vec![path.to_string_lossy().into_owned()]);
   }

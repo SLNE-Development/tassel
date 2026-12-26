@@ -38,7 +38,7 @@ const EXPORT_FORMATS: &str = ".glb (binary glTF, one self-contained file), .gltf
   block/item model, from Minecraft Java documents only)";
 const IMPORT_FORMATS: &str =
   ".glb, .gltf, .obj, .stl, .ply and .fbx (3D models), or .png, .jpg and .webp (an image as a texture)";
-const PLACE_FORMATS: &str = ".tessel (a Tessel project), .glb, .gltf, .obj, .stl, .ply and .fbx";
+const PLACE_FORMATS: &str = ".lowpo (a Lowpo project), .glb, .gltf, .obj, .stl, .ply and .fbx";
 /// Parsing or writing a large file in the editor can take a while.
 pub const FILE_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -63,9 +63,9 @@ pub fn native_tools() -> Vec<NativeTool> {
   let mut tools = vec![
     NativeTool {
       name: "file_save",
-      description: "Save a document as a Tessel project file (.tessel: compact JSON with meshes as base64 arrays, \
+      description: "Save a document as a Lowpo project file (.lowpo: compact JSON with meshes as base64 arrays, \
         gzip-compressed from 1 MB on; file_open reads every form) on disk and mark it as saved. \
-        Pass an absolute path ending in .tessel to save to a new location (\"save as\"); omit path to save to the \
+        Pass an absolute path ending in .lowpo to save to a new location (\"save as\"); omit path to save to the \
         file the document was opened from or last saved to (see activeDocument.filePath in app_get_state). \
         Missing parent folders are created; an existing file is overwritten. The document is renamed to the file \
         name. Returns { saved, path, id, name, bytes, objectCount } and, if the document name changed, renamedFrom \
@@ -89,7 +89,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         "properties": {
           "path": {
             "type": "string",
-            "description": "Absolute path of the project file, ending in .tessel. Optional if the document already has a file path."
+            "description": "Absolute path of the project file, ending in .lowpo. Optional if the document already has a file path."
           },
           "overwrite": {
             "type": "boolean",
@@ -102,8 +102,8 @@ pub fn native_tools() -> Vec<NativeTool> {
     },
     NativeTool {
       name: "file_open",
-      description: "Open a Tessel project file (.tessel), a Minecraft Java block/item model (.json) or a Blockbench \
-        project (.bbmodel) from disk in a new document tab. A .tessel project that is open in a tab already is \
+      description: "Open a Lowpo project file (.lowpo), a Minecraft Java block/item model (.json) or a Blockbench \
+        project (.bbmodel) from disk in a new document tab. A .lowpo project that is open in a tab already is \
         not loaded a second time: that tab is shown (unless activate is false) and the result says \
         activated: true, opened: false and gives its id; its content is what the tab holds (the user may have \
         unsaved changes), and changedOnDisk: true says that the file on disk was changed since the tab read or \
@@ -123,7 +123,7 @@ pub fn native_tools() -> Vec<NativeTool> {
       input_schema: json!({
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "Absolute path of the project file (.tessel), Minecraft Java model (.json) or Blockbench project (.bbmodel)." },
+          "path": { "type": "string", "description": "Absolute path of the project file (.lowpo), Minecraft Java model (.json) or Blockbench project (.bbmodel)." },
           "activate": {
             "type": "boolean",
             "description": "true (default): switch the visible tab to the opened document. false: open it as a tab in the background and leave the user where they are."
@@ -206,7 +206,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         to Y up and meters. An image (.png, .jpg, .jpeg, .webp) is added as a texture; put it on a material with \
         material_update { id, maps: { baseColor: textureId } }. Files up to 192 MB. Returns the ids and names of \
         what was added, and warnings about anything that was skipped. To put a model at a position as one group \
-        (also a .tessel project), use scene_place_model.",
+        (also a .lowpo project), use scene_place_model.",
       input_schema: json!({
         "type": "object",
         "properties": {
@@ -225,8 +225,8 @@ pub fn native_tools() -> Vec<NativeTool> {
       name: "scene_place_model",
       description: "Place a model file from disk into the document as ONE unit: everything in the file is added \
         (one undo step) inside a single new group, positioned, rotated and scaled as given. Use it to assemble a \
-        scene from parts you built or saved earlier - e.g. save a chair as chair.tessel once, then place it six \
-        times. Formats: .tessel (merges that project's objects, groups, materials and textures), .glb, .gltf, \
+        scene from parts you built or saved earlier - e.g. save a chair as chair.lowpo once, then place it six \
+        times. Formats: .lowpo (merges that project's objects, groups, materials and textures), .glb, .gltf, \
         .obj, .stl, .ply, .fbx (see file_import for what each format carries), up to 192 MB. The model's own \
         origin is put at position (world space, meters, Y up); rotation is Euler XYZ in degrees about that point; \
         scale is uniform or per axis. Materials equal to ones the document already has are reused instead of \
@@ -238,7 +238,7 @@ pub fn native_tools() -> Vec<NativeTool> {
         "properties": {
           "path": {
             "type": "string",
-            "description": "Absolute path of the model: .tessel, .glb, .gltf, .obj, .stl, .ply or .fbx."
+            "description": "Absolute path of the model: .lowpo, .glb, .gltf, .obj, .stl, .ply or .fbx."
           },
           "position": vec3("World position [x, y, z] in meters where the model's origin is placed. Default [0, 0, 0]."),
           "rotation": vec3("Rotation [x, y, z] as Euler XYZ angles in degrees, about the placement point. Default [0, 0, 0]."),
@@ -268,7 +268,7 @@ pub fn native_tools() -> Vec<NativeTool> {
     },
     NativeTool {
       name: "material_import",
-      description: "Copy materials (with the textures they use) from another Tessel project file (.tessel) on \
+      description: "Copy materials (with the textures they use) from another Lowpo project file (.lowpo) on \
         disk into the document, as one undo step, so that models share one material library. names picks the \
         materials by name; without it all are copied. A material equal to an existing one (same name and same \
         values and maps) is reused instead of duplicated. Returns { imported, path, materials: [{ id, name, \
@@ -276,7 +276,7 @@ pub fn native_tools() -> Vec<NativeTool> {
       input_schema: json!({
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "Absolute path of the project file to take materials from, ending in .tessel." },
+          "path": { "type": "string", "description": "Absolute path of the project file to take materials from, ending in .lowpo." },
           "names": {
             "type": "array",
             "items": { "type": "string" },
@@ -509,7 +509,7 @@ pub async fn call_single<F: Frontend>(frontend: &F, tool: &str, args: Value) -> 
 pub fn unknown_tool<F: Frontend>(frontend: &F, tool: &str) -> String {
   let tool = short(tool);
   if !frontend.is_ready() {
-    format!("Unknown tool \"{tool}\". The Tessel editor window has not registered its commands yet - try again in a moment.")
+    format!("Unknown tool \"{tool}\". The Lowpo editor window has not registered its commands yet - try again in a moment.")
   } else if tool.contains('.') {
     format!(
       "Unknown tool \"{tool}\". Tool names use underscores, e.g. \"{}\"; use tools/list to see the available tools.",
@@ -632,7 +632,7 @@ fn require_absolute(path: &str) -> Result<(), String> {
   if Path::new(path).is_absolute() {
     Ok(())
   } else {
-    let extension = Some(files::extension(path)).filter(|e| !e.is_empty()).unwrap_or_else(|| "tessel".into());
+    let extension = Some(files::extension(path)).filter(|e| !e.is_empty()).unwrap_or_else(|| "lowpo".into());
     Err(format!(
       "\"{}\" is not an absolute path. Pass a full path such as C:\\Models\\chair.{}.",
       short(path),
@@ -641,12 +641,12 @@ fn require_absolute(path: &str) -> Result<(), String> {
   }
 }
 
-fn require_tessel(path: &str) -> Result<(), String> {
+fn require_lowpo(path: &str) -> Result<(), String> {
   require_absolute(path)?;
-  if files::extension(path) == "tessel" {
+  if files::extension(path) == "lowpo" {
     Ok(())
   } else {
-    Err(format!("\"{path}\" is not a Tessel project file: the path must end in .tessel"))
+    Err(format!("\"{path}\" is not a Lowpo project file: the path must end in .lowpo"))
   }
 }
 
@@ -702,7 +702,7 @@ impl<'a> SaveArgs<'a> {
     let path = opt_str(map, "path")?;
     // Validate an explicit path before bothering the frontend.
     if let Some(path) = path {
-      require_tessel(path)?;
+      require_lowpo(path)?;
     }
     Ok(Self { path, overwrite: opt_bool(map, "overwrite")?.unwrap_or(false), document_id: opt_str(map, "documentId")? })
   }
@@ -724,7 +724,7 @@ impl<'a> OpenArgs<'a> {
     if matches!(files::extension(path).as_str(), "json" | "bbmodel") {
       require_absolute(path)?;
     } else {
-      require_tessel(path)?;
+      require_lowpo(path)?;
     }
     Ok(Self {
       path,
@@ -775,7 +775,7 @@ fn hierarchy_schema() -> Value {
     "type": "string",
     "enum": HIERARCHIES,
     "default": "auto",
-    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Tessel wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups."
+    "description": "Only for .glb and .gltf: what the nodes become. objects: objects with parents (scene_set_parent), nodes without a mesh as empties. groups: parent nodes as groups. auto (default): objects if Lowpo wrote the file with parents or empties, or if it has skins or animations, else groups. With objects and auto, skins become armatures with bones and weights; with groups they are left out. Cameras and lights are left out. Minecraft documents always use groups."
   })
 }
 
@@ -806,8 +806,8 @@ impl<'a> ImportArgs<'a> {
       return Err(format!("\"{path}\" has no file extension. Supported import formats: {IMPORT_FORMATS}."));
     }
     if !is_image && !files::IMPORT_EXTENSIONS.contains(&format.as_str()) {
-      let hint = if format == "tessel" {
-        " Use file_open to open a .tessel project in a new tab, or scene_place_model to add its content to this document."
+      let hint = if format == "lowpo" {
+        " Use file_open to open a .lowpo project in a new tab, or scene_place_model to add its content to this document."
       } else {
         ""
       };
@@ -836,7 +836,7 @@ impl<'a> PlaceArgs<'a> {
     if format.is_empty() {
       return Err(format!("\"{path}\" has no file extension. scene_place_model reads {PLACE_FORMATS}."));
     }
-    if format != "tessel" && !files::IMPORT_EXTENSIONS.contains(&format.as_str()) {
+    if format != "lowpo" && !files::IMPORT_EXTENSIONS.contains(&format.as_str()) {
       let hint = if files::IMAGE_EXTENSIONS.contains(&format.as_str()) {
         " Use file_import to add an image as a texture."
       } else {
@@ -899,7 +899,7 @@ impl<'a> MaterialImportArgs<'a> {
   fn parse(args: &'a Value) -> Result<Self, String> {
     let map = object(args, "material_import", &["path", "names", "documentId"])?;
     let path = req_str(map, "path")?;
-    require_tessel(path)?;
+    require_lowpo(path)?;
     let names = match map.get("names") {
       None | Some(Value::Null) => None,
       Some(names) => {
@@ -930,11 +930,11 @@ pub(crate) async fn file_save<F: Frontend>(frontend: &F, args: &Value) -> Result
     Some(path) => path.to_string(),
     None => {
       return Err(
-        "This document has never been saved, so a path is required: pass an absolute path ending in .tessel.".into(),
+        "This document has never been saved, so a path is required: pass an absolute path ending in .lowpo.".into(),
       );
     }
   };
-  require_tessel(&path)?;
+  require_lowpo(&path)?;
 
   let json = field(&doc, "json", "document.serialize")?;
   let bytes = files::encode_project(json);
@@ -1203,9 +1203,9 @@ async fn scene_place_model<F: Frontend>(frontend: &F, args: &Value) -> Result<Va
   let mut params = placement;
   params.insert("format".into(), json!(format));
   params.insert("name".into(), json!(file_name(path)));
-  if format == "tessel" {
+  if format == "lowpo" {
     let text =
-      files::decode_text(&bytes).map_err(|problem| format!("\"{path}\" is not a Tessel project file: {problem}"))?;
+      files::decode_text(&bytes).map_err(|problem| format!("\"{path}\" is not a Lowpo project file: {problem}"))?;
     params.insert("text".into(), json!(text));
   } else {
     params.insert("base64".into(), json!(files::encode_base64(&bytes)));
@@ -1226,7 +1226,7 @@ async fn material_import<F: Frontend>(frontend: &F, args: &Value) -> Result<Valu
   let MaterialImportArgs { path, names, document_id } = MaterialImportArgs::parse(args)?;
   let bytes = files::read_bytes_limited(path).await?;
   let json =
-    files::decode_text(&bytes).map_err(|problem| format!("\"{path}\" is not a Tessel project file: {problem}"))?;
+    files::decode_text(&bytes).map_err(|problem| format!("\"{path}\" is not a Lowpo project file: {problem}"))?;
   if json.trim().is_empty() {
     return Err(format!("\"{path}\" is empty"));
   }

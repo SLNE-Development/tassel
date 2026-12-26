@@ -42,7 +42,7 @@ jobs:
           id=$(gh api "repos/${{ github.repository }}/releases" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id" | head -n1)
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/${{ github.repository }}/releases" \
-              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="Tessel $tag" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="Lowpo $tag" \
               -F draft=true -F generate_release_notes=true --jq .id)
           else
             # The tag is created from the draft's target when it is published: move it to the commit built now.
@@ -109,7 +109,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Public client id of the GitHub OAuth App (device flow); empty keeps the default in github.rs.
-          TESSEL_GITHUB_CLIENT_ID: ${{ vars.TESSEL_GITHUB_CLIENT_ID }}
+          LOWPO_GITHUB_CLIENT_ID: ${{ vars.TESSEL_GITHUB_CLIENT_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:

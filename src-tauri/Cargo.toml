@@ -1,15 +1,15 @@
 [package]
-name = "tessel"
+name = "lowpo"
 version = "0.3.0"
-description = "Tessel - a modern 3D editor with first-class MCP integration"
-authors = ["Tessel"]
+description = "Lowpo - a modern 3D editor with first-class MCP integration"
+authors = ["Lowpo"]
 license = "MIT"
 repository = "https://github.com/slne-development/tassel"
 edition = "2024"
 rust-version = "1.94"
 
 [lib]
-name = "tessel_lib"
+name = "lowpo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
