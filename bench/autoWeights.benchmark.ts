@@ -1,8 +1,8 @@
-// A benchmark, not a test (the name does not match *.test.ts, so CI does not run it):
-//   npx vite-node src/core/rig/autoWeights.benchmark.ts [tube|blob] [vertices] [bones]
+// A benchmark, not a test (it lives outside `src`, so neither tsc nor vitest nor CI picks it up). Run from the repo root:
+//   npx vite-node bench/autoWeights.benchmark.ts [tube|blob] [vertices] [bones]
 // tube: a long open tube with a bone per metre (every bone's heat stays local). blob: a closed ellipsoid with bones along its
 // axis inside it (the heat of a bone spreads over the whole surface; the hard case). Target: 50,000 vertices, 100 bones, 15 s.
-import { computeAutoWeights, type AutoWeightsBone } from './autoWeights';
+import { computeAutoWeights, type AutoWeightsBone } from '../src/core/rig/autoWeights';
 
 const shape = process.argv[2] ?? 'tube';
 const vertices = Number(process.argv[3] ?? 50_000);

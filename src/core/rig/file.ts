@@ -8,10 +8,13 @@ const MAX_BONES = 10_000;
 const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
-/** One bone of a file, or undefined for something that cannot be one (no id). Bad values become defaults. */
+/** Control (Cc), format (Cf: bidi overrides, zero-width, BOM) and line / paragraph separator characters: an id with one is not an id any tool or row key could carry safely. */
+const CONTROL_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** One bone of a file, or undefined for something that cannot be one (no id, or an id with control characters). Bad values become defaults. */
 function readBone(raw: unknown): Bone | undefined {
   const r = record(raw);
-  if (!r || typeof r.id !== 'string' || r.id === '') return undefined;
+  if (!r || typeof r.id !== 'string' || r.id === '' || CONTROL_CHARS.test(r.id)) return undefined;
   const length = typeof r.length === 'number' && Number.isFinite(r.length) && r.length > 0 ? r.length : 0.1;
   return {
     id: r.id,

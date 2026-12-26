@@ -25,9 +25,15 @@ export const rigDe = {
   },
   /** Statusleiste. */
   status: { pose: 'Pose-Modus', edit: 'Knochen bearbeiten' },
+  /** Tooltip des Bearbeiten-Schalters im Viewport bei einer Armatur. */
+  editSwitchTip: 'Knochen der aktiven Armatur bearbeiten',
   toasts: {
     noArmature: 'Keine Armatur',
     noArmatureHint: 'Wähle eine Armatur aus: Pose-Modus und Knochen bearbeiten gibt es nur für sie.',
+    paintNoBones: 'Knochen bearbeiten gibt es nur beim Modellieren',
+    paintNoBonesHint: 'Wechsle in den Arbeitsbereich Modellieren, um die Knochen der Armatur zu bearbeiten.',
+    emptyNoEdit: 'Ein Leerobjekt lässt sich nicht bearbeiten',
+    emptyNoEditHint: 'Ein Leerobjekt hat kein Netz. Wähle ein Netz zum Bearbeiten oder eine Armatur, um ihre Knochen zu bearbeiten.',
     noBones: 'Kein Knochen ausgewählt',
     noBonesHint: 'Klicke einen Knochen im Viewport oder im Outliner an.',
     onlyBoneEditing: 'Nur beim Bearbeiten der Knochen',

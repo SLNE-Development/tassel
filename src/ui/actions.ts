@@ -34,6 +34,9 @@ import { studioActions } from './studio/studioActions';
 import { sceneActions } from './scene/register';
 import { parentActions } from './scene/parentActions';
 import { rigActions } from './rig/rigActions';
+import { exitRig, inRig, toggleRig } from './rig/rigCommands';
+import { activeArmature } from './rig/rigLogic';
+import { own } from '../core/state';
 
 /**
  * A UI action: something the user can trigger from a menu, a shortcut or the command palette.
@@ -107,6 +110,9 @@ export const isAvailable = (action: Action) =>
 function toggleEditMode() {
   const state = selectDocState(useApp.getState());
   if (!state.edit && !state.activeId) return notifyInfo(getT().toasts.noActiveObject, getT().toasts.noActiveObjectHint);
+  // On an armature the switch is bone editing; an empty has no mesh to edit.
+  if (!state.edit && (state.rig || activeArmature(state))) return useApp.getState().workspace === 'paint' && !state.rig ? notifyInfo(getT().rig.toasts.paintNoBones, getT().rig.toasts.paintNoBonesHint) : toggleRig('edit');
+  if (!state.edit && state.activeId && own(state.objects, state.activeId)?.empty) return notifyInfo(getT().rig.toasts.emptyNoEdit, getT().rig.toasts.emptyNoEditHint);
   return execute('edit.toggle');
 }
 
@@ -244,8 +250,9 @@ export const actions: readonly Action[] = [
 
   // Modus
   action({ id: 'mode.toggle', title: (t) => t.actions.toggleEditMode, group: 'mode', keys: ['Tab'], command: 'edit.toggle', run: toggleEditMode }),
-  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', when: 'edit', command: 'edit.exit', run: () => execute('edit.exit') }),
-  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', run: toggleEditMode }),
+  // Also leaves pose mode and bone editing; mode.edit is not offered while bone editing runs (it would toggle it off).
+  action({ id: 'mode.object', title: (t) => t.actions.objectMode, group: 'mode', command: 'edit.exit', available: () => inEditMode() || inRig(), run: () => (inRig() ? exitRig() : execute('edit.exit')) }),
+  action({ id: 'mode.edit', title: (t) => t.actions.editMode, group: 'mode', when: 'object', command: 'edit.enter', available: () => !inRig('edit'), run: toggleEditMode }),
   ...elementModes.map((mode) =>
     action({
       id: `element.${mode}`,
