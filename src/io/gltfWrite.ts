@@ -1,6 +1,7 @@
 // glTF 2.0 writer. Hand-written rather than three's GLTFExporter so that textures keep their original
 // encoded bytes (no canvas round trip) and the result does not depend on a DOM.
 import { materialAlpha } from '../core/materials';
+import { shadingKey } from '../core/mesh/normals';
 import type { DocState, Material, Texture } from '../core/types';
 import { fromBase64, toBase64 } from './bytes';
 import type { ImageOps, PackedImage } from './imageOps';
@@ -199,7 +200,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
   async function addMesh(parts: readonly ExportItem[]): Promise<number> {
     const used: number[] = [];
     for (const part of parts) used.push(await addMaterial(part.material, part.pixelated, part.oneSided));
-    const key = parts.map((part, i) => `${idOf(part.mesh)}:${part.smooth ? 1 : 0}:${used[i]}`).join();
+    const key = parts.map((part, i) => `${idOf(part.mesh)}:${shadingKey(part.shading)}:${used[i]}`).join();
     const known = meshIndex.get(key);
     if (known !== undefined) return known;
     const primitives = parts.map((part, i) => addPrimitive(part, used[i]));
@@ -208,7 +209,7 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     return index;
   }
   function addPrimitive(item: ExportItem, material: number): Json {
-    const tris = indexedTriangles(item.mesh, item.smooth);
+    const tris = indexedTriangles(item.mesh, item.shading);
     const attributes: Json = {
       POSITION: buffer.accessor(tris.positions, 'VEC3', ARRAY_BUFFER, true),
       NORMAL: buffer.accessor(tris.normals, 'VEC3', ARRAY_BUFFER),
@@ -225,7 +226,13 @@ async function build(state: DocState, items: readonly ExportItem[], ops: ImageOp
     const polygons = polygonExtra(item.mesh, tris.indices);
     // Seams and sharp edges have no glTF counterpart either (see edgeMarks.ts).
     const edges = edgeMarksExtra(item.mesh, tris.indices);
-    if (polygons || edges) primitive.extras = { tessel: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}) } };
+    // The angle and the weighting are no glTF concept either: without them a round trip would smooth the
+    // sharp edges again (the normals written above only carry their result).
+    const { autoSmooth, weightedNormals } = item.shading;
+    const shading = autoSmooth !== undefined || weightedNormals ? { ...(autoSmooth !== undefined ? { autoSmooth } : {}), ...(weightedNormals ? { weightedNormals: true } : {}) } : null;
+    if (polygons || edges || shading) {
+      primitive.extras = { tessel: { ...(polygons ? { polygons } : {}), ...(edges ? { edges } : {}), ...(shading ? { shading } : {}) } };
+    }
     return primitive;
   }
 

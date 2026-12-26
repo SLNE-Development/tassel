@@ -18,7 +18,7 @@ import type { DocState } from '../types';
 import { defineCommand, docState, updateDocState, type CommandContext } from './registry';
 
 const MESH_HINT =
-  'Each object takes the parameters of scene_add_mesh: positions (flat or [[x, y, z], ...], local space), faces (vertex index loops, counter-clockwise from outside), uvs?, position, rotation (Euler XYZ degrees), scale, groupId?, materialId?, smooth?, plus visible? and meta? (free-form metadata such as { kind: "building" }).';
+  'Each object takes the parameters of scene_add_mesh: positions (flat or [[x, y, z], ...], local space), faces (vertex index loops, counter-clockwise from outside), uvs?, position, rotation (Euler XYZ degrees), scale, groupId?, materialId?, smooth?, autoSmooth? (degrees), weightedNormals?, plus visible? and meta? (free-form metadata such as { kind: "building" }).';
 
 /** Settles boolean modifiers before reading evaluated meshes (see `settle` in sceneOps.ts). */
 async function settled(ctx: CommandContext): Promise<DocState> {
@@ -77,7 +77,7 @@ export const agentSceneCommands = [
     id: 'scene.upsert_mesh',
     title: 'Netz aktualisieren oder hinzufügen',
     description:
-      'Create or update ONE mesh object by name, replacing it only if something changed: the object called `name` (only looked for in `groupId` if that is given) is compared by a content hash of its geometry, uvs, transform, group, material, smooth shading, visibility and metadata (numbers compared to 1e-6). ' +
+      'Create or update ONE mesh object by name, replacing it only if something changed: the object called `name` (only looked for in `groupId` if that is given) is compared by a content hash of its geometry, uvs, transform, group, material, smooth shading (with autoSmooth and weightedNormals), visibility and metadata (numbers compared to 1e-6). ' +
       'Unchanged: nothing happens (no undo step). Changed: the object is replaced IN PLACE - same id, modifiers and animation keys kept. Missing: it is added. Fails if two objects have that name. ' +
       'A placed asset that changes loses its asset reference (it gets the mesh given here); an instance set that would change is refused, as its instances would be lost. ' +
       MESH_HINT +
@@ -96,7 +96,7 @@ export const agentSceneCommands = [
     title: 'Gruppe abgleichen',
     description:
       'Bring a whole group in line with a list of objects, replacing only what changed - e.g. re-running a city generator after a window fix updates the 12 houses that changed and leaves 6,388 alone. ' +
-      'The objects DIRECTLY in group `groupId` (not in nested groups) are matched by name with `objects` (names must be unique in the list): an object whose content hash (geometry, uvs, transform, material, smooth, visibility, metadata) is the same stays untouched; a different one is replaced in place (id, modifiers and animation kept); a new name is added; ' +
+      'The objects DIRECTLY in group `groupId` (not in nested groups) are matched by name with `objects` (names must be unique in the list): an object whose content hash (geometry, uvs, transform, material, smooth, autoSmooth, weightedNormals, visibility, metadata) is the same stays untouched; a different one is replaced in place (id, modifiers and animation kept); a new name is added; ' +
       'a placed asset that is replaced loses its asset reference, and if an instance set would have to be replaced the whole call fails; ' +
       'with `removeMissing` (default true) the group\'s objects whose names are not in the list are deleted. The group is created at top level (or under `parentId`) if no group has that id or name and `create` is true (default). Each object\'s own groupId is ignored. ' +
       MESH_HINT +

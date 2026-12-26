@@ -6,6 +6,7 @@ import { duplicateTracks } from '../animation';
 import { reportDropped } from '../droppedData';
 import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
+import { shadingFields } from '../mesh/normals';
 import { boundingBox } from '../mesh/polymesh';
 import { isOutwardSolid } from '../modifiers/boolean';
 import { initModifiers } from '../modifiers/evaluate';
@@ -540,7 +541,7 @@ export const assetCommands = [
           const id = newId();
           const material = part.materialId ? own(state.materials, part.materialId) : undefined;
           if (material) materials[material.id] = material;
-          objects[id] = { id, name: part.name, visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: subMesh(asset.mesh, part.faceStart, part.faceCount), modifiers: [], smooth: asset.smooth, groupId: null, materialId: material ? material.id : null };
+          objects[id] = { id, name: part.name, visible: true, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, mesh: subMesh(asset.mesh, part.faceStart, part.faceCount), modifiers: [], smooth: asset.smooth, ...shadingFields(asset), groupId: null, materialId: material ? material.id : null };
           order.push(id);
         }
         const textureIds = new Set(Object.values(materials).flatMap((m) => Object.values(m.maps)));

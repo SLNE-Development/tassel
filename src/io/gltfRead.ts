@@ -317,6 +317,10 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       const found = gltf.parser.associations.get(node);
       return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.edges;
     },
+    shading: (node) => {
+      const found = gltf.parser.associations.get(node);
+      return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.shading;
+    },
   });
   warnings.push(...tree.warnings);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);

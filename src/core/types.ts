@@ -178,6 +178,10 @@ export interface SceneObject {
   readonly modifiers: readonly Modifier[];
   /** Smooth (averaged vertex normals) instead of flat shading. */
   readonly smooth: boolean;
+  /** Smooth only, set only when used: faces meeting at a sharper angle than this (degrees, 0..180) keep their own normals. */
+  readonly autoSmooth?: number;
+  /** Smooth only, set only when on: weight each face by area times corner angle instead of area. */
+  readonly weightedNormals?: true;
   /** The group this object is filed under, or null at top level. */
   readonly groupId: string | null;
   /** The object's material (a key of `DocState.materials`), or null for the default clay look. */
@@ -257,6 +261,9 @@ export interface AssetDef {
   /** All parts in one mesh (in the asset's own space). Shared by every instance. */
   readonly mesh: PolyMesh;
   readonly smooth: boolean;
+  /** As on `SceneObject`; kept only if every smooth source of the asset agrees. */
+  readonly autoSmooth?: number;
+  readonly weightedNormals?: true;
   readonly parts: readonly AssetPart[];
   /** Bumped by every reload. */
   readonly revision: number;
@@ -735,6 +742,9 @@ export interface ImportedScene {
     mesh: PolyMesh;
     transform: Transform;
     smooth: boolean;
+    /** Default: none (see `SceneObject`). */
+    autoSmooth?: number;
+    weightedNormals?: true;
     /** Index into `materials`, or null. */
     material: number | null;
     /** Index into `groups`, or null at top level. */

@@ -1,6 +1,7 @@
 // Mesh objects from data, many at a time: the shared path of scene.add_meshes, scene.upsert_mesh, group.sync
 // and the bulk helper of scripts. Everything is applied as ONE state update. DOM-free.
 import { z } from 'zod';
+import { shadingFields, withoutShadingFields } from '../mesh/normals';
 import { resolveGroupId, resolveMaterialId } from '../refs';
 import { newId } from '../state';
 import type { DocState, PolyMesh, SceneObject, Vec3 } from '../types';
@@ -26,6 +27,8 @@ export const meshSpecShape = {
   groupId: z.string().nullable().default(null).describe('Group (id or name). Default: top level.'),
   materialId: z.string().nullable().default(null).describe('Material (id or name). Default: none.'),
   smooth: z.boolean().default(false),
+  autoSmooth: num.min(0).max(180).optional().describe('Smooth shading only: faces meeting at a sharper angle (degrees, 0-180) keep their own normals, like edges marked sharp. Default: none.'),
+  weightedNormals: z.boolean().optional().describe('Smooth shading only: weight each face by area times corner angle instead of area. Default: off.'),
   visible: z.boolean().default(true),
   meta: metaSchema.optional().describe('Free-form metadata, e.g. { kind: "building" } (used by scene_check and scene_query).'),
 };
@@ -120,6 +123,8 @@ export function specContent(r: ResolvedSpec, name: string): ObjectContent {
     groupId: r.groupId,
     materialId: r.materialId,
     smooth: r.spec.smooth,
+    autoSmooth: r.spec.autoSmooth,
+    weightedNormals: r.spec.weightedNormals,
     visible: r.spec.visible,
     meta: r.spec.meta,
   };
@@ -137,6 +142,7 @@ export function objectOfSpec(r: ResolvedSpec, name: string, id = newId()): Scene
     mesh: r.mesh,
     modifiers: [],
     smooth: r.spec.smooth,
+    ...shadingFields(r.spec),
     groupId: r.groupId,
     materialId: r.materialId,
     ...(r.spec.meta && Object.keys(r.spec.meta).length > 0 ? { meta: r.spec.meta } : {}),
@@ -149,13 +155,15 @@ export function objectOfSpec(r: ResolvedSpec, name: string, id = newId()): Scene
  */
 export function replacedBySpec(obj: SceneObject, r: ResolvedSpec): SceneObject {
   if (obj.instances) throw new Error(`"${obj.name}" is an instance set: replacing it with a mesh would throw away its instances. Use another name, or delete the set first.`);
-  const { meta: _old, asset: _asset, ...rest } = obj;
+  // The spec decides the shading too, so an angle or weighting of the old object does not stay behind.
+  const { meta: _old, asset: _asset, ...rest } = withoutShadingFields(obj);
   return {
     ...rest,
     visible: r.spec.visible,
     transform: { position: r.spec.position, rotation: r.spec.rotation, scale: r.scale },
     mesh: r.mesh,
     smooth: r.spec.smooth,
+    ...shadingFields(r.spec),
     groupId: r.groupId,
     materialId: r.materialId,
     ...(r.spec.meta && Object.keys(r.spec.meta).length > 0 ? { meta: r.spec.meta } : {}),

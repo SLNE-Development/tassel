@@ -25,7 +25,19 @@ interface JobBase {
 
 export interface NormalJob extends JobBase {
   type: 'normal';
-  /** `target.normals` must be SMOOTH normals; `scene` holds the sources with their shading normals. */
+  /**
+   * `target.normals` must be SMOOTH normals, one per vertex (they set the ray directions, which must vary continuously
+   * over the surface); `scene` holds the sources with their shading normals.
+   */
+  target: Soup & {
+    uvs: Float32Array;
+    /**
+     * The normals the target is shaded with where they differ from `normals` (sharp edges, auto smooth, weighted normals
+     * split or reweigh them): the tangent frame is built from these, as the viewport builds it. Same layout as `normals`;
+     * without them `normals` serve for both.
+     */
+    frameNormals?: Float32Array;
+  };
   maxDistance: number;
 }
 
@@ -156,7 +168,7 @@ interface Shader {
 }
 
 function normalShader(job: NormalJob, bvh: Bvh): Shader {
-  const { positions: p, normals: n, uvs } = job.target;
+  const { positions: p, normals: n, uvs, frameNormals } = job.target;
   const sourceNormals = job.scene.normals;
   const sourcePositions = job.scene.positions;
   const maxDistance = job.maxDistance;
@@ -238,8 +250,23 @@ function normalShader(job: NormalJob, bvh: Bvh): Shader {
       const sx = sourceNormals[s] * w + sourceNormals[s + 3] * u + sourceNormals[s + 6] * v;
       const sy = sourceNormals[s + 1] * w + sourceNormals[s + 4] * u + sourceNormals[s + 7] * v;
       const sz = sourceNormals[s + 2] * w + sourceNormals[s + 5] * u + sourceNormals[s + 8] * v;
+      // The frame stands on the shading normal (which differs from the ray normal at hard edges).
+      let fx = nx;
+      let fy = ny;
+      let fz = nz;
+      if (frameNormals) {
+        const ax = frameNormals[o] * b0 + frameNormals[o + 3] * b1 + frameNormals[o + 6] * b2;
+        const ay = frameNormals[o + 1] * b0 + frameNormals[o + 4] * b1 + frameNormals[o + 7] * b2;
+        const az = frameNormals[o + 2] * b0 + frameNormals[o + 5] * b1 + frameNormals[o + 8] * b2;
+        const al = Math.hypot(ax, ay, az);
+        if (al > 1e-12) {
+          fx = ax / al;
+          fy = ay / al;
+          fz = az / al;
+        }
+      }
       // A hit without a usable frame still counts as covered by the source; it just stays flat.
-      if (hasFrame && tangentFrame(gradients, nx, ny, nz, frame) && toTangentSpace(frame, nx, ny, nz, sx, sy, sz, m)) {
+      if (hasFrame && tangentFrame(gradients, fx, fy, fz, frame) && toTangentSpace(frame, fx, fy, fz, sx, sy, sz, m)) {
         out[0] = toByte(m[0]);
         out[1] = toByte(m[1]);
         out[2] = toByte(m[2]);

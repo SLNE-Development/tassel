@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry } from 'three/webgpu';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { asShading, shadingKey, type NormalShading } from '../core/mesh/normals';
 import { faceNormal, triangulate, wireframePositions } from '../core/mesh/polymesh';
 import type { PolyMesh } from '../core/types';
 
@@ -13,17 +14,27 @@ export class MeshGeometry {
   private featurePositions: Float32Array | null = null;
   private creaseGeometry: BufferGeometry | null | undefined;
 
+  readonly shading: NormalShading;
+  /** `shadingKey(shading)`: what the cache and the scene compare to see whether the normals are still right. */
+  readonly key: string;
+
   constructor(
     readonly mesh: PolyMesh,
-    readonly smooth: boolean,
+    shading: boolean | NormalShading,
   ) {
-    const soup = triangulate(mesh, smooth);
+    this.shading = asShading(shading);
+    this.key = shadingKey(this.shading);
+    const soup = triangulate(mesh, this.shading);
     this.solid = new BufferGeometry();
     this.solid.setAttribute('position', new BufferAttribute(soup.positions, 3));
     this.solid.setAttribute('normal', new BufferAttribute(soup.normals, 3));
     if (soup.uvs) this.solid.setAttribute('uv', new BufferAttribute(soup.uvs, 2));
     this.solid.computeBoundingBox();
     this.solid.computeBoundingSphere();
+  }
+
+  get smooth(): boolean {
+    return this.shading.smooth;
   }
 
   /** Whether the mesh is unwrapped, i.e. `solid` has a `uv` attribute and can show texture maps. */
@@ -111,19 +122,22 @@ export function featureEdgePositions(mesh: PolyMesh): Float32Array {
 }
 
 /**
- * Reference-counted cache from (PolyMesh, smooth) to GPU geometry. Meshes are immutable and keep
+ * Reference-counted cache from (PolyMesh, shading key) to GPU geometry. Meshes are immutable and keep
  * their identity while unchanged, so geometry is only built when a mesh really is new, and objects
- * that share a mesh (duplicates) share its buffers.
+ * that share a mesh (duplicates) share its buffers. Flat shading is one entry whatever angle is set.
  */
 export class GeometryStore {
-  /** [flat, smooth] */
-  private readonly caches = [new Map<PolyMesh, MeshGeometry>(), new Map<PolyMesh, MeshGeometry>()];
+  /** Per `shadingKey`. */
+  private readonly caches = new Map<string, Map<PolyMesh, MeshGeometry>>();
 
-  acquire(mesh: PolyMesh, smooth: boolean): MeshGeometry {
-    const cache = this.caches[smooth ? 1 : 0];
+  acquire(mesh: PolyMesh, shading: boolean | NormalShading): MeshGeometry {
+    const mode = asShading(shading);
+    const key = shadingKey(mode);
+    let cache = this.caches.get(key);
+    if (!cache) this.caches.set(key, (cache = new Map()));
     let geometry = cache.get(mesh);
     if (!geometry) {
-      geometry = new MeshGeometry(mesh, smooth);
+      geometry = new MeshGeometry(mesh, mode);
       cache.set(mesh, geometry);
     }
     geometry.refs++;
@@ -133,13 +147,13 @@ export class GeometryStore {
   release(geometry: MeshGeometry): void {
     if (--geometry.refs > 0) return;
     geometry.dispose();
-    this.caches[geometry.smooth ? 1 : 0].delete(geometry.mesh);
+    const cache = this.caches.get(geometry.key);
+    cache?.delete(geometry.mesh);
+    if (cache?.size === 0) this.caches.delete(geometry.key);
   }
 
   dispose(): void {
-    for (const cache of this.caches) {
-      cache.forEach((g) => g.dispose());
-      cache.clear();
-    }
+    for (const cache of this.caches.values()) cache.forEach((g) => g.dispose());
+    this.caches.clear();
   }
 }

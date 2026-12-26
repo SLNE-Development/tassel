@@ -1,6 +1,7 @@
 // What every exporter starts from: the visible objects with their evaluated meshes.
 import { Euler, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { defaultMaterial } from '../core/materials';
+import { shadingOf, type NormalShading } from '../core/mesh/normals';
 import { newell, triangulate } from '../core/mesh/polymesh';
 import { meshFaceIndex } from '../core/minecraft/cuboid';
 import { frameCount } from '../core/minecraft/paintRegions';
@@ -12,7 +13,8 @@ export interface ExportItem {
   name: string;
   /** The mesh after modifiers, in the object's local space. */
   mesh: PolyMesh;
-  smooth: boolean;
+  /** How the mesh is shaded (flat, or smooth with the object's auto smooth angle and weighting). */
+  shading: NormalShading;
   transform: Transform;
   /** The object's material, or `fallbackMaterial` if it has none. Cuboid elements: the face texture's. */
   material: Material;
@@ -70,21 +72,23 @@ export function collectItems(state: DocState, ids?: readonly string[]): ExportIt
     if (!obj || !obj.visible || (only && !only.has(id))) continue;
     const mesh = evaluateObject(state, id).mesh;
     if (mesh.faces.length === 0) continue;
-    const item = { id, name: obj.name, smooth: obj.smooth, transform: obj.transform, groupId: obj.groupId };
+    const item = { id, name: obj.name, transform: obj.transform, groupId: obj.groupId };
     if (!obj.cuboid) {
-      items.push({ ...item, mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
+      items.push({ ...item, shading: shadingOf(obj), mesh, material: (obj.materialId !== null && state.materials[obj.materialId]) || fallbackMaterial });
       continue;
     }
+    // Cuboid elements are always flat.
+    const flat = { ...item, shading: shadingOf({ smooth: false }) };
     let own = parts.get(obj.cuboid);
     if (!own) parts.set(obj.cuboid, (own = cuboidParts(state, obj.cuboid, mesh)));
     for (const [texture, part] of own) {
       if (!texture) {
-        items.push({ ...item, mesh: part, material: fallbackMaterial, oneSided: true });
+        items.push({ ...flat, mesh: part, material: fallbackMaterial, oneSided: true });
         continue;
       }
       let material = faceMaterials.get(texture);
       if (!material) faceMaterials.set(texture, (material = faceMaterial(texture)));
-      items.push({ ...item, mesh: part, material, pixelated: true, oneSided: true });
+      items.push({ ...flat, mesh: part, material, pixelated: true, oneSided: true });
     }
   }
   return items;
@@ -131,26 +135,6 @@ export function worldMesh(item: ExportItem): PolyMesh {
   return bakeMesh(item.mesh, transformMatrix(item.transform));
 }
 
-/** Unit vertex normals, area weighted (the same normals `triangulate(mesh, true)` uses). */
-export function vertexNormals(mesh: PolyMesh): Float64Array {
-  const normals = new Float64Array(mesh.positions.length);
-  for (const face of mesh.faces) {
-    const n = newell(mesh.positions, face);
-    for (const v of face) {
-      normals[v * 3] += n[0];
-      normals[v * 3 + 1] += n[1];
-      normals[v * 3 + 2] += n[2];
-    }
-  }
-  for (let i = 0; i < normals.length; i += 3) {
-    const len = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
-    normals[i] /= len;
-    normals[i + 1] /= len;
-    normals[i + 2] /= len;
-  }
-  return normals;
-}
-
 export interface IndexedTriangles {
   /** xyz per vertex. */
   positions: Float32Array;
@@ -164,8 +148,8 @@ export interface IndexedTriangles {
  * Triangulates a mesh and merges corners that agree in position, normal and UV, which is how
  * formats with per-vertex attributes (glTF, PLY) want their data.
  */
-export function indexedTriangles(mesh: PolyMesh, smooth: boolean): IndexedTriangles {
-  const soup = triangulate(mesh, smooth);
+export function indexedTriangles(mesh: PolyMesh, shading: boolean | NormalShading): IndexedTriangles {
+  const soup = triangulate(mesh, shading);
   const corners = soup.positions.length / 3;
   const stride = soup.uvs ? 8 : 6;
   const data = new Float32Array(corners * stride);
