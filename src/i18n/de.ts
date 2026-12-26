@@ -1004,6 +1004,10 @@ export const de = {
     unsavedTitle: 'Änderungen speichern?',
     unsavedText: (name: string) => `„${name}“ hat ungespeicherte Änderungen. Wenn du sie verwirfst, sind sie weg.`,
     discard: 'Verwerfen',
+    keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
+    keptText: (name: string, textures: readonly string[]) =>
+      `„${name}“ wurde gespeichert, aber die Bibliotheksdatei hat andere Pixel als die Bemalung von ${textures.join(', ')} und wurde nicht überschrieben; das Dokument bleibt ungespeichert. Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird. Schreibe die Bemalung in die Bibliotheksdatei oder schließe trotzdem.`,
+    closeAnyway: 'Trotzdem schließen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
     quitText: (names: readonly string[]) =>
@@ -1050,6 +1054,8 @@ export const de = {
     reloadCancel: 'Abbrechen',
     stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Nicht in die Texturbibliothek geschrieben: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
+      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} bleibt ungespeichert: Die Bibliotheksdatei dieser Texturen hat andere Pixel und wurde nicht überschrieben. Schreibe die Textur mit „In die Bibliotheksdatei schreiben“ oder übernimm die Bibliotheksversion; erneutes Speichern hilft nicht, und die Bibliotheksdatei würde das Gemälde beim nächsten Öffnen ersetzen.`,
     closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
     busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
     busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',
@@ -1479,10 +1485,10 @@ export const de = {
     takeLibraryVersion: 'Bibliotheksversion übernehmen (verwirft die Malebenen, rückgängig machbar)',
     differsTitle: 'Textur weicht von der Bibliothek ab',
     differsKept: (locations: string) =>
-      `${locations} hat in der Bibliothek ein anderes Bild, das dieses Dokument nicht selbst geladen oder geschrieben hat (oder es hat Malebenen, oder die Datei ist kein PNG, beschädigt oder zu groß für ein Dokument). Es wurde nichts ersetzt, und beim Speichern des Dokuments wird die Datei nicht geschrieben, damit sie nie aus Versehen überschrieben wird. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben.`,
+      `${locations} hat in der Bibliothek ein anderes Bild, das dieses Dokument nicht selbst geladen oder geschrieben hat (oder es hat Malebenen, oder die Datei ist kein PNG, beschädigt oder zu groß für ein Dokument). Es wurde nichts ersetzt, und beim Speichern des Dokuments wird die Datei nicht geschrieben, damit sie nie aus Versehen überschrieben wird. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Schreibst du es nicht mit „In die Bibliotheksdatei schreiben“, ersetzt die Bibliotheksdatei dein Bild, sobald dieses Dokument das nächste Mal geöffnet wird.`,
     notWrittenTitle: 'Nicht in die Bibliothek geschrieben',
     notWritten: (items: readonly { location: string; error?: string }[]) =>
-      `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. Eine Bibliotheksdatei wird nur überschrieben, wenn das Dokument ihren Inhalt selbst geladen oder geschrieben hat und die Datei benutzbar ist. Neben der Textur kannst du die Bibliotheksversion übernehmen oder dein Bild in die Datei schreiben.`,
+      `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. Eine Bibliotheksdatei wird nur überschrieben, wenn das Dokument ihren Inhalt selbst geladen oder geschrieben hat und die Datei benutzbar ist. Neben der Textur kannst du die Bibliotheksversion übernehmen oder dein Bild in die Datei schreiben. Schreibst du es nicht mit „In die Bibliotheksdatei schreiben“, ersetzt die Bibliotheksdatei dein Bild, sobald dieses Dokument das nächste Mal geöffnet wird.`,
     sourceDownTitle: 'Bibliotheksquelle nicht verfügbar',
     sourceDown: (items: readonly { location: string }[]) =>
       `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben, weil eine Bibliotheksquelle nicht verfügbar ist: ${items.map((i) => i.location).join('; ')}. Verbinde die Bibliotheksquelle wieder und speichere erneut. Schreibe sie jetzt nicht mit „In die Bibliotheksdatei schreiben“: Das würde sie stattdessen ins Projekt legen.`,

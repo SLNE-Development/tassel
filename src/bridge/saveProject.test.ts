@@ -147,3 +147,22 @@ describe('saving a file that changed on disk when nobody can be asked (crash scr
     expect(doc().filePath).toBe('C:/a/b (copy).tessel');
   });
 });
+
+describe('saving over a file another tab shows', () => {
+  it('detaches that tab, which keeps its content as unsaved, like the other save paths', async () => {
+    const { toastManager } = await import('../ui/toast');
+    const spy = vi.spyOn(toastManager, 'add').mockReturnValue('');
+    await execute('document.mark_saved', { filePath: 'C:/a/b.tessel' });
+    const shown = doc().id;
+    const shownName = doc().name;
+    await execute('document.new', {});
+    const writer = doc().id;
+    await cube();
+    chosen = 'C:/A/B.tessel';
+    await expect(saveProject()).resolves.toBe(true);
+    expect(useApp.getState().docs[shown]).toMatchObject({ filePath: null, dirty: true });
+    expect(useApp.getState().docs[writer]).toMatchObject({ filePath: 'C:/A/B.tessel', dirty: false });
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ description: getT().projects.replacedText([shownName]) }));
+    spy.mockRestore();
+  });
+});

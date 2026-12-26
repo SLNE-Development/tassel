@@ -8,7 +8,9 @@ import { gitApi, githubApi, isFileExists, projectsApi, type GitHubAccount, type 
 import { diskTime, rememberDiskTime, rememberFileTime } from '../../bridge/fileTimes';
 import { openOrActivate } from '../../bridge/openFile';
 import { confirmSaveOver } from '../../bridge/saveGuard';
+import type { LibrarySaveReport } from '../../bridge/files';
 import { getT } from '../../i18n';
+import { notifyNotWritten, notifySavedResult } from '../library/libraryNotices';
 import { notifyError, notifyInfo, notifySuccess, toastManager } from '../toast';
 import { absolutePath, extensionOf, fileKind, joinPath, movedPath, parentOf, relativeTo, samePath, stemOf, withExtension, withGitStatus } from './projectModel';
 
@@ -410,7 +412,7 @@ export async function confirmReplace(): Promise<void> {
 }
 
 /** Other tabs of a file that was just written hold its old content: saving one of them must not undo the write. */
-function detachReplaced(filePaths: string[], writerId: string): DocRef[] {
+export function detachReplaced(filePaths: string[], writerId: string): DocRef[] {
   const others = Object.values(useApp.getState().docs).filter(
     ({ id, filePath }) => id !== writerId && filePath !== null && filePaths.some((written) => samePath(filePath, written)),
   );
@@ -433,12 +435,14 @@ async function writeDocument(project: ProjectInfo, docId: string, path: string, 
     }
     detachReplaced([filePath], doc.id);
     await rememberDiskTime(doc.id, filePath);
-    await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision });
+    const marked = (await execute('document.mark_saved', { id: doc.id, filePath, name: stemOf(path), revision: doc.revision })) as { library?: LibrarySaveReport };
+    // Like Ctrl+S: the linked textures that were skipped or failed are named, not hidden behind "saved".
+    if (marked.library?.skipped?.length) notifyNotWritten(doc.id, marked.library);
     const dir = parentOf(path);
     if (dir && !get().expanded.has(dir)) await toggleDir(dir);
     set({ selected: path });
     await refreshTree();
-    notifySuccess(getT().toasts.saved, path);
+    notifySavedResult(useApp.getState().docs[doc.id], marked.library?.failed ?? [], path);
     return true;
   } catch (error) {
     notifyError(error);

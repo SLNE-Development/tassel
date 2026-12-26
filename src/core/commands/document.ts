@@ -237,7 +237,7 @@ export const documentCommands = [
     internal: true,
     title: 'Als gespeichert markieren',
     description:
-      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved, the next save does not (the project file holds the image by then), so the painting is lost on a later first read of the file unless it is written with library_save_texture, which writes such a texture anyway.',
+      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved and lists those textures under unsavedTextures ({ textureId, location }); this is not a change made while saving, so saving again does not help: every later save keeps the document unsaved and lists them again for as long as the texture shows that image, until the image is written with library_save_texture (which writes such a texture anyway), is replaced by the library version, or is changed. The project file holds the painting, but the library file replaces it the next time the file is opened unless it was written. A revision that is not known (any more) writes no library file and leaves the document unsaved.',
     params: z.object({
       id: docIdParam,
       filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .tessel; for any other it asks for a new one.'),
@@ -251,21 +251,24 @@ export const documentCommands = [
       const revision = p.revision === undefined ? undefined : revisionOf(p.revision, doc.id);
       const inFile = p.revision === undefined ? doc.state : revision?.state;
       // Saving a document also saves the library files of its linked textures (e.g. after painting), but never over a file it does not know.
-      const writes = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, doc, { snapshot: inFile }) : null;
+      // Not for a revision that is not known (any more): the current pixels are not what the file holds, so nothing is written; the document stays unsaved and its next save writes them.
+      const writes = ctx.services.textureLibrary && inFile ? await writeLinkedTextures(ctx, doc, { snapshot: inFile }) : null;
       // The saved state as the library writes left it: other textures on a file that was written show its new image, as the document does.
       const saved = inFile && writes ? writes.state : inFile;
       const library = writes && { written: writes.written, failed: writes.failed, ...(writes.skipped ? { skipped: writes.skipped } : {}) };
       let unsavedChanges = false;
+      let unsavedTextures: { textureId: string; location: string }[] = [];
       ctx.set((app) => {
         const current = own(app.docs, doc.id);
         if (!current) return app;
         // Paint that was not written because the file has pixels the document does not know, and is still shown.
-        const unwritten = writes?.unsaved.some((textureId) => {
+        unsavedTextures = (writes?.unsaved ?? []).flatMap((textureId) => {
           const texture = own(current.state.textures, textureId);
-          return texture !== undefined && texture.data === saved?.textures[textureId]?.data;
+          const location = (writes?.skipped?.find((s) => s.textureId === textureId) ?? writes?.failed.find((f) => f.textureId === textureId))?.location;
+          return texture !== undefined && location !== undefined && texture.data === saved?.textures[textureId]?.data ? [{ textureId, location }] : [];
         });
         // Compared now: the document may have changed since serializing, also while the textures were written.
-        unsavedChanges = !saved || !sameFileContent(saved, current.state) || unwritten === true;
+        unsavedChanges = !saved || !sameFileContent(saved, current.state) || unsavedTextures.length > 0;
         return withDoc(app, {
           ...current,
           dirty: unsavedChanges,
@@ -275,7 +278,12 @@ export const documentCommands = [
         });
       });
       const listed = library && [library.written, library.failed, library.skipped ?? []].some((list) => list.length > 0);
-      return { ok: true, ...(unsavedChanges ? { unsavedChanges } : {}), ...(listed ? { library } : {}) };
+      return {
+        ok: true,
+        ...(unsavedChanges ? { unsavedChanges } : {}),
+        ...(unsavedTextures.length > 0 ? { unsavedTextures } : {}),
+        ...(listed ? { library } : {}),
+      };
     },
   }),
 

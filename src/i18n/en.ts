@@ -920,6 +920,10 @@ export const en: Dictionary = {
     unsavedTitle: 'Save changes?',
     unsavedText: (name) => `“${name}” has unsaved changes. They will be lost if you discard them.`,
     discard: 'Discard',
+    keptTitle: 'Painting not written to the library',
+    keptText: (name, textures) =>
+      `“${name}” was saved, but its library file has other pixels than the painting of ${textures.join(', ')}, so it was not overwritten and the document stays unsaved. If you close it now, the library file replaces the painting the next time the file is opened. Write the painting to the library file, or close anyway.`,
+    closeAnyway: 'Close Anyway',
     save: 'Save',
     quitTitle: 'Quit Tessel?',
     quitText: (names) =>
@@ -966,6 +970,8 @@ export const en: Dictionary = {
     reloadCancel: 'Cancel',
     stillUnsaved: (names: readonly string[]) => `Still unsaved: ${names.join(', ')}.`,
     texturesNotWritten: (names: readonly string[]) => `Not written to the texture library: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly string[] }[]) =>
+      `${items.map((i) => `${i.name} (${i.textures.join(', ')})`).join('; ')} stays unsaved: the library file of these textures has other pixels and was not overwritten. Write the texture with "Write to the library file" or take the library version; saving again does not help, and the library file would replace the painting the next time the file is opened.`,
     closeBlockedBusy: 'The window was not closed because work is still running. Wait for it, or quit anyway.',
     busyReloadConfirm: 'Reload anyway and stop the running work?',
     busyQuitConfirm: 'Quit anyway and stop the running work?',
@@ -1386,10 +1392,10 @@ export const en: Dictionary = {
     takeLibraryVersion: 'Take the library version (drops the paint layers, can be undone)',
     differsTitle: 'Texture differs from the library',
     differsKept: (locations: string) =>
-      `${locations} has a different image in the library, which this document did not load or write itself (or it has paint layers, or the file is not a PNG, is damaged or is too large for a document). Nothing was replaced, and saving the document does not write it, so the file is never overwritten by accident. Next to the texture, take the library version (can be undone) or write your image to the library file.`,
+      `${locations} has a different image in the library, which this document did not load or write itself (or it has paint layers, or the file is not a PNG, is damaged or is too large for a document). Nothing was replaced, and saving the document does not write it, so the file is never overwritten by accident. Next to the texture, take the library version (can be undone) or write your image to the library file. Unless you write it with "Write to the library file", the library file replaces your image the next time this document is opened.`,
     notWrittenTitle: 'Not written to the library',
     notWritten: (items: readonly { location: string; error?: string }[]) =>
-      `The document was saved, but these library textures were not written: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. A library file is only overwritten if the document loaded or wrote its content itself and the file can be used. Next to the texture you can take the library version or write your image to the file.`,
+      `The document was saved, but these library textures were not written: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. A library file is only overwritten if the document loaded or wrote its content itself and the file can be used. Next to the texture you can take the library version or write your image to the file. Unless you write it with "Write to the library file", the library file replaces your image the next time this document is opened.`,
     sourceDownTitle: 'Library source not available',
     sourceDown: (items: readonly { location: string }[]) =>
       `The document was saved, but these library textures were not written because a library source is not available: ${items.map((i) => i.location).join('; ')}. Reconnect the library source and save again. Do not write them with "Write to the library file" now: that would put them into the project instead.`,

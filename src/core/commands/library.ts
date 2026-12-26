@@ -392,11 +392,14 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
   };
   const candidates = only
     ? [own(snapshot.textures, only)].filter((t): t is Texture => t !== undefined)
-    : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && !unchanged(t));
-  /** Not written: it stays unsaved only if the image is the document's own painting. */
+    : Object.values(snapshot.textures).filter((t) => t.link && t.mimeType === 'image/png' && t.data !== MISSING_TEXTURE_PNG && (memory.isKept(doc.id, t.id, t.data) || !unchanged(t)));
+  /** Not written: it stays unsaved if the image is the document's own painting, also on every later save (until it is written or changes). */
   const skip = (texture: Texture, location: string, code: SkipCode, reason: string, file: string) => {
     skipped.push({ textureId: texture.id, location, reason, code, file });
-    if (!memory.knows(doc.id, location, texture.data) && doc.savedState?.textures[texture.id]?.data !== texture.data) unsaved.push(texture.id);
+    if (memory.isKept(doc.id, texture.id, texture.data) || (!memory.knows(doc.id, location, texture.data) && doc.savedState?.textures[texture.id]?.data !== texture.data)) {
+      unsaved.push(texture.id);
+      if (!only) memory.keep(doc.id, texture.id, location, texture.data);
+    }
   };
   // Each file is read once, all of them at the same time, before anything is written. Read-only entries are not read.
   const entries = candidates.length > 0 ? await lib.entries().catch(() => []) : [];
@@ -429,12 +432,15 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
       const fileFingerprint = file ? fingerprint(file.data) : '';
       if (!only && !readOnly.has(location)) {
         if (file?.data === texture.data) {
+          // The file holds the image: nothing is left to keep.
           memory.learn(doc.id, location, file.data);
+          memory.unkeep(doc.id, texture.id);
           continue;
         }
         if (wrote.has(location)) {
           // Two textures of one document on one file: the first one written wins.
-          if (texture.data !== wrote.get(location)) skip(texture, location, 'sameFile', 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
+          if (texture.data === wrote.get(location)) memory.unkeep(doc.id, texture.id);
+          else skip(texture, location, 'sameFile', 'Another texture of this document was already written to the same library file', fingerprint(wrote.get(location)!));
           continue;
         }
         if (file) {
@@ -464,6 +470,8 @@ async function writeTextures(ctx: CommandContext, doc: Doc, opts: { only?: strin
       }
     } catch (error) {
       failed.push({ textureId: texture.id, location, error: error instanceof Error ? error.message : String(error) });
+      // Painting that a save skipped before is still not in the file: it stays kept.
+      if (!only && memory.isKept(doc.id, texture.id, texture.data)) unsaved.push(texture.id);
     }
   }
   return { written, failed, ...(skipped.length > 0 ? { skipped } : {}), state, unsaved };

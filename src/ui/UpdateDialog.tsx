@@ -17,7 +17,7 @@ export async function saveAll(): Promise<boolean> {
   // This dialog may have opened on top of a question about a changed file, which would cancel the save silently.
   cancelDiskQuestion();
   const result = await saveAllDocuments();
-  if (result.status !== 'saved' && result.failed.length + result.textures.length > 0) throw new Error(describeSaveResult(result, getT().crash));
+  if (result.status !== 'saved' && result.failed.length + result.textures.length + (result.keptUnsaved?.length ?? 0) > 0) throw new Error(describeSaveResult(result, getT().crash));
   return result.status !== 'cancelled';
 }
 
