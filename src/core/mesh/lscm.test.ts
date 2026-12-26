@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Edge, PolyMesh } from '../types';
 import { ramp, seeded } from './fixtures/uvTestMeshes';
 import { flattenPart, lscmParts, lscmWork, type LscmPart } from './lscm';
+import { clearLscmCache } from './lscmCache';
 import { triangulate, triangulateFaceCorners } from './polymesh';
 import { createPrimitive } from './primitives';
 import { makeEdge } from './topology';
@@ -9,6 +10,9 @@ import { createTube } from './tube';
 import { unwrap, uvSeamEdges } from './uv';
 
 // ---- Helpers -----------------------------------------------------------------------------------
+
+// Every test solves for itself: the kept flattening of the one before must not stand in for a run.
+beforeEach(() => clearLscmCache());
 
 const sqrt = Math.sqrt;
 
@@ -123,6 +127,26 @@ function planarGrid(size: number, jitter: number, tilt = true): PolyMesh {
     }
   }
   return { positions, faces };
+}
+
+/** The meshes side by side in one mesh (vertex numbers shifted; seams and positions kept; moved 100 apart along x so they stay apart). */
+function joined(meshes: readonly PolyMesh[]): PolyMesh {
+  const positions: number[] = [];
+  const faces: number[][] = [];
+  const seams: Edge[] = [];
+  meshes.forEach((mesh, k) => {
+    const offset = positions.length / 3;
+    for (let v = 0; v < mesh.positions.length; v += 3) positions.push(mesh.positions[v] + 100 * k, mesh.positions[v + 1], mesh.positions[v + 2]);
+    for (const face of mesh.faces) faces.push(face.map((v) => v + offset));
+    for (const [a, b] of mesh.seams ?? []) seams.push(makeEdge(a + offset, b + offset));
+  });
+  return seams.length > 0 ? { positions, faces, seams } : { positions, faces };
+}
+
+/** An 8 x 8 grid with one quad cut out of its middle: a disc with one hole (allowed, with a note). */
+function holedGrid(): PolyMesh {
+  const grid = planarGrid(8, 0, false);
+  return { positions: grid.positions, faces: grid.faces.filter((_, f) => f !== 32 && f !== 33) };
 }
 
 /** Edges of a spanning tree of the vertices, seen from vertex 0 in index order: cutting along it opens a closed sphere into a disc. */
@@ -327,12 +351,32 @@ describe('disc check', () => {
       positions: [...sphere.positions, ...grid.positions],
       faces: [...sphere.faces, ...grid.faces.map((face) => face.map((v) => v + offset))],
     };
-    expect(() => unwrap(mesh, { method: 'lscm' })).toThrow(/1 of 2 parts are closed/);
+    expect(() => unwrap(mesh, { method: 'lscm' })).toThrow(/1 of 2 parts is closed/);
     // Limited to the grid it works.
     const only = unwrap(mesh, { method: 'lscm', faces: grid.faces.map((_, f) => f + sphere.faces.length) });
     expect(only.parts).toBe(1);
     // The sphere faces were not touched (no UVs: 0, 0).
     expect(only.mesh.uvs![0].every((x) => x === 0)).toBe(true);
+  });
+
+  it('words "is / are" and "has / have" by the number of parts with the problem, not by the number of parts', () => {
+    const sphere = createPrimitive('ico_sphere', { subdivisions: 0 });
+    const grid = planarGrid(3, 0, false);
+    const torus = createPrimitive('torus', { segments: 12, minorSegments: 6 });
+    const slit = withSeamEdges(torus, Array.from({ length: 5 }, (_, k) => [k, (k + 1) % 6] as [number, number]));
+    expect(() => unwrap(joined([sphere, sphere, grid]), { method: 'lscm' })).toThrow(/2 of 3 parts are closed/);
+    expect(() => unwrap(joined([sphere, grid, grid]), { method: 'lscm' })).toThrow(/1 of 3 parts is closed/);
+    expect(() => unwrap(joined([slit, slit, grid]), { method: 'lscm' })).toThrow(/2 of 3 parts have handles, e\.g\. the part with face 0 has 1 handle:/);
+    expect(() => unwrap(joined([slit, grid, grid]), { method: 'lscm' })).toThrow(/1 of 3 parts has handles/);
+  });
+
+  it('says "1 more part has holes" for one, "2 more parts have holes" for two (after three notes)', () => {
+    const [four, five] = [joined(Array.from({ length: 4 }, holedGrid)), joined(Array.from({ length: 5 }, holedGrid))];
+    const [one, two] = [unwrap(four, { method: 'lscm' }).notes!, unwrap(five, { method: 'lscm' }).notes!];
+    expect(one).toHaveLength(4);
+    expect(one[3]).toBe('1 more part has holes.');
+    expect(two).toHaveLength(4);
+    expect(two[3]).toBe('2 more parts have holes.');
   });
 });
 
@@ -522,7 +566,10 @@ describe('unwrap with lscm', () => {
 
   it('is deterministic: two runs, and the faces in another order, give identical UVs', () => {
     const half = withSeamEdges(upperHalf(createPrimitive('uv_sphere', { segments: 20, rings: 10 })), [[1, 21], [21, 41]]);
-    const [a, b] = [unwrap(half, { method: 'lscm' }), unwrap(half, { method: 'lscm' })];
+    const a = unwrap(half, { method: 'lscm' });
+    clearLscmCache();
+    const b = unwrap(half, { method: 'lscm' });
+    clearLscmCache();
     const reversed = unwrap(half, { method: 'lscm', faces: half.faces.map((_, f) => f).reverse() });
     a.mesh.uvs!.forEach((uv, f) =>
       uv.forEach((x, i) => {
@@ -541,6 +588,70 @@ describe('unwrap with lscm', () => {
     expect(result.mesh.uvs).toHaveLength(spiral.faces.length);
     // A smooth surface of the same size without that curvature does not.
     expect(unwrap(ramp(1), { method: 'lscm' }).overlapping).toBe(0);
+  });
+});
+
+// ---- The kept flattening (margin changes only pack again) --------------------------------------
+
+describe('margin cache', () => {
+  const grid = planarGrid(20, 0.3, false);
+  const solves = () => lscmWork.factorEntries;
+
+  it('a new margin on the same mesh and faces packs again without solving, and gives what a full run gives', () => {
+    const first = unwrap(grid, { method: 'lscm', margin: 0.02 });
+    const afterFirst = { ...lscmWork };
+    expect(afterFirst.triangles).toBeGreaterThan(0);
+
+    const wide = unwrap(grid, { method: 'lscm', margin: 0.08 });
+    // The solver was not called again.
+    expect({ ...lscmWork }).toEqual(afterFirst);
+    expect(wide.margin).toBeGreaterThan(first.margin!);
+
+    clearLscmCache();
+    const full = unwrap(grid, { method: 'lscm', margin: 0.08 });
+    expect(solves()).toBeGreaterThan(afterFirst.factorEntries);
+    expect(wide.mesh.uvs).toEqual(full.mesh.uvs);
+    expect(wide).toEqual(full);
+  });
+
+  it('is used again by a mesh object that shares its geometry (the UVs are no part of the key)', () => {
+    unwrap(grid, { method: 'lscm' });
+    const before = solves();
+    const moved = unwrap({ ...grid, uvs: grid.faces.map((face) => new Array<number>(face.length * 2).fill(0.5)) }, { method: 'lscm', margin: 0.05 });
+    expect(solves()).toBe(before);
+    expect(moved.charts).toBe(1);
+  });
+
+  it('solves again for other faces, other seams, other geometry, and for the other mesh after it', () => {
+    unwrap(grid, { method: 'lscm' });
+    let before = solves();
+    unwrap(grid, { method: 'lscm', faces: [0, 1, 2, 3, 4, 5] });
+    expect(solves()).toBeGreaterThan(before);
+
+    // The single entry is now that of the six faces; the whole grid is solved anew.
+    before = solves();
+    unwrap(grid, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+
+    // A seam across the grid (a new seams list): not the same mesh.
+    before = solves();
+    const cut = withSeamEdges(grid, [[2, 3]]);
+    unwrap(cut, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+
+    before = solves();
+    unwrap({ ...cut, positions: [...cut.positions] }, { method: 'lscm' });
+    expect(solves()).toBeGreaterThan(before);
+  });
+
+  it('keeps nothing when the unwrap is refused', () => {
+    const sphere = createPrimitive('ico_sphere', { subdivisions: 0 });
+    unwrap(grid, { method: 'lscm' });
+    expect(() => unwrap(sphere, { method: 'lscm' })).toThrow(/closed/);
+    const before = solves();
+    unwrap(grid, { method: 'lscm', margin: 0.1 });
+    // The grid is still the kept one.
+    expect(solves()).toBe(before);
   });
 });
 

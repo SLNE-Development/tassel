@@ -18,6 +18,11 @@ const ctx: CommandContext = {
   services,
 };
 
+/** The context for commands that must finish their work in the call (transactions): big unwraps run on the calling thread. */
+function withoutJobs(base: CommandContext): CommandContext {
+  return { ...base, services: { ...base.services, uvUnwrap: null } };
+}
+
 /** The command currently running or queued last; null when idle. */
 let tail: Promise<void> | null = null;
 /** True only while an executeExclusive task's synchronous start runs: a dev-only misuse check. */
@@ -72,7 +77,8 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
   const def = commandsById.get(id);
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
-  const run = () => runCommandOn(def, ctx, params, options?.documentId);
+  // A batch transaction may be rolled back and its later steps need the result: no command in it starts a background job.
+  const run = () => runCommandOn(def, options?.transaction ? withoutJobs(ctx) : ctx, params, options?.documentId);
   const start = () => jobWrapper?.(id, params, options, run) ?? run();
   return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true, options?.transaction, id);
 }
@@ -124,7 +130,7 @@ export function executeExclusive<T>(task: (exec: (id: string, params?: unknown, 
   const exec = (id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> => {
     const def = commandsById.get(id);
     if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
-    const run = () => runCommandOn(def, ctx, params, options?.documentId);
+    const run = () => runCommandOn(def, options?.transaction ? withoutJobs(ctx) : ctx, params, options?.documentId);
     return jobWrapper?.(id, params, options, run) ?? run();
   };
   const start = async () => {

@@ -81,7 +81,8 @@ export function startJob(init: JobInit): JobHandle {
 /** Asks the job to stop. */
 export function cancelJob(id: string, reason?: string): boolean {
   const job = getJob(id);
-  if (!job || isFinished(job.status)) return false;
+  // A job that switched cancelling off (its result is being put in) cannot be stopped any more.
+  if (!job || isFinished(job.status) || job.canCancel === false) return false;
   const cancel = cancels.get(id);
   if (!cancel) return false;
   if (reason) setJob(id, (j) => ({ ...j, error: reason }));

@@ -136,7 +136,7 @@ async function imageJob(params: unknown, options: ExecuteOptions | undefined, ru
 export function installCommandJobs(): void {
   setJobWrapper((id, params, options, run) => {
     // Commands that start a job of their own: they ask who called them.
-    const startsJob = id === 'skin.auto_weights' || (id === 'skin.bind' && (params as { weights?: unknown } | undefined)?.weights === 'automatic');
+    const startsJob = id === 'skin.auto_weights' || id === 'uv.unwrap' || (id === 'skin.bind' && (params as { weights?: unknown } | undefined)?.weights === 'automatic');
     noteJobOrigin(startsJob ? options?.origin : undefined);
     if (id !== 'render.image') return null;
     setLastRender({ params, documentId: options?.documentId });

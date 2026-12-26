@@ -1,7 +1,8 @@
 // UV unwrapping, packing and editing. Deterministic and DOM-free.
 // UVs are stored per face corner (`PolyMesh.uvs`), v pointing up, rounded to 6 decimals.
 import type { PolyMesh, Vec3 } from '../types';
-import { flattenPart, lscmParts, type LscmPart } from './lscm';
+import { flattenPart, lscmParts, type LscmPart, type LscmPlan, type LscmSolved } from './lscm';
+import { lookupLscm, rememberLscm } from './lscmCache';
 import { newell, triangulateFaceCorners } from './polymesh';
 import { edgeKey } from './topology';
 import { triangleTree } from './uvGrid';
@@ -20,6 +21,8 @@ export interface UnwrapOptions {
   axis?: UvAxis;
   /** Limit the unwrap to these faces; the others keep their UVs (or get 0,0 if the mesh had none). */
   faces?: readonly number[] | null;
+  /** lscm: the faces already cut and checked by `planLscm(mesh, faces)` with the very same faces (saves doing it twice). */
+  plan?: LscmPlan;
 }
 
 export interface UvResult {
@@ -912,47 +915,111 @@ function flipsAndOverlaps(part: LscmPart, flat: Float64Array): { flipped: number
   return { flipped, overlaps };
 }
 
-/** What `lscmCharts` found besides the charts. */
-type LscmStats = Required<Pick<UvResult, 'parts' | 'cutEdges' | 'degenerate' | 'flipped' | 'overlapping'>> & { notes: string[] };
-
 /** The longest list of notes about parts with holes. */
 const MAX_NOTES = 3;
 
 /**
- * Conformal charts: the faces are cut into parts at seams and at open, non-manifold and inconsistently oriented edges (see
- * lscm.ts), every part is flattened with LSCM, and the UVs of its faces are written to `uvs` unpacked. A part without a
- * boundary or with handles cannot be laid flat: the whole call then fails and names them.
+ * The first of three steps of a conformal unwrap (`planLscm`, `solveLscm`, `layoutLscm`; `unwrap` runs them one after the
+ * other): the faces (all if null) are cut into parts at seams and at open, non-manifold and inconsistently oriented edges
+ * (see lscm.ts) and the parts are checked. A part without a boundary or with handles cannot be laid flat: the whole call
+ * then fails and names them. Quick compared with the next step.
  */
-function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly number[]): { charts: number[][]; stats: LscmStats } {
+export function planLscm(mesh: PolyMesh, selection?: readonly number[] | null): LscmPlan {
+  const faces = checkedFaces(mesh, selection);
   const { parts, problems, cutEdges } = lscmParts(mesh, faces);
   const refusals: string[] = [];
   if (problems.closed.length > 0) {
     refusals.push(
-      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part is' : 'parts are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
+      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.closed.length === 1 ? 'is' : 'are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
         'Mark seams (mesh.mark_seam, or uv.seams_from_islands after a box or smart unwrap) so that every part can be laid flat.',
     );
   }
   if (problems.handles.length > 0) {
     const [first] = problems.handles;
     refusals.push(
-      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part has' : 'parts have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
+      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.handles.length === 1 ? 'has' : 'have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
     );
   }
   if (refusals.length > 0) throw new Error(`The conformal unwrap needs seams. ${refusals.join(' ')}`);
 
-  const stats: LscmStats = { parts: parts.length, cutEdges, degenerate: 0, flipped: 0, overlapping: 0, notes: [] };
+  const notes: string[] = [];
   for (const hole of problems.holes.slice(0, MAX_NOTES)) {
-    stats.notes.push(
+    notes.push(
       `The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`} (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).`,
     );
   }
-  if (problems.holes.length > MAX_NOTES) stats.notes.push(`${problems.holes.length - MAX_NOTES} more parts have holes.`);
+  if (problems.holes.length > MAX_NOTES) {
+    const more = problems.holes.length - MAX_NOTES;
+    notes.push(`${more} more ${more === 1 ? 'part has' : 'parts have'} holes.`);
+  }
+  return { faces, parts, cutEdges, notes };
+}
 
-  let turn: ReturnType<typeof chartTurner> | undefined;
-  for (const part of parts) {
-    const result = flattenPart(part);
-    stats.degenerate += result.degenerate;
+/** True if the flattening of this mesh and these faces (all if null) is kept, so that an unwrap only has to pack (lscmCache.ts). */
+export function isLscmKept(mesh: PolyMesh, selection?: readonly number[] | null): boolean {
+  return lookupLscm(mesh, checkedFaces(mesh, selection)) !== undefined;
+}
+
+/** What `solveLscm` can be asked for. */
+export interface LscmSolveOptions {
+  /** Called with the share (0..1) of the whole flattening that is done, now and then. */
+  onProgress?: (share: number) => void;
+  /** Called now and then; throw from it to stop. */
+  shouldCancel?: () => unknown;
+}
+
+/**
+ * The second step: every part is flattened with LSCM (the linear systems; this is where the time goes), and the result is
+ * looked at for triangles that came out turned over and for parts that cover themselves. Depends on the geometry and the
+ * seams only, so it can be kept while the margin changes (lscmCache.ts) and can run in a worker (lscmJob.ts).
+ */
+export function solveLscm(plan: LscmPlan, options: LscmSolveOptions = {}): LscmSolved {
+  const { onProgress, shouldCancel } = options;
+  const weight = plan.parts.map((part) => part.triangles.length / 3 + 1);
+  const total = weight.reduce((a, b) => a + b, 0);
+  const flats: (Float64Array | null)[] = [];
+  let [degenerate, flipped, overlapping] = [0, 0, 0];
+  let before = 0;
+  plan.parts.forEach((part, i) => {
+    const share = weight[i] / total;
+    const result = flattenPart(part, { shouldCancel, onProgress: onProgress && ((s) => onProgress(before + s * share)) });
+    degenerate += result.degenerate;
+    before += share;
     if (result.flat) {
+      flats.push(null);
+      return;
+    }
+    flats.push(result.uv);
+    const found = flipsAndOverlaps(part, result.uv);
+    flipped += found.flipped;
+    if (found.overlaps) overlapping++;
+  });
+  return { flats, degenerate, flipped, overlapping };
+}
+
+/** The third step's result. */
+export interface LscmLayout {
+  /** The new UVs of the unwrapped faces, by mesh face (the other entries are empty). */
+  uvs: (readonly number[])[];
+  charts: number;
+  /** The margin really used. */
+  margin: number;
+  coverage: number;
+  /** The notes of the plan and of the layout. */
+  notes: string[];
+}
+
+/**
+ * The third step: the flattened parts are given to the faces' corners and packed into 0..1 like the charts of smart (see
+ * `packCharts`). Quick compared with `solveLscm`, so a new margin only needs this.
+ */
+export function layoutLscm(mesh: PolyMesh, plan: LscmPlan, solved: LscmSolved, margin: number): LscmLayout {
+  const uvs = new Array<readonly number[]>(mesh.faces.length);
+  const notes = [...plan.notes];
+  let turn: ReturnType<typeof chartTurner> | undefined;
+  plan.parts.forEach((part, i) => {
+    const flat = solved.flats[i];
+    if (!flat) {
       // No triangle has an area: project the part flat onto the plane of its faces.
       turn ??= chartTurner(mesh);
       let sum: Vec3 = [0, 0, 0];
@@ -961,25 +1028,24 @@ function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly 
         sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
       }
       const length = Math.sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-      const { flat } = turn(part.faces, length > 0 ? [sum[0] / length, sum[1] / length, sum[2] / length] : [0, 1, 0]);
-      for (const f of part.faces) uvs[f] = mesh.faces[f].flatMap((v) => [flat[v * 2], flat[v * 2 + 1]]);
-      stats.notes.push(`The part with face ${part.faces[0]} has no area and was projected flat.`);
-      continue;
+      const projected = turn(part.faces, length > 0 ? [sum[0] / length, sum[1] / length, sum[2] / length] : [0, 1, 0]).flat;
+      for (const f of part.faces) uvs[f] = mesh.faces[f].flatMap((v) => [projected[v * 2], projected[v * 2 + 1]]);
+      notes.push(`The part with face ${part.faces[0]} has no area and was projected flat.`);
+      return;
     }
     part.faces.forEach((f, k) => {
       const out = new Array<number>(mesh.faces[f].length * 2);
-      for (let i = 0; i < mesh.faces[f].length; i++) {
-        const c = part.cornerClass[part.faceStart[k] + i];
-        out[i * 2] = result.uv[c * 2];
-        out[i * 2 + 1] = result.uv[c * 2 + 1];
+      for (let c = 0; c < mesh.faces[f].length; c++) {
+        const cls = part.cornerClass[part.faceStart[k] + c];
+        out[c * 2] = flat[cls * 2];
+        out[c * 2 + 1] = flat[cls * 2 + 1];
       }
       uvs[f] = out;
     });
-    const { flipped, overlaps } = flipsAndOverlaps(part, result.uv);
-    stats.flipped += flipped;
-    if (overlaps) stats.overlapping++;
-  }
-  return { charts: parts.map((part) => [...part.faces]), stats };
+  });
+  const charts = plan.parts.map((part) => [...part.faces]);
+  const used = packCharts(mesh, uvs, charts, margin);
+  return { uvs, charts: charts.length, margin: used, coverage: coverage(uvs, plan.faces), notes };
 }
 
 /** Creates UVs for the mesh (or for some of its faces) with the given method. */
@@ -988,12 +1054,18 @@ export function unwrap(mesh: PolyMesh, options: UnwrapOptions): UvResult {
   const uvs = editableUvs(mesh);
   let charts: number;
   let margin: number | undefined;
-  let stats: LscmStats | undefined;
+  let stats: (Required<Pick<UvResult, 'parts' | 'cutEdges' | 'degenerate' | 'flipped' | 'overlapping'>> & { notes: string[] }) | undefined;
   if (options.method === 'lscm') {
-    const found = lscmCharts(mesh, uvs, faces);
-    stats = found.stats;
-    margin = packCharts(mesh, uvs, found.charts, options.margin ?? 0.02);
-    charts = found.charts.length;
+    // Where the flattening of this very mesh and these faces is kept, only the packing is done again.
+    const kept = lookupLscm(mesh, faces);
+    const plan = kept?.plan ?? options.plan ?? planLscm(mesh, faces);
+    const solved = kept?.solved ?? solveLscm(plan);
+    if (!kept) rememberLscm(mesh, plan, solved);
+    const laid = layoutLscm(mesh, plan, solved, options.margin ?? 0.02);
+    for (const f of faces) uvs[f] = laid.uvs[f];
+    stats = { parts: plan.parts.length, cutEdges: plan.cutEdges, degenerate: solved.degenerate, flipped: solved.flipped, overlapping: solved.overlapping, notes: laid.notes };
+    margin = laid.margin;
+    charts = laid.charts;
   } else if (options.method === 'smart' || options.method === 'box') {
     const list = options.method === 'smart' ? smartCharts(mesh, uvs, faces, options.angle ?? 66) : boxCharts(mesh, uvs, faces);
     margin = packCharts(mesh, uvs, list, options.margin ?? 0.02);
