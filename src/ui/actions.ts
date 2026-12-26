@@ -6,6 +6,7 @@ import { openRenderDialog } from './render/renderStore';
 import { commandsById } from '../core/commands';
 import { commandAllowedIn, FREE_ONLY, MINECRAFT_ONLY } from '../core/formats';
 import { primitiveTypes } from '../core/mesh/primitives';
+import type { SkipCode } from '../core/textureLibrary';
 import { elementModes, shadings, tools, viewPresets, workspaces, type DocFormat, type ExportFormat, type ViewPreset } from '../core/types';
 import { getT, type Dictionary } from '../i18n';
 import { groupSelection, newEmptyGroup, ungroupSelection } from './groupActions';
@@ -197,6 +198,8 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
 export interface KeptTexture {
   textureId: string;
   name: string;
+  /** Why the save skipped it. */
+  code: SkipCode;
 }
 
 /**
@@ -212,7 +215,7 @@ export async function saveActiveDoc(
 ): Promise<boolean> {
   const id = useApp.getState().activeDocId;
   let failed: { textureId: string; location: string }[] = [];
-  let kept: { textureId: string; location: string }[] = [];
+  let kept: { textureId: string; location: string; code: SkipCode }[] = [];
   const saved = await saveProject({
     saveAs,
     onSavedAsCopy,
@@ -221,7 +224,7 @@ export async function saveActiveDoc(
     onLibraryUnsaved: (list) => (kept = list),
   });
   const doc = useApp.getState().docs[id];
-  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location }) => ({ textureId, name: doc?.state.textures[textureId]?.name ?? location })));
+  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location, code }) => ({ textureId, name: doc?.state.textures[textureId]?.name ?? location, code })));
   const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
   if (notWritten.length > 0) onNotWritten?.(notWritten);
   if (saved) notifySavedResult(doc, failed, doc?.name);

@@ -213,7 +213,7 @@ fn file_save_reports_the_rename_and_the_object_count() {
 
   // What the editor says about the save reaches the caller.
   let library = json!({ "written": [], "failed": [], "skipped": [{ "textureId": "t1", "location": "a:block/b", "reason": "newer" }] });
-  let unsaved = json!([{ "textureId": "t1", "location": "a:block/b" }]);
+  let unsaved = json!([{ "textureId": "t1", "location": "a:block/b", "code": "differs" }]);
   let marked = json!({ "ok": true, "unsavedChanges": true, "unsavedTextures": unsaved, "library": library });
   let reported = Mock::with(move |command, _| (command == "document.mark_saved").then(|| Ok(marked.clone())));
   let output = call(&reported, "file_save", json!({ "path": same }));
@@ -226,6 +226,9 @@ fn file_save_reports_the_rename_and_the_object_count() {
   assert!(tool.description.contains("unsavedTextures"));
   assert!(tool.description.contains("Without unsavedTextures these were made while saving: save again."));
   assert!(tool.description.contains("saving again does not help"));
+  // Each entry has a code; for "sourceUnavailable" the fix is reconnecting the source, not library_save_texture.
+  assert!(tool.description.contains("[{ textureId, location, code }]"));
+  assert!(tool.description.contains("code \"sourceUnavailable\": reconnect the library source and save again"));
 
   // The document's own path must be a project file too: nothing is written over another one.
   let model = dir.path("block.json");

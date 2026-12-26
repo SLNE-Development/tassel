@@ -7,7 +7,7 @@ import { busyWork } from '../app/updater';
 import { isFinished } from '../core/jobs';
 import { answerDiskChange, registerDiskDialog, usePendingDiskChange } from '../bridge/saveGuard';
 import { requestCloseDoc, type KeptTexture } from './actions';
-import { saveAndCloseDoc, writeKeptAndClose } from './closeSave';
+import { saveAndCloseDoc, writableKept, writeKeptAndClose } from './closeSave';
 import { dirtyDocNames, mayQuitAfterSave, quitNow } from './closeGuard';
 import { describeError } from './ErrorBoundary';
 import { DialogErrorBoundary } from './ErrorFallbacks';
@@ -94,9 +94,11 @@ function CloseDocDialog() {
             <button className={dangerButton} onClick={discard}>
               {t.dialogs.closeAnyway}
             </button>
-            <button className={primaryButton} onClick={() => void run((docId) => writeKeptAndClose(docId, kept))}>
-              {t.library.saveToLibrary}
-            </button>
+            {writableKept(kept).length > 0 && (
+              <button className={primaryButton} onClick={() => void run((docId) => writeKeptAndClose(docId, kept))}>
+                {t.library.saveToLibrary}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -110,7 +112,7 @@ function CloseDocDialog() {
         )
       }
     >
-      {kept.length > 0 ? t.dialogs.keptText(name ?? '', kept.map((texture) => texture.name)) : t.dialogs.unsavedText(name ?? '')}
+      {kept.length > 0 ? t.dialogs.keptText(name ?? '', kept) : t.dialogs.unsavedText(name ?? '')}
     </Confirm>
   );
 }
