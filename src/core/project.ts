@@ -414,7 +414,7 @@ function readClips(active: z.infer<typeof animationSchema> | undefined, others: 
   const animation = active ? repairAnimation(active, objects) : undefined;
   if (minecraft) {
     if (!animation) return {};
-    const { clip: _clip, ...plain } = animation;
+    const { clip: _clip, bones: _bones, ...plain } = animation;
     return { animation: plain };
   }
   const clips = others && {

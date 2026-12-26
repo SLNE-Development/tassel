@@ -2027,6 +2027,7 @@ export const commandTitles: Record<string, string> = {
   'armature.update_bones': 'Change Bones',
   'armature.rename_bone': 'Rename Bone',
   'armature.delete_bones': 'Delete Bones',
+  'armature.set_root_bone': 'Set Root Bone',
   'pose.set': 'Set Pose',
   'pose.get': 'Get Pose',
   'pose.reset': 'Reset Pose',

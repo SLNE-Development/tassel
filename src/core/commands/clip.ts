@@ -60,25 +60,34 @@ function sliceKeys<K extends { readonly frame: number }>(keys: readonly K[] | un
   return (keys ?? []).filter((k) => k.frame >= from && k.frame <= to).map((k) => ({ ...k, frame: k.frame - from }));
 }
 
-/**
- * The keys of frames `from`..`to` (both included) of a clip as a clip of their own, starting at frame 0.
- * TODO(325): this lists what a clip holds by hand (object tracks, camera); `bones` (armature id -> bone id -> track)
- * needs a branch here when bone tracks exist, or they are silently left out of the new clip.
- */
-function cutOut(source: Animation, from: number, to: number): Pick<Animation, 'tracks' | 'camera'> {
+/** The keys of one track on the frames `from`..`to`, starting at frame 0; null if there are none. */
+function cutTrack(track: ObjectTrack, from: number, to: number): ObjectTrack | null {
+  const draft: Record<string, unknown> = {};
+  const hold: Record<string, boolean> = {};
+  for (const channel of animationChannels) {
+    const keys = sliceKeys<Key<unknown>>(track[channel], from, to);
+    if (keys.length === 0) continue;
+    draft[channel] = keys;
+    if (track.holdBefore?.[channel] !== undefined) hold[channel] = track.holdBefore[channel]!;
+  }
+  return Object.keys(draft).length > 0 ? ({ ...draft, ...(Object.keys(hold).length > 0 ? { holdBefore: hold } : {}) } as ObjectTrack) : null;
+}
+
+/** The keys of frames `from`..`to` (both included) of a clip as a clip of their own, starting at frame 0: object tracks, bone tracks and the camera. */
+function cutOut(source: Animation, from: number, to: number): Pick<Animation, 'tracks' | 'camera' | 'bones'> {
   const tracks: Record<string, ObjectTrack> = {};
   for (const [id, track] of Object.entries(source.tracks)) {
-    const draft: Record<string, unknown> = {};
-    const hold: Record<string, boolean> = {};
-    for (const channel of animationChannels) {
-      const keys = sliceKeys<Key<unknown>>(track[channel], from, to);
-      if (keys.length === 0) continue;
-      draft[channel] = keys;
-      if (track.holdBefore?.[channel] !== undefined) hold[channel] = track.holdBefore[channel]!;
-    }
-    if (Object.keys(draft).length > 0) tracks[id] = { ...draft, ...(Object.keys(hold).length > 0 ? { holdBefore: hold } : {}) } as ObjectTrack;
+    const cut = cutTrack(track, from, to);
+    if (cut) tracks[id] = cut;
   }
-  return { tracks, camera: sliceKeys(source.camera, from, to) };
+  const bones: Record<string, Record<string, ObjectTrack>> = {};
+  for (const [armatureId, mine] of Object.entries(source.bones ?? {})) {
+    for (const [boneId, track] of Object.entries(mine)) {
+      const cut = cutTrack(track, from, to);
+      if (cut) (bones[armatureId] ??= {})[boneId] = cut;
+    }
+  }
+  return { tracks, camera: sliceKeys(source.camera, from, to), ...(Object.keys(bones).length > 0 ? { bones } : {}) };
 }
 
 export const clipCommands: AnyCommand[] = [
@@ -117,7 +126,7 @@ export const clipCommands: AnyCommand[] = [
       'Create a new animation clip after the last one. It does NOT become active: switch with clip.activate, then the anim.* commands edit it. ' +
       '`name` (unique, any case): the name the clip has in the editor and in a glTF export (one glTF animation per clip). `fps` = frames per second (1..120) and `frameCount` = length in frames (1..100000, duration in seconds = frameCount / fps); ' +
       'both default to those of the active clip. Without `fromFrames` the new clip is empty. ' +
-      '`fromFrames: [from, to]` (frames, both included, e.g. [24, 47] = the second second at 24 fps) COPIES the keys of the objects and the camera on those frames out of the ACTIVE clip into the new one and shifts them so that `from` becomes frame 0; ' +
+      '`fromFrames: [from, to]` (frames, both included, e.g. [24, 47] = the second second at 24 fps) COPIES the keys of the objects, the bones and the camera on those frames out of the ACTIVE clip into the new one and shifts them so that `from` becomes frame 0; ' +
       'the active clip is not changed (copying cannot lose keys; delete them with anim.delete_key / anim.clear if you meant to move them). frameCount then defaults to `to - from + 1` (a longer range than 100000 frames is refused unless you give a frameCount). ' +
       'A value that holds from an earlier key (no key on `from`) is not carried over: key the start pose on frame `from` first (anim.set_key). ' +
       'Returns `id`, `name`, `fps`, `frameCount`, `keyCount`, `clips` (names in order) and `active`. One undo step.',
@@ -135,7 +144,7 @@ export const clipCommands: AnyCommand[] = [
     run(ctx, p) {
       const { clips, active } = read(docState(ctx));
       const name = checkName(clips, p.name);
-      let cut: Pick<Animation, 'tracks' | 'camera'> = { tracks: {}, camera: [] };
+      let cut: Pick<Animation, 'tracks' | 'camera' | 'bones'> = { tracks: {}, camera: [] };
       let length = p.frameCount ?? active.frameCount;
       if (p.fromFrames) {
         const [from, to] = p.fromFrames;

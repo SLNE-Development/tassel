@@ -225,6 +225,8 @@ export interface Armature {
   readonly bones: readonly Bone[];
   /** Static pose by bone id, relative to the rest pose; absent = rest. */
   readonly pose?: Readonly<Record<string, BonePose>>;
+  /** The bone (id) whose horizontal movement is the root motion of a clip with `rootMotion: 'remove'` (a bone without a parent bone). */
+  readonly rootBone?: string;
 }
 
 /** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
@@ -472,6 +474,12 @@ export interface Animation {
   readonly tracks: Readonly<Record<string, ObjectTrack>>;
   /** Camera keys sorted by frame, at most one per frame. Empty: the camera is not animated. */
   readonly camera: readonly CameraKey[];
+  /**
+   * Keys of bones by armature object id, then bone id (core/animation.ts). A track holds pose OFFSETS from the rest pose in the
+   * bone's own frame (`position` meters, `rotation` Euler XYZ degrees, `scale` factors, never negative); a channel without keys
+   * keeps the static pose of the armature. `visible` is not used. Absent = no bone is animated.
+   */
+  readonly bones?: Readonly<Record<string, Readonly<Record<string, ObjectTrack>>>>;
   /** Frame ranges written by motion commands, oldest first (core/animWrites.ts); absent = none. */
   readonly writes?: readonly AnimWrite[];
   /** Name and settings of this clip (core/clips.ts); absent while the document has one clip without a name. */

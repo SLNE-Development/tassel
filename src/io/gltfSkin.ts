@@ -20,7 +20,7 @@ import { evaluateObject } from '../core/modifiers/evaluate';
 import { IDENTITY, boneIndex, invert, mul, poseMatrix, restMatrix } from '../core/rig/pose';
 import { skinnedBy } from '../core/rig/skinning';
 import { own } from '../core/state';
-import type { Animation, DocState, PolyMesh, Transform } from '../core/types';
+import type { Animation, Armature, DocState, PolyMesh, Transform, Vec3 } from '../core/types';
 import type { ObjectNode, TesselNode } from './gltfNodes';
 import { bakeMesh, transformMatrix, type ExportItem, type SkinVertices } from './scene';
 
@@ -59,6 +59,25 @@ export interface SkinNodes {
   extra: number;
   /** 16 numbers per joint, column-major. */
   inverse: Float32Array;
+  /** The node of every bone of the armature (also those that are no joints) by bone id: where its animation goes. */
+  bones: ReadonlyMap<string, number>;
+}
+
+/**
+ * Per bone, in the order of the armature: its rest pose relative to its parent bone (to the armature node for a root) as a
+ * translation and a unit quaternion (x, y, z, w). A bone node is `rest local * pose`, so a pose offset (translation p,
+ * rotation q, scale s) becomes the node values `translation + rotation * p`, `rotation * q` and `s`: constant factors on the
+ * left, which keep keys exact (a line stays a line, a slerp stays a slerp, a smooth ease stays a cubic).
+ */
+export function boneLocals(armature: Armature): { position: Vec3; rotation: [number, number, number, number] }[] {
+  const index = boneIndex(armature);
+  const rest = armature.bones.map(restMatrix);
+  return armature.bones.map((bone, i) => {
+    const p = bone.parentId === null ? undefined : index.get(bone.parentId);
+    const [position, quaternion, scale] = [new Vector3(), new Quaternion(), new Vector3()];
+    toMatrix4(p !== undefined && p < i ? mul(invert(rest[p]) ?? IDENTITY, rest[i]) : rest[i]).decompose(position, quaternion, scale);
+    return { position: position.toArray().map(clean) as Vec3, rotation: [quaternion.x, quaternion.y, quaternion.z, quaternion.w].map(clean) as [number, number, number, number] };
+  });
 }
 
 const toMatrix4 = (m: Mat): Matrix4 => new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
@@ -227,7 +246,7 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
     const inverse = new Float32Array(joints.length * 16);
     deform.forEach((i, k) => inverse.set(toMatrix4(invert(rest[i]) ?? IDENTITY).elements, k * 16));
     if (extra) inverse.set(new Matrix4().elements, deform.length * 16);
-    skins.set(id, { armatureId: id, name: obj.name, node: on.node, joints, extra: extra ? deform.length : -1, inverse });
+    skins.set(id, { armatureId: id, name: obj.name, node: on.node, joints, extra: extra ? deform.length : -1, inverse, bones: new Map(bones.map((bone, i) => [bone.id, nodeOf[i]])) });
     // A posed bone with a scale that is not uniform and children: engines multiply real matrices, but some tools decompose them.
     const sheared = bones.filter((bone) => bones.some((b) => b.parentId === bone.id) && !isUniformScale(pose?.[bone.id]?.scale ?? [1, 1, 1]));
     if (sheared.length > 0) {

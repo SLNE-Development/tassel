@@ -18,13 +18,15 @@
 //
 // Times are frame / fps. glTF has no duration, loaders take the time of the last key: keys after `frameCount` are cut,
 // every channel ends with a key at `frameCount` that holds the value there (a key the user puts there closes a loop).
-import { evaluateTrack, holdsBefore, worldTransformAt } from '../core/animation';
+import { bonePoseAt, boneTracksOf, evaluateTrack, holdsBefore, worldTransformAt } from '../core/animation';
 import { shownLaterIds } from '../core/animationShown';
 import { combine } from '../core/assets/model';
 import { ancestorsOf, hasZeroScale, inheritsScale, isUniformScale, localOf, localTransform, parentOf } from '../core/hierarchy';
+import type { RootBone } from '../core/rig/model';
 import { own } from '../core/state';
 import type { Animation, DocState, ExportFormat, InstanceItem, ObjectTrack, SceneObject, Transform, Vec3 } from '../core/types';
 import type { NodeOptions, NodePlan, TesselNode } from './gltfNodes';
+import { boneLocals } from './gltfSkin';
 import { removeHorizontalMotion, type RemovedMotion } from './gltfRootMotion';
 
 type Json = Record<string, unknown>;
@@ -133,7 +135,7 @@ export function animationNotWritten(source: DocState, format: ExportFormat): str
   const animation = source.animation;
   if (!animation) return null;
   const sets = source.order.some((id) => Object.keys(source.objects[id]?.instances?.tracks ?? {}).length > 0);
-  if (Object.keys(animation.tracks).length === 0 && animation.camera.length === 0 && !sets) return null;
+  if (Object.keys(animation.tracks).length === 0 && animation.camera.length === 0 && !animation.bones && !sets) return null;
   return `${format.toUpperCase()} files cannot hold an animation: the objects are written as they are in the document, not as they move (glb and gltf contain the animation).`;
 }
 
@@ -149,6 +151,34 @@ function quatOf(e: Vec3): Quat {
 }
 
 const dot4 = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+
+/** The rest transform of a bone relative to its parent (see `boneLocals`): what a bone's pose offset is put on the right of. */
+interface Lift {
+  position: Vec3;
+  rotation: Quat;
+}
+
+/** Hamilton product `a * b` of quaternions (x, y, z, w): b first, then a. */
+function multiply(a: readonly number[], b: readonly number[]): Quat {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+
+/** `lift.position + lift.rotation * v`. */
+function liftPosition(lift: Lift, v: Vec3): Vec3 {
+  const [x, y, z, w] = lift.rotation;
+  // v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + w * v)
+  const t: Vec3 = [y * v[2] - z * v[1] + w * v[0], z * v[0] - x * v[2] + w * v[1], x * v[1] - y * v[0] + w * v[2]];
+  return [
+    lift.position[0] + v[0] + 2 * (y * t[2] - z * t[1]),
+    lift.position[1] + v[1] + 2 * (z * t[0] - x * t[2]),
+    lift.position[2] + v[2] + 2 * (x * t[1] - y * t[0]),
+  ];
+}
 
 /** The quaternions turned to the side of the one before, so that every loader takes the same way round. */
 function sameSide(quats: Quat[]): void {
@@ -251,13 +281,24 @@ interface Job {
   frames: Set<number>;
   pins: Set<number>;
   samples: Map<number, Sample>;
+  /** A bone: its track and what its node is at a frame (`id` is then the armature object). */
+  bone?: { track: ObjectTrack; sample(frame: number): Sample };
 }
 
 /**
  * Writes the animation of the document as a glTF animation for the nodes of `plan`: null if nothing in it moves. `add`
  * puts accessor data into the binary buffer. Things that cannot be written are added to `warnings`.
  */
-export function writeAnimation(source: DocState, animation: Animation, plan: NodePlan, add: AccessorSink, warnings: string[], name = 'Animation', removeRootOf?: string): Json | null {
+export function writeAnimation(
+  source: DocState,
+  animation: Animation,
+  plan: NodePlan,
+  add: AccessorSink,
+  warnings: string[],
+  name = 'Animation',
+  removeRootOf?: string,
+  removeRootBones?: readonly RootBone[],
+): Json | null {
   const { tracks, frameCount: end, fps } = animation;
   const written: Written[] = [];
   const jobs: Job[] = [];
@@ -271,7 +312,7 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
   const chainHas = (chain: readonly string[], channels: readonly Channel[]) => chain.some((at) => channels.some((channel) => (own(tracks, at)?.[channel]?.length ?? 0) > 0));
 
   /** Keys of a channel as they are, if a node can have them: its local transform equals the values of the keys. */
-  function keyed(track: ObjectTrack, channel: Channel, local: Transform): Written | null {
+  function keyed(track: ObjectTrack, channel: Channel, local: Transform, lift?: Lift): Written | null {
     const keys = track[channel];
     if (!keys || keys.length === 0 || (!holdsBefore(track, channel) && keys[0].frame > 0)) return null;
     const usable = keys.filter((k) => k.frame <= end);
@@ -292,20 +333,23 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     if (interpolation === 'CUBICSPLINE' && partial && last.interpolation === 'smooth') return null;
     const at = (frame: number) => evaluateTrack(track, local, true, frame).transform[channel];
     const frames = usable.map((k) => k.frame);
-    const vectors: Vec3[] = usable.map((k) => k.value);
+    // A bone: its node is `rest local * pose`, so positions get the rest translation and turn by the rest rotation (exact for keys).
+    const lifted = (v: Vec3): Vec3 => (lift && channel === 'position' ? liftPosition(lift, v) : v);
+    const quat = (e: Vec3): Quat => (lift ? multiply(lift.rotation, quatOf(e)) : quatOf(e));
+    const vectors: Vec3[] = usable.map((k) => lifted(k.value));
     if (atEnd) {
       frames.push(end);
-      vectors.push(at(end));
+      vectors.push(lifted(at(end)));
     }
     if (channel === 'rotation') {
-      const quats = vectors.map(quatOf);
+      const quats = vectors.map(quat);
       if (interpolation === 'LINEAR') {
         sameSide(quats);
         // About 180 degrees apart: which way round is up to the loader. A key in between makes it the way of the document.
         for (let i = quats.length - 2; i >= 0; i--) {
           if (Math.abs(dot4(quats[i], quats[i + 1])) >= OPPOSITE) continue;
           const middle = (frames[i] + frames[i + 1]) / 2;
-          const q = quatOf(at(middle));
+          const q = quat(at(middle));
           if (dot4(quats[i], q) < 0) q.forEach((v, c) => (q[c] = -v));
           frames.splice(i + 1, 0, middle);
           quats.splice(i + 1, 0, q);
@@ -436,20 +480,67 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     }
   }
 
+  // --- Bones: the nodes of the joints. A pose offset sits on the right of the rest transform of the bone, so keys stay keys -----
+  for (const skin of plan.skins) {
+    const bones = boneTracksOf(animation, skin.armatureId);
+    const armature = own(source.objects, skin.armatureId)?.armature;
+    if (!bones || !armature) continue;
+    const locals = boneLocals(armature);
+    armature.bones.forEach((bone, i) => {
+      const track = own(bones, bone.id);
+      const node = skin.bones.get(bone.id);
+      if (!track || node === undefined) return;
+      const lift = locals[i];
+      const base = armature.pose ? own(armature.pose, bone.id) : undefined;
+      const local: Transform = { position: base?.position ?? [0, 0, 0], rotation: base?.rotation ?? [0, 0, 0], scale: base?.scale ?? UNIT };
+      const job: Job = {
+        id: skin.armatureId,
+        kind: 'hierarchy',
+        node,
+        item: null,
+        wants: { position: false, rotation: false, scale: false },
+        vis: false,
+        frames: new Set(),
+        pins: new Set(),
+        samples: new Map(),
+        bone: {
+          track,
+          sample(frame) {
+            const pose = bonePoseAt(track, base, frame);
+            return { position: liftPosition(lift, pose?.position ?? [0, 0, 0]), rotation: multiply(lift.rotation, quatOf(pose?.rotation ?? [0, 0, 0])), scale: pose?.scale ?? UNIT };
+          },
+        },
+      };
+      for (const channel of CHANNELS) {
+        if (!track[channel]?.length) continue;
+        const found = keyed(track, channel, local, lift);
+        if (found) written.push({ ...found, node });
+        else job.wants[channel] = true;
+      }
+      if (job.wants.position || job.wants.rotation || job.wants.scale) jobs.push(job);
+    });
+    if (armature.bones.some((bone) => armature.bones.some((b) => b.parentId === bone.id) && (own(bones, bone.id)?.scale ?? []).some((k) => !isUniformScale(k.value)))) {
+      warnings.push(`Bones of "${source.objects[skin.armatureId].name}" are keyed with a scale that is not uniform and have bones below them: that chain can shear, and tools that cannot shear show it differently.`);
+    }
+  }
+  for (const armatureId of Object.keys(animation.bones ?? {})) {
+    if (own(source.objects, armatureId)?.armature && !plan.skins.some((skin) => skin.armatureId === armatureId)) {
+      warnings.push(`The keys of the bones of "${source.objects[armatureId].name}" are not exported: no exported mesh is bound to the armature, so the file has no skeleton for them.`);
+    }
+  }
+
   // --- Sampling -----------------------------------------------------------------------------------------
   const live = jobs.filter((j) => j.wants.position || j.wants.rotation || j.wants.scale);
   let values = 0;
   for (const j of live) {
-    const chain = chainOf(j.id);
+    const chain = j.bone ? [] : chainOf(j.id);
     for (let f = 0; f <= end; f++) j.frames.add(f);
     const jump = (frame: number) => {
       if (frame < 1 || frame > end) return;
       j.frames.add(frame - JUMP);
       j.pins.add(frame - JUMP).add(frame);
     };
-    for (const at of chain) {
-      const track = own(tracks, at);
-      if (!track) continue;
+    for (const track of j.bone ? [j.bone.track] : chain.flatMap((at) => own(tracks, at) ?? [])) {
       for (const channel of CHANNELS) {
         const keys = track[channel];
         if (!keys || keys.length === 0) continue;
@@ -471,6 +562,7 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
   const worldAt = (id: string, frame: number) => worldTransformAt(base, id, frame);
   const frameOf = (id: string, frame: number): Transform => (plan.objects.get(id)?.split ? { ...worldAt(id, frame), scale: UNIT } : worldAt(id, frame));
   function sample(j: Job, frame: number): Sample {
+    if (j.bone) return j.bone.sample(frame);
     const obj = source.objects[j.id];
     const track = own(tracks, j.id);
     let t: Transform;
@@ -520,8 +612,8 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     }
   }
 
-  // --- Root motion: X and Z of the root object out of its translation (gltfRootMotion.ts) ------------------
-  const removed = removeRootOf === undefined ? null : takeOutRootMotion(source, plan, removeRootOf, written, warnings);
+  // --- Root motion: X and Z of the root bone (in armature space) or of the root object out of its translation (gltfRootMotion.ts)
+  const removed = removeRootOf !== undefined ? takeOutRootMotion(source, plan, removeRootOf, written, warnings) : removeRootBones && removeRootBones.length > 0 ? takeOutBoneRootMotion(source, plan, removeRootBones, written, warnings) : null;
 
   // --- Accessors ----------------------------------------------------------------------------------------
   const samplers: Json[] = [];
@@ -552,7 +644,7 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
     if (Object.keys(tracks).length > 0) warnings.push('The animation has keys, but nothing in it moves a visible object, so no animation was written.');
     return null;
   }
-  const extras = removed ? { extras: { tessel: { rootMotion: { object: source.objects[removeRootOf!].name, node: removed.node, axes: 'xz', interpolation: removed.channel.interpolation, times: rootTimes, offsets: rootOffsets } } } } : {};
+  const extras = removed ? { extras: { tessel: { rootMotion: { object: removed.object, ...(removed.bone !== undefined ? { bone: removed.bone } : {}), node: removed.node, axes: 'xz', interpolation: removed.channel.interpolation, times: rootTimes, offsets: rootOffsets } } } } : {};
   return { name, samplers, channels, ...extras };
 }
 
@@ -561,7 +653,7 @@ export function writeAnimation(source: DocState, animation: Animation, plan: Nod
  * that does not move writes nothing). Warns for a root that is not written or has a parent (not supported: its movement
  * in the world is not its own translation). Returns the changed channel and what was removed.
  */
-function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written: Written[], warnings: string[]): { channel: Written; motion: RemovedMotion; node: number } | null {
+function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written: Written[], warnings: string[]): { channel: Written; motion: RemovedMotion; node: number; object: string; bone?: string } | null {
   const on = plan.objects.get(id);
   const obj = own(source.objects, id);
   if (!obj) {
@@ -578,5 +670,25 @@ function takeOutRootMotion(source: DocState, plan: NodePlan, id: string, written
     return null;
   }
   const channel = written.find((w) => w.node === on.node && w.path === 'translation');
-  return channel ? { channel, motion: removeHorizontalMotion(channel), node: on.node } : null;
+  return channel ? { channel, motion: removeHorizontalMotion(channel), node: on.node, object: obj.name } : null;
+}
+
+/**
+ * `rootMotion: 'remove'` for the root bone of an armature: X and Z of its translation channel go, in ARMATURE space (a root
+ * bone's node is relative to the armature node, so its translation is where its head stands there). Only a bone without a
+ * parent bone can be the root; the first armature with a root bone that is written is handled, the others are named in a warning.
+ */
+function takeOutBoneRootMotion(source: DocState, plan: NodePlan, roots: readonly RootBone[], written: Written[], warnings: string[]) {
+  const usable = roots.filter((root) => plan.skins.some((skin) => skin.armatureId === root.armatureId));
+  for (const root of roots) {
+    if (!usable.includes(root)) warnings.push(`rootMotion "remove": the armature "${source.objects[root.armatureId].name}" has a root bone but is not part of the export, so its movement is written as animated.`);
+  }
+  const [first, ...others] = usable;
+  if (!first) return null;
+  if (others.length > 0) warnings.push(`rootMotion "remove": only the root bone of "${source.objects[first.armatureId].name}" is handled; the armatures ${others.map((o) => `"${source.objects[o.armatureId].name}"`).join(', ')} keep their movement.`);
+  const armature = source.objects[first.armatureId];
+  const bone = armature.armature!.bones.find((b) => b.id === first.boneId)!;
+  const node = plan.skins.find((skin) => skin.armatureId === first.armatureId)!.bones.get(first.boneId);
+  const channel = node === undefined ? undefined : written.find((w) => w.node === node && w.path === 'translation');
+  return channel && node !== undefined ? { channel, motion: removeHorizontalMotion(channel), node, object: armature.name, bone: bone.name } : null;
 }
