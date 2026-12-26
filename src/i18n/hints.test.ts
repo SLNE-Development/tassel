@@ -68,6 +68,23 @@ describe('hints with the labels of the keymap', () => {
     keymap = await import('../ui/keymap');
   }, 60_000);
 
+  it('change when the preset changes (Blender sets keys with I, not K)', () => {
+    const lowpo = de.timeline.empty(actions.shortcutLabel('timeline.set_key'));
+    expect(lowpo).toContain(`${actions.formatCombo('K')} drücken`);
+    keymap.setPreset('blender');
+    const blender = de.timeline.empty(actions.shortcutLabel('timeline.set_key'));
+    expect(blender).toContain(`${actions.formatCombo('I')} drücken`);
+    expect(blender).not.toBe(lowpo);
+    keymap.setPreset('lowpo');
+  });
+
+  it('say the timeline hint without a key when the user took it away', () => {
+    keymap.setActionKeys('timeline.set_key', []);
+    expect(de.timeline.empty(actions.shortcutLabel('timeline.set_key'))).toContain('„Key setzen“');
+    expect(en.timeline.empty(undefined)).toContain('"Insert keyframe"');
+    keymap.setActionKeys('timeline.set_key', null);
+  });
+
   it('change when the user changes the key of the action', () => {
     const before = de.shell.clipboardEmpty(actions.shortcutLabel('edit.copy'));
     expect(before).toContain(actions.formatCombo('Ctrl+C'));

@@ -5,6 +5,7 @@ import type { Bindable } from '../../shortcuts/bindables';
 import { clashesOf } from '../../shortcuts/conflicts';
 import { contextsOf, type ContextId } from '../../shortcuts/contexts';
 import type { OwnCommand } from '../../shortcuts/ownCommands';
+import { bindableCommand } from '../../shortcuts/params';
 import { refusedTrigger } from '../../shortcuts/triggers';
 
 /** The sections of the page: the contexts in the order a person looks for them, then the two lists of commands. */
@@ -32,7 +33,8 @@ export interface Row {
   dead: readonly string[];
   /** A plain command: an own command can be made from it. */
   commandId?: string;
-  own?: { command: string; params: Record<string, unknown>; disabled: boolean; broken: boolean };
+  /** `known`: the command still exists, so the form can open it. */
+  own?: { command: string; params: Record<string, unknown>; disabled: boolean; broken: boolean; known: boolean };
   /** Lower case text the search looks in. */
   search: string;
 }
@@ -87,7 +89,7 @@ export function buildRows({ list, overrides, ownCommands, names }: RowInput): Ro
       also: titles(clash?.also),
       dead: keys.filter((k) => refusedTrigger(k)),
       commandId: b.kind === 'command' ? b.command : undefined,
-      own: own && { command: own.command, params: own.params, disabled: !!own.disabled, broken: !!b.broken },
+      own: own && { command: own.command, params: own.params, disabled: !!own.disabled, broken: !!b.broken, known: !!bindableCommand(own.command) },
       search: [
         b.title,
         b.group,

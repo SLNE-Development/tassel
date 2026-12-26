@@ -141,7 +141,16 @@ function FormDialog({ request }: { request: FormRequest }) {
   const editing = useOwnCommands.getState().commands.find((c) => c.id === request.editId);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => (editing ? draftsOf(fields, editing.params) : {}));
   const [name, setName] = useState(() => editing?.title ?? commandTitle(def));
-  const [issues, setIssues] = useState<ParamIssue[]>([]);
+  // What no longer fits the command is shown at once, with the values that saving would drop.
+  const [issues, setIssues] = useState<ParamIssue[]>(() => {
+    if (!editing) return [];
+    const gone = Object.keys(editing.params).filter((name) => !fields.some((f) => f.name === name));
+    const check = validateParams(editing.command, editing.params);
+    return [
+      ...gone.map((name) => ({ path: '', message: t.shortcuts.form.dropped(name) })),
+      ...(check.ok ? [] : check.issues.filter((i) => !gone.includes(i.path))),
+    ];
+  });
   const [busy, setBusy] = useState(false);
 
   const close = () => {
@@ -269,7 +278,8 @@ export function CommandDialogs() {
   const result = useCommandDialogs((s) => s.result);
   return (
     <>
-      {form && <FormDialog key={`${form.commandId}:${form.editId ?? ''}`} request={form} />}
+      {/* A command that no longer exists has no form. */}
+      {form && commandsById.has(form.commandId) && <FormDialog key={`${form.commandId}:${form.editId ?? ''}`} request={form} />}
       {result && <ResultDialog key={result.title} title={result.title} value={result.value} />}
     </>
   );

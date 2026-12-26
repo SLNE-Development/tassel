@@ -55,7 +55,7 @@ describe('filters and search', () => {
     row({ id: 'copy', title: 'Copy', keys: ['Ctrl+C'], changed: false }),
     row({ id: 'paste', title: 'Paste', keys: ['Ctrl+V', 'Shift+Insert'], changed: true, conflicts: ['Copy'] }),
     row({ id: 'bake', title: 'Bake', keys: [] }),
-    row({ id: 'own1', title: 'Cube 1m', kind: 'own', section: 'own', keys: [], own: { command: 'scene.add_primitive', params: {}, disabled: true, broken: false } }),
+    row({ id: 'own1', title: 'Cube 1m', kind: 'own', section: 'own', keys: [], own: { command: 'scene.add_primitive', params: {}, disabled: true, broken: false, known: true } }),
   ];
   const ids = (list: readonly Row[]) => list.map((r) => r.id);
 
@@ -152,6 +152,31 @@ describe('the rows of the real list', () => {
     const copy = rows.find((r) => r.id === 'edit.copy')!;
     expect(copy.conflicts).toEqual([]);
     expect(copy.also.length).toBeGreaterThan(0);
+  });
+
+  it('counts the work areas and everywhere as one class: a key of a paint tool and of a global action is a conflict', () => {
+    const brush = build().find((r) => r.id === 'paint.tool_brush')!;
+    expect(brush.keys.length).toBeGreaterThan(0);
+    const rows = build({ 'file.new': [brush.keys[0]] });
+    const fileNew = rows.find((r) => r.id === 'file.new')!;
+    const brushNow = rows.find((r) => r.id === 'paint.tool_brush')!;
+    expect(fileNew.conflicts).toContain(brushNow.title);
+    expect(brushNow.conflicts).toContain(fileNew.title);
+    expect(brushNow.also).not.toContain(fileNew.title);
+  });
+
+  it('keeps a work area and a mode at different classes: only a note', () => {
+    const brush = build().find((r) => r.id === 'paint.tool_brush')!;
+    // Edit mode ranks above the work areas.
+    const rows = build({ 'mesh.extrude': [brush.keys[0]] });
+    expect(rows.find((r) => r.id === 'paint.tool_brush')!.conflicts).not.toContain(rows.find((r) => r.id === 'mesh.extrude')!.title);
+  });
+
+  it('knows whether the command of an own command still exists', () => {
+    const own = { id: 'own:1', title: 'Old', command: 'gone.command', params: {} };
+    const list = [{ ...bindables()[0], kind: 'own' as const, id: 'own:1', title: 'Old', broken: true, command: undefined }];
+    const rows = model.buildRows({ list: list as never, overrides: {}, ownCommands: [own], names });
+    expect(rows[0].own?.known).toBe(false);
   });
 
   it('finds an action by the key it has, and by what its key is called', () => {

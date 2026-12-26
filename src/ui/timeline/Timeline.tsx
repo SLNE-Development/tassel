@@ -16,7 +16,7 @@ import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTo
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
 import { getT, useT } from '../../i18n';
 import { dispatch, runAction, shortcutLabel } from '../actions';
-import { useKeymapChanges } from '../useShortcutLabel';
+import { useKeymapChanges, useShortcutLabel } from '../useShortcutLabel';
 import { Segmented } from '../controls';
 import { PanelHeader } from '../layout/PanelHeader';
 import { timelineRowIds } from './rows';
@@ -510,6 +510,7 @@ function withExtras(row: Row, animation: Animation | undefined, staticVisible: b
 /** The ruler and the key rows of the selection. */
 function Tracks() {
   const t = useT().timeline;
+  const setKeyLabel = useShortcutLabel('timeline.set_key');
   const tools = useT().animTools;
   const docId = useApp((s) => s.activeDocId);
   const state = useApp(selectDocState);
@@ -759,7 +760,7 @@ function Tracks() {
       </div>
       {!hasKeys && (
         <p className="pointer-events-none absolute right-3 bottom-2 max-w-[calc(100%-9.5rem)] truncate rounded-md bg-panel/90 px-2 py-0.5 text-[calc(12px*var(--font-scale))] text-faint" style={{ left: LABEL_WIDTH + 8 }}>
-          {t.empty}
+          {t.empty(setKeyLabel)}
         </p>
       )}
     </div>

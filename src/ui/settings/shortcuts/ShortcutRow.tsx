@@ -77,11 +77,8 @@ export function ShortcutRow({
             </span>
           )}
           {alsoText && <span className="block min-w-0 break-words text-faint">{alsoText}</span>}
-          {refused && (
-            <span role="alert" className="block text-danger">
-              {refused}
-            </span>
-          )}
+          {/* Said once, by the live region of the page. */}
+          {refused && <span className="block text-danger">{refused}</span>}
         </span>
       </span>
       <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-dim [grid-area:chip]" title={chipText}>
@@ -116,9 +113,11 @@ export function ShortcutRow({
         )}
         {own && (
           <>
-            <button type="button" tabIndex={tab} aria-label={p.ownEdit} title={p.ownEdit} className={iconButton} onClick={() => actions.onEdit(row.id)}>
-              <Pencil size={13} aria-hidden />
-            </button>
+            {own.known && (
+              <button type="button" tabIndex={tab} aria-label={p.ownEdit} title={p.ownEdit} className={iconButton} onClick={() => actions.onEdit(row.id)}>
+                <Pencil size={13} aria-hidden />
+              </button>
+            )}
             <button type="button" tabIndex={tab} aria-label={t.shortcuts.remove} title={t.shortcuts.remove} className={iconButton} onClick={() => actions.onDelete(row.id)}>
               <Trash2 size={13} aria-hidden />
             </button>

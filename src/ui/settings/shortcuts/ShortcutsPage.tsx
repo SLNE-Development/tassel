@@ -131,6 +131,7 @@ export function ShortcutsPage() {
   };
 
   const onCapture = (capture: Capture) => {
+    if (capture.ignored) return say(p.saidDead);
     if (byKey) {
       // The wheel without a modifier only scrolls the list.
       if (capture.refusal === 'wheel') return;
@@ -399,21 +400,21 @@ export function ShortcutsPage() {
           return (
             <section key={section.id} aria-labelledby={headingId} className="px-3">
               <div className="sticky top-0 z-10 flex h-9 items-center gap-2 bg-panel pt-1">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  disabled={narrowed}
-                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-left hover:bg-raised/60 disabled:pointer-events-none"
-                  onClick={() => toggleSection(section.id)}
-                >
-                  <ChevronDown size={14} aria-hidden className={`shrink-0 text-faint transition-transform ${open ? '' : '-rotate-90'}`} />
-                  <Icon size={15} aria-hidden className="shrink-0 text-dim" />
-                  <h3 id={headingId} className="shrink-0 text-[calc(13px*var(--font-scale))] font-semibold text-text">
-                    {p.contexts[section.id]}
-                  </h3>
-                  <span className="tnum shrink-0 text-[calc(12px*var(--font-scale))] text-faint">{section.rows.length}</span>
-                  <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] text-faint">{p.contextHints[section.id]}</span>
-                </button>
+                <h3 id={headingId} className="flex min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    disabled={narrowed}
+                    className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-left hover:bg-raised/60 disabled:pointer-events-none"
+                    onClick={() => toggleSection(section.id)}
+                  >
+                    <ChevronDown size={14} aria-hidden className={`shrink-0 text-faint transition-transform ${open ? '' : '-rotate-90'}`} />
+                    <Icon size={15} aria-hidden className="shrink-0 text-dim" />
+                    <span className="shrink-0 text-[calc(13px*var(--font-scale))] font-semibold text-text">{p.contexts[section.id]}</span>
+                    <span className="tnum shrink-0 text-[calc(12px*var(--font-scale))] font-normal text-faint">{section.rows.length}</span>
+                    <span className="min-w-0 truncate text-[calc(12px*var(--font-scale))] font-normal text-faint">{p.contextHints[section.id]}</span>
+                  </button>
+                </h3>
                 {section.id === 'own' && (
                   <span className="flex shrink-0 items-center gap-1.5">
                     <button type="button" className={smallButton} disabled={ownCommands.length === 0} onClick={() => void doExportCommands()}>

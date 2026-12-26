@@ -109,13 +109,6 @@ export const en: Dictionary = {
 
   keymap: {
     title: 'Keyboard shortcuts',
-    search: 'Search command or key …',
-    none: 'No matching commands.',
-    conflict: 'used twice',
-    conflictWith: (list) => `Same key as: ${list}`,
-    remove: (combo) => `Remove ${combo}`,
-    add: 'Add shortcut',
-    pressKeys: 'Press keys …',
     resetOne: 'Restore default',
   },
 
@@ -1197,7 +1190,8 @@ export const en: Dictionary = {
     ruler: 'Time ruler',
     keys: 'Keyframes',
     fit: 'Show whole animation',
-    empty: 'No keyframes yet. Select an object, pick a frame in the ruler and press K to insert the first one.',
+    empty: (setKey?: string) =>
+      `No keyframes yet. Select an object, pick a frame in the ruler and ${setKey ? `press ${setKey}` : 'use "Insert keyframe"'} to insert the first one.`,
     keyAt: (row, frame) => `${row}, keyframe on frame ${frame}`,
     nothingToKey: 'Nothing selected',
     nothingToKeyHint: 'Select the objects whose pose should get a keyframe.',

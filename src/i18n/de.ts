@@ -16,7 +16,6 @@ const num = (n: number) => n.toLocaleString(locale);
 /** A hint made of text and the labels of shortcuts, which the UI draws as keys. */
 export type HintPart = string | { key: string };
 
-
 /** Warum die Bemalung verknüpfter Texturen ungespeichert bleibt: ein Satz je Grund, die Texturen eines Grundes zusammen. */
 const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
   const reasons: Record<SkipCode, (names: string) => string> = {
@@ -177,13 +176,6 @@ export const de = {
   /** The keyboard shortcut overview and editor. */
   keymap: {
     title: 'Tastenkürzel',
-    search: 'Befehl oder Taste suchen …',
-    none: 'Keine passenden Befehle.',
-    conflict: 'doppelt belegt',
-    conflictWith: (list: string) => `Gleiche Taste wie: ${list}`,
-    remove: (combo: string) => `${combo} entfernen`,
-    add: 'Kürzel hinzufügen',
-    pressKeys: 'Tasten drücken …',
     resetOne: 'Standard wiederherstellen',
   },
 
@@ -1294,7 +1286,9 @@ export const de = {
     ruler: 'Zeitlineal',
     keys: 'Keys',
     fit: 'Ganze Animation zeigen',
-    empty: 'Noch keine Keys. Objekt auswählen, im Lineal ein Bild wählen und K drücken – das setzt den ersten Key.',
+    /** `setKey`: the label of the shortcut that sets a key, left out when it has none. */
+    empty: (setKey?: string) =>
+      `Noch keine Keys. Objekt auswählen, im Lineal ein Bild wählen${setKey ? ` und ${setKey} drücken – das setzt den ersten Key.` : ' und „Key setzen“ wählen – das setzt den ersten Key.'}`,
     /** "Würfel, Key an Bild 24" */
     keyAt: (row: string, frame: number) => `${row}, Key an Bild ${frame}`,
     nothingToKey: 'Nichts ausgewählt',
