@@ -935,6 +935,8 @@ export const de = {
       allFrames: 'Alle Bilder',
       nothingSelected: 'Nichts ausgewählt',
       nothingSelectedHint: 'Wähle zuerst einen Bereich der Textur aus.',
+      adjustClosed: 'Anpassung geschlossen',
+      adjustClosedHint: 'Das Bild hat sich geändert, die Anpassung passt nicht mehr.',
       noTexture: 'Keine Textur',
       textures: 'Texturen',
       noTextures: 'Dieses Modell hat noch keine Textur',

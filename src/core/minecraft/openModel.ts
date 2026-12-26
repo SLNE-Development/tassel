@@ -4,7 +4,7 @@
 import type { DocState, JavaImage } from '../types';
 import { importJavaModel } from './javaImport';
 import { inheritedSummary, mergeInherited, normaliseId, resolveParentChain, resolveVariables, type JavaModelSource } from './parents';
-import { textureEntry } from './textures';
+import { setVariable, textureEntry } from './textures';
 
 export const parentModes = ['show', 'merge', 'reference'] as const;
 /** show: the parent's elements and textures appear read-only; merge: they become the model's own; reference: only the "parent" text is kept. */
@@ -37,7 +37,7 @@ function rawTextures(json: string): { parent: string; textures: Record<string, s
     if (raw && typeof raw.textures === 'object' && raw.textures !== null) {
       for (const [k, v] of Object.entries(raw.textures as Json)) {
         const sprite = textureEntry(v)?.sprite;
-        if (sprite !== undefined) textures[k] = sprite;
+        if (sprite !== undefined) setVariable(textures, k, sprite);
       }
     }
     return { parent: typeof raw?.parent === 'string' ? raw.parent : '', textures };
