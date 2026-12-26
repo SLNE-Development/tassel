@@ -16,8 +16,9 @@ export interface GizmoSnap extends SnapSteps {
 const PIXEL = 1 / 16;
 
 /**
- * Moving snaps to whole model pixels, rotating to 22.5 degrees. Shift makes the steps a quarter as big
- * (a quarter pixel, 5.625 degrees), Ctrl a tenth (a tenth of a pixel, 2.25 degrees); Ctrl wins over Shift.
+ * Moving snaps to `base.minecraftSnapMove` model pixels (default 1), rotating to `base.minecraftSnapRotate` degrees
+ * (default 22.5). The fine-snapping keys (Shift, Ctrl by default) make the steps a quarter and a tenth as big
+ * (a quarter pixel and 5.625 degrees, a tenth of a pixel and 2.25 degrees by default); the tenth wins over the quarter.
  */
 export function snapSteps(shift: boolean, ctrl: boolean, base: MinecraftSnapSettings = minecraftSnapDefaults): SnapSteps {
   const factor = ctrl ? 0.1 : shift ? 0.25 : 1;

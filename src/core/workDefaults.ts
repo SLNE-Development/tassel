@@ -22,7 +22,7 @@ export const bakeSampleCounts = [16, 32, 64, 128, 256] as const;
 /** The 3D paint workspace, the pixel editor, the UV editor and the texture library. */
 export const texturePreferenceFields = {
   paintBrushSize: z.number().int().min(1).max(1024).default(32).describe('Diameter in texture pixels the 3D paint brush starts with.'),
-  paintOpacity: z.number().min(0.01).max(1).default(1).describe('Opacity the 3D paint brush starts with (1 = opaque).'),
+  paintOpacity: z.number().min(0.05).max(1).default(1).describe('Opacity the 3D paint brush starts with (1 = opaque).'),
   paintHardness: z.number().min(0).max(1).default(0.8).describe('Hardness of the edge of the 3D paint brush (1 = hard, 0 = fully soft).'),
   paintColor: z
     .string()
@@ -41,13 +41,15 @@ export const texturePreferenceFields = {
   libraryThumbSize: z.enum(libraryThumbSizes).default('medium').describe('Size of the thumbnails in the texture library panel: "small", "medium" or "large".'),
 };
 
-/** Render settings a NEW document starts with, and the bake dialog. */
+const NEW_DOC_NOTE = 'Not applied to the first document at start, to the one that replaces the last closed tab, or to document_new over MCP.';
+
+/** Render settings of documents made with the New model dialog, and the bake dialog. */
 export const renderPreferenceFields = {
-  renderWidth: z.number().int().min(16).max(MAX_RENDER_SIZE).default(1280).describe('Image width in pixels of the render settings of a new document (made in the editor).'),
-  renderHeight: z.number().int().min(16).max(MAX_RENDER_SIZE).default(720).describe('Image height in pixels of the render settings of a new document (made in the editor).'),
-  renderSamples: z.number().int().min(1).max(100000).default(128).describe('Samples per pixel of the render settings of a new document (made in the editor).'),
-  renderEnvironment: z.enum(environmentPresets).default('outdoor').describe('Environment preset of the render settings of a new document (made in the editor); the sun follows the preset.'),
-  renderFormat: z.enum(renderFormats).default('png').describe('Image format of the render settings of a new document (made in the editor).'),
+  renderWidth: z.number().int().min(16).max(MAX_RENDER_SIZE).default(1280).describe(`Image width in pixels of the render settings of documents made with the New model dialog. ${NEW_DOC_NOTE}`),
+  renderHeight: z.number().int().min(16).max(MAX_RENDER_SIZE).default(720).describe(`Image height in pixels of the render settings of documents made with the New model dialog. ${NEW_DOC_NOTE}`),
+  renderSamples: z.number().int().min(1).max(100000).default(128).describe(`Samples per pixel of the render settings of documents made with the New model dialog. ${NEW_DOC_NOTE}`),
+  renderEnvironment: z.enum(environmentPresets).default('outdoor').describe(`Environment preset of the render settings of documents made with the New model dialog; the sun follows the preset. ${NEW_DOC_NOTE}`),
+  renderFormat: z.enum(renderFormats).default('png').describe(`Image format of the render settings of documents made with the New model dialog. ${NEW_DOC_NOTE}`),
   bakeSize: oneOf(bakeSizes).default(1024).describe('Edge length in pixels the bake dialog starts with (256 to 4096).'),
   bakeSamples: oneOf(bakeSampleCounts).default(64).describe('Samples per texel the bake dialog starts with for ambient occlusion (16 to 256).'),
 };
@@ -56,6 +58,6 @@ export const renderPreferenceFields = {
 export const minecraftPreferenceFields = {
   newModelTextureWidth: z.number().int().min(1).max(4096).default(16).describe('Texture width (UV size) the new-model dialog offers for Minecraft Java models.'),
   newModelTextureHeight: z.number().int().min(1).max(4096).default(16).describe('Texture height (UV size) the new-model dialog offers for Minecraft Java models.'),
-  minecraftSnapMove: z.number().min(0.01).max(16).default(1).describe('Step of the move gizmo in Minecraft documents, in model pixels (Shift: a quarter of it, Ctrl: a tenth).'),
-  minecraftSnapRotate: z.number().min(0.5).max(90).default(22.5).describe('Step of the rotate gizmo in Minecraft documents, in degrees (Shift: a quarter of it, Ctrl: a tenth).'),
+  minecraftSnapMove: z.number().min(0.01).max(16).default(1).describe('Step of the move gizmo in Minecraft documents, in model pixels (with the fine-snapping hold keys, Shift / Ctrl by default: a quarter / a tenth of it).'),
+  minecraftSnapRotate: z.number().min(0.5).max(90).default(22.5).describe('Step of the rotate gizmo in Minecraft documents, in degrees (with the fine-snapping hold keys, Shift / Ctrl by default: a quarter / a tenth of it).'),
 };

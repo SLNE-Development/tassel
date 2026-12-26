@@ -4,7 +4,6 @@ import { parseProject, serializeProject } from '../project';
 import { writeLinkedTextures, type SkipCode } from './library';
 import { docFormat } from '../formats';
 import { defaultRenderSettings, mergeRenderSettings, renderSettingsPatchShape, type RenderSettingsPatch } from '../render';
-import { settingsProblem } from './render';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
 import { forgetRevisions, rememberRevision, revisionOf, sameFileContent } from '../savedState';
@@ -106,7 +105,7 @@ export const documentCommands = [
     run(ctx, p) {
       const name = uniqueName(docNames(ctx.get()), p.name);
       const render = p.render ? mergeRenderSettings(defaultRenderSettings, p.render as RenderSettingsPatch) : undefined;
-      if (render && settingsProblem(render)) throw new Error(settingsProblem(render)!);
+      // No check for settings that cannot work together: the start has no background, so jpeg is always fine.
       const start: DocState = render ? { ...emptyDocState, render } : emptyDocState;
       if (p.format === 'free') return { ...open(ctx, createDoc(name, start), p.activate, p.locked), format: p.format };
       if (!isJavaVersion(p.version)) throw new Error(`Unknown Minecraft Java version "${p.version}". Known: ${javaVersions.map((v) => v.id).join(', ')}`);

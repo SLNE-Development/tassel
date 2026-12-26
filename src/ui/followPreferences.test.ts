@@ -44,7 +44,12 @@ describe('tools that start from a setting', () => {
   it('take over the value at the moment they start following', () => {
     set({ paintBrushSize: 77 });
     const store = create<{ size: number }>(() => ({ size: 1 }));
-    followPreferences(store, { size: (p) => p.paintBrushSize });
+    const stop = followPreferences(store, { size: (p) => p.paintBrushSize });
     expect(store.getState().size).toBe(77);
+    set({ paintBrushSize: 78 });
+    expect(store.getState().size).toBe(78);
+    stop();
+    set({ paintBrushSize: 79 });
+    expect(store.getState().size).toBe(78);
   });
 });

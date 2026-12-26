@@ -74,7 +74,8 @@ const localConsumers: Record<string, readonly string[]> = {
 const olderLocal = ['cloneFolder'];
 
 // The textures, rendering and Minecraft pages: the module that reads each field (behaviour is tested in
-// workDefaults.test.ts, renderDefaults.test.ts, snapping.test.ts, DisplayView.test.ts and the stores' own tests).
+// followPreferences.test.ts (the paint, pixel and UV stores), workDefaultsUse.test.ts (new model dialog, bake dialog, pixel grid,
+// thumbnails), renderDefaults.test.ts, snapping.test.ts and DisplayView.test.ts).
 const textureConsumers: Record<string, readonly string[]> = {
   paintBrushSize: ['src/ui/paint/paintStore.ts'],
   paintOpacity: ['src/ui/paint/paintStore.ts'],
@@ -98,8 +99,8 @@ const renderConsumers: Record<string, readonly string[]> = {
   renderSamples: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
   renderEnvironment: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
   renderFormat: ['src/ui/renderDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#newDocumentRender('],
-  bakeSize: ['src/ui/bake/BakeDialog.tsx'],
-  bakeSamples: ['src/ui/bake/BakeDialog.tsx'],
+  bakeSize: ['src/ui/bake/bakeStart.ts', 'src/ui/bake/BakeDialog.tsx#bakeStart('],
+  bakeSamples: ['src/ui/bake/bakeStart.ts', 'src/ui/bake/BakeDialog.tsx#bakeStart('],
 };
 
 const minecraftConsumers: Record<string, readonly string[]> = {
@@ -107,8 +108,8 @@ const minecraftConsumers: Record<string, readonly string[]> = {
   previewSkin: ['src/viewport/preview/controller.ts'],
   previewPlayer: ['src/viewport/preview/controller.ts'],
   previewCraftingTable: ['src/viewport/preview/controller.ts'],
-  newModelTextureWidth: ['src/ui/minecraft/NewDocDialog.tsx'],
-  newModelTextureHeight: ['src/ui/minecraft/NewDocDialog.tsx'],
+  newModelTextureWidth: ['src/ui/minecraft/newDocDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#initialJava('],
+  newModelTextureHeight: ['src/ui/minecraft/newDocDefaults.ts', 'src/ui/minecraft/NewDocDialog.tsx#initialJava('],
   minecraftSnapMove: ['src/viewport/snapping.ts', 'src/viewport/engine.ts#gizmoSnap('],
   minecraftSnapRotate: ['src/viewport/snapping.ts', 'src/viewport/engine.ts#gizmoSnap('],
   displaySlot: ['src/viewport/display/DisplayView.ts', 'src/ui/display/DisplayPanel.tsx'],

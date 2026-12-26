@@ -2,9 +2,9 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Box, Shapes, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { execute, useApp } from '../../app/store';
-import type { Preferences } from '../../core/preferences';
-import { DEFAULT_VERSION, javaVersions } from '../../core/minecraft/versions';
+import { javaVersions } from '../../core/minecraft/versions';
 import { newDocumentRender } from '../renderDefaults';
+import { initialJava } from './newDocDefaults';
 import type { DocFormat } from '../../core/types';
 import { useT } from '../../i18n';
 import { PickMenu, Switch } from '../controls';
@@ -17,15 +17,6 @@ const parentSuggestions = ['block/block', 'block/cube', 'block/cube_all', 'block
 
 const inputClass =
   'h-7 w-full min-w-0 rounded-md bg-ink px-2 text-[calc(12.5px*var(--font-scale))] text-text ring-1 ring-line outline-none ring-inset hover:ring-line-strong focus:ring-accent';
-
-/** The settings a new Minecraft Java document starts with; also what the dialog resets to. */
-export const initialJava = (preferences: Preferences) => ({
-  fileName: '',
-  parent: '',
-  ambientOcclusion: true,
-  textureSize: [preferences.newModelTextureWidth, preferences.newModelTextureHeight] as [number, number],
-  version: DEFAULT_VERSION,
-});
 
 function FormatCard({ icon, title, description, selected, onSelect }: { icon: ReactNode; title: string; description: string; selected: boolean; onSelect(): void }) {
   return (

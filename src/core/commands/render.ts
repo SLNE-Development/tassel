@@ -35,7 +35,7 @@ function corners(b: Bounds): Vec3[] {
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** Settings that cannot work together, as a message for the caller; null if they are fine. */
-export function settingsProblem(settings: RenderSettings): string | null {
+function settingsProblem(settings: RenderSettings): string | null {
   if (settings.background.type === 'transparent' && settings.output.format === 'jpeg') {
     return 'A transparent background needs an image format with an alpha channel: use format "png" or "webp", or another background type.';
   }

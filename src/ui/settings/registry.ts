@@ -1109,7 +1109,7 @@ export const settings: readonly SettingDef[] = [
     keywords: 'display hand arm angle pose raised anzeige arm winkel haltung',
     store: 'preferences',
     field: 'displayHandAngle',
-    control: { type: 'slider', min: -90, max: 180, step: 1, unit: 'degrees' },
+    control: { type: 'slider', min: -90, max: 180, step: 0.5, unit: 'degrees' },
   },
   {
     id: 'displayHeadAngle',
@@ -1118,7 +1118,7 @@ export const settings: readonly SettingDef[] = [
     keywords: 'display head pitch angle tilt anzeige kopf neigung winkel',
     store: 'preferences',
     field: 'displayHeadAngle',
-    control: { type: 'slider', min: -90, max: 90, step: 1, unit: 'degrees' },
+    control: { type: 'slider', min: -90, max: 90, step: 0.5, unit: 'degrees' },
   },
   {
     id: 'displayFirstPerson',

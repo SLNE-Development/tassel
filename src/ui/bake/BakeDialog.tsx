@@ -11,6 +11,7 @@ import { Segmented, Switch } from '../controls';
 import { useLengthUnit } from '../numberFormat';
 import { ScrubField } from '../ScrubField';
 import { notifyError } from '../toast';
+import { bakeStart } from './bakeStart';
 import { useBakeDialog } from './bakeStore';
 
 type BakeType = 'normal' | 'ao';
@@ -92,8 +93,9 @@ function BakeBody({ targetId }: { targetId: string }) {
   // Both lists start with the other selected objects: the usual way to say "bake these onto that".
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(state.selection.filter((id) => id !== targetId)));
   // The size and the samples start from the settings (bakeSize, bakeSamples).
-  const [size, setSize] = useState<number>(() => useApp.getState().preferences.bakeSize);
-  const [samples, setSamples] = useState<number>(() => useApp.getState().preferences.bakeSamples);
+  const [start] = useState(() => bakeStart(useApp.getState().preferences));
+  const [size, setSize] = useState<number>(start.size);
+  const [samples, setSamples] = useState<number>(start.samples);
   /** Ray lengths the user set; null follows the default, which depends on the objects. */
   const [maxDistance, setMaxDistance] = useState<number | null>(null);
   const [aoDistance, setAoDistance] = useState<number | null>(null);

@@ -6,8 +6,8 @@ import type { Preferences } from '../core/preferences';
 
 type Readers<S> = { readonly [K in keyof S]?: (preferences: Preferences) => S[K] };
 
-/** `store` takes the value of each field from the preferences now, and again whenever that preference changes. */
-export function followPreferences<S>(store: { setState(changes: Partial<S>): void }, readers: Readers<S>): void {
+/** `store` takes the value of each field from the preferences now, and again whenever that preference changes. Returns the unsubscribe. */
+export function followPreferences<S>(store: { setState(changes: Partial<S>): void }, readers: Readers<S>): () => void {
   const entries = Object.entries(readers) as [keyof S, (preferences: Preferences) => S[keyof S]][];
   const apply = (preferences: Preferences, previous?: Preferences) => {
     const changes: Partial<S> = {};
@@ -21,7 +21,7 @@ export function followPreferences<S>(store: { setState(changes: Partial<S>): voi
     if (any) store.setState(changes);
   };
   apply(useApp.getState().preferences);
-  useApp.subscribe((app, previous) => {
+  return useApp.subscribe((app, previous) => {
     if (app.preferences !== previous.preferences) apply(app.preferences, previous.preferences);
   });
 }

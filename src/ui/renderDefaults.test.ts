@@ -35,7 +35,7 @@ describe('the render settings of a new document', () => {
     expect(renderSettingsOf(stateOf(plain.id))).toBe(defaultRenderSettings);
   });
 
-  it('refuse a start that cannot work', async () => {
+  it('take a format without alpha (the start has no transparent background) and refuse sizes out of range', async () => {
     const t = testApp();
     await expect(t.run('document.new', { render: { output: { format: 'jpeg' } } })).resolves.toBeDefined();
     await expect(t.run('document.new', { render: { output: { width: 8 } } })).rejects.toThrow();
