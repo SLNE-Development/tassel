@@ -5,6 +5,7 @@ mod files;
 mod fonts;
 mod git;
 mod jobs;
+mod mac_menu;
 mod mcassets;
 mod mcp;
 mod model_files;
@@ -36,7 +37,11 @@ pub fn run() {
   let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default());
   let startup_files = updater::StartupFiles::default();
   startup_files.add(started_with(startup));
-  tauri::Builder::default()
+  let builder = tauri::Builder::default();
+  // Tauri's default menu ends the app on Cmd+Q without asking the window (`mac_menu.rs`).
+  #[cfg(target_os = "macos")]
+  let builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::handle);
+  builder
     // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
     .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
       updater::open_files(app, started_with(updater::file_arguments(&args, std::path::Path::new(&cwd))));
@@ -130,7 +135,8 @@ pub fn run() {
       workspace::git_branches,
       workspace::git_switch_branch,
       workspace::git_commit,
-      workspace::git_pull,
+      workspace::git_fetch,
+      workspace::git_pull_apply,
       workspace::git_push,
       workspace::github_account,
       workspace::github_set_client_id,

@@ -15,6 +15,14 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 const { cancelCall, handleCall } = await import('./mcp');
 
+/** A 1 x 1 PNG whose header says 16 x 16: commands refuse a baked image of another size than the texture's. */
+function bakedImage(): string {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  bytes.writeUInt32BE(16, 16);
+  bytes.writeUInt32BE(16, 20);
+  return bytes.toString('base64');
+}
+
 const active = () => Object.keys(useAgentActivity.getState().lastCall);
 const call = async (command: string, params?: unknown) => {
   await handleCall({ requestId: 'r', command, params });
@@ -87,7 +95,7 @@ describe('MCP calls and the activity per document', () => {
       bake: () =>
         new Promise((resolve) => {
           started();
-          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
         }),
     };
     try {
@@ -118,7 +126,7 @@ describe('MCP calls and the activity per document', () => {
       bake: () =>
         new Promise((resolve) => {
           started();
-          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
         }),
     };
     try {

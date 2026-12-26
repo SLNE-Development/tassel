@@ -65,7 +65,9 @@ file tools over export_file / import_file / texture_get, which pass whole files 
 Team projects: project_list shows the project folders (git repositories, e.g. one per Minecraft server); \
 project_files lists their model files, project_open / project_save open and save .tessel documents by a path \
 relative to the project, and git_status, git_commit, git_pull, git_push, git_branches and git_switch_branch share \
-the work with the team through the GitHub account signed in to Tessel.";
+the work with the team through the GitHub account signed in to Tessel. git_pull and git_switch_branch change \
+files under open documents: they refuse while one has unsaved changes, and their result lists the documents that \
+were reloaded (under a new id) or detached from their file.";
 
 pub fn url() -> String {
   format!("http://127.0.0.1:{PORT}{PATH}")

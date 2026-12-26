@@ -44,16 +44,23 @@ beforeEach(() => {
   files.set(FILE, ROCK);
 });
 
-/** A document with a layered linked texture, and the notifier listening. */
+/** A document with a layered linked texture; `notified` tells which toasts the notices of a refresh raise. */
 async function load() {
   const { useProjects } = await import('../ui/projects/projectsStore');
   useProjects.setState({ projects: [{ id: 'p', name: 'P', path: 'C:/p', exists: true, remote: null, isRepo: false, branch: null }], activeId: 'p' });
   const { execute, services, useApp } = await import('../app/store');
-  const { textureLibrary, onOutdatedMark } = await import('./service');
-  const { outdatedNotifier } = await import('./watch');
+  const { textureLibrary } = await import('./service');
+  const { notifySync } = await import('./watch');
+  const { toastManager } = await import('../ui/toast');
   services.textureLibrary = textureLibrary;
-  const notify = vi.fn();
-  onOutdatedMark(outdatedNotifier(notify));
+  /** Runs a refresh and returns the toasts its notices raised. */
+  const notified = async (): Promise<{ id: string; timeout: number }[]> => {
+    const toasts: { id: string; timeout: number }[] = [];
+    const stop = toastManager[' subscribe']((event) => toasts.push(event.options as { id: string; timeout: number }));
+    notifySync((await execute('library.refresh', {})) as Parameters<typeof notifySync>[0]);
+    stop();
+    return toasts;
+  };
   await execute('document.new', { format: 'minecraft_java' });
   const { id } = (await execute('texture.add_from_library', { location: 'ns:block/rock' })) as { id: string };
   const docId = useApp.getState().activeDocId;
@@ -68,7 +75,7 @@ async function load() {
     await new Promise((done) => setTimeout(done));
     await execute('document.list');
   };
-  return { execute, notify, settled, id, docId, useApp, textureLibrary };
+  return { execute, notified, settled, id, docId, useApp, textureLibrary };
 }
 
 describe('syncing a newly opened document', () => {
@@ -103,28 +110,26 @@ describe('syncing a newly opened document', () => {
 
 describe('telling about kept textures', () => {
   it('tells once, not again on a later refresh', async () => {
-    const { execute, notify, settled, textureLibrary } = await load();
+    const { notified, textureLibrary } = await load();
     files.set(FILE, ROCK_V2);
-    await execute('library.refresh', {});
-    await settled();
-    await execute('library.refresh', {});
-    await settled();
-    expect(notify.mock.calls).toEqual([[['ns:block/rock']]]);
-    expect(textureLibrary.baseline('ns:block/rock')).toBe(ROCK_V2);
+    expect(await notified()).toEqual([expect.objectContaining({ timeout: 0 })]);
+    expect(await notified()).toEqual([]);
+    expect(textureLibrary.memory.latest('ns:block/rock')).toBe(ROCK_V2);
+    // The file changes again: a new content, a new notice.
+    files.set(FILE, png(3));
+    expect(await notified()).toHaveLength(1);
   });
 
   it('says nothing when the same command gives the texture the new image', async () => {
-    const { execute, notify, settled, id, docId, useApp } = await load();
+    const { execute, notified, id, docId, useApp } = await load();
     await execute('library.import', { name: 'rock', namespace: 'ns', folder: 'block', data: ROCK_V2, overwrite: true, link: id });
-    await settled();
     expect(useApp.getState().docs[docId].state.textures[id].data).toBe(ROCK_V2);
-    expect(notify).not.toHaveBeenCalled();
+    expect(await notified()).toEqual([]);
   });
 
   it('tells after an import over the file from anywhere else', async () => {
-    const { execute, notify, settled } = await load();
+    const { execute, notified } = await load();
     await execute('library.import', { name: 'rock', namespace: 'ns', folder: 'block', data: ROCK_V2, overwrite: true });
-    await settled();
-    expect(notify).toHaveBeenCalledTimes(1);
+    expect(await notified()).toHaveLength(1);
   });
 });
