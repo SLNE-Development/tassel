@@ -928,14 +928,14 @@ function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly 
   const refusals: string[] = [];
   if (problems.closed.length > 0) {
     refusals.push(
-      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part is' : 'parts are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
+      `${problems.closed.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.closed.length === 1 ? 'is' : 'are'} closed (no boundary), e.g. the part with face ${problems.closed[0].face}. ` +
         'Mark seams (mesh.mark_seam, or uv.seams_from_islands after a box or smart unwrap) so that every part can be laid flat.',
     );
   }
   if (problems.handles.length > 0) {
     const [first] = problems.handles;
     refusals.push(
-      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part has' : 'parts have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
+      `${problems.handles.length} of ${parts.length} ${parts.length === 1 ? 'part' : 'parts'} ${problems.handles.length === 1 ? 'has' : 'have'} handles, e.g. the part with face ${first.face} has ${first.count} handle${first.count === 1 ? '' : 's'}: add a seam across each handle.`,
     );
   }
   if (refusals.length > 0) throw new Error(`The conformal unwrap needs seams. ${refusals.join(' ')}`);
@@ -946,7 +946,10 @@ function lscmCharts(mesh: PolyMesh, uvs: (readonly number[])[], faces: readonly 
       `The part with face ${hole.face} has ${hole.count === 1 ? 'a hole' : `${hole.count} holes`} (fine for a flat piece; for a tube, add a lengthwise seam to unroll it).`,
     );
   }
-  if (problems.holes.length > MAX_NOTES) stats.notes.push(`${problems.holes.length - MAX_NOTES} more parts have holes.`);
+  if (problems.holes.length > MAX_NOTES) {
+    const more = problems.holes.length - MAX_NOTES;
+    stats.notes.push(`${more} more ${more === 1 ? 'part has' : 'parts have'} holes.`);
+  }
 
   let turn: ReturnType<typeof chartTurner> | undefined;
   for (const part of parts) {

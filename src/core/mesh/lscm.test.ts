@@ -125,6 +125,26 @@ function planarGrid(size: number, jitter: number, tilt = true): PolyMesh {
   return { positions, faces };
 }
 
+/** The meshes side by side in one mesh (vertex numbers shifted; seams and positions kept; moved 100 apart along x so they stay apart). */
+function joined(meshes: readonly PolyMesh[]): PolyMesh {
+  const positions: number[] = [];
+  const faces: number[][] = [];
+  const seams: Edge[] = [];
+  meshes.forEach((mesh, k) => {
+    const offset = positions.length / 3;
+    for (let v = 0; v < mesh.positions.length; v += 3) positions.push(mesh.positions[v] + 100 * k, mesh.positions[v + 1], mesh.positions[v + 2]);
+    for (const face of mesh.faces) faces.push(face.map((v) => v + offset));
+    for (const [a, b] of mesh.seams ?? []) seams.push(makeEdge(a + offset, b + offset));
+  });
+  return seams.length > 0 ? { positions, faces, seams } : { positions, faces };
+}
+
+/** An 8 x 8 grid with one quad cut out of its middle: a disc with one hole (allowed, with a note). */
+function holedGrid(): PolyMesh {
+  const grid = planarGrid(8, 0, false);
+  return { positions: grid.positions, faces: grid.faces.filter((_, f) => f !== 32 && f !== 33) };
+}
+
 /** Edges of a spanning tree of the vertices, seen from vertex 0 in index order: cutting along it opens a closed sphere into a disc. */
 function spanningTree(mesh: PolyMesh): [number, number][] {
   const neighbours = new Map<number, Set<number>>();
@@ -327,12 +347,32 @@ describe('disc check', () => {
       positions: [...sphere.positions, ...grid.positions],
       faces: [...sphere.faces, ...grid.faces.map((face) => face.map((v) => v + offset))],
     };
-    expect(() => unwrap(mesh, { method: 'lscm' })).toThrow(/1 of 2 parts are closed/);
+    expect(() => unwrap(mesh, { method: 'lscm' })).toThrow(/1 of 2 parts is closed/);
     // Limited to the grid it works.
     const only = unwrap(mesh, { method: 'lscm', faces: grid.faces.map((_, f) => f + sphere.faces.length) });
     expect(only.parts).toBe(1);
     // The sphere faces were not touched (no UVs: 0, 0).
     expect(only.mesh.uvs![0].every((x) => x === 0)).toBe(true);
+  });
+
+  it('words "is / are" and "has / have" by the number of parts with the problem, not by the number of parts', () => {
+    const sphere = createPrimitive('ico_sphere', { subdivisions: 0 });
+    const grid = planarGrid(3, 0, false);
+    const torus = createPrimitive('torus', { segments: 12, minorSegments: 6 });
+    const slit = withSeamEdges(torus, Array.from({ length: 5 }, (_, k) => [k, (k + 1) % 6] as [number, number]));
+    expect(() => unwrap(joined([sphere, sphere, grid]), { method: 'lscm' })).toThrow(/2 of 3 parts are closed/);
+    expect(() => unwrap(joined([sphere, grid, grid]), { method: 'lscm' })).toThrow(/1 of 3 parts is closed/);
+    expect(() => unwrap(joined([slit, slit, grid]), { method: 'lscm' })).toThrow(/2 of 3 parts have handles, e\.g\. the part with face 0 has 1 handle:/);
+    expect(() => unwrap(joined([slit, grid, grid]), { method: 'lscm' })).toThrow(/1 of 3 parts has handles/);
+  });
+
+  it('says "1 more part has holes" for one, "2 more parts have holes" for two (after three notes)', () => {
+    const [four, five] = [joined(Array.from({ length: 4 }, holedGrid)), joined(Array.from({ length: 5 }, holedGrid))];
+    const [one, two] = [unwrap(four, { method: 'lscm' }).notes!, unwrap(five, { method: 'lscm' }).notes!];
+    expect(one).toHaveLength(4);
+    expect(one[3]).toBe('1 more part has holes.');
+    expect(two).toHaveLength(4);
+    expect(two[3]).toBe('2 more parts have holes.');
   });
 });
 
