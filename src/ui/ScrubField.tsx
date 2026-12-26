@@ -53,6 +53,7 @@ export function ScrubField({
   integer = false,
   wide = false,
   disabled = false,
+  describedBy,
   onCommit,
   onScrub,
   onScrubEnd,
@@ -71,6 +72,8 @@ export function ScrubField({
   wide?: boolean;
   /** Shows the value but takes no input and no scrub. */
   disabled?: boolean;
+  /** Id of the element that explains the field (why it is disabled). */
+  describedBy?: string;
   onCommit(value: number): void;
   /** Live value while scrubbing. */
   onScrub?(value: number): void;
@@ -92,7 +95,7 @@ export function ScrubField({
 
   const commit = (text: string | null) => {
     setDraft(null);
-    if (text === null) return;
+    if (disabled || text === null) return;
     const parsed = parse(text);
     if (parsed === null) return;
     const next = fit(parsed);
@@ -100,7 +103,7 @@ export function ScrubField({
   };
 
   const onPointerDown = (e: PointerEvent<HTMLSpanElement>) => {
-    if (e.button !== 0) return;
+    if (disabled || e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     scrub.current = { x: e.clientX, start: value, current: value, moved: false, docId: useApp.getState().activeDocId };
@@ -109,7 +112,7 @@ export function ScrubField({
   const onPointerMove = (e: PointerEvent<HTMLSpanElement>) => {
     const s = scrub.current;
     // After a tab switch the field shows another document: the drag is not for that one.
-    if (!s || s.docId !== useApp.getState().activeDocId) return;
+    if (disabled || !s || s.docId !== useApp.getState().activeDocId) return;
     const dx = e.clientX - s.x;
     if (!s.moved && Math.abs(dx) < 3) return;
     s.moved = true;
@@ -123,7 +126,7 @@ export function ScrubField({
   const onPointerUp = () => {
     const s = scrub.current;
     scrub.current = null;
-    if (!s) return;
+    if (disabled || !s) return;
     scrubbed.current = s.moved;
     if (!s.moved) inputRef.current?.select();
     else if (onScrub) {
@@ -161,6 +164,7 @@ export function ScrubField({
         ref={inputRef}
         aria-label={ariaLabel}
         disabled={disabled}
+        aria-describedby={describedBy}
         inputMode="decimal"
         spellCheck={false}
         autoComplete="off"

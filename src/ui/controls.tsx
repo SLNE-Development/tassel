@@ -5,7 +5,20 @@ import { useT } from '../i18n';
 import { itemClass, popupClass } from './menu';
 
 /** Small on/off switch. */
-export function Switch({ checked, label, disabled = false, onChange }: { checked: boolean; label: string; disabled?: boolean; onChange(checked: boolean): void }) {
+export function Switch({
+  checked,
+  label,
+  disabled = false,
+  describedBy,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  disabled?: boolean;
+  /** Id of the element that explains the switch (why it is disabled). */
+  describedBy?: string;
+  onChange(checked: boolean): void;
+}) {
   return (
     <button
       type="button"
@@ -13,8 +26,9 @@ export function Switch({ checked, label, disabled = false, onChange }: { checked
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
+      aria-describedby={describedBy}
       className={`relative h-4 w-7 shrink-0 rounded-full ring-1 ring-inset disabled:opacity-50 ${checked ? 'bg-accent ring-accent' : `bg-ink ring-line-strong ${disabled ? '' : 'hover:ring-faint'}`}`}
-      onClick={() => onChange(!checked)}
+      onClick={() => !disabled && onChange(!checked)}
     >
       <span aria-hidden className={`absolute top-0.5 size-3 rounded-full transition-[left] duration-100 ${checked ? 'left-3.5 bg-accent-ink' : 'left-0.5 bg-dim'}`} />
     </button>

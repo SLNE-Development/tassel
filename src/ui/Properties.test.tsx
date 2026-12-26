@@ -144,6 +144,30 @@ describe('shading controls', () => {
     for (const s of switches) expect(disabled(s)).toBe(true);
     expect(disabled(elements(shown, 'input')[0])).toBe(true);
     expect(shown.textContent).toContain('The asset decides the shading');
+    // The hint is linked to every disabled control.
+    const hint = elements(shown, 'p').find((p) => p.textContent.includes('The asset decides'))!;
+    for (const s of switches) expect(s.getAttribute('aria-describedby')).toBe(hint.getAttribute('id'));
+    expect(elements(shown, 'input')[0].getAttribute('aria-describedby')).toBe(hint.getAttribute('id'));
+
+    // Using them anyway (the test DOM calls handlers of disabled elements) sends no command.
+    const sent: string[] = [];
+    store.setJobWrapper((cmd) => {
+      sent.push(cmd);
+      return null;
+    });
+    for (const s of switches) await click(s);
+    const label = elements(shown, 'span').find((s) => s.textContent === 'Angle °')!;
+    await act(async () => fire(label, 'onPointerDown', { button: 0, clientX: 0, pointerId: 1, currentTarget: { setPointerCapture: () => {} } }));
+    await act(async () => fire(label, 'onPointerMove', { clientX: 40 }));
+    dom.pointer('pointerup');
+    await act(async () => fire(label, 'onPointerUp'));
+    const input = elements(shown, 'input')[0];
+    await act(async () => fire(input, 'onChange', { currentTarget: { value: '90' } }));
+    await act(async () => fire(input, 'onBlur'));
+    await settle();
+    store.setJobWrapper(null);
+    expect(sent.filter((c) => c === 'scene.set_smooth')).toEqual([]);
+    expect(object(placed)).toMatchObject({ smooth: true, autoSmooth: 30, weightedNormals: true });
   });
 
   it('shows no asset hint and enabled controls on an ordinary object', async () => {

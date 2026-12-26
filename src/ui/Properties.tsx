@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
@@ -182,6 +182,8 @@ export function ShadingControls({ id }: { id: string }) {
   const weighted = useApp((s) => selectDocState(s).objects[id]?.weightedNormals ?? false);
   // A placed asset takes its shading from the asset (and scene.set_smooth refuses it): show it, but do not offer to edit it.
   const placed = useApp((s) => selectDocState(s).objects[id]?.asset !== undefined);
+  const hintId = useId();
+  const describedBy = placed ? hintId : undefined;
   const live = useLiveEdit();
   const t = useT();
   const set = (params: { smooth?: boolean; autoSmooth?: number | null; weightedNormals?: boolean }) => ({ ids: [id], ...params });
@@ -190,9 +192,13 @@ export function ShadingControls({ id }: { id: string }) {
     <div className="mt-2.5 flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <span className={label}>{t.properties.smooth}</span>
-        <Switch label={t.properties.smooth} checked={smooth} disabled={placed} onChange={(next) => void dispatch('scene.set_smooth', set({ smooth: next }))} />
+        <Switch label={t.properties.smooth} checked={smooth} disabled={placed} describedBy={describedBy} onChange={(next) => void dispatch('scene.set_smooth', set({ smooth: next }))} />
       </div>
-      {placed && <p className="text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">{t.properties.shadingFromAsset}</p>}
+      {placed && (
+        <p id={hintId} className="text-[calc(12px*var(--font-scale))] leading-relaxed text-faint">
+          {t.properties.shadingFromAsset}
+        </p>
+      )}
       {smooth && (
         <>
           <div className="flex items-center justify-between">
@@ -201,6 +207,7 @@ export function ShadingControls({ id }: { id: string }) {
               label={t.properties.autoSmooth}
               checked={autoSmooth !== undefined}
               disabled={placed}
+              describedBy={describedBy}
               onChange={(next) => void dispatch('scene.set_smooth', set({ autoSmooth: next ? DEFAULT_AUTO_SMOOTH : null }))}
             />
           </div>
@@ -212,6 +219,7 @@ export function ShadingControls({ id }: { id: string }) {
               label={`${t.properties.autoSmoothAngle} °`}
               ariaLabel={t.properties.autoSmoothAngleLabel}
               disabled={placed}
+              describedBy={describedBy}
               color="var(--dim)"
               value={autoSmooth}
               step={1}
@@ -224,7 +232,7 @@ export function ShadingControls({ id }: { id: string }) {
           )}
           <div className="flex items-center justify-between">
             <span className={label}>{t.properties.weightedNormals}</span>
-            <Switch label={t.properties.weightedNormals} checked={weighted} disabled={placed} onChange={(next) => void dispatch('scene.set_smooth', set({ weightedNormals: next }))} />
+            <Switch label={t.properties.weightedNormals} checked={weighted} disabled={placed} describedBy={describedBy} onChange={(next) => void dispatch('scene.set_smooth', set({ weightedNormals: next }))} />
           </div>
         </>
       )}
