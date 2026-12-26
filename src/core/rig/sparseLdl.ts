@@ -77,7 +77,7 @@ export class Ldl {
   ) {}
 
   /** Factors `matrix` in the given elimination order. Throws when it is not positive definite or L would get too big. */
-  static factor(matrix: SymmetricMatrix, order: Int32Array, shouldCancel?: () => unknown): Ldl {
+  static factor(matrix: SymmetricMatrix, order: Int32Array, shouldCancel?: () => unknown, progress?: (share: number) => void, maxEntries = MAX_FACTOR_ENTRIES): Ldl {
     const n = matrix.diagonal.length;
     const { rowStart, column, value, diagonal } = matrix;
     const inverse = new Int32Array(n);
@@ -102,7 +102,7 @@ export class Ldl {
     const lp = new Int32Array(n + 1);
     for (let k = 0; k < n; k++) lp[k + 1] = lp[k] + count[k];
     const entries = lp[n];
-    if (entries > MAX_FACTOR_ENTRIES) throw new Error(`The mesh is too tangled for automatic weights (the factorisation would need ${entries} entries). Use skin.bind with "envelope" or a simpler mesh.`);
+    if (entries > maxEntries) throw new Error(`The mesh is too tangled for automatic weights (the factorisation would need ${entries} entries). Use skin.bind with "envelope" or a simpler mesh.`);
     const li = new Int32Array(entries);
     const lx = new Float64Array(entries);
     const lnz = new Int32Array(n);
@@ -111,7 +111,10 @@ export class Ldl {
     const pattern = new Int32Array(n);
     flag.fill(-1);
     for (let k = 0; k < n; k++) {
-      if ((k & 1023) === 0) shouldCancel?.();
+      if ((k & 1023) === 0) {
+        shouldCancel?.();
+        progress?.(k / n);
+      }
       y[k] = 0;
       let top = n;
       flag[k] = k;

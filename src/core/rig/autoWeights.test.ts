@@ -119,6 +119,29 @@ describe('computeAutoWeights', () => {
     expect(weightOf(weights, loose.length / 3 - 1, 'upper')).toBeGreaterThan(0.8);
   });
 
+  it('survives collapsed triangles: a T-junction corner and a sliver get nearest-bone weights, the rest is unchanged', () => {
+    const mesh = tube(path, 10, 8, 0.3);
+    const clean = computeAutoWeights({ positions: mesh.positions, triangles: mesh.triangles, bones });
+    const at = (v: number) => mesh.positions.slice(v * 3, v * 3 + 3);
+    const mid = at(0).map((c, a) => (c + at(8)[a]) / 2);
+    // A second corner nearly on another edge (not exactly collinear).
+    const near = at(1).map((c, a) => (c + at(9)[a]) / 2 + (a === 2 ? 1e-12 : 0));
+    const count = mesh.positions.length / 3;
+    const positions = [...mesh.positions, ...mid, ...near];
+    const triangles = [...mesh.triangles, 0, 8, count, 1, 9, count + 1];
+    const { weights, report } = computeAutoWeights({ positions, triangles, bones });
+    expect(report.looseVertices).toBe(2);
+    expect(report.islands).toBe(0);
+    expect(report.inaccurateSolves).toBe(0);
+    expect(report.maxResidual).toBeLessThan(1e-8);
+    for (const v of [count, count + 1]) {
+      expect(weights.vertices[v].length).toBeGreaterThan(0);
+      expect(weights.vertices[v].filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+    }
+    // The good vertices keep their weights.
+    for (let v = 0; v < count; v++) expect(weightOf(weights, v, 'upper')).toBeCloseTo(weightOf(clean.weights, v, 'upper'), 6);
+  });
+
   it('stops when cancelled', () => {
     const mesh = tube(path, 40, 16, 0.3);
     let polls = 0;

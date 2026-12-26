@@ -11,7 +11,7 @@ import type { MeshWeights, Vec3 } from '../types';
 import { dissectionOrder, Ldl } from './sparseLdl';
 import { packInfluences } from './weights';
 
-/** What the computation accepts: more would take too long to wait for (the target is 50,000 vertices with 100 bones in 15 s). */
+/** What the computation accepts: about 5 s and 5M factor entries at the limits (a closed blob), and memory is the real bound. */
 export const AUTO_WEIGHTS_LIMITS = { vertices: 100_000, bones: 256 } as const;
 
 /** The message of the error a cancelled computation throws. */
@@ -135,7 +135,9 @@ function buildLaplacian(m: number, triangles: Int32Array, positions: Float64Arra
     const cy = u[2] * v[0] - u[0] * v[2];
     const cz = u[0] * v[1] - u[1] * v[0];
     const twice = Math.hypot(cx, cy, cz);
-    if (!(twice > 1e-18)) continue;
+    // Slivers and collapsed triangles (a corner left on an edge by a T-junction) have no meaningful cotangents: relative to their size.
+    const longest = Math.max(u[0] ** 2 + u[1] ** 2 + u[2] ** 2, v[0] ** 2 + v[1] ** 2 + v[2] ** 2, (u[0] - v[0]) ** 2 + (u[1] - v[1]) ** 2 + (u[2] - v[2]) ** 2);
+    if (!(twice > 1e-10 * longest) || !(twice > 1e-30)) continue;
     for (let k = 0; k < 3; k++) {
       const a = e(k, (k + 1) % 3);
       const b = e(k, (k + 2) % 3);
@@ -359,11 +361,18 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
 
   // A piece is seen when any of its vertices sees a bone.
   const pieceSeen = new Uint8Array(m);
+  // A vertex only on collapsed triangles has no neighbours in the system: it cannot be solved, it takes the inverse-distance weights.
+  const degenerate = new Uint8Array(m);
+  for (let i = 0; i < m; i++) {
+    if (lap.degree[i] > 0 && lap.area[i] > 0) continue;
+    degenerate[i] = 1;
+    visible[i] = 0;
+  }
   for (let i = 0; i < m; i++) if (visible[i]) pieceSeen[find(i)] = 1;
   const active = new Uint8Array(m);
   let hiddenVertices = 0;
   for (let i = 0; i < m; i++) {
-    if (pieceSeen[find(i)]) {
+    if (pieceSeen[find(i)] && !degenerate[i]) {
       active[i] = 1;
       if (!visible[i]) hiddenVertices++;
     }
@@ -384,7 +393,7 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
   }
   progress(0.2, 'factorisation');
   const matrix = { rowStart: lap.rowStart, column: lap.column, value: lap.weight.map((w) => -w), diagonal: solver };
-  const factor = Ldl.factor(matrix, dissectionOrder(matrix, point, cancelled), cancelled);
+  const factor = Ldl.factor(matrix, dissectionOrder(matrix, point, cancelled), cancelled, (share) => progress(0.2 + 0.3 * share, 'factorisation'));
   progress(0.5, 'diffusion');
 
   // The vertices of every bone.
@@ -476,7 +485,7 @@ export function computeAutoWeights(input: AutoWeightsInput, options: AutoWeights
       // Nothing came out (numerically): the bone it is nearest to.
       vertices[v] = pairs.length > 0 ? packInfluences(pairs) : [slot(nearest[i]), 1];
     } else {
-      if (i >= 0) {
+      if (i >= 0 && !degenerate[i]) {
         fallbackVertices++;
         fallbackPieces.add(find(i));
       } else looseVertices++;
