@@ -4,6 +4,7 @@ import { MAX_CAMERA_ANGLES, previewPreferenceFields } from './preview';
 import { appearancePreferenceFields } from './appearance';
 import { defaultNavigationOwn, navigationOwnSchema, navigationPresets } from './navigation';
 import { lengthUnits } from './units';
+import { minecraftPreferenceFields, renderPreferenceFields, texturePreferenceFields } from './workDefaults';
 import { builtInThemeIds, CUSTOM_PREFIX, MAX_CUSTOM_THEMES, normaliseThemeChoice, themeSchema } from './themes';
 
 // App-wide preferences: not part of any document, not undoable, persisted between launches.
@@ -108,6 +109,10 @@ export const preferencesSchema = z.object({
   mergeDistance: z.number().min(0).max(10).default(0.0001).describe('Distance in meters below which the editor UI merges vertices ("Merge by distance").'),
   newObjectSize: z.number().min(0.01).max(100).default(2).describe('Size of objects added from the editor UI menu: the edge length of a cube or plane; other shapes scale with it (2 = default size). Free documents.'),
   newObjectSmooth: z.boolean().default(false).describe('Objects added from the editor UI menu start with smooth shading.'),
+  // Defaults of the paint, pixel, UV, library, render and bake tools and of Minecraft (src/core/workDefaults.ts).
+  ...texturePreferenceFields,
+  ...renderPreferenceFields,
+  ...minecraftPreferenceFields,
   // Viewport preview options and the Minecraft assets source (src/core/preview.ts).
   ...previewPreferenceFields,
   // Display workspace view options and display presets (src/core/minecraft/display.ts).

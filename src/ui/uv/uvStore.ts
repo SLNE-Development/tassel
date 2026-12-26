@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { selectDocState, useApp } from '../../app/store';
 import type { DocState, SceneObject } from '../../core/types';
+import { uvBackgrounds, type UvBackground } from '../../core/workDefaults';
+import { followPreferences } from '../followPreferences';
 
-export const uvBackgrounds = ['texture', 'checker', 'none'] as const;
-export type UvBackground = (typeof uvBackgrounds)[number];
+export { uvBackgrounds, type UvBackground };
 
 /** Transient state of the UV workspace. */
 export interface UvUiState {
@@ -30,6 +31,9 @@ export const useUvUi = create<UvUiState>(() => ({
   zoomRequests: { count: 0, direction: 1 },
   dropped: {},
 }));
+
+// The split and the background start from the settings (and follow them when they change).
+followPreferences(useUvUi, { split: (p) => p.uvSplit, background: (p) => p.uvBackground });
 
 let mountedViews = 0;
 

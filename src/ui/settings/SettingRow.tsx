@@ -144,10 +144,11 @@ function FontName({ label, value }: { label: string; value: string }) {
   );
 }
 
-function FolderField({ label, value, onChange }: { label: string; value: string; onChange(path: string): void }) {
+/** A path: typed, or chosen with the system dialog (a folder, or with `extensions` a file). */
+function FolderField({ label, value, extensions, onChange }: { label: string; value: string; extensions?: readonly string[]; onChange(path: string): void }) {
   const t = useT().settings;
   const choose = async () => {
-    const path = await open({ directory: true, multiple: false, title: label });
+    const path = await open(extensions ? { directory: false, multiple: false, title: label, filters: [{ name: label, extensions: [...extensions] }] } : { directory: true, multiple: false, title: label });
     if (typeof path === 'string') onChange(path);
   };
   return (
@@ -166,8 +167,8 @@ function FolderField({ label, value, onChange }: { label: string; value: string;
       {isTauri() && (
         <button
           type="button"
-          aria-label={t.chooseFolder}
-          title={t.chooseFolder}
+          aria-label={extensions ? t.chooseFile : t.chooseFolder}
+          title={extensions ? t.chooseFile : t.chooseFolder}
           className="flex size-7 shrink-0 items-center justify-center rounded-md bg-ink text-dim ring-1 ring-line ring-inset hover:text-text hover:ring-line-strong"
           onClick={() => void choose()}
         >
@@ -251,6 +252,8 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
       return <FontName label={label} value={value as string} />;
     case 'folder':
       return <FolderField label={label} value={value as string} onChange={write} />;
+    case 'file':
+      return <FolderField label={label} value={value as string} extensions={control.extensions} onChange={write} />;
     case 'recent': {
       const count = (value as readonly string[]).length;
       return (

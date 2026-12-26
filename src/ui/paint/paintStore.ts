@@ -4,6 +4,8 @@ import { execute, selectDocState, useApp } from '../../app/store';
 import { MAX_PAINT_SIZE } from '../../core/commands/paint';
 import { evaluateObject } from '../../core/modifiers/evaluate';
 import type { DocState, Material, PaintLayer, SceneObject, Texture, TextureSlot } from '../../core/types';
+import { paintTextureSizes } from '../../core/workDefaults';
+import { followPreferences } from '../followPreferences';
 
 export const paintTools = ['brush', 'eraser', 'picker'] as const;
 export type PaintTool = (typeof paintTools)[number];
@@ -15,7 +17,7 @@ export type PaintSlot = (typeof paintSlots)[number];
 /** Slots whose texture holds one value per pixel: painted in greys. */
 export const isScalarSlot = (slot: PaintSlot): boolean => slot !== 'baseColor' && slot !== 'emissive';
 
-export const textureSizes = [512, 1024, 2048, 4096] as const;
+export const textureSizes = paintTextureSizes;
 
 export const MIN_BRUSH = 1;
 export const MAX_BRUSH = 1024;
@@ -67,6 +69,15 @@ export const usePaint = create<PaintUiState>(() => ({
   heightTexture: {},
   hintSeen: hintSeen(),
 }));
+
+// The brush and the size of new textures start from the settings (and follow them when they change).
+followPreferences(usePaint, {
+  size: (p) => p.paintBrushSize,
+  opacity: (p) => p.paintOpacity,
+  hardness: (p) => p.paintHardness,
+  color: (p) => p.paintColor,
+  textureSize: (p) => p.paintTextureSize,
+});
 
 export function dismissHint(): void {
   try {

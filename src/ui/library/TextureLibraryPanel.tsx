@@ -20,8 +20,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { execute } from '../../app/store';
+import { execute, useApp } from '../../app/store';
 import { filterEntries, libraryTree, type LibraryEntry } from '../../core/textureLibrary';
+import { thumbColumns } from './thumbSize';
 import { useT } from '../../i18n';
 import { trashLibraryTexture } from '../../texlib';
 import { PanelHeader } from '../layout/PanelHeader';
@@ -301,6 +302,7 @@ export const dragLeft = (element: Pick<Node, 'contains'>, to: Node | null): bool
 /** The Textures library: resource-pack textures of the project, library folders and vanilla. */
 export function TextureLibraryPanel() {
   const t = useT().library;
+  const thumbSize = useApp((s) => s.preferences.libraryThumbSize);
   const scans = useLibraryScans();
   const source = useLibraryUi((s) => s.source);
   const namespace = useLibraryUi((s) => s.namespace);
@@ -420,7 +422,7 @@ export function TextureLibraryPanel() {
           <p className="px-1.5 py-2 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{all.length === 0 ? t.empty : t.noMatch}</p>
         ) : (
           <>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(3.6rem,1fr))] gap-0.5">
+            <div className="grid gap-0.5" style={{ gridTemplateColumns: thumbColumns(thumbSize) }}>
               {shown.slice(0, limit).map((entry) => (
                 <Tile key={`${entry.source}|${entry.file}`} entry={entry} shadowed={winners.get(entry.location) !== entry} />
               ))}
