@@ -49,14 +49,21 @@ function ActionButton({ label, onClick }: { label: string; onClick(): void }) {
   );
 }
 
-const Field = ({ width, children }: { width: string; children: ReactNode }) => <div className={`${width} shrink-0`}>{children}</div>;
+/** A control of the options bar at a fixed width in spacing steps ("w-30"), which grows with the text size. */
+const scaled = (width: string) => ({ width: `calc(var(--spacing) * ${Number(width.slice(2))} * var(--font-scale))` });
+
+const Field = ({ width, children }: { width: string; children: ReactNode }) => (
+  <div className="shrink-0" style={scaled(width)}>
+    {children}
+  </div>
+);
 
 function Size() {
   const size = usePixel((s) => s.size);
   const t = useT().pixel.panel;
   return (
     <Tip label={t.size} shortcut="[ ]">
-      <div className="w-25 shrink-0">
+      <div className="shrink-0" style={scaled('w-25')}>
         <ScrubField wide label={t.size} ariaLabel={t.size} color="var(--dim)" value={size} step={0.5} min={1} max={MAX_PIXEL_BRUSH} integer onCommit={setPixelSize} onScrub={setPixelSize} />
       </div>
     </Tip>
@@ -215,7 +222,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
             onChange={(value) => usePixel.setState({ shapeFilled: value === 'filled' })}
           />
           {!s.shapeFilled && (
-            <div className="w-32 shrink-0">
+            <div className="shrink-0" style={scaled('w-32')}>
               <ScrubField wide label={t.lineWidth} ariaLabel={t.lineWidth} color="var(--dim)" value={s.lineWidth} step={0.5} min={1} max={64} integer onCommit={(lineWidth) => usePixel.setState({ lineWidth })} onScrub={(lineWidth) => usePixel.setState({ lineWidth })} />
             </div>
           )}
