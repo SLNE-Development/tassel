@@ -10,11 +10,31 @@ export const LOCAL_KEY = 'tessel.local';
 export const parentModes = ['ask', 'show', 'merge', 'reference'] as const;
 export type ParentModeSetting = (typeof parentModes)[number];
 
+/** What Tessel shows when it starts without a file handed to it: an empty document, the new-model dialog, or the last project files. */
+export const startBehaviours = ['empty', 'newModel', 'recent'] as const;
+export type StartBehaviour = (typeof startBehaviours)[number];
+
+/** How many recently saved or opened project files are remembered. */
+export const MAX_RECENT_FILES = 10;
+/** How many of them "last documents" opens at start. */
+export const RECENT_AT_START = 3;
+
 export const localSchema = z.object({
   /** What to do with the parent of a Java model that is opened: ask each time, or the remembered answer. */
   parentMode: z.enum(parentModes).default('ask'),
   /** The folder the GitHub dialog clones into. */
   cloneFolder: z.string().max(4096).default(''),
+  /** Where the dialogs for opening and saving projects start ("" = the system's choice, or next to the project). */
+  projectsFolder: z.string().max(4096).default(''),
+  /** Where the export dialogs start. */
+  exportFolder: z.string().max(4096).default(''),
+  /** Where the dialogs for saving and choosing images start. */
+  imageFolder: z.string().max(4096).default(''),
+  startup: z.enum(startBehaviours).default('empty'),
+  /** Asks before the UI deletes objects. */
+  confirmDelete: z.boolean().default(false),
+  /** The project files saved or opened last, newest first. Not a setting: there is no row for it and a reset leaves it alone. */
+  recentFiles: z.array(z.string().max(4096)).max(MAX_RECENT_FILES).default([]),
 });
 export type LocalSettings = z.infer<typeof localSchema>;
 export type LocalField = keyof LocalSettings;
@@ -28,7 +48,10 @@ export const legacyKeys: Readonly<Partial<Record<LocalField, string>>> = {
 };
 
 /** Fields that hold a path of this machine: never exported. */
-export const pathFields: readonly LocalField[] = ['cloneFolder'];
+export const pathFields: readonly LocalField[] = ['cloneFolder', 'projectsFolder', 'exportFolder', 'imageFolder', 'recentFiles'];
+
+/** Fields that are not settings but remembered data: "reset all" leaves them. */
+export const dataFields: readonly LocalField[] = ['recentFiles'];
 
 function readKey(key: string): string | null {
   try {
@@ -75,8 +98,10 @@ function save(values: LocalSettings): void {
   const own: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(values)) {
     const legacy = legacyKeys[key as LocalField];
-    if (!legacy) own[key] = value;
-    else writeKey(legacy, value === defaultLocal[key as LocalField] ? null : String(value));
+    // Like the old keys, no entry means the default.
+    if (!legacy) {
+      if (JSON.stringify(value) !== JSON.stringify(defaultLocal[key as LocalField])) own[key] = value;
+    } else writeKey(legacy, value === defaultLocal[key as LocalField] ? null : String(value));
   }
   writeKey(LOCAL_KEY, JSON.stringify(own));
 }

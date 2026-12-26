@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { useApp } from '../../app/store';
 import { useT } from '../../i18n';
 import { shortcutLabel } from '../actions';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { useKeymap } from '../keymap';
 import { useDocFormat } from '../format';
 import { itemClass, popupClass } from '../menu';
@@ -402,6 +403,8 @@ function GroupDivider({ column, above, below, defs }: { column: Pick<DockColumn,
  */
 function TabStrip({ group, panels, active, onSlot }: { group: DockGroup; panels: readonly PanelDef[]; active: PanelDef; onSlot: (element: HTMLElement | null) => void }) {
   const t = useT();
+  // The close tooltips name the keys of the panels.
+  useKeymapChanges();
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number) => {
     const next = event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1 : null;
     if (next !== null) {

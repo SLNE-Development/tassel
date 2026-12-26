@@ -151,6 +151,27 @@ function valueOf(field: Field, draft: Draft | undefined): unknown {
 /** An empty or unreadable number stays text, so that the schema names it. */
 const toNumber = (text: string): number | string => (text.trim() !== '' && Number.isFinite(Number(text.replace(',', '.'))) ? Number(text.replace(',', '.')) : text);
 
+/** The draft that `valueOf` turns back into `value`, for opening saved values in the form. */
+function draftOf(field: Field, value: unknown): Draft | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (field.kind === 'object') return draftsOf(field.fields, value as Record<string, unknown>);
+  if (field.kind === 'list') return Array.isArray(value) ? value.map((item) => draftOf(field.item, item) ?? '') : [];
+  if (field.kind === 'vec3') return Array.isArray(value) ? value.map(String) : undefined;
+  if (field.kind === 'json') return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+/** The form's drafts for saved parameters (the opposite of `buildParams`). */
+export function draftsOf(fields: readonly Field[], params: Record<string, unknown>): Record<string, Draft> {
+  const drafts: Record<string, Draft> = {};
+  for (const field of fields) {
+    const draft = draftOf(field, params[field.name]);
+    if (draft !== undefined) drafts[field.name] = draft;
+  }
+  return drafts;
+}
+
 export function buildParams(fields: readonly Field[], drafts: Record<string, Draft>): Record<string, unknown> {
   const params: Record<string, unknown> = {};
   for (const field of fields) {

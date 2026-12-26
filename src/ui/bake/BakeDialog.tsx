@@ -7,6 +7,7 @@ import { evaluateObject } from '../../core/modifiers/evaluate';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { Segmented, Switch } from '../controls';
+import { useLengthUnit } from '../numberFormat';
 import { ScrubField } from '../ScrubField';
 import { notifyError } from '../toast';
 import { useBakeDialog } from './bakeStore';
@@ -81,6 +82,7 @@ function ObjectList({ label, ids, checked, disabled, onToggle }: { label: string
 
 function BakeBody({ targetId }: { targetId: string }) {
   const t = useT().bake;
+  const lengthUnit = useLengthUnit();
   const state = useApp(selectDocState);
   const target = state.objects[targetId];
   const progress = useBakeProgress((s) => s.progress);
@@ -199,9 +201,10 @@ function BakeBody({ targetId }: { targetId: string }) {
           )}
           <div className="w-28 shrink-0">
             <ScrubField
-              label="m"
+              label={lengthUnit}
               ariaLabel={type === 'normal' ? t.maxDistance : t.distance}
               color="var(--faint)"
+              length
               value={distance}
               step={Math.max(autoDistance, 0.001) / 100}
               min={0.0001}

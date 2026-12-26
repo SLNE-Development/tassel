@@ -4,9 +4,9 @@ import { memo } from 'react';
 import { selectDocState, useApp } from '../app/store';
 import { useT } from '../i18n';
 import { Viewport } from '../viewport/Viewport';
-import { shortcutLabel } from './actions';
 import { DocTabs } from './DocTabs';
 import { useDocFormat } from './format';
+import { HintParts } from './HintParts';
 import { DockBottom } from './layout/Dock';
 import { LastOpPanel } from './LastOpPanel';
 import { PaintHint, PaintOptions } from './paint/PaintOptions';
@@ -20,6 +20,7 @@ import { CuboidUvEditor } from './uv/CuboidUvEditor';
 import { UvEditor } from './uv/UvEditor';
 import { UvOverlays } from './uv/UvMenu';
 import { useUvUi } from './uv/uvStore';
+import { useShortcutLabel } from './useShortcutLabel';
 
 // Never re-rendered by UI state: it takes no props and its parent passes none.
 const ViewportHost = memo(function ViewportHost() {
@@ -30,22 +31,19 @@ const ViewportHost = memo(function ViewportHost() {
   );
 });
 
-const Key = ({ children }: { children: string }) => (
-  <kbd className="rounded-item border border-line-strong bg-panel px-1.5 py-0.5 font-sans text-[calc(12px*var(--font-scale))] text-text">{children}</kbd>
-);
+const keyClass = 'rounded-item border border-line-strong bg-panel px-1.5 py-0.5 font-sans text-[calc(12px*var(--font-scale))] text-text';
 
 function EmptyHint() {
   const empty = useApp((s) => selectDocState(s).order.length === 0);
   const t = useT();
+  // The keys the user has now: the hint follows changes in the settings.
+  const addKey = useShortcutLabel('add.menu');
+  const paletteKey = useShortcutLabel('palette.open');
   if (!empty) return null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[14%] flex justify-center px-4">
       <p className="rounded-full border border-line bg-panel/85 px-4 py-2 text-[calc(13px*var(--font-scale))] text-dim backdrop-blur-sm">
-        {t.viewport.emptyScene.before}
-        <Key>{shortcutLabel('add.menu')!}</Key>
-        {t.viewport.emptyScene.between}
-        <Key>{shortcutLabel('palette.open')!}</Key>
-        {t.viewport.emptyScene.after}
+        <HintParts parts={t.viewport.emptyScene(addKey, paletteKey)} keyClass={keyClass} />
       </p>
     </div>
   );

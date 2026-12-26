@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { RailContent, RailGroup, railButtonClass, RailSeparator, useRailLook } from '../RailParts';
 import { Tip } from '../Tip';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { paintTools, usePaint, type PaintTool } from './paintStore';
 import { useWeightPaint, useWeightTarget } from './weightStore';
 
@@ -13,6 +14,7 @@ export function PaintRail() {
   const tool = usePaint((s) => s.tool);
   const look = useRailLook();
   const t = useT();
+  useKeymapChanges();
   const weightTarget = useWeightTarget();
   const weights = useWeightPaint((s) => s.target === 'weights') && weightTarget !== null;
   // The texture brush has nothing to do while weights are painted.

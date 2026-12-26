@@ -4,6 +4,7 @@ import { selectDocState, useApp } from '../app/store';
 import { elementModes, type ElementMode, type RigMode } from '../core/types';
 import type { Dictionary } from '../i18n';
 import { runAction, shortcutLabel } from './actions';
+import { useKeymapChanges } from './useShortcutLabel';
 
 // The modes of the viewport head's mode switch, as a list: a mode that other work adds is one entry in
 // `headModes`, with the state it needs added to `HeadModeContext`. An armature has its own modes (bone
@@ -134,7 +135,9 @@ export const shownModes = (context: HeadModeContext): readonly HeadMode[] => hea
 export function useHeadModeContext(): HeadModeContext {
   const mode = useApp((s) => selectDocState(s).edit?.elementMode);
   const hasActive = useApp((s) => selectDocState(s).activeId !== null);
-  const rigMode = useApp((s) => selectDocState(s).rig?.mode);
+  // The tooltips of the modes name their keys.
+  useKeymapChanges();
+  const rigMode =useApp((s) => selectDocState(s).rig?.mode);
   const kind = useApp((s): HeadObjectKind => {
     const state = selectDocState(s);
     const object = state.activeId ? state.objects[state.activeId] : undefined;

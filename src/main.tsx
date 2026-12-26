@@ -7,6 +7,7 @@ import { installCommandJobs } from './app/commandJobs';
 import { jobService } from './app/jobs';
 import { startUpdater, updateService } from './app/updater';
 import { startNativeJobs } from './bridge/nativeJobs';
+import { startRecentTracking } from './bridge/recentFiles';
 import { startStartupFiles } from './bridge/startupFiles';
 import { installShellWatch } from './ui/shellState';
 import { execute, services, useApp } from './app/store';
@@ -65,6 +66,7 @@ startMcpBridge().catch(notifyError);
 installCloseGuard();
 // The browser build keeps its menu; there `beforeunload` asks before a reload.
 if (isTauri()) installNativeMenuGuard();
+startRecentTracking();
 startStartupFiles().catch(notifyError);
 startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.

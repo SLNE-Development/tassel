@@ -10,6 +10,7 @@ import type { Preferences } from '../../core/preferences';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
+import { smallButton } from './Confirm';
 import { NavigationControl } from './NavigationControl';
 import { FontPicker } from '../FontPicker';
 import { ScrubField } from '../ScrubField';
@@ -218,13 +219,13 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
     case 'integer':
       return (
         <div className="w-32 shrink-0">
-          <ScrubField wide integer label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={1} min={control.min} max={control.max} onCommit={write} />
+          <ScrubField wide plain integer label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={1} min={control.min} max={control.max} onCommit={write} />
         </div>
       );
     case 'number':
       return (
         <div className="w-32 shrink-0">
-          <ScrubField wide label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={control.step} min={control.min} max={control.max} onCommit={write} />
+          <ScrubField wide plain label={control.unit(t)} ariaLabel={label} color="var(--faint)" value={value as number} step={control.step} min={control.min} max={control.max} onCommit={write} />
         </div>
       );
     case 'select':
@@ -249,6 +250,17 @@ function SettingControl({ def, control, value, label }: { def: SettingDef; contr
       return <FontName label={label} value={value as string} />;
     case 'folder':
       return <FolderField label={label} value={value as string} onChange={write} />;
+    case 'recent': {
+      const count = (value as readonly string[]).length;
+      return (
+        <div className="flex items-center gap-3">
+          <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.settings.files.recentCount(count)}</span>
+          <button type="button" className={smallButton} disabled={count === 0} onClick={() => setLocal({ recentFiles: [] })}>
+            {t.settings.files.clearRecent}
+          </button>
+        </div>
+      );
+    }
   }
 }
 

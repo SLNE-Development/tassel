@@ -1,7 +1,7 @@
 import { describeDropped, type DroppedData } from '../core/removedFeatures';
 import type { SkipCode } from '../core/textureLibrary';
 import { agentToolCommandTitles, agentToolsEn } from './agentTools';
-import type { Dictionary } from './de';
+import type { Dictionary, HintPart } from './de';
 import { clipsEn } from './clips.en';
 import { parentingEn } from './parenting.en';
 import { rigEn } from './rig.en';
@@ -44,6 +44,8 @@ export const en: Dictionary = {
     Shift: 'Shift',
     Alt: 'Alt',
     Delete: 'Del',
+    Escape: 'Esc',
+    Backspace: 'Backspace',
     NumpadAdd: 'Num +',
     NumpadSubtract: 'Num −',
     NumpadDecimal: 'Num .',
@@ -87,7 +89,7 @@ export const en: Dictionary = {
     helpMenu: 'Help',
     nothingClosed: 'No closed tab to reopen',
     copied: (n) => (n === 1 ? '1 object copied' : `${num(n)} objects copied`),
-    clipboardEmpty: 'Nothing to paste - copy objects with Ctrl+C first',
+    clipboardEmpty: (copyKey?: string) => (copyKey ? `Nothing to paste - copy objects with ${copyKey} first` : 'Nothing to paste - copy objects first'),
     pasteNotes: (n) => (n === 1 ? 'Pasted with 1 note' : `Pasted with ${num(n)} notes`),
     reopenClosed: 'Reopen closed tab',
     nextTab: 'Next tab',
@@ -98,7 +100,7 @@ export const en: Dictionary = {
     rename: 'Rename',
     repeatRender: 'Repeat last render',
     noLastRender: 'No render yet',
-    noLastRenderHint: 'Render a picture first; Ctrl+Shift+R then repeats it with the same settings.',
+    noLastRenderHint: (repeatKey?: string) => (repeatKey ? `Render a picture first; ${repeatKey} then repeats it with the same settings.` : 'Render a picture first; "Repeat last render" then repeats it with the same settings.'),
     renderRepeated: 'Render repeated',
     backSecond: 'One second back',
     forwardSecond: 'One second forward',
@@ -111,13 +113,6 @@ export const en: Dictionary = {
 
   keymap: {
     title: 'Keyboard shortcuts',
-    search: 'Search command or key …',
-    none: 'No matching commands.',
-    conflict: 'used twice',
-    conflictWith: (list) => `Same key as: ${list}`,
-    remove: (combo) => `Remove ${combo}`,
-    add: 'Add shortcut',
-    pressKeys: 'Press keys …',
     resetOne: 'Restore default',
   },
 
@@ -412,7 +407,11 @@ export const en: Dictionary = {
   },
 
   viewport: {
-    emptyScene: { before: 'The scene is empty. Press ', between: ' to add an object or ', after: ' to browse all commands.' },
+    emptyScene: (addKey?: string, paletteKey?: string): HintPart[] => [
+      'The scene is empty. ',
+      ...(addKey ? ['Press ', { key: addKey }, ' to add an object'] : ['Use “Add” in the menu bar to add an object']),
+      ...(paletteKey ? [addKey ? ' or ' : ', or press ', { key: paletteKey }, ' to browse all commands.'] : ['.']),
+    ],
     upcoming: {
       paint: { phase: 'coming in phase 4', text: 'This is where you will paint color and material straight onto the model.' },
     },
@@ -434,7 +433,7 @@ export const en: Dictionary = {
     objects: 'Objects',
     hide: (name) => `Hide ${name}`,
     show: (name) => `Show ${name}`,
-    empty: { before: 'No objects yet. Press ', after: ' to add the first one.' },
+    empty: (addKey?: string): HintPart[] => (addKey ? ['No objects yet. Press ', { key: addKey }, ' to add the first one.'] : ['No objects yet. Use “Add” in the menu bar to add the first one.']),
   },
 
   grouping: {
@@ -465,7 +464,7 @@ export const en: Dictionary = {
     title: 'Properties',
     activeOf: (selected) => `active of ${num(selected)} objects`,
     selectHint: 'Select an object to see its name, transform and mesh data.',
-    emptyHint: (addKey) => `The name, transform and mesh data of the selected object appear here. Press ${addKey} to add one.`,
+    emptyHint: (addKey) => `The name, transform and mesh data of the selected object appear here. ${addKey ? `Press ${addKey} to add one.` : 'Use “Add” in the menu bar to add one.'}`,
     position: 'Position',
     rotation: 'Rotation',
     scale: 'Scale',
@@ -1022,13 +1021,22 @@ export const en: Dictionary = {
   },
 
   knife: {
-    hint: 'Knife: click vertices, edges or faces. Enter cuts, Backspace removes the last point, Esc or right click cancels.',
+    /** The keys are the labels of the user's current shortcuts; one that was taken away is left out. */
+    hint: (keys: { confirm?: string; back?: string; cancel?: string }) =>
+      `Knife: click vertices, edges or faces. ${[
+        keys.confirm && `${keys.confirm} cuts`,
+        keys.back && `${keys.back} removes the last point`,
+        `${keys.cancel ? `${keys.cancel} or ` : ''}right click cancels`,
+      ]
+        .filter(Boolean)
+        .join(', ')}.`,
     needTwoPoints: 'A cut needs at least two points.',
     refused: 'This point does not work',
     startOnOutline: 'A cut starts on a vertex or an edge, not inside a face.',
   },
   slide: {
-    hint: (percent: number) => `Slide ${percent}%: move the mouse. Click or Enter keeps it, Esc cancels.`,
+    hint: (percent: number, keys: { confirm?: string; cancel?: string }) =>
+      `Slide ${percent}%: move the mouse. Click${keys.confirm ? ` or ${keys.confirm}` : ''} keeps it${keys.cancel ? `, ${keys.cancel} cancels` : ''}.`,
     needsEdges: 'Slide works on edges: select edges (or vertices) instead of faces.',
     nothingSelected: 'Select edges or one vertex to slide.',
     notVisible: 'The selection is not in view: it has to be on screen to slide it.',
@@ -1186,7 +1194,8 @@ export const en: Dictionary = {
     ruler: 'Time ruler',
     keys: 'Keyframes',
     fit: 'Show whole animation',
-    empty: 'No keyframes yet. Select an object, pick a frame in the ruler and press K to insert the first one.',
+    empty: (setKey?: string) =>
+      `No keyframes yet. Select an object, pick a frame in the ruler and ${setKey ? `press ${setKey}` : 'use "Insert keyframe"'} to insert the first one.`,
     keyAt: (row, frame) => `${row}, keyframe on frame ${frame}`,
     nothingToKey: 'Nothing selected',
     nothingToKeyHint: 'Select the objects whose pose should get a keyframe.',
@@ -1942,7 +1951,7 @@ export const en: Dictionary = {
   studioRender: {
     rendererTips: {
       studio: 'Real-time renderer with shadows, sky, fog and anti-aliasing – as in studio pictures',
-      path: 'Render a photorealistic picture (F12)',
+      path: 'Render a photorealistic picture',
     },
     settings: 'Studio settings',
     preset: 'Quality',

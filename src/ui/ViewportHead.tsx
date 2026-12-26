@@ -13,6 +13,7 @@ import { PreviewOptionsButton } from './preview/PreviewOptions';
 import { openRenderDialog } from './render/renderStore';
 import { StudioSettingsBody, StudioSettingsButton } from './studio/RendererSwitch';
 import { Tip } from './Tip';
+import { useKeymapChanges, useShortcutLabel } from './useShortcutLabel';
 import { headLevel, type HeadLevel, type HeadWidths } from './viewHeadLayout';
 
 // The head over the 3D view: the mode switch on the left, on the right the shading, the render buttons and the
@@ -48,6 +49,7 @@ function useShadingChoices(studio: boolean): ShadingChoice[] {
   const t = useT();
   const shading = useApp((s) => s.shading);
   const renderer: Renderer = useApp((s) => s.renderer ?? 'viewport');
+  useKeymapChanges();
   const state = { shading, renderer, studio };
   const choose = async (id: ShadingChoiceId) => {
     // Read when clicked, not when drawn.
@@ -245,6 +247,7 @@ function ShadingGroup({ form, ghost, studio }: { form: Form; ghost: boolean; stu
 function PathTracerButton({ form, ghost }: { form: Form; ghost: boolean }) {
   const t = useT();
   const label = t.workbench.head.pathTracer;
+  const renderKey = useShortcutLabel('render.open');
   const className = `flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-item text-[calc(12.5px*var(--font-scale))] whitespace-nowrap text-dim hover:bg-raised/60 hover:text-text ${form === 'icons' ? 'min-w-7 px-1.5' : 'px-3'}`;
   const content = (
     <>
@@ -254,7 +257,7 @@ function PathTracerButton({ form, ghost }: { form: Form; ghost: boolean }) {
   );
   if (ghost) return <span className={className}>{content}</span>;
   return (
-    <Tip label={t.studioRender.rendererTips.path} shortcut={shortcutLabel('render.open')}>
+    <Tip label={t.studioRender.rendererTips.path} shortcut={renderKey}>
       <button aria-label={label} className={className} onClick={() => openRenderDialog()}>
         {content}
       </button>

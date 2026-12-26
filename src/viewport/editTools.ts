@@ -8,8 +8,8 @@ import type { EditView } from './editMesh';
 import type { ElementPicker } from './editPick';
 import { pickKnifePoint } from './knifePick';
 
-/** How close (in CSS pixels) a click must be to a vertex or edge to pick it. */
-const PICK_TOLERANCE_PX = 10;
+/** How close (in CSS pixels) a click must be to a vertex or edge to pick it (the setting `pickTolerance`). */
+const pickTolerance = (): number => useApp.getState().preferences.pickTolerance;
 /** A press that moves farther than this is a drag, not a click. */
 const CLICK_TOLERANCE_PX = 4;
 
@@ -211,7 +211,7 @@ export class EditTools {
       const local = group.worldToLocal(hit.point.clone());
       return { face: view.triToFace[hit.faceIndex], position: [local.x, local.y, local.z] as Vec3 };
     };
-    const picked = pickKnifePoint(picker, knife.mesh, x, y, PICK_TOLERANCE_PX, faceAt);
+    const picked = pickKnifePoint(picker, knife.mesh, x, y, pickTolerance(), faceAt);
     if (picked) addKnifePoint(picked.point, picked.anchor);
   }
 

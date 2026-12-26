@@ -14,6 +14,7 @@ import { ScrubField } from '../ScrubField';
 import { useThumbnail } from '../textureFiles';
 import { PanelHeader } from '../layout/PanelHeader';
 import { Tip } from '../Tip';
+import { useKeymapChanges } from '../useShortcutLabel';
 import { textureBlob } from '../../viewport/textureImage';
 import { canRemoveLayer, createMaterial, createTexture, moveLayer, normalFromHeight, removeFocusedLayer, selectLayer, stepLayer, unwrapTarget, updateLayer } from './paintActions';
 import { chooseHeightTexture, heightTextureOptions, paintSlots, textureSizes, usePaint, usePaintTarget, type PaintTarget } from './paintStore';
@@ -221,6 +222,7 @@ function Height({ materialId, textureId }: { materialId: string; textureId: stri
 
 function ActionButton({ id, icon, disabled }: { id: string; icon: ReactNode; disabled?: boolean }) {
   const { title } = getAction(id);
+  useKeymapChanges();
   return (
     <Tip label={title} shortcut={shortcutLabel(id)}>
       <button aria-label={title} disabled={disabled} className={iconButton} onClick={() => void runAction(id)}>

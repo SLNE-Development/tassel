@@ -4,7 +4,8 @@ import { meshStats } from '../core/mesh/polymesh';
 import { evaluateObject } from '../core/modifiers/evaluate';
 import type { PolyMesh, Transform, Vec3 } from '../core/types';
 import { useT } from '../i18n';
-import { dispatch, shortcutLabel } from './actions';
+import { dispatch } from './actions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { Switch } from './controls';
 import { useIsMinecraft } from './format';
 import { useLiveEdit } from './live';
@@ -20,8 +21,8 @@ import { useSpaceOf } from './scene/parentUi';
 import { elementCounts } from './StatusBar';
 import { XyzRow } from './XyzRow';
 
-const rows: { key: keyof Transform; unit: string; step: number }[] = [
-  { key: 'position', unit: 'm', step: 0.01 },
+const rows: { key: keyof Transform; unit: string; step: number; length?: true }[] = [
+  { key: 'position', unit: 'm', step: 0.01, length: true },
   { key: 'rotation', unit: '°', step: 0.5 },
   { key: 'scale', unit: '×', step: 0.01 },
 ];
@@ -69,11 +70,12 @@ function TransformRows({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       {parented && <TransformSpaceSwitch id={id} />}
-      {rows.map(({ key, unit, step }) => (
+      {rows.map(({ key, unit, step, length }) => (
         <XyzRow
           key={key}
           title={t.properties[key]}
           unit={unit}
+          length={length}
           values={transform[key]}
           step={step}
           onCommit={(i, value) => void dispatch('scene.set_transform', params(key, i, value))}
@@ -219,6 +221,7 @@ export function Properties() {
   const selected = useApp((s) => selectDocState(s).selection.length);
   const minecraft = useIsMinecraft();
   const t = useT();
+  const addKey = useShortcutLabel('add.menu');
   return (
     <section aria-label={minecraft ? t.properties.title : t.workbench.panels.object} className="flex min-h-0 min-w-0 flex-col border-t border-line">
       {/* The fields edit the active object only; say so when more is selected. */}
@@ -242,7 +245,7 @@ export function Properties() {
           <p className="px-3 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
             {hasObjects
               ? t.properties.selectHint
-              : t.properties.emptyHint(shortcutLabel('add.menu') ?? '')}
+              : t.properties.emptyHint(addKey)}
           </p>
         )}
       </div>

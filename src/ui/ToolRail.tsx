@@ -15,12 +15,14 @@ import { PixelRail } from './pixel/PixelRail';
 import { RailContent, RailContext, RailGroup, railButtonClass, RailSeparator, useRailLook, type RailLook } from './RailParts';
 import { Tip } from './Tip';
 import { useUi } from './uiStore';
+import { useKeymapChanges } from './useShortcutLabel';
 
 function Tools() {
   const tool = useApp((s) => s.tool);
   const format = useDocFormat();
   const look = useRailLook();
   const t = useT();
+  useKeymapChanges();
   return (
     <RailGroup role="radiogroup" label={t.toolRail.tool}>
       {tools.filter((id) => actionAllowedIn(getAction(`tool.${id}`), format)).map((id) => {
@@ -42,6 +44,7 @@ function AddButton() {
   const open = useUi((s) => s.addMenuOpen);
   const look = useRailLook();
   const t = useT();
+  useKeymapChanges();
   return (
     <Menu.Root open={open} onOpenChange={(next) => useUi.setState({ addMenuOpen: next })}>
       <Tip label={t.toolRail.addObject} shortcut={shortcutLabel('add.menu')} side={look.side}>
@@ -66,6 +69,7 @@ function MeshTools() {
   const mergeOpen = useUi((s) => s.mergeMenuOpen);
   const look = useRailLook();
   const t = useT();
+  useKeymapChanges();
   return (
     <RailGroup label={t.toolRail.meshTools}>
       {meshTools.map((id) => {
@@ -109,6 +113,7 @@ function KeyframeTools() {
   const look = useRailLook();
   const t = useT();
   const cameraView = usePlayback((s) => s.cameraView);
+  useKeymapChanges();
   return (
     <RailGroup label={t.toolRail.keyframes}>
       {keyframeTools.map(({ id, icon }) => {

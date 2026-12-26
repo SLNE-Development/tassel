@@ -6,6 +6,7 @@ import { selectDocState, useApp } from '../app/store';
 import { groupWithDescendants, objectsInGroup } from '../core/groups';
 import { descendantsOf } from '../core/hierarchy';
 import { useT } from '../i18n';
+import { deleteObjects } from './deleteObjects';
 import { actionAllowedIn, dispatch, formatCombo, getAction, isAvailable, runAction, shortcutLabel } from './actions';
 import { activeFormat } from './format';
 import { parentPlan, selectedChildren } from './scene/parentLogic';
@@ -173,7 +174,7 @@ function Items({ startRename }: { startRename(id: string): void }) {
         {/* Placed assets: open the asset, select or replace its instances (ui/scene). */}
         <AssetContextItems id={id} />
         <MenuSeparator />
-        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => dispatch('scene.delete_objects', { ids })} />
+        <Item icon={Trash2} title={t.grouping.delete} shortcut={formatCombo('Delete')} onClick={() => deleteObjects(ids)} />
       </>
     );
   }

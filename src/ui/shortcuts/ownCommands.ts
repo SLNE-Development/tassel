@@ -67,6 +67,17 @@ export function addOwnCommand(title: string, command: string, params: Record<str
   return entry;
 }
 
+/** Changes the title and values of an own command. It stays disabled when it was: only the user's confirmation frees it. */
+export function updateOwnCommand(id: string, title: string, params: Record<string, unknown>): OwnCommand {
+  const current = useOwnCommands.getState().commands.find((c) => c.id === id);
+  if (!current) throw new Error(`No own command ${id}`);
+  const check = validateParams(current.command, params);
+  if (!check.ok) throw new Error(check.issues.map((i) => `${i.path} ${i.message}`.trim()).join(', '));
+  const entry = ownCommandSchema.parse({ ...current, title, params });
+  setOwnCommands(useOwnCommands.getState().commands.map((c) => (c.id === id ? entry : c)));
+  return entry;
+}
+
 export function removeOwnCommand(id: string): void {
   setOwnCommands(useOwnCommands.getState().commands.filter((c) => c.id !== id));
   if (Object.hasOwn(useKeymap.getState().overrides, id)) setActionKeys(id, null);

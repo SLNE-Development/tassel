@@ -8,6 +8,7 @@ import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { Segmented, Switch } from '../controls';
 import { popupClass } from '../menu';
+import { useLengthUnit } from '../numberFormat';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 
@@ -28,10 +29,11 @@ function Row({ label, title, children }: { label: string; title?: string; childr
   );
 }
 
-function Num({ label, unit = '', value, step, min, max, onCommit }: { label: string; unit?: string; value: number; step: number; min: number; max: number; onCommit(value: number): void }) {
+function Num({ label, unit = '', length = false, value, step, min, max, onCommit }: { label: string; unit?: string; length?: boolean; value: number; step: number; min: number; max: number; onCommit(value: number): void }) {
+  const lengthUnit = useLengthUnit();
   return (
     <div className="w-full min-w-0">
-      <ScrubField label={unit} ariaLabel={label} color="var(--faint)" value={value} step={step} min={min} max={max} onCommit={onCommit} />
+      <ScrubField label={length ? lengthUnit : unit} ariaLabel={label} color="var(--faint)" value={value} length={length} step={step} min={min} max={max} onCommit={onCommit} />
     </div>
   );
 }
@@ -113,7 +115,7 @@ export function StudioSettingsBody() {
         <Switch checked={studio.sky} label={t.sky} onChange={(sky) => setStudio({ sky })} />
       </Row>
       <Row label={t.fogDistance} title={t.fogHint}>
-        <Num label={t.fogDistance} unit="m" value={studio.fogDistance} step={5} min={0} max={1_000_000} onCommit={(fogDistance) => setStudio({ fogDistance })} />
+        <Num label={t.fogDistance} length value={studio.fogDistance} step={5} min={0} max={1_000_000} onCommit={(fogDistance) => setStudio({ fogDistance })} />
       </Row>
       <Row label={t.haze}>
         <Num label={t.haze} value={studio.haze} step={0.01} min={0} max={1} onCommit={(haze) => setStudio({ haze })} />

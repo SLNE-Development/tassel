@@ -8,9 +8,11 @@ import { selectDocState, useApp } from '../app/store';
 import { parentOf } from '../core/hierarchy';
 import type { DocState } from '../core/types';
 import { getT, useT } from '../i18n';
-import { actionAllowedIn, dispatch, shortcutLabel } from './actions';
+import { actionAllowedIn, dispatch } from './actions';
 import { activeFormat } from './format';
+import { HintParts } from './HintParts';
 import { parentObjects } from './scene/parentActions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { DeleteGroupDialog, OutlinerContextMenu } from './OutlinerMenu';
 import { setCollapsed, useOutliner } from './outlinerState';
 import { buildRows, dragPayload, groupSummary, parentDropIds, parseRowKey, resolveDrop, rowKey, type DropPosition, type RowKind, type RowRef } from './outlinerTree';
@@ -499,6 +501,7 @@ export function Outliner() {
   const activeId = useApp((s) => selectDocState(s).activeId);
   const rootDrop = useOutliner((s) => (s.drag?.drop?.kind === 'into' && s.drag.drop.targetGroupId === null ? (s.drag.valid ? 'ok' : 'invalid') : null));
   const t = useT();
+  const addKey = useShortcutLabel('add.menu');
 
   const rows = keys.map(parseRowKey);
   // Roving tab stop: the active object's row, or the first row if that one is not in view.
@@ -517,9 +520,7 @@ export function Outliner() {
             <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">{t.prefabs.filterNone}</p>
           ) : rows.length === 0 ? (
             <p className="px-3 pt-1 pb-4 text-[calc(12.5px*var(--font-scale))] leading-relaxed text-faint">
-              {t.outliner.empty.before}
-              <kbd className="font-sans text-dim">{shortcutLabel('add.menu')}</kbd>
-              {t.outliner.empty.after}
+              <HintParts parts={t.outliner.empty(addKey)} keyClass="font-sans text-dim" />
             </p>
           ) : (
             <div

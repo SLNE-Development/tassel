@@ -3,7 +3,8 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { agentActivityLeft, useAgentActivity } from '../app/agentActivity';
 import { useApp } from '../app/store';
 import { documentName, useT } from '../i18n';
-import { dispatch, requestCloseDoc, runAction, shortcutLabel } from './actions';
+import { dispatch, requestCloseDoc, runAction } from './actions';
+import { useShortcutLabel } from './useShortcutLabel';
 import { Tip } from './Tip';
 
 /** True from an AI client's tool call against this document until a few seconds after its last one. */
@@ -109,6 +110,7 @@ const DocTab = memo(function DocTab({ id }: { id: string }) {
 export function DocTabs() {
   const docOrder = useApp((s) => s.docOrder);
   const t = useT();
+  const newKey = useShortcutLabel('file.new');
   return (
     <div data-doc-strip className="flex h-[calc(var(--row-h)+6px)] shrink-0 items-stretch bg-raised">
       <div role="tablist" aria-label={t.topBar.documents} className="no-scrollbar flex min-w-0 items-stretch overflow-x-auto">
@@ -116,7 +118,7 @@ export function DocTabs() {
           <DocTab key={id} id={id} />
         ))}
       </div>
-      <Tip label={t.topBar.newModel} shortcut={shortcutLabel('file.new')}>
+      <Tip label={t.topBar.newModel} shortcut={newKey}>
         <button
           aria-label={t.topBar.newModel}
           className="flex aspect-square h-full shrink-0 items-center justify-center text-dim hover:text-text focus-visible:text-text"

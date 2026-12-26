@@ -89,6 +89,17 @@ describe('scene.add_primitive', () => {
     expect(doc().future).toHaveLength(0);
   });
 
+  it('shades flat unless smooth is asked for, and undo removes either', async () => {
+    const flat = await add();
+    expect(state().objects[flat].smooth).toBe(false);
+    const smooth = await add('uv_sphere', { smooth: true });
+    expect(state().objects[smooth].smooth).toBe(true);
+    expect(state().objects[flat].smooth).toBe(false);
+    expect(await run('history.undo')).toEqual({ undone: true });
+    expect(state().order).toEqual([flat]);
+    expect(state().objects[smooth]).toBeUndefined();
+  });
+
   it('undo and redo do nothing when there is no history', async () => {
     const before = app;
     expect(await run('history.undo')).toEqual({ undone: false });

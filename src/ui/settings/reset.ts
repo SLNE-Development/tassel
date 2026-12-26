@@ -1,4 +1,4 @@
-import { resetLocal, type LocalField } from '../../app/localSettings';
+import { dataFields, defaultLocal, resetLocal, type LocalField } from '../../app/localSettings';
 import { setUpdateSettings, useUpdater } from '../../app/updater';
 import { defaultPreferences, keptOnReset, pathPreferences } from '../../core/preferences';
 import { dispatch } from '../actions';
@@ -72,7 +72,8 @@ export const resettableOnAll: readonly string[] = Object.keys(defaultPreferences
 /** Both stores, the update settings, the keymap and the layout of all work areas. Kept: see the text of the question in the window. */
 export async function resetEverything(): Promise<void> {
   await dispatch('preferences.reset', { fields: resettableOnAll });
-  resetLocal();
+  // The recent files are remembered data, not a setting.
+  resetLocal((Object.keys(defaultLocal) as LocalField[]).filter((field) => !dataFields.includes(field)));
   resetShortcuts();
   resetUpdates();
   resetAllLayouts();
