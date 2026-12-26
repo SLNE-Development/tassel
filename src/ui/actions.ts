@@ -32,7 +32,9 @@ import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
 import { activeProject, pull, push, setPanelOpen, targetDir, togglePanel, useProjects } from './projects/projectsStore';
 import { defaultKeys, effectiveKeys, splitCombo, useKeymap, type KeymapOverrides, normalizeCombo } from './keymap';
-import { bindingScore, contextsOf } from './shortcuts/contexts';
+import { bindingScore, contexts, contextsOf } from './shortcuts/contexts';
+import { holdActions } from './shortcuts/holdActions';
+import type { HoldModifier } from './shortcuts/holds';
 import { shellActions } from './shellActions';
 import { agentToolActions } from './agentTools/install';
 import { studioActions } from './studio/studioActions';
@@ -61,6 +63,19 @@ export interface Action {
   when?: 'object' | 'edit';
   /** Also fires while a text field has focus. */
   inInputs?: boolean;
+  /**
+   * CSS selector of a widget of the action's own: Escape still runs the action while a field INSIDE that widget has
+   * the focus (the settings of a tool leave the tool with Escape too).
+   */
+  fieldsWithin?: string;
+  /** Its Escape key works with any modifier held too (Shift+Escape cancels a stroke as well); other keys are exact. */
+  escapeWithModifiers?: boolean;
+  /**
+   * A hold action: it acts for as long as its key is down (`start` on the key down, `stop` on the key up, the window
+   * losing the focus or a dialog opening) and never runs as a one-shot. Its keys are matched on the physical key and
+   * may be a lone modifier or a plain key. See shortcuts/holds.ts.
+   */
+  hold?: { start(): void; stop(): void };
   /** Registry command this action stands for, so the palette does not list it twice. */
   command?: string;
   /** The action does what `command` does without parameters: the command gets no entry of its own. */
@@ -465,6 +480,8 @@ export const actions: readonly Action[] = [
   ...sceneActions(action),
   // Parents and children: Ctrl+P, Alt+P, Shift+G, Add Empty (ui/scene/parentActions.ts).
   ...parentActions(action),
+  // Keys that act while they are held (Space pans the pixel editor, Shift and Ctrl snap finer).
+  ...holdActions(action),
 ];
 
 const actionsById = new Map(actions.map((a) => [a.id, a]));
@@ -574,7 +591,7 @@ function buildBindings(overrides: KeymapOverrides) {
       ? [...(defaultKeys(action.id, action.keys) ?? []), ...(defaultKeys(action.id, action.editKeys) ?? [])].map((k) => normalizeCombo(k).toLowerCase())
       : null;
     const bind = (keys: readonly string[] | undefined, mode: Mode | undefined) =>
-      (keys ?? []).map((k) => ({ combo: parseCombo(k), action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.includes(normalizeCombo(k).toLowerCase()) }));
+      (keys ?? []).map((k) => ({ combo: parseCombo(k), loose: !!action.escapeWithModifiers && normalizeCombo(k) === 'Escape', action, mode, contexts: contextsOf(action, mode), assigned: !!defaults && !defaults.includes(normalizeCombo(k).toLowerCase()) }));
     return [...bind(effectiveKeys(action, overrides), action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(editModeKeys(action, overrides), 'edit')];
   });
 }
@@ -649,12 +666,10 @@ function altCodeMatch(comboKey: string, event: KeyEvent): boolean {
 }
 
 /** Whether a key press is this combo (modifiers and key), whatever action it belongs to. */
-function comboFits(combo: Combo, event: KeyEvent): boolean {
+function comboFits(combo: Combo, event: KeyEvent, anyModifiers = false): boolean {
   const code = event.code.toLowerCase();
   return (
-    combo.ctrl === (event.ctrlKey || event.metaKey) &&
-    (isSymbol(combo.key) || combo.shift === event.shiftKey) &&
-    combo.alt === event.altKey &&
+    (anyModifiers || (combo.ctrl === (event.ctrlKey || event.metaKey) && (isSymbol(combo.key) || combo.shift === event.shiftKey) && combo.alt === event.altKey)) &&
     // Numpad keys only match numpad bindings: "1" picks vertex mode, "Num 1" the front view.
     (combo.key.startsWith('numpad') ? combo.key === code : !code.startsWith('numpad') && (combo.key === event.key.toLowerCase() || altCodeMatch(combo.key, event)))
   );
@@ -668,12 +683,66 @@ function comboFits(combo: Combo, event: KeyEvent): boolean {
  */
 export function matchesAction(event: KeyEvent, id: string): boolean {
   const action = findAction(id);
-  return !!action && isAllowedHere(action) && bindings.some((b) => b.action.id === id && comboFits(b.combo, event));
+  return !!action && !action.hold && isAllowedHere(action) && bindings.some((b) => b.action.id === id && comboFits(b.combo, event, b.loose));
 }
 
 /** The action bound to a key event, or to a mouse or wheel trigger of the same shape, if any. */
 export function matchShortcut(event: KeyEvent): Action | undefined {
+  return oneShot(event)?.action;
+}
+
+/** The binding of the one-shot action a key press runs. Hold actions have a path of their own (`matchHold`). */
+function oneShot(event: KeyEvent) {
   const mode: Mode = inEditMode() ? 'edit' : 'object';
-  const fits = ({ combo, action }: (typeof bindings)[number]) => isAllowedHere(action) && (action.available?.() ?? true) && comboFits(combo, event);
-  return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)))?.action;
+  const fits = ({ combo, loose, action }: (typeof bindings)[number]) => !action.hold && isAllowedHere(action) && (action.available?.() ?? true) && comboFits(combo, event, loose);
+  return best(bindings.filter((b) => (b.mode === mode || b.mode === undefined) && fits(b)));
+}
+
+// --- Hold keys -------------------------------------------------------------------------------
+
+type HoldEvent = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
+
+const modifierKeys: Record<string, HoldModifier> = { shift: 'shift', ctrl: 'ctrl', control: 'ctrl', meta: 'ctrl', cmd: 'ctrl', alt: 'alt' };
+
+/** The modifier a key event is the press of (by its physical key; the name when the browser gave no code), or undefined. */
+export function modifierOfEvent(event: Pick<KeyboardEvent, 'key' | 'code'>): HoldModifier | undefined {
+  const code = event.code.replace(/(Left|Right)$/, '');
+  return modifierKeys[(code || event.key).toLowerCase()];
+}
+
+/** The physical key of an event, for releasing: what goes up is the key that went down. */
+export const physicalKeyOf = (event: Pick<KeyboardEvent, 'key' | 'code'>): string => event.code || event.key;
+
+/**
+ * The character the PHYSICAL key stands for on the user's layout: a German keyboard's Y key (`code` "KeyZ" on a
+ * QWERTY map) is "z" there. The layout map says so where the browser has one; without it the typed character is
+ * the best there is.
+ */
+function physicalChar(event: HoldEvent): string {
+  if (event.code === 'Space') return ' ';
+  const base = event.code ? layoutMap?.get(event.code)?.toLowerCase() : undefined;
+  return base ?? event.key.toLowerCase();
+}
+
+/** Whether a key down starts a hold with this combo: its physical key, and the modifiers the combo names. Others may be down. */
+function holdFits(combo: Combo, event: HoldEvent): boolean {
+  const own = modifierKeys[combo.key];
+  // A lone modifier is that key itself (any side): the other modifiers of the combo must be down besides it.
+  const held = { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey, alt: event.altKey };
+  const needs = { ctrl: combo.ctrl && own !== 'ctrl', shift: combo.shift && own !== 'shift', alt: combo.alt && own !== 'alt' };
+  if ((needs.ctrl && !held.ctrl) || (needs.shift && !held.shift) || (needs.alt && !held.alt)) return false;
+  return own ? modifierOfEvent(event) === own : physicalChar(event) === combo.key && modifierOfEvent(event) === undefined;
+}
+
+/** The hold a key down starts, and the modifier when its key is a lone one; undefined when it starts none. */
+export function matchHold(event: HoldEvent): { action: Action; modifier?: HoldModifier } | undefined {
+  const fits = ({ combo, action, contexts: ids }: (typeof bindings)[number]) =>
+    !!action.hold && isAllowedHere(action) && (action.available?.() ?? true) && ids.some((id) => contexts[id].active()) && holdFits(combo, event);
+  const found = best(bindings.filter(fits));
+  if (!found) return undefined;
+  // A one-shot action that is stronger on the same key keeps it (the shortcut list ranks holds like every other action):
+  // a hold the user put on G does not take Move away in edit mode, but a user key beats a default one as always.
+  const shot = oneShot(event);
+  if (shot && bindingScore(shot.contexts, shot.assigned) > bindingScore(found.contexts, found.assigned)) return undefined;
+  return { action: found.action, modifier: modifierKeys[found.combo.key] };
 }

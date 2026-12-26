@@ -38,7 +38,8 @@ const sameCombo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** The rule before contexts: in list order, a binding of the current mode first, then one for every mode. */
 function oldRule(combo: string, mode: Mode, user: { id: string; key: string }): { action?: Action; userCompetes: boolean } {
   const keysOf = (a: Action, keys: readonly string[] | undefined) => (a.id === user.id && keys ? [user.key] : keys);
-  const bindings = mod.actions.flatMap((action) => {
+  // Hold actions did not exist then, and a key press never runs them (they have their own path, holds.test.ts).
+  const bindings = mod.actions.filter((a) => !a.hold).flatMap((action) => {
     const own = action.id === user.id ? [user.key] : action.keys;
     const bind = (keys: readonly string[] | undefined, of: Mode | undefined) => (keys ?? []).map((k) => ({ action, k, mode: of }));
     return [...bind(own, action.when ?? (action.editKeys ? 'object' : undefined)), ...bind(keysOf(action, action.editKeys), 'edit')];
@@ -68,10 +69,11 @@ describe('a stored keymap means what it meant', () => {
     const doc = base.docs[base.activeDocId];
     const edit = { objectId: object.id, elementMode: 'vertex' as const, vertices: [], edges: [], faces: [] };
 
-    const keyed = mod.actions.filter((a) => a.keys?.length);
+    const regular = mod.actions.filter((a) => !a.hold);
+    const keyed = regular.filter((a) => a.keys?.length);
     const random = seeded(format === 'free' ? 1 : 2);
     const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)];
-    const pairs = Array.from({ length: 1500 }, () => ({ id: pick(mod.actions).id, key: pick(pick(keyed).keys!) }));
+    const pairs = Array.from({ length: 1500 }, () => ({ id: pick(regular).id, key: pick(pick(keyed).keys!) }));
     // The cases the review found.
     pairs.push({ id: 'file.save_as', key: 'U' }, { id: 'edit.duplicate', key: 'U' });
 

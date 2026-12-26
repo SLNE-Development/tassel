@@ -24,10 +24,11 @@ const rigMode = () => selectDocState(useApp.getState()).rig?.mode;
 // The Animation and Render work areas have no context of their own: they show the modelling view, so
 // every key of modelling (object, edit, everywhere) works in them the same way.
 export const contexts = {
-  pixel: { rank: 6, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
+  pixel: { rank: 7, group: 'workspace', active: () => workspace() === 'paint' && isMinecraft(selectDocState(useApp.getState())) },
   scene_tool: { rank: 5, active: () => useSceneUi.getState().tool !== null },
   // The knife or slide tool of edit mode while it runs: its keys (confirm, cancel, back) beat the keys of edit mode.
-  mesh_tool: { rank: 5, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
+  // Just above the scene tools (whole ranks: `bindingScore` multiplies them): both take Escape, and the knife (edit mode) wins when both are on.
+  mesh_tool: { rank: 6, active: () => useUi.getState().knife !== null || useUi.getState().slide !== null },
   edit: { rank: 4, group: 'mode', active: editing },
   // Bone editing and pose mode of an armature: the armature's counterpart of edit mode, so the same rank. Like
   // edit mode they take over the keys of the object actions (A, X, Delete, Ctrl+P, Alt+A, Ctrl+D) while they run.
@@ -54,6 +55,12 @@ const explicit: Readonly<Record<string, readonly ContextId[]>> = {
   'mesh.tool_confirm': ['mesh_tool'],
   'mesh.tool_cancel': ['mesh_tool'],
   'mesh.tool_back': ['mesh_tool'],
+  // Escape of a viewport tool of the scene (brush, eraser, lasso, area): leaves the tool.
+  'scene_tool.cancel': ['scene_tool'],
+  // Hold keys: Space pans the pixel editor; Shift and Ctrl snap finer wherever the gizmo or a UV rectangle is dragged.
+  'hold.pixel_pan': ['pixel'],
+  'hold.snap_fine': ['everywhere'],
+  'hold.snap_finer': ['everywhere'],
   // Leaves mesh edit mode, bone editing and pose mode (not offered in object mode); without this it would be an everywhere action.
   'mode.object': ['edit', 'bone_edit', 'pose'],
   // Bone editing only.

@@ -66,6 +66,7 @@ export function ShortcutRow({
               {t.shortcuts.deadShort}
             </span>
           )}
+          {row.hold && <span className="ml-2 rounded-sm bg-raised px-1.5 text-[calc(11.5px*var(--font-scale))] text-dim">{t.shortcuts.holdBadge}</span>}
           {own?.disabled && <span className="ml-2 text-[calc(11.5px*var(--font-scale))] text-danger">{t.shortcuts.disabledShort}</span>}
           {own?.broken && <span className="ml-2 text-[calc(11.5px*var(--font-scale))] text-danger">{t.shortcuts.brokenShort}</span>}
         </span>

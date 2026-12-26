@@ -154,6 +154,20 @@ export function normalizeCombo(text: string): string {
 /** Keys that are only modifiers: pressing them alone records nothing. */
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
+const MODIFIER_NAMES: Readonly<Record<string, 'Ctrl' | 'Shift' | 'Alt'>> = { Control: 'Ctrl', Meta: 'Ctrl', Shift: 'Shift', Alt: 'Alt' };
+
+/**
+ * The combo a key press stands for when it is meant for a HOLD action (a key that acts while it is down): like
+ * `comboFromEvent`, but a lone modifier is a key too ("Shift", "Ctrl", or "Ctrl+Shift" for Shift with Ctrl down).
+ * Null for the keys that are no key (Caps Lock, AltGr).
+ */
+export function holdComboFromEvent(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): string | null {
+  const own = MODIFIER_NAMES[event.key];
+  if (!own) return comboFromEvent(event);
+  const parts = [(event.ctrlKey || event.metaKey) && own !== 'Ctrl' ? 'Ctrl' : '', event.shiftKey && own !== 'Shift' ? 'Shift' : '', event.altKey && own !== 'Alt' ? 'Alt' : '', own];
+  return parts.filter(Boolean).join('+');
+}
+
 /**
  * The combo a key press stands for, in the spelling of the action list ("Ctrl+Shift+Z", "Numpad1", "F2"),
  * or null for a lone modifier. Numpad keys are told apart from the digits above the letters by their code.

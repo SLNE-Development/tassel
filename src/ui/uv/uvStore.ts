@@ -16,6 +16,8 @@ export interface UvUiState {
   clearConfirmOpen: boolean;
   /** Counts requests to frame the 0..1 square. */
   fitRequests: number;
+  /** The last request to zoom the view one step about its centre (keyboard) and how many came so far. */
+  zoomRequests: { count: number; direction: 1 | -1 };
   /** Objects that lost their UVs to a mesh operation and have not been unwrapped again. */
   dropped: Readonly<Record<string, true>>;
 }
@@ -26,11 +28,26 @@ export const useUvUi = create<UvUiState>(() => ({
   unwrapMenuAt: null,
   clearConfirmOpen: false,
   fitRequests: 0,
+  zoomRequests: { count: 0, direction: 1 },
   dropped: {},
 }));
 
 // The split and the background start from the settings (and follow them when they change).
 followPreferences(useUvUi, { split: (p) => p.uvSplit, background: (p) => p.uvBackground });
+
+let mountedViews = 0;
+
+/** The UV view (not the cuboid UV editor of Minecraft documents) is on screen: the zoom actions are offered. Returns the unmount. */
+export function mountUvView(): () => void {
+  mountedViews++;
+  let done = false;
+  return () => {
+    if (!done) mountedViews--;
+    done = true;
+  };
+}
+
+export const uvViewMounted = (): boolean => mountedViews > 0;
 
 /** The object whose UVs the editor shows: the one being edited, else the active one. */
 export function uvObject(state: DocState): SceneObject | undefined {

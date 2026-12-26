@@ -41,7 +41,7 @@ export function AreaPanel({ points, onFinish, onCancel }: { points: number; onFi
   const kind = useSceneUi((s) => s.areaKind);
   const t = useT();
   return (
-    <div {...panelEventGuards} className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 shadow-pop">
+    <div {...panelEventGuards} data-scene-tool-panel className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 shadow-pop">
       <span className="text-[calc(12.5px*var(--font-scale))] text-dim">{t.prefabs.areaPoints(points)}</span>
       <input aria-label={t.prefabs.areaName} placeholder={t.prefabs.areaName} className={`${inputClass} w-36`} value={name} onChange={(e) => useSceneUi.setState({ areaName: e.currentTarget.value })} />
       <select aria-label={t.prefabs.areaKind} className={`${inputClass} w-28`} value={kind} onChange={(e) => useSceneUi.setState({ areaKind: e.currentTarget.value })}>
@@ -67,7 +67,7 @@ export function BrushPanel() {
   const spacing = useSceneUi((s) => s.brushSpacing);
   const t = useT();
   return (
-    <div {...panelEventGuards} className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 text-[calc(12.5px*var(--font-scale))] shadow-pop">
+    <div {...panelEventGuards} data-scene-tool-panel className="pointer-events-auto absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line-strong bg-overlay px-3 py-2 text-[calc(12.5px*var(--font-scale))] shadow-pop">
       <span className="font-medium text-text">{tool === 'erase' ? t.prefabs.erase : tool === 'lasso' ? t.prefabs.lasso : t.prefabs.brush}</span>
       <span className="text-faint">{tool === 'lasso' ? t.prefabs.lassoHint : t.prefabs.brushHint}</span>
       {tool !== 'lasso' && (
@@ -99,17 +99,11 @@ export function SceneToolOverlay() {
   const stroke = useRef<{ points: Point2[]; circles: Point2[]; last: Point2 | null } | null>(null);
   const layer = useRef<HTMLDivElement>(null);
 
-  // Leaving the tool clears what it was drawing; Escape leaves it.
+  // Leaving the tool clears what it was drawing. Escape leaves it: the action `scene_tool.cancel` (shortcuts).
   useEffect(() => {
     setLasso([]);
     setArea([]);
     viewportTools()?.setAreaDraft([]);
-    if (!tool) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTool(null);
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
   }, [tool]);
 
   if (!tool) return null;
