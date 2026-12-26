@@ -3,6 +3,7 @@ import { animationWarning, duplicateTracks } from '../animation';
 import { mapClips } from '../clips';
 import { boundingBox, meshStats } from '../mesh/polymesh';
 import { evaluateObject, initModifiers } from '../modifiers/evaluate';
+import { posedMesh } from '../rig/skinning';
 import { createPrimitive, primitiveShape, primitiveTypes } from '../mesh/primitives';
 import { changeTopDown } from '../followParents';
 import { groupWithDescendants } from '../groups';
@@ -55,6 +56,9 @@ function summary(state: DocState, obj: SceneObject) {
     transform: obj.transform,
     ...parentInfo(state, obj),
     ...(obj.empty ? { empty: obj.empty } : {}),
+    // Armatures and bound meshes (core/rig).
+    ...(obj.armature ? { armature: { bones: obj.armature.bones.length } } : {}),
+    ...(obj.skin ? { skin: obj.skin } : {}),
     ...meshStats(obj.mesh),
     // Metadata, asset reference and instance count (core/meta.ts, core/assets, core/instances).
     ...(obj.meta ? { meta: obj.meta } : {}),
@@ -110,7 +114,7 @@ function filterObjects(state: DocState, filter: ObjectFilter): string[] {
 
 /** World-space bounding box of the object as displayed (after its modifiers), or null if it has no vertices. */
 function worldBounds(state: DocState, obj: SceneObject): { min: Vec3; max: Vec3 } | null {
-  const { positions } = evaluateObject(state, obj.id).mesh;
+  const { positions } = posedMesh(state, obj.id);
   if (positions.length === 0) return null;
   const m = transformMatrix(obj.transform);
   const min: Vec3 = [Infinity, Infinity, Infinity];
@@ -304,6 +308,8 @@ export const sceneCommands = [
           name,
           transform,
           ...(parentCopies ? { parentId: parentCopies[Math.min(nth, parentCopies.length - 1)] } : {}),
+          // A copied mesh is bound to the copy of its armature when that is copied with it.
+          ...(src.skin && copiesOf.has(src.skin.armatureId) ? { skin: { ...src.skin, armatureId: copiesOf.get(src.skin.armatureId)![Math.min(nth, copiesOf.get(src.skin.armatureId)!.length - 1)] } } : {}),
         };
       });
       updateDocState(ctx, (s) =>

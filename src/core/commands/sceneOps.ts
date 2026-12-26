@@ -370,7 +370,7 @@ export const sceneOpsCommands = [
       for (const id of ids) {
         const obj = state.objects[id];
         if (state.edit?.objectId === id) throw new Error(`Object "${obj.name}" is in edit mode; call edit.exit before applying its transform`);
-        if (obj.empty) continue;
+        if (obj.empty || obj.armature) continue;
         const t = obj.transform;
         const kept: Transform = {
           position: p.position ? [0, 0, 0] : t.position,
@@ -496,6 +496,7 @@ export const sceneOpsCommands = [
           name,
           groupId: groupId ?? src.groupId,
           ...(src.parentId !== undefined && copyOf.has(src.parentId) ? { parentId: copyOf.get(src.parentId)! } : {}),
+          ...(src.skin && copyOf.has(src.skin.armatureId) ? { skin: { ...src.skin, armatureId: copyOf.get(src.skin.armatureId)! } } : {}),
           modifiers: mirrored.modifiers.map((m) =>
             // Fresh modifier ids; a boolean between two mirrored objects stays between their copies.
             m.type === 'boolean' && m.targetId !== null && copyOf.has(m.targetId)
@@ -651,6 +652,7 @@ export const sceneOpsCommands = [
       const object = state.objects[id];
       if (p.apply && state.edit?.objectId === id) throw new Error('Cannot bake a boolean while the object is in edit mode; call edit.exit first (or pass apply: false)');
       if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to cut or join`);
+      if (object.armature) throw new Error(`"${object.name}" is an armature: it has no geometry to cut or join`);
       if (p.apply) assertOwnMesh(state, object);
 
       let target: SceneObject;

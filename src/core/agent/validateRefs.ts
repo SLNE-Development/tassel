@@ -67,7 +67,7 @@ class Known {
 
 /** Parameter keys that hold references, per kind; `list` keys hold arrays of references. */
 const OBJECT_LISTS = ['ids', 'objectIds', 'onlyIds', 'hideIds', 'sourceIds', 'includeIds', 'highlight'];
-const OBJECT_SINGLE = ['objectId', 'targetId', 'parentObjectId'];
+const OBJECT_SINGLE = ['objectId', 'targetId', 'parentObjectId', 'armatureId'];
 const GROUP_SINGLE = ['groupId', 'targetGroupId', 'parentId'];
 const GROUP_LISTS = ['groupIds'];
 const MATERIAL_SINGLE = ['materialId'];
@@ -76,7 +76,7 @@ const MATERIAL_SINGLE = ['materialId'];
 function idKind(command: string): Kind | null {
   if (command.startsWith('group.')) return command === 'group.create' ? null : 'group';
   if (command.startsWith('material.')) return command === 'material.create' || command === 'material.import' ? null : 'material';
-  if (['scene.get_object', 'scene.rename_object', 'edit.enter'].includes(command)) return 'object';
+  if (['scene.get_object', 'scene.rename_object', 'edit.enter', 'armature.get', 'skin.get_weights', 'skin.set_weights'].includes(command)) return 'object';
   return null;
 }
 
@@ -90,6 +90,7 @@ function created(command: string, params: Record<string, unknown>): { kind: Kind
       return { kind: 'object', names: [params.name ?? (command === 'scene.add_mesh' ? 'Netz' : undefined)] };
     case 'scene.add_primitive':
     case 'scene.add_empty':
+    case 'armature.create':
     case 'asset.place':
     case 'scene.rename_object':
       return { kind: 'object', names: [params.name] };
