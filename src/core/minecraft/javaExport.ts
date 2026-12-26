@@ -130,15 +130,16 @@ const rootRules: readonly Rule<RootInput>[] = [
       const textures = javaTextures(state);
       const refs = Object.entries(java.textureRefs ?? {});
       if (textures.length === 0 && java.particle === null && refs.length === 0) return undefined;
-      const out: Json = {};
+      // A Map, not an object: a variable called "__proto__" is a key like any other here.
+      const out = new Map<string, unknown>();
       // Every variable of a texture is written with its location, so that a child model can override each alone.
       const variables = textures.flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])].map((name) => [name, t] as const));
-      for (const [name, texture] of variables.sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) out[name] = textureJson(texture);
+      for (const [name, texture] of variables.sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) out.set(name, textureJson(texture));
       const particle = java.particle !== null && Object.hasOwn(state.textures, java.particle) ? state.textures[java.particle] : undefined;
-      if (particle) out.particle = textureJson(particle);
+      if (particle) out.set('particle', textureJson(particle));
       // References to other variables, of this model or of a parent ("particle": "#all").
-      for (const [key, value] of refs) if (key === 'particle' || !Object.hasOwn(out, key)) out[key] = value;
-      return Object.keys(out).length > 0 ? out : undefined;
+      for (const [key, value] of refs) if (key === 'particle' || !out.has(key)) out.set(key, value);
+      return out.size > 0 ? Object.fromEntries(out) : undefined;
     },
   },
   { key: 'elements', since: '26.3', write: ({ elements }) => (elements.length > 0 ? elements : undefined) },

@@ -2,6 +2,11 @@
 import { cuboidFaces } from '../types';
 import type { DocState, JavaModelSettings, Texture } from '../types';
 
+/** `record[key] = value` that also works for a variable called "__proto__" (a plain assignment would set the prototype). */
+export function setVariable<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 /** Follows `#var` references; returns the final value, or the last `#var` if the chain leads nowhere. */
 export function followVariable(textures: Readonly<Record<string, string>>, value: string): string {
   let current = value;

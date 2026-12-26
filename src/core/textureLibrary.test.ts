@@ -161,6 +161,26 @@ describe('rewriting references', () => {
     expect(rewriteModelTextures('not json', from, to)).toBeNull();
   });
 
+  it('changes the sprite of object entries and keeps their other fields', () => {
+    const model = '{\n  "textures": {\n    "all": { "sprite": "surf:block/rock", "force_translucent": true },\n    "side": "surf:block/rock"\n  }\n}\n';
+    expect(rewriteModelTextures(model, from, to)).toBe(model.replaceAll('surf:block/rock', 'surf:block/stone/rock'));
+    // Not in place: the location also stands outside "textures".
+    const elsewhere = JSON.stringify({ parent: 'surf:block/rock', textures: { all: { sprite: 'surf:block/rock', force_translucent: true } } });
+    expect(JSON.parse(rewriteModelTextures(elsewhere, from, to)!)).toEqual({
+      parent: 'surf:block/rock',
+      textures: { all: { sprite: 'surf:block/stone/rock', force_translucent: true } },
+    });
+    expect(rewriteModelTextures('{"textures":{"all":{"sprite":"#rock"},"x":5,"y":null}}', from, to)).toBeNull();
+  });
+
+  it('reads a model with a byte order mark and keeps the mark', () => {
+    expect(rewriteModelTextures('\uFEFF{"textures":{"all":"surf:block/rock"}}', from, to)).toBe('\uFEFF{"textures":{"all":"surf:block/stone/rock"}}');
+    const elsewhere = '\uFEFF{"parent":"surf:block/rock","textures":{"all":{"sprite":"surf:block/rock"}}}';
+    const out = rewriteModelTextures(elsewhere, from, to)!;
+    expect(out.startsWith('\uFEFF')).toBe(true);
+    expect(JSON.parse(out.slice(1)).textures.all.sprite).toBe('surf:block/stone/rock');
+  });
+
   it('leaves a model path that happens to look like the texture alone', () => {
     const vanilla = { namespace: 'minecraft', path: 'block/stone' };
     const model = '{"parent":"block/stone","textures":{"all":"block/stone"}}';

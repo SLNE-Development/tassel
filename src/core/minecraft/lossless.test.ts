@@ -7,7 +7,7 @@ import { cuboidFaces } from '../types';
 import { exportJavaModel } from './javaExport';
 import { importJavaModel } from './javaImport';
 import { openJavaModelWithParents } from './openModel';
-import { mergeInherited, resolveParentChain } from './parents';
+import { effectiveTextures, mergeInherited, resolveParentChain } from './parents';
 import { addTexture, minecraftApp } from './testing';
 import { validateJavaModel } from './validate';
 
@@ -16,6 +16,45 @@ type Json = Record<string, unknown>;
 const roundtrip = (model: Json) => JSON.parse(exportJavaModel(importJavaModel(JSON.stringify(model)).state)) as Json;
 const element = (extra: Json = {}): Json => ({ from: [0, 0, 0], to: [16, 16, 16], faces: { north: { uv: [0, 0, 16, 16], texture: '#a' } }, ...extra });
 const firstElement = (model: Json) => (model.elements as Json[])[0];
+
+describe('a texture variable called __proto__', () => {
+  const json =
+    '{"textures":{"__proto__":"block/stone","a":"block/dirt"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#__proto__"}}}]}';
+
+  it('is kept on export', () => {
+    const out = JSON.parse(exportJavaModel(importJavaModel(json).state));
+    expect(Object.entries(out.textures)).toEqual(expect.arrayContaining([['__proto__', 'block/stone'], ['a', 'block/dirt']]));
+  });
+
+  it('does not read it from a parent that has no such variable', async () => {
+    const source = { model: async (id: string) => (id === 'mymod:block/base' ? { textures: { a: 'block/dirt' } } : null), texture: async () => null };
+    const child = '{"parent":"mymod:block/base","elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#__proto__"}}}]}';
+    await expect(openJavaModelWithParents(child, {}, source)).resolves.toBeDefined();
+  });
+
+  it('survives saving and reopening the document', async () => {
+    // Limit: zod drops a "__proto__" on reopening from textureRefs and from the shown parent's inherited textures.
+    // The model's own texture variable survives, as it is stored as texture.java.key.
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json });
+    const reopened = parseProject(serializeProject(activeDoc(t.app()))).state;
+    expect(Object.keys(JSON.parse(exportJavaModel(reopened)).textures)).toContain('__proto__');
+  });
+
+  it('is shown and merged from a parent', async () => {
+    const parent = JSON.parse('{"textures":{"__proto__":"block/stone"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"uv":[0,0,16,16],"texture":"#__proto__"}}}]}');
+    const source = {
+      model: async (id: string) => (id === 'mymod:block/base' ? parent : null),
+      texture: async () => null,
+    };
+    const child = JSON.stringify({ parent: 'mymod:block/base', textures: { a: 'block/dirt' } });
+    const { state } = await openJavaModelWithParents(child, {}, source);
+    expect([...effectiveTextures(state).keys()]).toContain('__proto__');
+    const merged = mergeInherited(state).state;
+    const out = JSON.parse(exportJavaModel(merged));
+    expect(Object.entries(out.textures).map(([k]) => k)).toContain('__proto__');
+  });
+});
 
 describe('element shade (#153)', () => {
   it('writes shade_direction_override "up" for an element without shade', () => {
