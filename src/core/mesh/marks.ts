@@ -22,7 +22,8 @@ export function checkedEdges(mesh: PolyMesh, edges: readonly Edge[]): Edge[] {
   const existing = new Set(meshEdges(mesh).map(([a, b]) => edgeKey(a, b)));
   const unique = new Map<string, Edge>();
   for (const [a, b] of edges) {
-    if (!existing.has(edgeKey(a, b))) throw new Error(`The mesh has no edge between vertices ${a} and ${b}`);
+    // A face that visits a vertex twice ([0, 1, 1, 2]) reports the "edge" 1:1; it is no real edge.
+    if (a === b || !existing.has(edgeKey(a, b))) throw new Error(`The mesh has no edge between vertices ${a} and ${b}`);
     unique.set(edgeKey(a, b), makeEdge(a, b));
   }
   return [...unique.values()].sort(byEdge);

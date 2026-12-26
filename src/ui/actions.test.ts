@@ -38,10 +38,18 @@ describe('actions per document format', () => {
   });
 
   it('offers the free-form tools only in free documents', () => {
-    for (const id of ['add.cube', 'add.text', 'mesh.extrude', 'mode.toggle', 'mode.edit', 'element.vertex', 'uv.pack', 'uv.rotate_right', 'paint.fill', 'bake.open', 'timeline.toggle', 'tool.scale', 'file.import', 'file.export_obj', 'file.export_usdz']) {
+    for (const id of ['add.cube', 'add.text', 'mesh.extrude', 'mode.toggle', 'mode.edit', 'element.vertex', 'uv.pack', 'uv.rotate_right', 'mesh.mark_seam', 'mesh.clear_seam', 'mesh.mark_sharp', 'mesh.clear_sharp', 'uv.seams_from_islands', 'paint.fill', 'bake.open', 'timeline.toggle', 'tool.scale', 'file.import', 'file.export_obj', 'file.export_usdz']) {
       expect(byId(id), id).toBeDefined();
       expect(free.has(id), `${id} in free`).toBe(true);
       expect(minecraft.has(id), `${id} in minecraft`).toBe(false);
+    }
+  });
+
+  it('has the four edge marks as edit mode actions without a key, clearing through the same command', () => {
+    for (const [id, command] of [['mesh.mark_seam', 'mesh.mark_seam'], ['mesh.clear_seam', 'mesh.mark_seam'], ['mesh.mark_sharp', 'mesh.mark_sharp'], ['mesh.clear_sharp', 'mesh.mark_sharp']]) {
+      expect(byId(id).command, id).toBe(command);
+      expect(byId(id).when, id).toBe('edit');
+      expect(byId(id).keys ?? [], id).toEqual([]);
     }
   });
 

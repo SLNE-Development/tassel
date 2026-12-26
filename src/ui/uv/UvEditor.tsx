@@ -77,6 +77,7 @@ function Toolbar({ hasObject, hasUvs }: { hasObject: boolean; hasUvs: boolean })
         </MenuPopup>
       </Menu.Root>
       <ToolButton id="uv.pack" disabled={!hasUvs} />
+      <ToolButton id="uv.seams_from_islands" disabled={!hasUvs} />
       <Divider />
       {uvTools.slice(1).map((id) => (
         <ToolButton key={id} id={id} disabled={!hasUvs} />

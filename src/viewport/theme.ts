@@ -14,6 +14,9 @@ export interface ViewportPalette {
   editEdge: string;
   editVertex: string;
   editVertexRim: string;
+  /** Marked edges of the edited object (the same colours as `--seam` and `--sharp` in index.css). */
+  editSeam: string;
+  editSharp: string;
   /** Captions of screenshot sheets, on `background`. */
   caption: string;
 }
@@ -32,6 +35,8 @@ export const VIEWPORT_PALETTES: Record<'dark' | 'light', ViewportPalette> = {
     editEdge: '#2c3336',
     editVertex: '#0d1011',
     editVertexRim: '#e6eaeb',
+    editSeam: '#f0504a',
+    editSharp: '#35d0e0',
     caption: '#dfe4e5',
   },
   // A stage a little deeper than the paper-grey panels, so the pale clay stands out against it.
@@ -48,6 +53,8 @@ export const VIEWPORT_PALETTES: Record<'dark' | 'light', ViewportPalette> = {
     editEdge: '#3a4245',
     editVertex: '#14181a',
     editVertexRim: '#fbfaf6',
+    editSeam: '#d12a2a',
+    editSharp: '#0a8fa3',
     caption: '#1f2628',
   },
 };

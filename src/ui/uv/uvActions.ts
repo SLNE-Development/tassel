@@ -47,6 +47,13 @@ export const uvActions = (action: Define): Action[] => [
     }),
   ),
   action({ id: 'uv.pack', title: (t) => t.uv.pack, group: 'uv', command: 'uv.pack', run: onObject(true, () => runOp('uv.pack')) }),
+  action({
+    id: 'uv.seams_from_islands',
+    title: (t) => t.uv.seamsFromIslands,
+    group: 'uv',
+    command: 'uv.seams_from_islands',
+    run: onObject(true, () => runOp('uv.seams_from_islands', undefined, (t) => t.uv.seamsFromIslands)),
+  }),
   action({ id: 'uv.rotate_left', title: (t) => t.uv.rotateLeft, group: 'uv', command: 'uv.transform', run: onObject(true, () => runOp('uv.transform', { rotate: 90 }, (t) => t.uv.rotate)) }),
   action({ id: 'uv.rotate_right', title: (t) => t.uv.rotateRight, group: 'uv', run: onObject(true, () => runOp('uv.transform', { rotate: -90 }, (t) => t.uv.rotate)) }),
   action({ id: 'uv.flip_horizontal', title: (t) => t.uv.flipHorizontal, group: 'uv', run: onObject(true, () => execute('uv.transform', { scale: [-1, 1] })) }),

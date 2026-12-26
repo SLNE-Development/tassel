@@ -12,6 +12,13 @@ describe('the fields of the last-action panel', () => {
     expect(keysOf(fieldsOf('mesh.connect'))).not.toContain('vertices');
   });
 
+  it('offer nothing for the edge marks: marking and clearing are separate actions', async () => {
+    const { shown } = await import('./LastOpPanel');
+    expect(shown['mesh.mark_seam']({ clear: true })).toEqual([]);
+    expect(shown['mesh.mark_sharp']({})).toEqual([]);
+    expect(shown['uv.seams_from_islands']({})).toEqual(['replace']);
+  });
+
   it('hide the clean-up switch of dissolve when vertices are dissolved', async () => {
     const { shown } = await import('./LastOpPanel');
     const { execute } = await import('../app/store');
