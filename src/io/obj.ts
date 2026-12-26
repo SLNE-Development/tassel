@@ -1,9 +1,10 @@
 // Wavefront OBJ (+ MTL). Hand-written: polygons stay polygons and UVs stay per face corner, which
 // three's OBJ classes would turn into triangle soup.
-import { defaultMaterial } from '../core/materials';
+import { defaultMaterial, materialAlpha } from '../core/materials';
 import { faceNormal } from '../core/mesh/polymesh';
 import type { DocState, ExportResult, ImportedScene, Material, PolyMesh, Texture, TextureSlot } from '../core/types';
 import { FileError } from './bytes';
+import type { ImageOps } from './imageOps';
 import { sanitizeFileName, uniqueFileName } from './names';
 import { fallbackMaterial, hexToRgb, vertexNormals, worldMesh, type ExportItem } from './scene';
 
@@ -28,7 +29,12 @@ const MAP_STATEMENTS: Record<TextureSlot, string> = {
  * Writes all items into one OBJ in world space (OBJ has no transforms). `name` is the file name without
  * extension; the material library and the texture images are named after it.
  */
-export function writeObj(state: DocState, items: readonly ExportItem[], name: string): Required<Pick<ExportResult, 'text' | 'mtl' | 'mtlName' | 'files'>> {
+export async function writeObj(
+  state: DocState,
+  items: readonly ExportItem[],
+  name: string,
+  ops: ImageOps,
+): Promise<Required<Pick<ExportResult, 'text' | 'mtl' | 'mtlName' | 'files'>>> {
   const stem = sanitizeFileName(name, 'model');
   const mtlName = `${stem}.mtl`;
   const out: string[] = ['# Tessel OBJ export. Y up, meters.', `mtllib ${mtlName}`];
@@ -49,9 +55,10 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
   let vBase = 1;
   let vtBase = 1;
   let vnBase = 1;
-  for (const item of items) {
+  for (const [n, item] of items.entries()) {
     const mesh = worldMesh(item);
-    out.push(`o ${oneLine(item.name) || 'object'}`);
+    // An object with several materials is several items in a row (see `collectItems`).
+    if (item.id !== items[n - 1]?.id) out.push(`o ${oneLine(item.name) || 'object'}`);
     const p = mesh.positions;
     for (let i = 0; i < p.length; i += 3) out.push(`v ${num(p[i])} ${num(p[i + 1])} ${num(p[i + 2])}`);
 
@@ -103,18 +110,37 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
   const files: { name: string; base64: string }[] = [];
   const takenFiles = new Set<string>([`${stem}.obj`.toLowerCase(), mtlName.toLowerCase()]);
   const fileOf = new Map<string, string>();
+  const imageStem = (texture: Texture) => `${stem}_${sanitizeFileName(texture.name.replace(/\.(png|jpe?g|webp)$/i, ''), 'texture')}`;
   const imageFile = (texture: Texture) => {
     let file = fileOf.get(texture.id);
     if (!file) {
-      file = uniqueFileName(takenFiles, `${stem}_${sanitizeFileName(texture.name.replace(/\.(png|jpe?g|webp)$/i, ''), 'texture')}`, EXTENSIONS[texture.mimeType]);
+      file = uniqueFileName(takenFiles, imageStem(texture), EXTENSIONS[texture.mimeType]);
       fileOf.set(texture.id, file);
       files.push({ name: file, base64: texture.data });
+    }
+    return file;
+  };
+  // One image per texture and threshold (null: the alpha as it is): a cutout bakes its cutoff into it.
+  const alphaFileOf = new Map<string, string | null>();
+  const alphaFile = async (texture: Texture, threshold: number | null) => {
+    // JPEG has no alpha.
+    if (texture.mimeType === 'image/jpeg') return null;
+    const key = `${texture.id}:${threshold}`;
+    let file = alphaFileOf.get(key);
+    if (file === undefined) {
+      const image = await ops.alphaMap(texture, threshold);
+      file = image && uniqueFileName(takenFiles, `${imageStem(texture)}_alpha`, '.png');
+      if (image) files.push({ name: file!, base64: image.data });
+      alphaFileOf.set(key, file);
     }
     return file;
   };
   const mtl: string[] = ['# Tessel MTL export. Colours are sRGB; Pr / Pm / map_Pr / map_Pm are the PBR extension.'];
   for (const [material, mtlMaterial] of materialNames) {
     const emissive = hexToRgb(material.emissive).map((c) => num(c * material.emissiveStrength));
+    // OBJ knows no cutoff: a cutout is baked into its alpha image and is otherwise all there or gone.
+    const alpha = materialAlpha(material);
+    const opacity = alpha.mode === 'blend' ? alpha.opacity : alpha.hidden ? 0 : 1;
     mtl.push(
       '',
       `newmtl ${mtlMaterial}`,
@@ -123,7 +149,7 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
       // The classic specular exponent, for readers that do not know Pr.
       `Ns ${num((1 - material.roughness) ** 2 * 1000)}`,
       `Ke ${emissive.join(' ')}`,
-      'd 1',
+      `d ${num(opacity)}`,
       `illum ${material.metallic > 0 ? 3 : 2}`,
       `Pr ${num(material.roughness)}`,
       `Pm ${num(material.metallic)}`,
@@ -134,6 +160,14 @@ export function writeObj(state: DocState, items: readonly ExportItem[], name: st
       if (!texture) continue;
       const options = slot === 'normal' ? `-bm ${num(material.normalScale)} ` : '';
       mtl.push(`${MAP_STATEMENTS[slot]} ${options}${imageFile(texture)}`);
+    }
+    const baseColorId = material.maps.baseColor;
+    const baseColor = baseColorId !== undefined ? state.textures[baseColorId] : undefined;
+    // A threshold of 0 shows everything, and nothing is left of a hidden cutout.
+    if (baseColor && (alpha.mode === 'blend' || (alpha.threshold > 0 && !alpha.hidden))) {
+      // Readers take the luminance of `map_d`, not an alpha channel, hence an image of its own.
+      const file = await alphaFile(baseColor, alpha.mode === 'blend' ? null : alpha.threshold);
+      if (file) mtl.push(`map_d ${file}`);
     }
   }
 
@@ -183,13 +217,32 @@ export function parseObj(text: string, fallbackName: string): ImportedScene {
   };
 
   let lineStart = 0;
-  let lineNumber = 0;
-  while (lineStart < text.length) {
+  let linesRead = 0;
+  const readLine = () => {
     let lineEnd = text.indexOf('\n', lineStart);
     if (lineEnd === -1) lineEnd = text.length;
     const line = text.slice(lineStart, lineEnd).trim();
     lineStart = lineEnd + 1;
-    lineNumber++;
+    linesRead++;
+    return line;
+  };
+  while (lineStart < text.length) {
+    let line = readLine();
+    // The line the statement starts on, for error messages.
+    const lineNumber = linesRead;
+    // A trailing backslash continues the statement. Comments and names may just end in one.
+    if (!/^(#|(o|g|usemtl)\s)/.test(line)) {
+      if (line.endsWith('\\')) {
+        // Joined once at the end: appending line by line takes quadratic time.
+        const pieces: string[] = [];
+        while (line.endsWith('\\')) {
+          pieces.push(line.slice(0, -1));
+          line = lineStart < text.length ? readLine() : '';
+        }
+        pieces.push(line);
+        line = pieces.join(' ').trim();
+      }
+    }
     if (line.startsWith('# tessel:material ')) {
       // Written by Tessel's exporter: the material's real name for the space-free one in `usemtl`.
       const [written, ...real] = line.slice('# tessel:material '.length).trim().split(/\s+/);

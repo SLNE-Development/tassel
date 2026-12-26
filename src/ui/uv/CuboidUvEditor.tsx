@@ -3,15 +3,17 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { create } from 'zustand';
 import { selectDocState, useApp } from '../../app/store';
 import { uvSize } from '../../core/minecraft/cuboid';
+import { frameCount } from '../../core/minecraft/paintRegions';
 import { cuboidFaces, uvRotations, type Cuboid, type CuboidFace, type CuboidFaceName, type SceneObject, type UvRotation } from '../../core/types';
 import { useT } from '../../i18n';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { useLiveEdit } from '../live';
 import { smallButton } from '../minecraft/fields';
+import { shownFrame, usePixel } from '../pixel/pixelStore';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
-import { boxToUv, dragBox, snapStep, topEdge, uvToBox, type Box, type Handle } from './cuboidUv';
+import { boxToUv, dragUv, frameImage, snapStep, topEdge, uvToBox, type Box, type Handle, type UvRect } from './cuboidUv';
 
 /** Transient state of the cuboid UV editor. */
 export const useCuboidUv = create<{ face: CuboidFaceName }>(() => ({ face: 'north' }));
@@ -54,10 +56,13 @@ function useSize(ref: React.RefObject<HTMLElement | null>): { width: number; hei
   return size;
 }
 
-/** The face's texture as a data URL, with the texture's own size. */
-function useTextureUrl(id: string | null): { url: string; width: number; height: number } | null {
+/** The face's texture as a data URL, with its animation frames and the one the 3D view shows. */
+function useTextureUrl(id: string | null): { url: string; frames: number; frame: number } | null {
   const texture = useApp((s) => (id ? selectDocState(s).textures[id] : undefined));
-  return useMemo(() => (texture ? { url: `data:${texture.mimeType};base64,${texture.data}`, width: texture.width, height: texture.height } : null), [texture]);
+  // As in the 3D view outside pixel painting: the first frame, unless the animation preview is playing.
+  const frame = usePixel((s) => (s.playing ? shownFrame(texture, s.frame) : 0));
+  const image = useMemo(() => (texture ? { url: `data:${texture.mimeType};base64,${texture.data}`, frames: frameCount(texture) } : null), [texture]);
+  return image && { ...image, frame };
 }
 
 /** The texture at the document's UV size with the face's UV rectangle on it, draggable and resizable. */
@@ -69,7 +74,7 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
   const t = useT().mc.uv;
   const data = element.cuboid.faces[face];
   const texture = useTextureUrl(data.texture);
-  const drag = useRef<{ handle: Handle; start: Box; x: number; y: number; scale: number } | null>(null);
+  const drag = useRef<{ handle: Handle; start: UvRect; x: number; y: number; scale: number } | null>(null);
 
   const scale = Math.max(0.01, Math.min((width - 2 * MARGIN) / size[0], (height - 2 * MARGIN) / size[1]));
   const left = (width - size[0] * scale) / 2;
@@ -81,13 +86,13 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
     event.preventDefault();
     event.stopPropagation();
     svg.current?.setPointerCapture(event.pointerId);
-    drag.current = { handle, start: box, x: event.clientX, y: event.clientY, scale };
+    drag.current = { handle, start: data.uv, x: event.clientX, y: event.clientY, scale };
   };
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
-    const next = dragBox(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
-    live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv: boxToUv(next, data.uv) });
+    const uv = dragUv(d.start, d.handle, (event.clientX - d.x) / d.scale, (event.clientY - d.y) / d.scale, snapStep(event.shiftKey, event.ctrlKey || event.metaKey), size);
+    live.scrub('cuboid.set_face', { ids: [element.id], faces: [face], uv });
   };
   const end = () => {
     if (!drag.current) return;
@@ -124,7 +129,12 @@ function Canvas({ element, face, size }: { element: CuboidObject; face: CuboidFa
         </defs>
         <g transform={`translate(${left} ${top}) scale(${scale})`}>
           <rect width={size[0]} height={size[1]} fill="url(#mc-uv-checker)" />
-          {texture && <image href={texture.url} width={size[0]} height={size[1]} preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} />}
+          {texture && (
+            // A nested svg clips to its own box.
+            <svg width={size[0]} height={size[1]}>
+              <image href={texture.url} {...frameImage(size, texture.frames, texture.frame)} preserveAspectRatio="none" style={{ imageRendering: 'pixelated' }} />
+            </svg>
+          )}
           {gridLines.length > 0 && <path d={gridLines.join('')} stroke="var(--faint)" strokeOpacity={0.3} strokeWidth={1 / scale} fill="none" />}
           <rect width={size[0]} height={size[1]} fill="none" stroke="var(--line-strong)" strokeWidth={1 / scale} />
           {/* The other faces of the element, as a reference for where they sit. */}
@@ -199,6 +209,8 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
   const live = useLiveEdit();
   const data: CuboidFace = element.cuboid.faces[face];
   const box = uvToBox(data.uv);
+  /** The rectangle a scrub of one of the numbers started from: its mirroring holds while scrubbing through 0. */
+  const scrubFrom = useRef<UvRect | null>(null);
   const ids = [element.id];
   const setFace = (params: Record<string, unknown>) => void dispatch('cuboid.set_face', { ids, faces: [face], ...params });
   const op = (name: string, extra: Record<string, unknown> = {}) => void dispatch('cuboid.uv', { ids, faces: [face], op: name, ...extra });
@@ -212,8 +224,11 @@ function FaceForm({ element, face }: { element: CuboidObject; face: CuboidFaceNa
       step={0.25}
       min={key === 'w' || key === 'h' ? 0 : -Infinity}
       onCommit={(value) => setFace({ uv: boxToUv({ ...box, [key]: value }, data.uv) })}
-      onScrub={(value) => live.scrub('cuboid.set_face', { ids, faces: [face], uv: boxToUv({ ...box, [key]: value }, data.uv) })}
-      onScrubEnd={live.end}
+      onScrub={(value) => live.scrub('cuboid.set_face', { ids, faces: [face], uv: boxToUv({ ...box, [key]: value }, (scrubFrom.current ??= data.uv)) })}
+      onScrubEnd={() => {
+        scrubFrom.current = null;
+        live.end();
+      }}
     />
   );
   const textureOptions = [{ value: '', title: t.uv.noTexture }, ...Object.values(textures).map((tex) => ({ value: tex.id, title: tex.name }))];

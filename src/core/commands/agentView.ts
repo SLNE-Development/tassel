@@ -288,7 +288,7 @@ export const agentViewCommands = [
     description:
       'Which objects can be seen in a picture, and how much of it each one covers - e.g. "which tree is still in the shot at frame 240?". ' +
       'The camera is `camera` { position, target, fov? }, else with `frame` the animated camera at that frame (useAnimationCamera, as in view_screenshot), else the document\'s current camera. Objects are evaluated at `frame` (animated positions and visibility). ' +
-      'The picture (aspect width / height, default 1080 x 1920) is sampled with `columns` rays per row (default 120; more is finer and slower); each ray counts for the nearest visible object it hits, so hidden and fully covered objects do not count. ' +
+      'The picture (aspect width / height, default 1080 x 1920) is sampled with `columns` rays per row (default 120; more is finer and slower); each ray counts for the nearest visible object it hits, so hidden and fully covered objects do not count. Rays see full faces: cut-out and see-through areas of a material cover what is behind them. ' +
       'Returns { camera, frame?, samples, background (share of rays that hit nothing), objects: [{ id, name, groupId, share (0..1 of the picture), pixels (share x width x height) }] } sorted by share, at most `limit`, only objects with share >= minShare. Changes nothing.',
     params: z.object({
       camera: cameraSchema.optional(),

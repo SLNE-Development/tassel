@@ -12,6 +12,7 @@ import {
   type Object3D,
   Sphere,
   Vector3,
+  type Camera,
   type Line2NodeMaterial,
   type LineBasicMaterial,
   type MeshStandardMaterial,
@@ -22,12 +23,17 @@ import {
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { partMaterial } from '../core/assets/model';
 import { evaluateObject } from '../core/modifiers/evaluate';
-import type { AppState, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
-import { addPartGroups, createInstancedMesh, updateInstances } from './instancing';
+import { isMarker } from '../core/rig/model';
+import { posedMesh } from '../core/rig/skinning';
+import type { AppState, Armature, DocState, InstanceSet, PolyMesh, SceneObject, Shading, Transform } from '../core/types';
+import { armatureMarker } from './bones';
+import { addPartGroups, createInstancedMesh, instanceLocalBox, updateInstances, worldBoxOf } from './instancing';
 import { EditView, selectedVertices, type EditMaterials } from './editMesh';
+import { emptyMarker } from './empties';
 import { DEFAULT_SPHERE, fitClipPlanes } from './framing';
 import type { GeometryStore, MeshGeometry } from './geometry';
 import { GroundGrid } from './grid';
+import { surfaceAlpha } from './surfacePick';
 import type { SurfaceMaterials } from './surfaces';
 import type { ViewportPalette } from './theme';
 
@@ -85,6 +91,12 @@ export function applyTransform(group: Group, t: Transform): void {
   group.scale.set(...t.scale);
 }
 
+/** The transform a group has now (rotation in degrees), the inverse of `applyTransform`. */
+export function transformOf(group: Group): Transform {
+  const { position: p, rotation: r, scale: s } = group;
+  return { position: [p.x, p.y, p.z], rotation: [MathUtils.radToDeg(r.x), MathUtils.radToDeg(r.y), MathUtils.radToDeg(r.z)], scale: [s.x, s.y, s.z] };
+}
+
 /**
  * Tells the renderer that `root` and everything below it will not be drawn again. three keeps a render
  * object with GPU uniform buffers for every object it has drawn and frees it only when the object (or
@@ -115,6 +127,49 @@ export function selectionBox(view: EditView, edit: NonNullable<DocState['edit']>
     if (v < count) box.expandByPoint(point.fromArray(view.vertexPositions, v * 3));
   }
   return box.isEmpty() ? null : box;
+}
+
+/** What is drawn for an armature without bones, so that it can still be seen and picked. */
+const NO_BONES = { display: 'axes', size: 0.1 } as const;
+
+/** What is drawn for an object: its mesh after modifiers and, if it is bound to an armature, in the pose (the CPU deformation, core/rig/skinning.ts), or the marker of an empty or an armature. */
+const shownMesh = (state: DocState, obj: SceneObject): PolyMesh =>
+  obj.empty ? emptyMarker(obj.empty) : obj.armature ? (obj.armature.bones.length > 0 ? armatureMarker(obj.armature) : emptyMarker(NO_BONES)) : posedMesh(state, obj.id);
+
+/**
+ * Draws blended surfaces far to near, by the centre of each mesh's world box (three would go by the origin of
+ * the object): their `renderOrder` lies between -0.9 and -0.1, after the grid and the studio ground and before
+ * selection lines. Call before a picture is drawn; returns whether anything under `root` is blended.
+ */
+export function orderBlended(root: Object3D, camera: Camera): boolean {
+  const forward = camera.getWorldDirection(new Vector3());
+  const centre = new Vector3();
+  const blended: { mesh: Mesh; depth: number }[] = [];
+  root.traverse((object) => {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // In an x-ray picture every surface is see-through: blended ones get no special order then (applyXray flags them).
+    if (!materials.some((m) => surfaceAlpha(m)?.mode === 'blend' && !m.userData.xray)) {
+      if (mesh.userData.ordered) {
+        mesh.renderOrder = 0;
+        delete mesh.userData.ordered;
+      }
+      return;
+    }
+    mesh.updateWorldMatrix(true, false);
+    const box = instanceLocalBox(mesh, mesh.geometry);
+    if (box) box.getCenter(centre);
+    else centre.set(0, 0, 0);
+    // Along the view direction, which is also right for an orthographic camera.
+    blended.push({ mesh, depth: centre.applyMatrix4(mesh.matrixWorld).dot(forward) });
+  });
+  blended.sort((a, b) => b.depth - a.depth);
+  blended.forEach(({ mesh }, i) => {
+    mesh.renderOrder = -0.9 + (0.8 * (i + 1)) / (blended.length + 1);
+    mesh.userData.ordered = true;
+  });
+  return blended.length > 0;
 }
 
 /**
@@ -166,10 +221,11 @@ export class DocScene {
       }
 
       this.disposeEdit(entry);
-      const mesh = evaluateObject(state, id).mesh;
+      const mesh = shownMesh(state, obj);
       if (entry.geometry.mesh !== mesh || entry.geometry.smooth !== obj.smooth) this.swapGeometry(entry, mesh, obj.smooth);
       // No selection overlays in the paint workspace: they would lie on top of what is painted.
-      const highlight: Highlight = app.workspace === 'paint' ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
+      // The armature in pose mode or bone editing shows the selection per bone (boneOverlay.ts), not as a whole.
+      const highlight: Highlight = app.workspace === 'paint' || state.rig?.objectId === id ? 0 : id === state.activeId ? 2 : selected.has(id) ? 1 : 0;
       // Cuboid elements show their faces' own textures: one material per face (see `addFaceGroups`).
       const faces = obj.cuboid ? looks.surfaces.cuboidMaterials(app, state, obj) : null;
       if (faces) addFaceGroups(entry.geometry);
@@ -183,29 +239,71 @@ export class DocScene {
     this.version++;
   }
 
+  /**
+   * Shows an armature in another pose while a drag runs, before the document has it: the armature's marker and the meshes
+   * bound to it take their shape from `armature`. `state` is what is displayed, and the scene is not synchronised during a drag.
+   */
+  previewArmature(state: DocState, id: string, armature: Armature): void {
+    const object = state.objects[id];
+    if (!object?.armature) return;
+    const next: DocState = { ...state, objects: { ...state.objects, [id]: { ...object, armature } } };
+    for (const other of state.order) {
+      if (other !== id && state.objects[other].skin?.armatureId !== id) continue;
+      const entry = this.entries.get(other);
+      if (entry && !entry.edit) this.reshape(entry, shownMesh(next, next.objects[other]));
+    }
+  }
+
+  /** Gives an entry another mesh and keeps its wire and outline (which `swapGeometry` takes away); the crease lines of x-ray pictures come back with the next sync. */
+  private reshape(entry: Entry, mesh: PolyMesh): void {
+    const [wire, outline] = [entry.wire, entry.outline];
+    this.swapGeometry(entry, mesh, entry.obj.smooth);
+    if (wire) {
+      entry.wire = new LineSegments(entry.geometry.wire, wire.material);
+      entry.wire.visible = wire.visible;
+      entry.group.add(entry.wire);
+    }
+    const lines = outline ? entry.geometry.outline : null;
+    if (outline && lines) {
+      entry.outline = new LineSegments2(lines, outline.material);
+      entry.outline.visible = outline.visible;
+      entry.group.add(entry.outline);
+    }
+  }
+
   /** Bumped by every sync; the cached world box belongs to one version. */
   private version = 0;
-  private boxCache: { version: number; box: Box3 | null } | null = null;
+  private readonly boxCache: { version: number; box: Box3 | null }[] = [];
 
   /**
    * World-space box of the objects that are visible in the document (also those a picture leaves out,
    * so that it is safe for clip planes), or null if there are none. Cached until the next sync.
    */
   worldBox(): Box3 | null {
-    if (this.boxCache?.version === this.version) return this.boxCache.box;
-    const box = new Box3();
-    const part = new Box3();
-    for (const entry of this.entries.values()) {
-      if (!entry.obj.visible) continue;
-      const geometry = entry.solid.geometry;
-      if (!entry.edit && !geometry.boundingBox) geometry.computeBoundingBox();
-      const local = entry.edit ? entry.edit.box : geometry.boundingBox;
-      if (!local || local.isEmpty()) continue;
-      entry.group.updateMatrixWorld();
-      box.union(part.copy(local).applyMatrix4(entry.group.matrixWorld));
-    }
-    const result = box.isEmpty() ? null : box;
-    this.boxCache = { version: this.version, box: result };
+    return this.boxAround(true);
+  }
+
+  /**
+   * The same without empties, which no rendering shows: what the studio places its ground and lights by.
+   */
+  renderedBox(): Box3 | null {
+    return this.boxAround(false);
+  }
+
+  private boxAround(empties: boolean): Box3 | null {
+    const cached = this.boxCache[Number(empties)];
+    if (cached?.version === this.version) return cached.box;
+    // Instance sets: the box around all instances, not one copy at the origin.
+    const result = worldBoxOf(
+      Array.from(this.entries.values(), (entry) => ({
+        visible: entry.obj.visible && (empties || !isMarker(entry.obj)),
+        group: entry.group,
+        solid: entry.solid,
+        geometry: entry.solid.geometry,
+        editBox: entry.edit ? entry.edit.box : undefined,
+      })),
+    );
+    this.boxCache[Number(empties)] = { version: this.version, box: result };
     return result;
   }
 
@@ -248,7 +346,7 @@ export class DocScene {
   private readonly instanceSets = new WeakMap<Entry, InstanceSet>();
 
   private createEntry(state: DocState, obj: SceneObject): Entry {
-    const geometry = this.looks.geometries.acquire(evaluateObject(state, obj.id).mesh, obj.smooth);
+    const geometry = this.looks.geometries.acquire(shownMesh(state, obj), obj.smooth);
     const group = new Group();
     applyTransform(group, obj.transform);
     const solid = obj.instances ? createInstancedMesh(geometry, this.looks.clay[0], obj.instances.items.length) : new Mesh(geometry.solid, this.looks.clay[0]);
@@ -302,7 +400,8 @@ export class DocScene {
     const { looks } = this;
     // Instance sets have no edge overlays (they would show one copy only); they stay solid in wireframe shading.
     const instanced = entry.solid instanceof InstancedMesh;
-    const wireframe = shading === 'wireframe' && !instanced;
+    // Empties are always drawn as lines, in the colours of the wireframe; their faces only catch clicks.
+    const wireframe = (shading === 'wireframe' || isMarker(entry.obj)) && !instanced;
     if (dim) highlight = 0;
     entry.solid.visible = !wireframe;
     // `surface`: the object's PBR material or the UV checker instead of the clay (see surfaces.ts).
@@ -327,7 +426,7 @@ export class DocScene {
     }
 
     // Wide lines along borders and creases of selected objects.
-    const outlineGeometry = highlight > 0 ? entry.geometry.outline : null;
+    const outlineGeometry = highlight > 0 && !isMarker(entry.obj) ? entry.geometry.outline : null;
     if (outlineGeometry) {
       const material = looks.outlineMaterials[highlight - 1];
       if (!entry.outline) {
@@ -410,9 +509,17 @@ export class DocScene {
       undo.push(() => (lines.visible = false));
     }
     for (const material of materials) {
-      const { transparent, opacity, depthWrite } = material;
-      Object.assign(material, { transparent: true, opacity: XRAY_OPACITY, depthWrite: false, needsUpdate: true });
-      undo.push(() => Object.assign(material, { transparent, opacity, depthWrite, needsUpdate: true }));
+      const { transparent, opacity, depthWrite, alphaTest } = material;
+      const alpha = surfaceAlpha(material);
+      const faint = alpha?.mode === 'blend' ? Math.min(opacity, XRAY_OPACITY) : XRAY_OPACITY;
+      // A cutout's threshold goes down with its opacity, or nothing of it would be left.
+      const test = alpha && opacity > 0 ? (alphaTest * faint) / opacity : alphaTest;
+      Object.assign(material, { transparent: true, opacity: faint, depthWrite: false, alphaTest: test, needsUpdate: true });
+      material.userData.xray = true;
+      undo.push(() => {
+        Object.assign(material, { transparent, opacity, depthWrite, alphaTest, needsUpdate: true });
+        delete material.userData.xray;
+      });
     }
   }
 }
@@ -460,6 +567,7 @@ export class Stage {
     this.grid.fog.near += pulledBack;
     this.grid.fog.far += pulledBack;
     this.lightRig.quaternion.copy(camera.quaternion);
+    orderBlended(this.scene, camera);
     renderer.render(this.scene, camera);
   }
 

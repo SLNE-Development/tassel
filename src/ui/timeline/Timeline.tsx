@@ -1,24 +1,31 @@
 import { Menu } from '@base-ui/react/menu';
-import { AlertTriangle, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Bone, Check, Eye, EyeOff, Film, Diamond, DiamondMinus, DiamondPlus, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward, Spline, StepBack, StepForward, Video, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { animationRange, frameOf, pause, setFrame, setTimelineOpen, usePlayback } from '../../app/playback';
 import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { DEFAULT_FPS, DEFAULT_FRAME_COUNT, MAX_FPS, MAX_FRAME_COUNT, MAX_KEY_FRAME } from '../../core/animation';
+import { clipLoops } from '../../core/clips';
+import { docFormat, isMinecraftFormat } from '../../core/formats';
 import { formatSeconds, trackChannels } from '../../core/playhead';
+import { showsStaticPose } from '../../core/rig/rigMode';
 import { own } from '../../core/state';
 import { keyInterpolations, type Animation } from '../../core/types';
 import { visibilitySpans } from '../../core/animVisibility';
 import { checkAnimation, type AnimIssue } from '../../core/animWrites';
 import { ANIM_TOOLS_PANEL, applyPresetTo, droppedPreset, isPresetDrag, useAnimTools } from '../animation/animToolsUi';
 import { openPanel, usePanelOpen } from '../layout/layoutStore';
-import { useT } from '../../i18n';
+import { getT, useT } from '../../i18n';
 import { runAction, shortcutLabel } from '../actions';
 import { itemClass, popupClass } from '../menu';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { notifyError } from '../toast';
-import { CAMERA_ROW, keyInterpolation, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
+import { ClipBar } from './ClipBar';
+import { boneRowId, boneTrackOf, parseBoneRow } from './boneRows';
+import { toggleLoop } from './clipActions';
+import { failedKeyDrag, keyDragFrame, releasedKeyDrag, type KeyMove, type KeyPress } from './keyDrag';
+import { CAMERA_ROW, keyInterpolation, pickKey, selectedKey, setKeyInterpolation, useTimeline } from './timelineActions';
 import { PAD, ROW_HEIGHT, RULER_HEIGHT, drawRows, drawRuler, keyNear, readPalette, xFrame, type Palette, type Row, type Scale } from './tracksCanvas';
 
 const LABEL_WIDTH = 132;
@@ -48,8 +55,10 @@ const Divider = () => <div aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line
 function Transport() {
   const t = useT().timeline;
   const playing = usePlayback((s) => s.playing !== null);
-  const loop = usePlayback((s) => s.loop);
-  const editing = useApp((s) => selectDocState(s).edit !== null);
+  // The loop flag of the active clip if it has one, else the timeline's own (clipActions.ts `toggleLoop`).
+  const fallbackLoop = usePlayback((s) => s.loop);
+  const loop = useApp((s) => clipLoops(selectDocState(s).animation, fallbackLoop));
+  const editing = useApp((s) => showsStaticPose(selectDocState(s)));
   return (
     <div role="group" aria-label={t.title} className="flex items-center">
       <ActionButton id="timeline.start" label={t.toStart} icon={SkipBack} />
@@ -58,7 +67,7 @@ function Transport() {
       <ActionButton id="timeline.next_key" label={t.nextKey} icon={StepForward} disabled={editing} />
       <ActionButton id="timeline.end" label={t.toEnd} icon={SkipForward} />
       <Tip label={t.loop} side="top">
-        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => usePlayback.setState({ loop: !loop })}>
+        <button aria-label={t.loop} aria-pressed={loop} className={iconButton(loop)} onClick={() => void toggleLoop()}>
           <Repeat size={15} strokeWidth={1.75} />
         </button>
       </Tip>
@@ -198,7 +207,7 @@ function Tracks() {
   const frame = usePlayback((s) => frameOf(docId, s));
   const fontScale = useApp((s) => s.preferences.fontScale ?? 1);
   const picked = useTimeline((s) => s.selectedKey);
-  const { animation, selection, objects } = state;
+  const { animation, selection, objects, rig } = state;
   const frameCount = animation?.frameCount ?? DEFAULT_FRAME_COUNT;
 
   const issues = useMemo(() => checkAnimation(state), [animation, objects]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -209,16 +218,22 @@ function Tracks() {
       const object = own(objects, id);
       if (object) list.push(withExtras({ id, label: object.name, lists: trackChannels(animation ? own(animation.tracks, id) : undefined) }, animation, object.visible, issues));
     }
+    // The selected bones of the armature in pose mode or bone editing, below the objects.
+    const armature = rig ? own(objects, rig.objectId)?.armature : undefined;
+    for (const bone of rig && armature ? armature.bones.filter((b) => rig.bones.includes(b.id)) : []) {
+      const row = boneRowId(rig!.objectId, bone.id);
+      list.push({ id: row, label: bone.name, lists: trackChannels(boneTrackOf({ animation }, row)) });
+    }
     return list;
-  }, [animation, selection, objects, t.cameraRow, issues]);
-  const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0);
+  }, [animation, selection, objects, rig, t.cameraRow, issues]);
+  const hasKeys = animation !== undefined && (animation.camera.length > 0 || Object.keys(animation.tracks).length > 0 || Object.keys(animation.bones ?? {}).length > 0);
 
   // The frames in view; null shows the whole animation.
   const [zoom, setZoom] = useState<{ start: number; end: number } | null>(null);
   useEffect(() => setZoom(null), [docId]);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
-  const [drag, setDrag] = useState<{ row: string; from: number; to: number } | null>(null);
+  const [drag, setDrag] = useState<KeyMove | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -280,6 +295,9 @@ function Tracks() {
   const frameAt = (event: ReactPointerEvent<HTMLCanvasElement>) => Math.round(xFrame(scale, event.clientX - event.currentTarget.getBoundingClientRect().left));
 
   const scrubbing = useRef(false);
+  // The pressed key marker and whether the pointer has left the click tolerance yet.
+  const press = useRef<KeyPress | null>(null);
+  const pressStarted = useRef(false);
   const scrub = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     pause();
     setFrame(frameAt(event));
@@ -304,10 +322,13 @@ function Tracks() {
     const key = row ? keyNear(row, scale, event.clientX - rect.left, 7) : null;
     if (row && key !== null) {
       // A key: pick it, show its frame, and let it be dragged to another one.
-      useTimeline.setState({ selectedKey: { row: row.id, frame: key } });
+      const pressedIn = useApp.getState().activeDocId;
+      useTimeline.setState({ selectedKey: pickKey(row.id, key, pressedIn) });
       pause();
-      setFrame(key);
-      setDrag({ row: row.id, from: key, to: key });
+      setFrame(key, pressedIn);
+      press.current = { x: event.clientX - rect.left, from: key };
+      pressStarted.current = false;
+      setDrag({ row: row.id, from: key, to: key, documentId: pressedIn });
       return;
     }
     useTimeline.setState({ selectedKey: null });
@@ -317,7 +338,10 @@ function Tracks() {
 
   const onRowsMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (drag) {
-      const to = Math.min(MAX_KEY_FRAME, Math.max(0, frameAt(event)));
+      const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+      const to = press.current ? keyDragFrame(press.current, x, scale, pressStarted.current, MAX_KEY_FRAME) : null;
+      if (to === null) return;
+      pressStarted.current = true;
       if (to !== drag.to) setDrag({ ...drag, to });
     } else if (scrubbing.current) scrub(event);
   };
@@ -326,15 +350,18 @@ function Tracks() {
     endPointer(event);
     const moved = drag;
     setDrag(null);
-    if (!moved || moved.to === moved.from) return;
-    const target = moved.row === CAMERA_ROW ? { camera: true } : { ids: [moved.row] };
+    const call = releasedKeyDrag(moved, CAMERA_ROW, useApp.getState().docs);
+    if (!moved || !call) return;
+    if (call === 'gone') return notifyError(new Error(getT().viewportNotices.keyDragGone));
+    const { params, options } = call;
+    const pressedIn = moved.documentId;
     // One command, so one undo step; the key stays picked on its new frame.
-    execute('anim.move_key', { ...target, frame: moved.from, toFrame: moved.to })
+    execute('anim.move_key', params, options)
       .then(() => {
-        useTimeline.setState({ selectedKey: { row: moved.row, frame: moved.to } });
-        setFrame(moved.to);
+        useTimeline.setState({ selectedKey: pickKey(moved.row, moved.to, pressedIn) });
+        setFrame(moved.to, pressedIn);
       })
-      .catch(notifyError);
+      .catch((error) => notifyError(failedKeyDrag(error, pressedIn, useApp.getState().docs, getT().viewportNotices.keyDragGone)));
   };
 
   const firstRow = Math.floor(scrollTop / ROW_HEIGHT);
@@ -392,6 +419,8 @@ function Tracks() {
               event.preventDefault();
               const rect = event.currentTarget.getBoundingClientRect();
               const row = rows[Math.floor((event.clientY - rect.top + scrollTop) / ROW_HEIGHT)];
+              // Presets move objects, not bones.
+              if (row && parseBoneRow(row.id)) return;
               const at = Math.max(0, Math.round(xFrame(scale, event.clientX - rect.left)));
               void applyPresetTo(preset, row && row.id !== CAMERA_ROW ? [row.id] : undefined, at);
             }}
@@ -403,6 +432,7 @@ function Tracks() {
               style={{ top: (firstRow + i) * ROW_HEIGHT, height: ROW_HEIGHT, width: LABEL_WIDTH }}
             >
               {row.id === CAMERA_ROW && <Video size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
+              {parseBoneRow(row.id) && <Bone size={12} strokeWidth={1.75} className="shrink-0 text-faint" />}
               <span className={`min-w-0 truncate ${row.lists.length > 0 ? 'text-text' : ''}`}>{row.label}</span>
               {row.messages && (
                 <Tip label={row.messages.join('\n\n')} side="top">
@@ -439,6 +469,7 @@ export function TimelineDock() {
   return (
     <section aria-label={t.title} className="@container flex shrink-0 flex-col border-t border-line-strong bg-panel">
       <Header />
+      <ClipBar />
       <Tracks />
     </section>
   );
@@ -452,9 +483,15 @@ export function CameraViewBadge(): ReactNode {
     const state = selectDocState(s);
     return !state.edit && s.workspace !== 'paint' && (state.animation?.camera.length ?? 0) > 0;
   });
+  // The same condition under which Centre shows the renderer switch at this spot.
+  const hasSwitch = useApp((s) => {
+    const format = docFormat(selectDocState(s));
+    return s.workspace === 'modeling' && !isMinecraftFormat(format);
+  });
   if (!active || !possible) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
+    // Below the renderer switch, which sits at the same top centre and is painted later.
+    <div className={`pointer-events-none absolute inset-x-0 ${hasSwitch ? 'top-[3.25rem]' : 'top-3'} flex justify-center`}>
       <div className="pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-accent/60 bg-overlay/95 pr-1 pl-2.5 text-[calc(12px*var(--font-scale))] text-text shadow-pop backdrop-blur-sm">
         <Video size={13} strokeWidth={1.75} className="text-accent" />
         {t.cameraView}

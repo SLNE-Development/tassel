@@ -106,7 +106,7 @@ describe('a free document with a camera shot list', () => {
   it('warns when it is imported into another document', async () => {
     const t = testApp();
     const result = await t.run('import.file', { format: 'tessel', name: 'x.tessel', text: cube() });
-    expect(result.warnings).toEqual([dropped('1 shot')]);
+    expect(result.warnings).toEqual([dropped('1 shot'), 'The camera animation of the project was not imported']);
   });
 
   it('says nothing about a clean file', async () => {

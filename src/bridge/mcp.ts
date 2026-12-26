@@ -8,6 +8,9 @@ import { documentIdDescription, documentTargeting } from '../core/commands/targe
 import { formatNote } from '../core/formats';
 import { own } from '../core/state';
 import type { AppState } from '../core/types';
+import { agentBeforeWrite, agentFilesReplaced, agentGit } from '../ui/projects/projectsStore';
+import { agentOpenProject } from './openFile';
+import { agentBeforeSave, agentRememberTime } from './saveGuard';
 
 export interface McpStatus {
   running: boolean;
@@ -35,6 +38,23 @@ interface McpCall {
 }
 
 const CALL_EVENT = 'mcp://call';
+/** Emitted by the backend when it gave up waiting for a call (`{ requestId }`): the call is dropped if it has not started. */
+const CANCEL_EVENT = 'mcp://cancel';
+
+/** Calls that have been received and not yet answered, by request id. */
+const inflight = new Map<string, AbortController>();
+
+/**
+ * The calls that open and close a transaction batch. They are never withdrawn: a begin that ran but was
+ * withdrawn on the backend leaves the transaction open, and a commit or rollback that never runs leaves the
+ * batch's changes in place with the transaction still open.
+ */
+const TRANSACTION_BRACKET = new Set(['history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']);
+
+/** The backend reported a time-out for this request: a call still waiting in the command queue must not run later. */
+export function cancelCall(requestId: string): void {
+  inflight.get(requestId)?.abort();
+}
 
 /** The command's input schema plus the optional `documentId` every tool call may carry (see `splitDocumentId`). */
 function inputSchema(def: (typeof commands)[number]): unknown {
@@ -68,6 +88,20 @@ export function splitDocumentId(command: string, params: unknown): { params: unk
   if (documentId === undefined || documentId === null) return { params: rest };
   if (typeof documentId !== 'string') throw new Error('documentId must be a string: the id of an open document (see document_list)');
   return { params: rest, documentId };
+}
+
+/** Reserved per-call field: the backend adds it to every command of a transaction batch (src-tauri batch.rs). */
+export const TRANSACTION_FIELD = 'transactionLabel';
+
+/**
+ * Takes the transaction label the backend adds to the commands of a `batch { transaction: true }` out of the
+ * params: it is not a parameter of the command but names the transaction the command belongs to
+ * (`execute`'s `transaction` option). Calls without it (the user, a second MCP client) are not the batch's.
+ */
+export function splitTransactionLabel(params: unknown): { params: unknown; transaction?: string } {
+  if (typeof params !== 'object' || params === null || Array.isArray(params) || !Object.hasOwn(params, TRANSACTION_FIELD)) return { params };
+  const { [TRANSACTION_FIELD]: label, ...rest } = params as Record<string, unknown>;
+  return typeof label === 'string' && label !== '' ? { params: rest, transaction: label } : { params: rest };
 }
 
 /**
@@ -105,22 +139,58 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/**
+ * Calls of the backend's own tools that need the editor. They are not commands, so no client can call them
+ * by name; the backend builds their parameters.
+ */
+const INTERNAL_CALLS = new Map<string, (params: never, options: { transaction?: string }) => unknown>([
+  ['projects.agent_git', agentGit],
+  ['projects.before_write', agentBeforeWrite],
+  ['projects.files_replaced', agentFilesReplaced],
+  ['files.before_save', agentBeforeSave],
+  ['files.saved', agentRememberTime],
+  ['files.open_project', agentOpenProject],
+]);
+
 /** Runs one tool call of an MCP client and sends its result back. Exported for tests. */
 export async function handleCall({ requestId, command, params }: McpCall): Promise<void> {
   let response: { requestId: string; ok: boolean; result: unknown; error: string | null };
+  const controller = new AbortController();
+  const withdrawable = !TRANSACTION_BRACKET.has(command);
+  if (withdrawable) inflight.set(requestId, controller);
   try {
-    const call = splitDocumentId(command, params ?? {});
+    const tagged = splitTransactionLabel(params ?? {});
+    const internal = INTERNAL_CALLS.get(command);
+    if (internal) {
+      // What an internal call opens or changes through `execute` belongs to the batch it is part of (file_open in a transaction).
+      const options = tagged.transaction === undefined ? {} : { transaction: tagged.transaction };
+      await reply({ requestId, ok: true, result: await internal(tagged.params as never, options), error: null }, command);
+      return;
+    }
+    const call = splitDocumentId(command, tagged.params);
     // Shown on that document's tab, from the start of the call (it may take a while) to a few seconds after its end.
     const worked = workedDocument(useApp.getState(), command, call.params, call.documentId);
     if (worked) noteAgentActivity(worked);
-    const result = await execute(command, call.params, call.documentId === undefined ? { origin: 'agent' } : { documentId: call.documentId, origin: 'agent' });
+    // The label tells an open transaction which commands are the batch's own (see ExecuteOptions.transaction).
+    const result = await execute(command, call.params, {
+      origin: 'agent',
+      ...(withdrawable ? { signal: controller.signal } : {}),
+      ...(call.documentId === undefined ? {} : { documentId: call.documentId }),
+      ...(tagged.transaction === undefined ? {} : { transaction: tagged.transaction }),
+    });
     const opened = OPENING_COMMANDS.has(command) ? (result as { id?: unknown } | null)?.id : undefined;
     if (typeof opened === 'string') noteAgentActivity(opened);
     else if (worked && own(useApp.getState().docs, worked)) noteAgentActivity(worked);
     response = { requestId, ok: true, result: result ?? null, error: null };
   } catch (error) {
     response = { requestId, ok: false, result: null, error: errorMessage(error) };
+  } finally {
+    inflight.delete(requestId);
   }
+  await reply(response, command);
+}
+
+async function reply(response: { requestId: string; ok: boolean; result: unknown; error: string | null }, command: string): Promise<void> {
   try {
     await invoke('mcp_respond', response);
   } catch (error) {
@@ -136,6 +206,7 @@ async function start(): Promise<void> {
   await listen<McpCall>(CALL_EVENT, (event) => {
     void handleCall(event.payload);
   });
+  await listen<{ requestId: string }>(CANCEL_EVENT, (event) => cancelCall(event.payload.requestId));
   await invoke('mcp_register_commands', { commands: buildManifest() });
 }
 

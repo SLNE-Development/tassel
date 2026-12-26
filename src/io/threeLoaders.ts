@@ -1,14 +1,16 @@
-// STL, PLY and FBX import through three's loaders.
+// STL and FBX import through three's loaders.
 import { Group, LoadingManager, Mesh } from 'three';
 import type { BufferGeometry, Color, Material as ThreeMaterial, Texture as ThreeTexture } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { defaultMaterial } from '../core/materials';
+import { defaultMaterial, withoutAlphaDefaults } from '../core/materials';
 import type { ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, toBase64 } from './bytes';
 import { imageSize, sniffImage } from './imageInfo';
 import { convertTree } from './threeImport';
+
+// PLY has a parser of its own: three's loader cannot keep its polygons.
+export { readPly } from './ply';
 
 function single(geometry: BufferGeometry, name: string, format: string): ImportedScene {
   if (!geometry.attributes.position || geometry.attributes.position.count === 0) throw new FileError(`The ${format} file contains no geometry`);
@@ -26,18 +28,10 @@ export function readStl(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedS
   return scene;
 }
 
-/** PLY (binary or ASCII): one object, with UVs (s/t or u/v, v up) if the file has them. */
-export function readPly(bytes: Uint8Array<ArrayBuffer>, name: string): ImportedScene {
-  const head = new TextDecoder().decode(bytes.subarray(0, 4));
-  if (!head.startsWith('ply')) throw new FileError('Invalid PLY file: it does not start with "ply"');
-  const geometry = new PLYLoader().parse(bytes.buffer);
-  if (!geometry.index) throw new FileError('The PLY file contains no faces (it is a point cloud), so there is nothing to import');
-  return single(geometry, name, 'PLY');
-}
-
 type FbxMaterial = ThreeMaterial & {
   color?: Color;
   emissive?: Color;
+  alphaMap?: ThreeTexture | null;
   emissiveIntensity?: number;
   shininess?: number;
   roughness?: number;
@@ -133,7 +127,15 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
     const material = (node as Mesh).material;
     for (const m of Array.isArray(material) ? material : material ? [material] : []) if (!used.includes(m)) used.push(m);
   });
+  const invisible: string[] = [];
+  const alphaImages: string[] = [];
   for (const m of used) {
+    const materialName = m.name || `${name}_material${materials.length}`;
+    // Only the opacity counts: FBXLoader also sets `transparent` for every transparency image. Exporters
+    // write 0 where they mean nothing by it, so that would make the object vanish for no reason.
+    const blended = m.opacity > 0 && m.opacity < 1;
+    if (m.opacity === 0) invisible.push(materialName);
+    if (m.alphaMap) alphaImages.push(materialName);
     const maps: Partial<Record<TextureSlot, number>> = {};
     const slots: [TextureSlot, ThreeTexture | null | undefined][] = [
       ['baseColor', m.map],
@@ -146,8 +148,8 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
       if (index !== undefined) maps[slot] = index;
     }
     materialIndex.set(m, materials.length);
-    materials.push({
-      name: m.name || `${name}_material${materials.length}`,
+    materials.push(withoutAlphaDefaults({
+      name: materialName,
       baseColor: m.color ? `#${m.color.getHexString()}` : defaultMaterial.baseColor,
       metallic: typeof m.metalness === 'number' ? clamp01(m.metalness) : 0,
       // Phong shininess → roughness, the usual approximation.
@@ -156,7 +158,14 @@ export async function readFbx(bytes: Uint8Array<ArrayBuffer>, name: string): Pro
       emissiveStrength: Math.min(100, Math.max(0, m.emissiveIntensity ?? 1)),
       normalScale: 1,
       maps,
-    });
+      alphaMode: blended ? ('blend' as const) : undefined,
+      opacity: blended ? m.opacity : undefined,
+    }));
+  }
+  const listed = (names: string[]) => names.slice(0, 5).join(', ');
+  if (invisible.length > 0) warnings.push(`Imported ${invisible.length} material(s) with opacity 0 as opaque: ${listed(invisible)}`);
+  if (alphaImages.length > 0) {
+    warnings.push(`Skipped the separate transparency image of ${alphaImages.length} material(s), which cannot be imported: ${listed(alphaImages)}`);
   }
   if (external.size > 0) {
     warnings.push(`Skipped ${external.size} texture(s) that are separate files, which a single-file import cannot read: ${[...external].slice(0, 5).join(', ')}`);

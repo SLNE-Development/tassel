@@ -2,11 +2,31 @@
 // Texts with parameters are functions; they do their own plurals and number formatting.
 
 import type { DroppedData } from '../core/removedFeatures';
+import type { SkipCode } from '../core/textureLibrary';
 import { agentToolsDe } from './agentTools';
+import { clipsDe } from './clips.de';
+import { parentingDe } from './parenting.de';
+import { rigDe } from './rig.de';
 import { studioDe } from './studio.de';
+import { viewportNoticesDe } from './viewportNotices.de';
+import { weightPaintDe } from './weightPaint.de';
 
 const locale = 'de-DE';
 const num = (n: number) => n.toLocaleString(locale);
+
+/** Warum die Bemalung verknüpfter Texturen ungespeichert bleibt: ein Satz je Grund, die Texturen eines Grundes zusammen. */
+const keptReasons = (items: readonly { name: string; code: SkipCode }[]): string => {
+  const reasons: Record<SkipCode, (names: string) => string> = {
+    differs: (n) => `Die Bibliotheksdatei hat andere Pixel als die Bemalung von ${n} und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie durch die Bemalung, oder übernimm die Bibliotheksversion.`,
+    sourceUnavailable: (n) => `Die Bibliotheksquelle von ${n} ist nicht verfügbar. Verbinde die Bibliotheksquelle wieder und speichere erneut.`,
+    refused: (n) => `Die Bibliotheksdatei von ${n} kann nicht als Bild verwendet werden (beschädigt oder kein PNG) und wurde nicht überschrieben. „In die Bibliotheksdatei schreiben“ ersetzt sie.`,
+    sameFile: (n) => `Eine andere Textur dieses Dokuments wurde in dieselbe Bibliotheksdatei geschrieben wie ${n}. „In die Bibliotheksdatei schreiben“ schreibt stattdessen diese.`,
+  };
+  return (Object.keys(reasons) as SkipCode[])
+    .filter((code) => items.some((item) => item.code === code))
+    .map((code) => reasons[code](items.filter((item) => item.code === code).map((item) => item.name).join(', ')))
+    .join(' ');
+};
 
 const shotsDe = (n: number) => (n === 1 ? '1 Shot' : `${num(n)} Shots`);
 
@@ -18,6 +38,21 @@ const droppedObjectsDe = {
 /** What was dropped from a file, in German (the English wording is `describeDropped` in core). */
 function describeDroppedDe(entry: DroppedData): string {
   switch (entry.kind) {
+    case 'repaired': {
+      const one = entry.count === 1;
+      const n = num(entry.count);
+      return {
+        numbers: `${n} ${one ? 'nicht endliche Zahl wurde' : 'nicht endliche Zahlen wurden'} zu 0 (bei Skalierungen 1).`,
+        instance_keys: `${n} ${one ? 'Instanz-Key hinter dem letzten Frame wurde' : 'Instanz-Keys hinter dem letzten Frame wurden'} dorthin verschoben oder verworfen.`,
+        flipbooks: `${n} ${one ? 'Texturanimation wurde' : 'Texturanimationen wurden'} verworfen: Das Bild ist kein Streifen quadratischer Frames.`,
+        image_sizes: `${n} ${one ? 'Texturgröße wurde' : 'Texturgrößen wurden'} an die Größe des Bildes angepasst.`,
+        image_types: `${n} ${one ? 'Bildtyp wurde' : 'Bildtypen wurden'} an die tatsächlichen Daten angepasst.`,
+        rebuilt_images: `${n} ${one ? 'Texturbild wurde' : 'Texturbilder wurden'} aus der obersten sichtbaren Malebene übernommen (die anderen Ebenen sind nicht eingerechnet), weil das gespeicherte Bild nicht verwendbar war.`,
+        lost_layers: `${n} ${one ? 'Malebene wurde' : 'Malebenen wurden'} verworfen: nicht lesbar oder anders groß als die Textur.`,
+        placeholders: `${n} ${one ? 'Texturbild war' : 'Texturbilder waren'} nicht lesbar und ${one ? 'wurde' : 'wurden'} durch einen Platzhalter ersetzt (${(entry.names ?? []).map((name) => `„${name}“`).join(', ')}${entry.count > (entry.names?.length ?? 0) ? ` und ${num(entry.count - (entry.names?.length ?? 0))} weitere` : ''}).`,
+        texts: `${n} ${one ? 'zu langer Text des Änderungsprotokolls wurde' : 'zu lange Texte des Änderungsprotokolls wurden'} gekürzt.`,
+      }[entry.what];
+    }
     case 'factory_model':
       return 'Diese Datei ist ein Minecraft-Factory-Modell. Sie wurde als gewöhnliches Minecraft-Java-Modell geöffnet; die Maschinendaten (Anschlüsse, Grundfläche, Ausrichtungen) wurden verworfen: Tessel unterstützt keine Factory-Modelle mehr.';
     case 'shot_list':
@@ -112,6 +147,7 @@ export const de = {
     nothingClosed: 'Kein geschlossener Tab zum Wiederherstellen',
     copied: (n: number) => (n === 1 ? '1 Objekt kopiert' : `${num(n)} Objekte kopiert`),
     clipboardEmpty: 'Nichts zum Einfügen – erst mit Strg+C Objekte kopieren',
+    pasteNotes: (n: number) => (n === 1 ? 'Mit 1 Hinweis eingefügt' : `Mit ${num(n)} Hinweisen eingefügt`),
     reopenClosed: 'Geschlossenen Tab wieder öffnen',
     nextTab: 'Nächster Tab',
     previousTab: 'Vorheriger Tab',
@@ -183,6 +219,13 @@ export const de = {
       `Version ${current} ist nach dem Update mehrmals nicht richtig gestartet. Soll die vorherige Version ${previous} wiederhergestellt werden?`,
     keep: 'Diese Version behalten',
     rollback: (version: string) => `Version ${version} wiederherstellen`,
+    saveAndRollback: (version: string) => `Speichern und Version ${version} wiederherstellen`,
+    preparing: (version: string) => `Version ${version} wird heruntergeladen …`,
+    downloading: (percent: number) => `Update wird heruntergeladen … ${percent} %`,
+    readyStatus: (version: string) => `Version ${version} ist bereit zur Installation`,
+    busyJobs: 'Es läuft noch ein Rendering oder Batch. Warte, bis alles fertig ist, oder brich es ab und versuche es erneut.',
+    busyLocked: 'Ein Agent hat ein Dokument gesperrt. Versuche es erneut, sobald er fertig ist.',
+    stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}. Es wurde nichts gestartet.`,
   },
 
   common: {
@@ -237,6 +280,15 @@ export const de = {
     mergeFirst: 'Verschmelzen: Erster',
     mergeLast: 'Verschmelzen: Letzter',
     mergeByDistance: 'Verschmelzen: Nach Abstand',
+    dissolve: 'Auflösen',
+    connect: 'Eckpunkte verbinden',
+    bridge: 'Kantenschleifen überbrücken',
+    rip: 'Aufreißen',
+    knife: 'Messer',
+    slide: 'Gleiten',
+    toolBack: 'Letzten Messerpunkt entfernen',
+    toolConfirm: 'Werkzeug bestätigen',
+    toolCancel: 'Werkzeug abbrechen',
     fill: 'Füllen',
     flipNormals: 'Normalen umkehren',
     selectNone: 'Nichts auswählen',
@@ -586,6 +638,12 @@ export const de = {
     emissiveStrength: 'Emissionsstärke',
     strength: 'Stärke',
     normalScale: 'Normalenstärke',
+    transparency: 'Transparenz',
+    alphaModes: { opaque: 'Deckend', mask: 'Ausschnitt', blend: 'Durchscheinend' },
+    opacity: 'Deckkraft',
+    alphaCutoff: 'Schwellenwert',
+    doubleSided: 'Beidseitig',
+    doubleSidedHint: 'Wirkt nur auf den glTF-Export; der Editor zeigt immer beide Seiten.',
     pickColor: (label: string) => `${label} wählen`,
     hex: (label: string) => `${label} als Hex-Wert`,
     maps: 'Texturen',
@@ -620,6 +678,7 @@ export const de = {
     defaultValue: 'Standard',
     /** Names of command parameters, by parameter key. Unknown parameters show their own key. */
     params: {
+      factor: 'Faktor',
       distance: 'Abstand',
       thickness: 'Stärke',
       depth: 'Tiefe',
@@ -627,6 +686,7 @@ export const de = {
       width: 'Breite',
       segments: 'Segmente',
       cuts: 'Schnitte',
+      cleanup: 'Eckpunkte mit auflösen',
       at: 'Ziel',
       kind: 'Elemente',
       size: 'Größe',
@@ -708,8 +768,8 @@ export const de = {
     lostUvs: (name: string) => `„${name}“ hat keine UVs mehr`,
     unwrapHint: 'Methode, Winkel und Rand stellst du danach unter „Letzte Aktion“ ein.',
     noUvsChip: 'Keine UVs',
-    dropped: 'UVs durch Netzänderung entfernt',
-    droppedTip: 'Eine Netzoperation hat die Topologie geändert, dabei gingen die UVs verloren. Wickle das Netz neu ab.',
+    dropped: 'UVs mit dem alten Netz entfernt',
+    droppedTip: 'Das Netz wurde durch eines ohne UVs ersetzt. Wickle das Netz neu ab.',
     charts: (n: number) => `${num(n)} ${n === 1 ? 'Insel' : 'Inseln'}`,
     coverage: (percent: number) => `${num(percent)} % belegt`,
     clickToEdit: 'Klick auf eine Fläche wählt sie aus',
@@ -761,6 +821,7 @@ export const de = {
     heightPreview: 'Die Ansicht zeigt die Höhe als Graustufen, solange dieser Kanal gewählt ist.',
     textureSize: 'Texturgröße',
     createTexture: 'Maltextur erstellen',
+    existingTexture: 'Vorhandene Textur verwenden',
     textureName: (material: string, slot: string) => `${material} ${slot}`,
     normalFromHeight: 'Normal Map erzeugen',
     normalStrength: 'Stärke',
@@ -906,8 +967,11 @@ export const de = {
       resizeMode: 'Art',
       resizeModes: { canvas: 'Arbeitsfläche', scale: 'Skalieren' },
       onSelection: 'Wirkt nur auf die Auswahl.',
+      allFrames: 'Alle Bilder',
       nothingSelected: 'Nichts ausgewählt',
       nothingSelectedHint: 'Wähle zuerst einen Bereich der Textur aus.',
+      adjustClosed: 'Anpassung geschlossen',
+      adjustClosedHint: 'Das Bild hat sich geändert, die Anpassung passt nicht mehr.',
       noTexture: 'Keine Textur',
       textures: 'Texturen',
       noTextures: 'Dieses Modell hat noch keine Textur',
@@ -947,11 +1011,22 @@ export const de = {
     executed: 'Ausgeführt',
   },
 
+  paletteConfirm: {
+    resetPreferencesTitle: 'Alle Einstellungen zurücksetzen?',
+    resetPreferencesText:
+      'Darstellung (Design, Sprache, Skalierung, Akzentfarbe), Viewport (Raster, Achsen, Kamera, Sichtfeld), Undo-Schritte, Vorschau und Minecraft-Assets-Quelle sowie Display-Vorlagen werden auf die Standardwerte zurückgesetzt. Offene Dokumente bleiben unverändert.',
+    resetPreferencesConfirm: 'Einstellungen zurücksetzen',
+  },
+
   dialogs: {
     cancel: 'Abbrechen',
     unsavedTitle: 'Änderungen speichern?',
     unsavedText: (name: string) => `„${name}“ hat ungespeicherte Änderungen. Wenn du sie verwirfst, sind sie weg.`,
     discard: 'Verwerfen',
+    keptTitle: 'Bemalung nicht in die Bibliothek geschrieben',
+    keptText: (name: string, textures: readonly { name: string; code: SkipCode }[]) =>
+      `„${name}“ wurde gespeichert, das Dokument bleibt aber ungespeichert. ${keptReasons(textures)} Wenn du es jetzt schließt, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
+    closeAnyway: 'Trotzdem schließen',
     save: 'Speichern',
     quitTitle: 'Tessel beenden?',
     quitText: (names: readonly string[]) =>
@@ -961,6 +1036,49 @@ export const de = {
           : `${num(names.length)} Dokumente haben ungespeicherte Änderungen: ${names.join(', ')}.`
       } Beim Beenden gehen sie verloren.`,
     quitWithoutSaving: 'Beenden ohne Speichern',
+    quitJobs: (names: readonly string[]) => `Läuft noch: ${names.join(', ')}. Beim Beenden wird das abgebrochen.`,
+    quitLocked: (names: readonly string[]) => `Ein Agent arbeitet noch in: ${names.join(', ')}.`,
+    quitIdle: 'Es ist nichts mehr ungespeichert und nichts läuft mehr.',
+    quit: 'Beenden',
+    quitAnyway: 'Trotzdem beenden',
+    saveAndQuit: 'Alle speichern und beenden',
+    changedOnDiskTitle: 'Datei auf dem Datenträger geändert',
+    changedOnDiskText: (name: string) =>
+      `Die Datei von „${name}“ wurde geändert, seit du sie geöffnet oder zuletzt gespeichert hast (zum Beispiel durch einen Pull, ein anderes Programm oder ein anderes Tessel-Fenster). Wenn du jetzt speicherst, ersetzt das die neuere Version.`,
+    overwrite: 'Überschreiben',
+    saveAsOther: 'Speichern unter…',
+  },
+
+  /** Fehlergrenzen: was angezeigt wird, wenn ein Teil der Oberfläche ausfällt. */
+  crash: {
+    panelTitle: (panel: string) => `Das Panel „${panel}“ ist ausgefallen`,
+    closePanel: 'Panel schließen',
+    dialogTitle: 'Ein Dialog ist ausgefallen',
+    retry: 'Erneut versuchen',
+    dismiss: 'Schließen',
+    quitWithoutSaving: 'Beenden ohne Speichern',
+    saveCancelled: 'Das Speichern wurde abgebrochen.',
+    saveError: (message: string) => `Speichern fehlgeschlagen: ${message}`,
+    appTitle: 'Etwas ist schiefgelaufen',
+    appText: 'Die Oberfläche funktioniert nicht mehr. Deine Dokumente sind noch im Speicher: Speichere sie, bevor du neu lädst. Eine Datei, die sich auf dem Datenträger geändert hat, wird unter neuem Namen gespeichert.',
+    saveAll: 'Alle speichern',
+    saved: 'Alle Dokumente sind gespeichert.',
+    savedAsCopies: (names: readonly string[]) => `Unter neuem Namen gespeichert, weil sich die Datei auf dem Datenträger geändert hat: ${names.join(', ')}.`,
+    reload: 'Neu laden',
+    unknownError: 'Unbekannter Fehler',
+    unsavedDocuments: (names: string[]) => `Ungespeicherte Änderungen: ${names.join(', ')}.`,
+    closeBlocked: 'Das Fenster wurde wegen ungespeicherter Änderungen nicht geschlossen. Speichere sie oder beende ohne Speichern.',
+    reloadConfirm: 'Neu laden und Änderungen verwerfen?',
+    quitConfirm: 'Beenden und Änderungen verwerfen?',
+    reloadCancel: 'Abbrechen',
+    stillUnsaved: (names: readonly string[]) => `Noch ungespeichert: ${names.join(', ')}.`,
+    texturesNotWritten: (names: readonly string[]) => `Nicht in die Texturbibliothek geschrieben: ${names.join(', ')}.`,
+    texturesKeptUnsaved: (items: readonly { name: string; textures: readonly { name: string; code: SkipCode }[] }[]) =>
+      `${items.map((i) => `${i.name} bleibt ungespeichert. ${keptReasons(i.textures)}`).join(' ')} Solange sie nicht geschrieben sind, ersetzt die Bibliotheksdatei die Bemalung, sobald die Datei das nächste Mal geöffnet wird.`,
+    closeBlockedBusy: 'Das Fenster wurde nicht geschlossen, weil noch etwas läuft. Warte darauf oder beende trotzdem.',
+    busyReloadConfirm: 'Trotzdem neu laden und die laufende Arbeit abbrechen?',
+    busyQuitConfirm: 'Trotzdem beenden und die laufende Arbeit abbrechen?',
+    unsavedUnknown: 'Möglicherweise gibt es ungespeicherte Änderungen – versuche „Alle speichern“.',
   },
 
   /** File formats: import and export actions, file dialogs and their toasts. */
@@ -968,6 +1086,8 @@ export const de = {
     project: 'Tessel-Projekt',
     models: '3D-Modelle',
     desktopOnly: 'Nur in der Desktop-App verfügbar',
+    copySuffix: 'Kopie',
+    changedFileKept: 'Die Datei hat sich auf dem Datenträger geändert und wurde nicht ersetzt. Speichere unter einem anderen Namen, oder speichere erneut und wähle „Überschreiben“.',
     unsupported: (name: string) => `„${name}“ hat kein unterstütztes Dateiformat.`,
     import: 'Importieren…',
     exportAs: (format: string) => `Als ${format} exportieren`,
@@ -980,6 +1100,9 @@ export const de = {
     importedObjects: (n: number) => `${num(n)} ${n === 1 ? 'Objekt' : 'Objekte'} hinzugefügt`,
     importNotes: (n: number) => (n === 1 ? 'Hinweis zum Import' : `${num(n)} Hinweise zum Import`),
     droppedTitle: (name: string) => `„${name}“: Inhalte nicht übernommen`,
+    repairedTitle: (name: string) => `„${name}“ wurde beim Öffnen repariert`,
+    repairedHint: 'Beim Speichern werden die reparierten Werte endgültig in die Datei geschrieben.',
+    repairedHintUnchanged: 'Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
     dropped: (entry: DroppedData): string => describeDroppedDe(entry),
     droppedHint: 'Das Dokument enthielt Inhalte, die Tessel nicht mehr unterstützt. Beim Speichern werden sie endgültig aus der Datei entfernt.',
     droppedHintUnchanged: 'Die Datei enthält Inhalte, die Tessel nicht mehr unterstützt. Die Datei selbst bleibt unverändert, bis sie geöffnet und gespeichert wird.',
@@ -987,9 +1110,25 @@ export const de = {
       `Export nach „${file}“ nicht möglich: .factory.json-Dateien enthalten die Maschinendaten von Factory-Modellen, die Tessel nicht mehr unterstützt und nicht überschreibt. Exportiere stattdessen nach „${model}“.`,
   },
 
+  /** The interactive knife and slide of edit mode: hints in the viewport and what the tools say themselves. */
+  knife: {
+    hint: 'Messer: Eckpunkte, Kanten oder Flächen anklicken. Enter schneidet, Rücktaste entfernt den letzten Punkt, Esc oder Rechtsklick bricht ab.',
+    needTwoPoints: 'Ein Schnitt braucht mindestens zwei Punkte.',
+    refused: 'Dieser Punkt geht nicht',
+    startOnOutline: 'Ein Schnitt beginnt auf einem Eckpunkt oder einer Kante, nicht in einer Fläche.',
+  },
+  slide: {
+    hint: (percent: number) => `Gleiten ${percent} %: Maus bewegen. Klick oder Enter übernimmt, Esc bricht ab.`,
+    needsEdges: 'Gleiten arbeitet mit Kanten: Wähle Kanten (oder Eckpunkte) statt Flächen.',
+    nothingSelected: 'Wähle zum Gleiten Kanten oder einen Eckpunkt aus.',
+    notVisible: 'Die Auswahl ist im Viewport nicht zu sehen: Zum Gleiten muss sie im Bild liegen.',
+  },
+
   toasts: {
     failed: 'Das hat nicht geklappt',
     saved: 'Gespeichert',
+    savedStillUnsaved: 'Gespeichert, aber es gibt noch ungespeicherte Änderungen',
+    savedTexturesNotWritten: (names: readonly string[]) => `Gespeichert, aber nicht in die Texturbibliothek geschrieben: ${names.join(', ')}`,
     exported: 'Exportiert',
     glbWritten: 'GLB-Datei geschrieben',
     gltfWritten: 'glTF-Datei geschrieben',
@@ -1180,6 +1319,19 @@ export const de = {
     trashTitle: 'In den Papierkorb verschieben?',
     trashText: (path: string) => `„${path}“ wird in den Papierkorb verschoben.`,
     trashed: 'In den Papierkorb verschoben',
+    replaceTitle: 'Datei ersetzen?',
+    replaceText: (path: string) => `„${path}“ gibt es schon. Beim Ersetzen geht der bisherige Inhalt verloren.`,
+    replace: 'Ersetzen',
+    unsavedTitle: 'Trotz ungespeicherter Änderungen fortfahren?',
+    unsavedBeforeGit: (names: readonly string[]) =>
+      `Ungespeicherte Änderungen: ${names.join(', ')}. Ändert sich dabei die Datei eines dieser Dokumente, wird es von ihr gelöst und du wählst beim Speichern einen Ort.`,
+    proceed: 'Fortfahren',
+    rewriting: 'In diesem Projekt läuft gerade ein Pull oder Branchwechsel. Speichere danach erneut oder außerhalb des Projekts.',
+    unlinkedTitle: 'Dokument von der Datei gelöst',
+    unlinkedText: (names: readonly string[]) =>
+      `Die Datei wurde geändert oder entfernt: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
+    replacedText: (names: readonly string[]) =>
+      `Die Datei wurde mit einem anderen Dokument überschrieben: ${names.join(', ')}. Der geöffnete Stand bleibt ungespeichert erhalten; beim nächsten Speichern wählst du einen Ort.`,
     ok: 'OK',
     projectRoot: 'Projektordner',
     inFolder: (folder: string) => `In: ${folder}`,
@@ -1214,6 +1366,7 @@ export const de = {
     filesToCommit: (chosen: number, total: number) => `${num(chosen)} von ${num(total)} ${total === 1 ? 'Datei' : 'Dateien'}`,
     selectAll: 'Alle wählen',
     selectNone: 'Keine wählen',
+    conflictsLeftOut: 'Dateien mit Konflikt lassen sich nicht übernehmen. Löse sie mit einem anderen Git-Programm und markiere sie als gelöst (git add).',
     unsavedDocs: (names: readonly string[]) =>
       names.length === 1
         ? `„${names[0]}“ hat ungespeicherte Änderungen, die nicht im Commit landen. Speichere zuerst.`
@@ -1226,6 +1379,8 @@ export const de = {
       merged: 'Änderungen geholt und zusammengeführt',
     },
     signIn: 'Mit GitHub anmelden',
+    loginExpired: 'Deine GitHub-Anmeldung ist nicht mehr gültig. Bitte melde dich erneut an.',
+    tryAgain: 'Erneut versuchen',
     signInText:
       'Melde dich an, um deine Repositorys – auch private und die deiner Organisationen – zu klonen und Änderungen hochzuladen. Die Anmeldung wird im Schlüsselspeicher des Betriebssystems abgelegt.',
     enterCode: 'Gib diesen Code auf der GitHub-Seite ein, die sich im Browser geöffnet hat:',
@@ -1244,6 +1399,9 @@ export const de = {
     private: 'privat',
     clone: 'Klonen',
     cloned: 'Geklont',
+    lfsTitle: 'Dieses Repository verwendet Git LFS',
+    lfsText:
+      'Mit LFS gespeicherte Bilder und Modelle sind hier nur kleine Zeigerdateien, und Tessel committet keine Änderungen daran. Für die echten Dateien und zum Committen git mit git-lfs verwenden.',
     cloneInto: 'Ziel',
     chooseCloneFolder: 'Ordner für Klone wählen',
     owner: 'Besitzer',
@@ -1327,8 +1485,6 @@ export const de = {
     badFolder: 'Nur a–z, 0–9, _ . - und / erlaubt',
     imported: (n: number) => (n === 1 ? 'Textur importiert' : `${num(n)} Texturen importiert`),
     updated: (n: number) => (n === 1 ? 'Verknüpfte Textur aus der Bibliothek aktualisiert' : `${num(n)} verknüpfte Texturen aus der Bibliothek aktualisiert`),
-    conflictTitle: 'Textur auch außerhalb geändert',
-    conflict: (locations: string) => `${locations} wurde gemalt und auch auf der Festplatte geändert. Tessel behält das Gemalte; Speichern überschreibt die Datei.`,
     linked: 'Verknüpft',
     vanillaLinked: 'Vanilla',
     embedded: 'Eingebettet',
@@ -1343,9 +1499,23 @@ export const de = {
     saveToLibrary: 'In die Bibliotheksdatei schreiben',
     savedToLibrary: 'In die Bibliothek geschrieben',
     addedToLibrary: 'In die Bibliothek aufgenommen',
+    differsShort: 'Weicht ab',
+    differs: (location: string) => `Die Bibliotheksdatei hat ein anderes Bild: ${location}. Beim Speichern des Dokuments wird sie damit nicht überschrieben.`,
+    takeLibraryVersion: 'Bibliotheksversion übernehmen (verwirft die Malebenen, rückgängig machbar)',
+    differsTitle: 'Textur weicht von der Bibliothek ab',
+    differsKept: (locations: string) =>
+      `${locations} hat in der Bibliothek ein anderes Bild, das dieses Dokument nicht selbst geladen oder geschrieben hat (oder es hat Malebenen, oder die Datei ist kein PNG, beschädigt oder zu groß für ein Dokument). Es wurde nichts ersetzt, und beim Speichern des Dokuments wird die Datei nicht geschrieben, damit sie nie aus Versehen überschrieben wird. Neben der Textur kannst du die Bibliotheksversion übernehmen (rückgängig machbar) oder dein Bild in die Bibliotheksdatei schreiben. Schreibst du es nicht mit „In die Bibliotheksdatei schreiben“, ersetzt die Bibliotheksdatei dein Bild, sobald dieses Dokument das nächste Mal geöffnet wird.`,
+    notWrittenTitle: 'Nicht in die Bibliothek geschrieben',
+    notWritten: (items: readonly { location: string; error?: string }[]) =>
+      `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben: ${items.map((i) => (i.error ? `${i.location} (${i.error})` : i.location)).join('; ')}. Eine Bibliotheksdatei wird nur überschrieben, wenn das Dokument ihren Inhalt selbst geladen oder geschrieben hat und die Datei benutzbar ist. Neben der Textur kannst du die Bibliotheksversion übernehmen oder dein Bild in die Datei schreiben. Schreibst du es nicht mit „In die Bibliotheksdatei schreiben“, ersetzt die Bibliotheksdatei dein Bild, sobald dieses Dokument das nächste Mal geöffnet wird.`,
+    sourceDownTitle: 'Bibliotheksquelle nicht verfügbar',
+    sourceDown: (items: readonly { location: string }[]) =>
+      `Das Dokument wurde gespeichert, aber diese Bibliothekstexturen wurden nicht geschrieben, weil eine Bibliotheksquelle nicht verfügbar ist: ${items.map((i) => i.location).join('; ')}. Verbinde die Bibliotheksquelle wieder und speichere erneut. Schreibe sie jetzt nicht mit „In die Bibliotheksdatei schreiben“: Das würde sie stattdessen ins Projekt legen.`,
     onlyPng: 'Nur PNG-Texturen können in die Bibliothek.',
     fromLibrary: 'Aus Bibliothek…',
     linkAll: 'Mit Bibliothek verknüpfen',
+    linkRefused: (textures: { location: string; reason: 'tooLarge' | 'notPng' | 'damaged' }[]) =>
+      `Nicht verknüpft: ${textures.map((t) => `${t.location} (${{ tooLarge: 'zu groß', notPng: 'kein PNG', damaged: 'beschädigt' }[t.reason]})`).join(', ')}.`,
     dropHint: 'Texturen aus der Bibliothek hierher oder auf eine Würfelfläche ziehen.',
   },
   mcp: {
@@ -1372,7 +1542,7 @@ export const de = {
     dropUnsupported: (name: string) => `${name} kann nicht geöffnet werden; zieh .json-, .bbmodel- oder .tessel-Dateien hierher`,
     parent: {
       title: 'Elternmodell',
-      prompt: (parent: string) => `Dieses Modell erbt von „${parent}“. Wie soll Tessel mit dem Elternmodell umgehen?`,
+      prompt: (name: string, parent: string) => `„${name}“ erbt von „${parent}“. Wie soll Tessel mit dem Elternmodell umgehen?`,
       show: 'Geerbtes anzeigen (schreibgeschützt)',
       showText: 'Elemente und Texturen des Elternmodells erscheinen im Viewport, gehören aber nicht zum Modell.',
       merge: 'Ins Modell übernehmen',
@@ -1518,6 +1688,7 @@ export const de = {
       out_of_range: 'Das Element liegt außerhalb des erlaubten Bereichs (−16 bis 32 px).',
       rotation: 'Die Drehung kann in der Zielversion nicht ausgedrückt werden.',
       missing_texture: 'Eine Fläche hat keine Textur.',
+      undefined_variable: 'Eine Texturvariable ist nicht definiert; ohne ein Kindmodell, das sie setzt, fehlt die Textur.',
       generated_with_elements: 'Das Elternmodell „generated“ ignoriert Elemente.',
     },
 
@@ -1760,6 +1931,14 @@ export const de = {
   agentTools: agentToolsDe,
   /** The asset generator (studio.de.ts). */
   studio: studioDe,
+  /** Object hierarchy: parents and children (parenting.de.ts). */
+  parenting: parentingDe,
+  /** Armatur: Pose-Modus und Knochen bearbeiten (rig.de.ts). */
+  rig: rigDe,
+  /** Gewichte malen im Malen-Arbeitsbereich (weightPaint.de.ts). */
+  weightPaint: weightPaintDe,
+  /** Clip-Leiste der Timeline (clips.de.ts). */
+  clips: clipsDe,
   /** Assets (Prefabs), Instanz-Sets, Metadaten, Flächen und Streuen (ui/scene). */
   prefabs: {
     menu: 'Assets & Instanzen',
@@ -1784,6 +1963,7 @@ export const de = {
     delete: 'Löschen',
     unlink: 'Verknüpfung lösen',
     reloaded: (n: number) => (n === 1 ? 'Asset neu geladen' : `${num(n)} Assets neu geladen`),
+    linkRefused: (path: string, more: number) => `Tessel öffnet „${path}“${more > 0 ? ` und ${num(more)} weitere verknüpfte ${more === 1 ? 'Datei' : 'Dateien'}` : ''} wegen des Netzwerkpfads nicht von selbst. Zum erneuten Verknüpfen die Datei über „Asset aus Datei …“ an diesem Netzwerkpfad noch einmal auswählen (nicht über einen Laufwerksbuchstaben). Die Verknüpfung bleibt im Dokument erhalten.`,
     asset: 'Asset',
     pickAsset: 'Asset wählen',
     overrides: 'Material pro Teil',
@@ -1901,6 +2081,9 @@ export const de = {
     actionViewport: 'Renderer: Ansicht',
     actionStudio: 'Renderer: Studio',
   },
+
+  // Messages of the 3D viewport (viewport/engine.ts, viewport/Viewport.tsx).
+  viewportNotices: viewportNoticesDe,
 } as const;
 
 /** The shape every language has to fill: the German dictionary with its literal texts widened to `string`. */

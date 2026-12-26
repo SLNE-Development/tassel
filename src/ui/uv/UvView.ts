@@ -4,9 +4,9 @@ import { onAppearanceChange } from '../../app/preferences';
 import { execute, selectDocState, useApp } from '../../app/store';
 import { selectedFaces } from '../../core/mesh/selection';
 import type { EditState, PolyMesh, Texture } from '../../core/types';
-import { LiveEdit } from '../live';
 import { notifyError } from '../toast';
 import { facesInRect, pickFace, uvGeometry, type UvGeometry } from './geometry';
+import { MoveDrag } from './moveDrag';
 import { useUvUi, uvObject, type UvBackground } from './uvStore';
 
 /** Device pixels per UV unit and the position of UV (0,0); v points up. */
@@ -20,7 +20,7 @@ type Gesture =
   | { kind: 'pan'; lastX: number; lastY: number }
   | { kind: 'box'; startX: number; startY: number; x: number; y: number; shift: boolean; moved: boolean }
   | { kind: 'face'; face: number; startX: number; startY: number; wasSelected: boolean; shift: boolean }
-  | { kind: 'move'; startX: number; startY: number; du: number; dv: number; edit: LiveEdit; busy: boolean; stale: boolean; timer: number };
+  | { kind: 'move'; startX: number; startY: number; drag: MoveDrag };
 
 /** Number of chart tints; neighbouring charts usually differ. */
 const TINTS = 5;
@@ -167,6 +167,8 @@ export class UvView {
     listen('pointermove', this.onPointerMove);
     listen('pointerup', this.onPointerUp);
     listen('pointercancel', this.onPointerUp);
+    // Without a pointerup the gesture would stay, and the view would not follow the document any more.
+    listen('lostpointercapture', this.onPointerUp);
     listen('dblclick', this.onDoubleClick);
     listen('wheel', this.onWheel, { passive: false });
     listen('contextmenu', (event) => event.preventDefault());
@@ -373,7 +375,7 @@ export class UvView {
     const k = view.scale / from.scale;
     const [x, y] = [view.x - from.x * k, view.y - from.y * k];
     const gesture = this.gesture;
-    const [dx, dy] = gesture?.kind === 'move' ? [gesture.du * view.scale, -gesture.dv * view.scale] : [0, 0];
+    const [dx, dy] = gesture?.kind === 'move' ? [gesture.drag.du * view.scale, -gesture.drag.dv * view.scale] : [0, 0];
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = k !== 1;
@@ -488,54 +490,23 @@ export class UvView {
     }
     // A drag that starts on a selected face moves the selection (once the click's own selection has arrived).
     if (gesture.kind === 'face' && far && this.selected[gesture.face]) {
-      gesture = this.gesture = { kind: 'move', startX: gesture.startX, startY: gesture.startY, du: 0, dv: 0, edit: new LiveEdit(), busy: false, stale: false, timer: 0 };
+      gesture = this.gesture = { kind: 'move', startX: gesture.startX, startY: gesture.startY, drag: new MoveDrag() };
     }
     if (gesture.kind === 'move') {
       const round = (n: number) => Math.round(n * 1e6) / 1e6;
-      gesture.du = round((x - gesture.startX) / this.view.scale);
-      gesture.dv = round((gesture.startY - y) / this.view.scale);
-      this.follow(gesture);
+      gesture.drag.move(round((x - gesture.startX) / this.view.scale), round((gesture.startY - y) / this.view.scale));
       this.invalidate();
     }
   };
 
-  /**
-   * Lets the document (and with it the 3D view) follow a drag. Replacing the mesh costs time that
-   * grows with its size, so it happens only as often as leaves most of the time to the drag itself,
-   * whose preview in the UV editor never waits for it.
-   */
-  private follow(gesture: Extract<Gesture, { kind: 'move' }>): void {
-    gesture.stale = true;
-    if (gesture.busy) return;
-    gesture.busy = true;
-    gesture.stale = false;
-    const started = performance.now();
-    void gesture.edit.apply('uv.transform', { translate: [gesture.du, gesture.dv] }).finally(() => {
-      gesture.timer = window.setTimeout(
-        () => {
-          gesture.busy = false;
-          if (gesture.stale && this.gesture === gesture) this.follow(gesture);
-        },
-        Math.max(50, (performance.now() - started) * 4),
-      );
-    });
-  }
-
   private readonly onPointerUp = (event: PointerEvent): void => {
     const gesture = this.gesture;
-    if (!gesture) return;
+    // A released move stays in place for the preview; another button or the lost capture must not end it again.
+    if (!gesture || (gesture.kind === 'move' && gesture.drag.released)) return;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     this.canvas.style.cursor = '';
     if (gesture.kind === 'move') {
-      // The last position, as the one undo step of the whole drag.
-      const { du, dv, edit } = gesture;
-      clearTimeout(gesture.timer);
-      const back = du === 0 && dv === 0;
-      const done = (back && !edit.applied && !edit.busy ? Promise.resolve() : edit.apply('uv.transform', { translate: [du, dv] }))
-        // Dragged back to where it started: nothing happened, so no undo step either.
-        .then(() => (back && edit.applied && edit.intact() ? execute('history.undo') : undefined))
-        .catch(notifyError);
-      void done.finally(() => {
+      void gesture.drag.release().finally(() => {
         this.gesture = null;
         this.sync();
         this.invalidate();

@@ -1,7 +1,8 @@
 // A plain three.js scene (standard materials, textures, one mesh per object) built from a document.
 // What the USDZ exporter writes and what the renderer (src/render) path-traces. Needs the browser:
 // texture images are decoded with createImageBitmap.
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, FrontSide, Group, Mesh, MeshStandardMaterial, NoColorSpace, RepeatWrapping, SRGBColorSpace, Scene, Texture as ThreeTexture } from 'three';
+import { BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DoubleSide, FrontSide, Group, Mesh, MeshStandardMaterial, NearestFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Scene, Texture as ThreeTexture } from 'three';
+import { alphaTestFor, materialAlpha } from '../core/materials';
 import type { DocState, Material, PolyMesh, TextureSlot } from '../core/types';
 import { fromBase64 } from './bytes';
 import { indexedTriangles, type ExportItem } from './scene';
@@ -35,15 +36,21 @@ export interface ThreeSceneOptions {
 
 export interface ThreeScene {
   scene: Scene;
-  /** Mesh per object id. */
-  meshes: Map<string, Mesh<BufferGeometry, MeshStandardMaterial>>;
   /** Every texture the materials use. */
   textures: ThreeTexture[];
   /** Frees geometries, materials, textures and the decoded images. */
   dispose(): void;
 }
 
-/** Builds the scene for `items` (see `collectItems`): objects keep their transforms, meshes are the evaluated ones. */
+/**
+ * How many see-through surfaces a path traced ray passes: the path tracer's own 10, and more where a material
+ * is cut out or blended (layers of leaves). Element faces keep what they had.
+ */
+export function transmissiveBouncesFor(items: readonly ExportItem[]): number {
+  return items.some((item) => !item.pixelated && materialAlpha(item.material).mode !== 'opaque') ? 64 : 10;
+}
+
+/** Builds the scene for `items` (see `collectItems`): one mesh per item, with the object's transform. */
 export async function buildThreeScene(state: DocState, items: readonly ExportItem[], options: ThreeSceneOptions): Promise<ThreeScene> {
   const disposables: { dispose(): void }[] = [];
   const bitmaps: ImageBitmap[] = [];
@@ -56,10 +63,10 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
   try {
     const textures = new Map<string, Promise<ThreeTexture | null>>();
     const loaded: ThreeTexture[] = [];
-    const texture = (id: string | undefined, srgb: boolean) => {
+    const texture = (id: string | undefined, srgb: boolean, pixelated = false) => {
       const source = id !== undefined ? state.textures[id] : undefined;
       if (!source) return Promise.resolve(null);
-      const key = `${source.id}:${srgb}`;
+      const key = `${source.id}:${srgb}:${pixelated}`;
       let result = textures.get(key);
       if (!result) {
         const blob = new Blob([fromBase64(source.data)], { type: source.mimeType });
@@ -68,7 +75,11 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
           bitmaps.push(bitmap);
           const t = new ThreeTexture(bitmap);
           t.flipY = false;
-          t.wrapS = t.wrapT = RepeatWrapping;
+          t.wrapS = t.wrapT = pixelated ? ClampToEdgeWrapping : RepeatWrapping;
+          if (pixelated) {
+            t.magFilter = t.minFilter = NearestFilter;
+            t.generateMipmaps = false;
+          }
           t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
           t.userData.mimeType = source.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
           t.name = source.name;
@@ -83,9 +94,14 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
     };
 
     const materials = new Map<Material, MeshStandardMaterial>();
-    const materialOf = async (material: Material) => {
+    const materialOf = async (material: Material, pixelated = false) => {
       let m = materials.get(material);
       if (!m) {
+        const alpha = materialAlpha(material);
+        // Element faces are cut out at a fixed value, as in the game.
+        const mode = pixelated ? 'opaque' : alpha.mode;
+        // Nothing shown is said with an opacity of 0: the path tracer and USDZ take it with or without an image.
+        const hidden = !pixelated && alpha.hidden;
         m = new MeshStandardMaterial({
           name: material.name,
           color: new Color(material.baseColor),
@@ -93,13 +109,17 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
           roughness: material.roughness,
           emissive: new Color(material.emissive),
           side: options.doubleSided ? DoubleSide : FrontSide,
+          // No alpha test for `blend`: the path tracer then leaves random transparency out.
+          alphaTest: pixelated ? 0.1 : mode === 'mask' && !hidden ? alphaTestFor(alpha.threshold) : 0,
+          transparent: mode === 'blend' || hidden,
+          opacity: hidden ? 0 : mode === 'blend' ? alpha.opacity : 1,
         });
         // USDZExporter drops emissiveIntensity when there is no emissive map, hence `baked`.
         if (options.emissive === 'baked') m.emissive.multiplyScalar(material.emissiveStrength);
         else m.emissiveIntensity = material.emissiveStrength;
         m.normalScale.set(material.normalScale, material.normalScale);
         for (const slot of Object.keys(SLOTS) as TextureSlot[]) {
-          m[SLOTS[slot]] = await texture(material.maps[slot], slot === 'baseColor' || slot === 'emissive');
+          m[SLOTS[slot]] = await texture(material.maps[slot], slot === 'baseColor' || slot === 'emissive', pixelated);
         }
         materials.set(material, m);
         disposables.push(m);
@@ -141,20 +161,18 @@ export async function buildThreeScene(state: DocState, items: readonly ExportIte
       }
       return group;
     };
-    const meshes = new Map<string, Mesh<BufferGeometry, MeshStandardMaterial>>();
     for (const item of items) {
-      const mesh = new Mesh(geometryOf(item), await materialOf(item.material));
+      const mesh = new Mesh(geometryOf(item), await materialOf(item.material, item.pixelated));
       mesh.name = item.name;
       const { position, rotation, scale } = item.transform;
       mesh.position.set(...position);
       mesh.rotation.set((rotation[0] * Math.PI) / 180, (rotation[1] * Math.PI) / 180, (rotation[2] * Math.PI) / 180, 'XYZ');
       mesh.scale.set(...scale);
       parentOf(item.groupId).add(mesh);
-      meshes.set(item.id, mesh);
       await options.pause?.();
     }
     scene.updateMatrixWorld(true);
-    return { scene, meshes, textures: loaded, dispose };
+    return { scene, textures: loaded, dispose };
   } catch (error) {
     dispose();
     throw error;

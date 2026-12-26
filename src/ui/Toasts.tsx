@@ -21,9 +21,10 @@ export function Toasts() {
             className="anim-toast flex items-start gap-2.5 rounded-lg border border-line-strong bg-overlay py-2.5 pr-2 pl-3 shadow-pop data-[ending-style]:opacity-0 data-[ending-style]:transition-opacity"
           >
             <span className="mt-px shrink-0">{icons[toast.type as keyof typeof icons] ?? icons.info}</span>
-            <div className="min-w-0 flex-1">
+            {/* Dragging over the text selects it (an error to copy) instead of swiping the toast away. */}
+            <div className="min-w-0 flex-1 cursor-text select-text" data-base-ui-swipe-ignore>
               <Toast.Title className="text-[calc(13px*var(--font-scale))] font-medium text-text" />
-              <Toast.Description className="mt-0.5 text-[calc(12.5px*var(--font-scale))] leading-snug break-words text-dim select-text" />
+              <Toast.Description className="mt-0.5 text-[calc(12.5px*var(--font-scale))] leading-snug break-words text-dim" />
             </div>
             <Toast.Close aria-label={t.common.close} className="flex size-5 shrink-0 items-center justify-center rounded text-faint hover:bg-raised hover:text-text">
               <X size={13} />

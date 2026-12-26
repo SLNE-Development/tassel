@@ -9,7 +9,7 @@ import { UnitSlider } from '../materialControls';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
 import { MAX_PIXEL_BRUSH, pixelFillModes, selectKinds, setPixelSize, shapeKinds, usePixel, type PixelTool, type PixelUiState } from './pixelStore';
-import { selectAll, selectNone } from './pixelTools';
+import { selectAll, selectNone, toolOptions } from './pixelTools';
 
 // The options live in the pixel store, not in the document: a change is there at once.
 const done = Promise.resolve();
@@ -154,6 +154,20 @@ function Mirror() {
   );
 }
 
+/** The paint switches that apply to the tool: they are shared, so a tool they act on shows them. */
+function PaintSwitches({ tool }: { tool: PixelTool }) {
+  const lockAlpha = usePixel((s) => s.lockAlpha);
+  const eraseMode = usePixel((s) => s.eraseMode);
+  const t = useT().pixel.panel;
+  const offers = toolOptions(tool);
+  return (
+    <>
+      {offers.lockAlpha && <Toggle label={t.lockAlpha} pressed={lockAlpha} onChange={(next) => usePixel.setState({ lockAlpha: next })} />}
+      {offers.eraseMode && <Toggle label={t.eraseMode} pressed={eraseMode} onChange={(next) => usePixel.setState({ eraseMode: next })} />}
+    </>
+  );
+}
+
 /** What each tool offers, in the order it is shown. */
 function ToolOptions({ tool }: { tool: PixelTool }) {
   const s = usePixel();
@@ -168,8 +182,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
           <LabelledSegmented width="w-28" label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
           <Opacity />
           <Blending />
-          <Toggle label={t.lockAlpha} pressed={s.lockAlpha} onChange={(lockAlpha) => usePixel.setState({ lockAlpha })} />
-          {tool === 'brush' && <Toggle label={t.eraseMode} pressed={s.eraseMode} onChange={(eraseMode) => usePixel.setState({ eraseMode })} />}
+          <PaintSwitches tool={tool} />
           <Mirror />
         </>
       );
@@ -182,6 +195,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
           <Tolerance />
           <Opacity />
           <Blending />
+          <PaintSwitches tool={tool} />
           <Mirror />
         </>
       );
@@ -206,6 +220,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
           )}
           <Opacity />
           <Blending />
+          <PaintSwitches tool={tool} />
           <Mirror />
         </>
       );
@@ -214,6 +229,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
         <>
           <Opacity />
           <Blending />
+          <PaintSwitches tool={tool} />
         </>
       );
     case 'select':
@@ -245,6 +261,7 @@ function ToolOptions({ tool }: { tool: PixelTool }) {
           <Size />
           <LabelledSegmented width="w-28" label={t.brushShape} value={s.shape} options={brushShapes.map((value) => ({ value, title: t.brushShapes[value] }))} onChange={(shape) => usePixel.setState({ shape })} />
           <Opacity />
+          <PaintSwitches tool={tool} />
           <span className="shrink-0 px-1 text-[calc(12px*var(--font-scale))] text-faint">{t.copyHint}</span>
         </>
       );

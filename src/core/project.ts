@@ -1,20 +1,25 @@
 import { z } from 'zod';
-import { MAX_KEY_FRAME, animationForFile, animationSchema, repairAnimation } from './animation';
-import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
+import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
+import { repairAssetMaterials } from './assets/model';
+import { allClips, normalizeClips } from './clips';
+import { encodeItems, encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
+import { repairRig, repairSkins } from './rig/edit';
+import { readArmature, readSkin } from './rig/file';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
 import { isMinecraftFormat } from './formats';
-import { assertNoRemovedFeatures, describeDropped, dropRemovedData, type DroppedData } from './removedFeatures';
+import { assertNoRemovedFeatures, describeDropped, dropRemovedData, repairedData, type DroppedData } from './removedFeatures';
 import { repairGroups } from './groups';
-import { base64ImageSize } from './imageInfo';
-import { MAX_TEXTURE_SIZE, materialFields, repairMaterials, textureDataProblem, textureSizeProblem } from './materials';
+import { alphaFields, materialFields, repairMaterials, textureProblem, withoutAlphaDefaults } from './materials';
 import { parseRenderSettings } from './render';
+import { repairParents } from './hierarchy';
 import { metaSchema } from './meta';
-import { newId } from './state';
+import { newId, reserveIds } from './state';
+import { noRepairs, repairFileValues } from './fileRepair';
 import { tryTextureLocation } from './textureLibrary';
-import { blendModes, docFormats, keyInterpolations, textureMimeTypes, textureSlots } from './types';
+import { blendModes, docFormats, emptyDisplays, keyInterpolations, textureMimeTypes, textureSlots } from './types';
 import type { AssetDef, AssetRef, Doc, DocState, Group, InstanceSet, Material, PolyMesh, SceneObject, Texture } from './types';
 
 /** Most instances one instance set may hold. */
@@ -61,39 +66,8 @@ const textureSchema = z
     animation: z.object({ frametime: z.number().int().min(1).max(100000), interpolate: z.boolean() }).optional(),
   })
   .superRefine((texture, ctx) => {
-    const fail = (message: string) => ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${message}` });
-    const validSize = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_TEXTURE_SIZE;
-    if (!validSize(texture.width) || !validSize(texture.height)) {
-      fail(`width and height must be integers from 1 to ${MAX_TEXTURE_SIZE}`);
-    }
-    const problem = textureDataProblem(texture.mimeType, texture.data);
-    if (problem === 'empty') fail('has no image data');
-    else if (problem === 'tooLarge') fail('image data is larger than 64 MB');
-    else if (problem === 'notBase64') fail('image data is not valid base64');
-    else if (problem === 'signature') fail(`image data is not an image of type ${texture.mimeType}`);
-    // A size that disagrees with the image file's own header would let a file claim to be small and decode huge.
-    // (A header this reader cannot make sense of is let through: the geometry of an old file matters more.)
-    else {
-      const header = textureSizeProblem(texture.data, texture.width, texture.height);
-      if (header && header !== 'unreadable') {
-        fail(`is ${header.width} x ${header.height} pixels according to its image data, not ${texture.width} x ${texture.height}`);
-      }
-    }
-    if (texture.animation && texture.height % texture.width !== 0) {
-      fail(`is animated, so its height (${texture.height}) must be a whole number of square frames of its width (${texture.width})`);
-    }
-    if (!texture.layers) return;
-    // Layers are PNGs of exactly the texture's size, and the texture's own image is then the flattened PNG.
-    if (texture.layers.length === 0) fail('has an empty list of paint layers');
-    if (texture.mimeType !== 'image/png') fail('has paint layers but its image is not a PNG');
-    if (new Set(texture.layers.map((layer) => layer.id)).size !== texture.layers.length) fail('has two paint layers with the same id');
-    for (const layer of texture.layers) {
-      const size = textureDataProblem('image/png', layer.data) ? null : base64ImageSize(layer.data);
-      if (!size) fail(`paint layer "${layer.name}" is not a valid PNG image`);
-      else if (size.width !== texture.width || size.height !== texture.height) {
-        fail(`paint layer "${layer.name}" is ${size.width} x ${size.height} pixels, but the texture is ${texture.width} x ${texture.height}`);
-      }
-    }
+    const problem = textureProblem(texture);
+    if (problem) ctx.addIssue({ code: 'custom', message: `texture "${texture.name}": ${problem}` });
   });
 
 const materialSchema = z.object({
@@ -101,6 +75,8 @@ const materialSchema = z.object({
   name: z.string(),
   ...materialFields,
   maps: z.object(Object.fromEntries(textureSlots.map((slot) => [slot, z.string().optional()]))).default({}),
+  // After the maps: the order in which the commands add them, so a saved file stays the same.
+  ...alphaFields,
 });
 
 const assetRefSchema = z.object({ id: z.string().min(1), overrides: z.record(z.string(), z.string()).optional() });
@@ -182,6 +158,14 @@ const projectSchema = z.object({
       meta: metaSchema.optional(),
       asset: assetRefSchema.optional(),
       instances: instanceSetSchema.optional(),
+      // Parent object and empties (core/hierarchy.ts); older files have none. Values that make no sense never reject a file.
+      parentId: z.string().optional().catch(undefined),
+      inheritScale: z.boolean().optional().catch(undefined),
+      empty: z.object({ display: z.enum(emptyDisplays), size: z.number().finite().positive() }).optional().catch(undefined),
+      // Armatures, bound meshes and bone parents (core/rig): read leniently by `rigFields`; skin weights outside this schema, see `readWeights`.
+      armature: z.unknown().optional(),
+      skin: z.unknown().optional(),
+      parentBone: z.string().optional().catch(undefined),
       // Added after the first version of the format; older files simply lack them.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
@@ -209,12 +193,19 @@ const projectSchema = z.object({
   render: z.unknown().optional(),
   // Keyframe animation (core/animation.ts). Files written before animation existed, and documents without one, have none.
   animation: animationSchema.optional(),
+  // The clips next to the active one (`animation`), see core/clips.ts. Absent with one clip.
+  clips: z.object({ order: z.array(z.string()).default([]), others: z.record(z.string(), animationSchema).default({}) }).optional(),
+  // The object whose movement is the root motion of the clips (scene.set_root); read leniently, see `readRootObject`.
+  rootObject: z.unknown().optional(),
   // Assets placed in the document and named areas (core/assets, core/scatter); older files have none.
   assets: z.array(assetSchema).optional(),
   areas: z.array(areaSchema).optional(),
 });
 
 export const PROJECT_EXTENSION = 'tessel';
+
+/** Whether a path names a project file; only such a file is ever written with project text. */
+export const isProjectPath = (path: string): boolean => path.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`);
 
 /**
  * The document as project file text. `compact`: meshes and instance transforms as base64 typed arrays
@@ -249,6 +240,8 @@ export function serializeProject(doc: Doc, opts: { compact?: boolean } = {}): st
     // Only documents whose render settings were changed carry them.
     ...(doc.state.render ? { render: doc.state.render } : {}),
     ...(doc.state.animation ? { animation: animationForFile(doc.state.animation) } : {}),
+    ...(doc.state.clips ? { clips: clipsForFile(doc.state.clips) } : {}),
+    ...(doc.state.rootObject ? { rootObject: doc.state.rootObject } : {}),
     ...(Object.keys(assets).length > 0 ? { assets: Object.values(assets).map((a) => (compact ? { ...a, mesh: encodeMesh(a.mesh) } : a)) } : {}),
     ...(doc.state.areas && Object.keys(doc.state.areas).length > 0 ? { areas: Object.values(doc.state.areas) } : {}),
   };
@@ -270,12 +263,16 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   assertNoRemovedFeatures(raw);
   const kept = dropRemovedData(raw);
   raw = kept.raw;
+  // Skin weights are taken out before the mesh is expanded and validated: they are read on their own and never reject a file.
+  const weightsRaw = Array.isArray((raw as { objects?: unknown })?.objects) ? (raw as { objects: unknown[] }).objects.map(rawWeights) : [];
+  const repairs = noRepairs();
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
-    raw = expandCompact(raw);
+    raw = expandCompact(raw, repairs);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  repairFileValues(raw, repairs);
   const parsed = projectSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Not a valid Tessel file: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
   const format = parsed.data.documentFormat;
@@ -283,12 +280,24 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const java = minecraft ? (parsed.data.java ?? javaSettingsSchema.parse({})) : undefined;
   const size = uvSize({ java });
   const assets = parseAssets(parsed.data.assets);
+  // Before anything gets a new id: an earlier run may have counted through the numbers this one is at.
+  reserveIds(fileIds(parsed.data));
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
-  for (const raw of parsed.data.objects) {
+  for (const [index, raw] of parsed.data.objects.entries()) {
     const id = Object.hasOwn(objects, raw.id) ? newId() : raw.id;
     // Cuboids only exist in Minecraft documents; their mesh is always derived, never trusted from the file.
-    const { cuboid, ...rest } = linkObject(raw, assets);
+    const { cuboid, parentId, inheritScale, empty, armature, skin, parentBone, ...plain } = linkObject(raw, assets);
+    // Parents, empties and rigs only exist in free documents.
+    const rest = minecraft
+      ? plain
+      : {
+          ...plain,
+          ...(parentId !== undefined ? { parentId } : {}),
+          ...(parentId !== undefined && inheritScale === false ? { inheritScale } : {}),
+          ...(empty && plain.mesh.faces.length === 0 ? { empty, modifiers: [] } : {}),
+          ...rigFields({ armature, skin, parentBone, hasParent: parentId !== undefined, mesh: plain.mesh, owned: plain.asset === undefined && plain.instances === undefined, weights: weightsRaw[index] }),
+        };
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
     objects[id] = obj;
     order.push(id);
@@ -311,22 +320,25 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const materials: Record<string, Material> = {};
   for (const material of parsed.data.materials) {
     const id = Object.hasOwn(materials, material.id) ? newId() : material.id;
-    materials[id] = { ...material, id };
+    materials[id] = withoutAlphaDefaults({ ...material, id });
   }
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);
   const grouped = repairGroups(objects, groups);
-  const repaired = repairMaterials(grouped.objects, materials, textures);
+  const repairedObjects = repairMaterials(repairSkins(repairRig(repairParents(grouped.objects))), materials, textures);
+  const repairedAssets = repairAssetMaterials(repairedObjects.objects, assets, materials);
+  const repaired = { objects: repairedAssets.objects, materials: repairedObjects.materials };
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {
-    animation = parsed.data.animation ? repairAnimation(parsed.data.animation, repaired.objects) : undefined;
+    animation = readClips(parsed.data.animation, parsed.data.clips, repaired.objects, minecraft);
   } catch (error) {
     throw new Error(`Not a valid Tessel file: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const dropped = [...kept.dropped, ...repairedData(repairs)];
   return {
     name: parsed.data.name,
-    dropped: kept.dropped, warnings: kept.dropped.map(describeDropped),
+    dropped, warnings: dropped.map(describeDropped),
     state: {
       objects: repaired.objects,
       order,
@@ -337,13 +349,83 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       selection: [],
       activeId: null,
       edit: null,
-      ...(animation ? { animation } : {}),
+      ...animation,
+      ...readRootObject(parsed.data.rootObject, repaired.objects, minecraft),
       ...(minecraft ? { format, java: repairJavaSettings(java!, textures) } : {}),
       ...(parsed.data.render !== undefined && parsed.data.render !== null ? { render: parseRenderSettings(parsed.data.render) } : {}),
-      ...(Object.keys(assets).length > 0 ? { assets } : {}),
+      ...(Object.keys(assets).length > 0 ? { assets: repairedAssets.assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
   };
+}
+
+/**
+ * The rig fields of an object of a file (core/rig): its armature (only on an object without faces), the skin of a mesh
+ * and the weights (only with a mesh of its own), the bone it is attached to (only with a parent). Anything that does not
+ * fit is left out; whether the armature and the bone exist is checked afterwards (`repairRig`).
+ */
+function rigFields(o: { armature: unknown; skin: unknown; parentBone: string | undefined; hasParent: boolean; mesh: PolyMesh; owned: boolean; weights: unknown }): Partial<SceneObject> {
+  const faces = o.mesh.faces.length > 0;
+  const armature = faces || !o.owned ? undefined : readArmature(o.armature);
+  const skin = faces && o.owned ? readSkin(o.skin) : undefined;
+  const weights = skin && o.owned ? readWeights(o.weights, o.mesh.positions.length / 3) : undefined;
+  return {
+    ...(armature ? { armature } : {}),
+    ...(skin ? { skin } : {}),
+    ...(weights ? { mesh: { ...o.mesh, weights } } : {}),
+    ...(o.parentBone !== undefined && o.hasParent ? { parentBone: o.parentBone } : {}),
+  };
+}
+
+/** The `rootObject` of a file as a state field: dropped when it is no object of the file or the document is a Minecraft one. */
+function readRootObject(value: unknown, objects: DocState['objects'], minecraft: boolean): Pick<DocState, 'rootObject'> {
+  return !minecraft && typeof value === 'string' && Object.hasOwn(objects, value) ? { rootObject: value } : {};
+}
+
+/** The `clips` entry of a file: the clips next to the active one, each written like `animation` (with its `version`). */
+function clipsForFile(clips: NonNullable<DocState['clips']>) {
+  return { order: clips.order, others: Object.fromEntries(Object.entries(clips.others).map(([id, clip]) => [id, animationForFile(clip)])) };
+}
+
+/**
+ * The animation and the other clips of a file as `animation` and `clips` of the state (every clip repaired like a single
+ * animation, the clip rules of core/clips.ts applied). Minecraft documents have one animation without clip data.
+ * Throws when all clips together hold more than MAX_KEYS keys.
+ */
+function readClips(active: z.infer<typeof animationSchema> | undefined, others: z.infer<typeof projectSchema>['clips'], objects: DocState['objects'], minecraft: boolean): Pick<DocState, 'animation' | 'clips'> {
+  const animation = active ? repairAnimation(active, objects) : undefined;
+  if (minecraft) {
+    if (!animation) return {};
+    const { clip: _clip, bones: _bones, ...plain } = animation;
+    return { animation: plain };
+  }
+  const clips = others && {
+    order: others.order,
+    // A clip under an empty id is dropped, not the whole file.
+    others: Object.fromEntries(Object.entries(others.others).filter(([id]) => id !== '').map(([id, clip]) => [id, repairAnimation(clip, objects)])),
+  };
+  const state = normalizeClips({ ...(animation ? { animation } : {}), ...(clips ? { clips } : {}) });
+  const count = allClips(state).reduce((sum, clip) => sum + countKeys(clip), 0);
+  if (count > MAX_KEYS) throw new Error(`the animation has ${count} keys, more than the ${MAX_KEYS} that are allowed`);
+  return state;
+}
+
+/** Every id of a file that `newId` may have made (instance ids are numbered per set). */
+function* fileIds(data: z.infer<typeof projectSchema>): Iterable<string> {
+  const { objects, groups, materials, textures, assets = [], areas = [] } = data;
+  for (const list of [objects, groups, materials, textures, assets, areas]) for (const entry of list) yield entry.id;
+  for (const object of objects) for (const modifier of object.modifiers) yield modifier.id;
+  for (const texture of textures) for (const layer of texture.layers ?? []) yield layer.id;
+  // Bones (their armature is read leniently, so look at it defensively) and clips also take ids from `newId`.
+  for (const object of objects) {
+    const bones = (object.armature as { bones?: unknown } | null | undefined)?.bones;
+    if (Array.isArray(bones)) for (const bone of bones) if (typeof (bone as { id?: unknown } | null)?.id === 'string') yield (bone as { id: string }).id;
+  }
+  if (data.animation?.clip) yield data.animation.clip.id;
+  for (const [id, clip] of Object.entries(data.clips?.others ?? {})) {
+    yield id;
+    if (clip.clip) yield clip.clip.id;
+  }
 }
 
 /** The assets of a file by id (a duplicate id keeps the first). */

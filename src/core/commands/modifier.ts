@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { assertOwnMesh } from '../assets/refs';
+import { newUvFaces } from '../mesh/attributes';
 import { applyModifier, evaluateObject, initModifiers } from '../modifiers/evaluate';
 import { modifierCommandParams, modifierParams } from '../modifiers/schema';
 import { resolveObjectId } from '../refs';
@@ -79,6 +81,8 @@ export const modifierCommands = [
       const { objectId, type, ...given } = p;
       const state = docState(ctx);
       const object = requireObject(state, objectId);
+      if (object.empty) throw new Error(`"${object.name}" is an empty: it has no geometry to modify`);
+      if (object.armature) throw new Error(`"${object.name}" is an armature: it has no geometry to modify`);
       const defaults = modifierParams[type].parse({});
       const params = modifierParams[type].parse(mergeParams(state, object, type, defaults, given));
       const modifier = { id: newId(), enabled: true, type, ...params } as Modifier;
@@ -153,7 +157,7 @@ export const modifierCommands = [
     id: 'modifier.apply',
     title: 'Modifikator anwenden',
     description:
-      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target) and while the object is in edit mode.',
+      'Bake a modifier into the object\'s base mesh and remove it from the stack. The modifier is applied to the base mesh as if it were first in the stack, so apply modifiers from the top down to keep the result unchanged. Fails if the modifier cannot be evaluated (e.g. a boolean without a valid target), while the object is in edit mode and for a placed asset or instance set (its mesh belongs to the asset: asset.open, or asset.unlink for a single placed asset). Returns objectId, vertices and faces; after a boolean on an object with UVs, the faces of a shape without UVs are listed as `newUvFaces`.',
     params: z.object({ objectId: objectIdParam, modifierId: z.string() }),
     async run(ctx, p) {
       const { id, modifiers } = requireObject(docState(ctx), p.objectId);
@@ -162,6 +166,7 @@ export const modifierCommands = [
       const object = requireObject(state, id);
       const modifier = requireModifier(object, p.modifierId);
       if (state.edit?.objectId === id) throw new Error('Cannot apply a modifier while the object is in edit mode; exit edit mode first');
+      assertOwnMesh(state, object);
       const mesh = applyModifier(state, object, object.mesh, modifier);
       setModifiers(
         ctx,
@@ -169,7 +174,8 @@ export const modifierCommands = [
         object.modifiers.filter((m) => m !== modifier),
         mesh,
       );
-      return { objectId: id, vertices: mesh.positions.length / 3, faces: mesh.faces.length };
+      // Only a boolean brings surfaces of its own; the other modifiers copy or split the faces they have.
+      return { objectId: id, vertices: mesh.positions.length / 3, faces: mesh.faces.length, ...(modifier.type === 'boolean' ? newUvFaces(mesh) : {}) };
     },
   }),
 ];

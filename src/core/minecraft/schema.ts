@@ -13,6 +13,7 @@ export const uvRotation = z.union(uvRotations.map((r) => z.literal(r)) as unknow
 export const cuboidFaceSchema = z.object({
   enabled: z.boolean().default(true),
   texture: z.string().nullable().default(null),
+  variable: z.string().optional(),
   uv: uvRect,
   rotation: uvRotation.default(0),
   tintIndex: z.number().int().min(0).nullable().default(null),
@@ -23,6 +24,7 @@ export const cuboidSchema = z.object({
   from: pxVec3,
   to: pxVec3,
   inflate: finite.default(0),
+  swapped: z.tuple([z.boolean(), z.boolean(), z.boolean()]).optional(),
   rescale: z.boolean().default(false),
   shade: z.boolean().default(true),
   lightEmission: z.number().int().min(0).max(15).default(0),
@@ -32,6 +34,12 @@ export const cuboidSchema = z.object({
   color: z.number().int().min(0).max(7).default(0),
   faces: z.object(Object.fromEntries(cuboidFaces.map((f) => [f, cuboidFaceSchema])) as Record<(typeof cuboidFaces)[number], typeof cuboidFaceSchema>),
 }) satisfies z.ZodType<Cuboid, unknown>;
+
+/**
+ * An image handed to an import. Not limited here: one the file format could not hold (empty, huge, wrong size)
+ * becomes the placeholder with a warning, and must not refuse the whole import.
+ */
+export const importedImageSchema = z.object({ data: z.string(), width: z.number().catch(0), height: z.number().catch(0) });
 
 export const textureSizeSchema = z.tuple([z.number().int().min(1).max(4096), z.number().int().min(1).max(4096)]);
 
@@ -65,7 +73,10 @@ export const javaSettingsSchema = z.object({
 export const javaTextureRefSchema = z.object({
   namespace: z.string().default('minecraft'),
   folder: z.string().default('block'),
-  key: z.string().min(1),
+  // A model file can name a texture variable "", so a document can hold one.
+  key: z.string(),
+  aliases: z.array(z.string()).optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Default settings of a new Minecraft Java document. */

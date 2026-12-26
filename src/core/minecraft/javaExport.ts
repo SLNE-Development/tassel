@@ -9,6 +9,8 @@ import type { Cuboid, CuboidFace, CuboidFaceName, DocState, Group, JavaModelSett
 import { modelBox, uvSize } from './cuboid';
 import { exportDisplay } from './display';
 import { tidy } from './space';
+import { textureNames, variableTexture } from './textures';
+import { toMinecraftRotation } from './transforms';
 import { inRange, type Ranged } from './versions';
 
 type Json = Record<string, unknown>;
@@ -27,7 +29,11 @@ interface Rule<I> extends Ranged {
 }
 
 /** The texture variable as faces refer to it. */
-function textureVar(state: DocState, id: string | null): string {
+function textureVar(state: DocState, { texture: id, variable }: CuboidFace): string {
+  if (variable !== undefined) {
+    const names = textureNames(state.textures, state.java?.particle);
+    if (id === null || variableTexture(names, state.java?.textureRefs ?? {}, variable) === id) return `#${variable}`;
+  }
   const texture = id === null ? undefined : (Object.hasOwn(state.textures, id) ? state.textures[id] : undefined);
   return texture?.java ? `#${texture.java.key}` : '#missing';
 }
@@ -41,39 +47,49 @@ export function textureLocation(texture: Texture): string {
   return ref.namespace && ref.namespace !== 'minecraft' ? `${ref.namespace}:${path}` : path;
 }
 
+/** A "textures" entry: the location, or the object form the imported file had. */
+function textureJson(texture: Texture): string | Json {
+  const sprite = textureLocation(texture);
+  return texture.java?.extra ? { sprite, ...texture.java.extra } : sprite;
+}
+
 const r = (n: number) => tidy(n);
 
 function faceJson(face: CuboidFace, state: DocState, java: JavaModelSettings): Json {
   const [w, h] = uvSize({ java });
   const out: Json = { uv: [r((face.uv[0] * 16) / w), r((face.uv[1] * 16) / h), r((face.uv[2] * 16) / w), r((face.uv[3] * 16) / h)] };
   if (face.rotation !== 0) out.rotation = face.rotation;
-  out.texture = textureVar(state, face.texture);
+  out.texture = textureVar(state, face);
   if (face.cullface) out.cullface = face.cullface;
   if (face.tintIndex !== null) out.tintindex = face.tintIndex;
   return out;
 }
 
+/** An element's "from" or "to": the box with inflate, the corners swapped back on the axes the file had them so. */
+function corner({ cuboid, ...obj }: ElementInput['obj'], end: 'from' | 'to'): number[] {
+  const box = modelBox({ ...obj, cuboid });
+  const lo = box.from.map((v) => r(v - cuboid.inflate));
+  const hi = box.to.map((v) => r(v + cuboid.inflate));
+  return lo.map((v, i) => ((end === 'from') !== (cuboid.swapped?.[i] ?? false) ? v : hi[i]));
+}
+
 const elementRules: readonly Rule<ElementInput>[] = [
   { key: 'name', since: '26.3', write: ({ obj }) => (obj.name === 'cube' ? undefined : obj.name) },
-  {
-    key: 'from',
-    since: '26.3',
-    write: ({ obj }) => modelBox(obj).from.map((v) => r(v - obj.cuboid.inflate)),
-  },
-  {
-    key: 'to',
-    since: '26.3',
-    write: ({ obj }) => modelBox(obj).to.map((v) => r(v + obj.cuboid.inflate)),
-  },
-  { key: 'shade', since: '26.3', write: ({ obj }) => (obj.cuboid.shade ? undefined : false) },
+  { key: 'from', since: '26.3', write: ({ obj }) => corner(obj, 'from') },
+  { key: 'to', since: '26.3', write: ({ obj }) => corner(obj, 'to') },
   { key: 'light_emission', since: '26.3', write: ({ obj }) => (obj.cuboid.lightEmission > 0 ? obj.cuboid.lightEmission : undefined) },
-  { key: 'shade_direction_override', since: '26.3', write: ({ obj }) => obj.cuboid.shadeDirectionOverride ?? undefined },
+  {
+    // 26.3 has no "shade": an element without side shading is shaded as if every face pointed up.
+    key: 'shade_direction_override',
+    since: '26.3',
+    write: ({ obj }) => obj.cuboid.shadeDirectionOverride ?? (obj.cuboid.shade ? undefined : 'up'),
+  },
   {
     // 26.3: free rotation on all three axes, written as { x, y, z, origin } (+ rescale).
     key: 'rotation',
     since: '26.3',
     write: ({ obj }) => {
-      const [x, y, z] = obj.transform.rotation;
+      const [x, y, z] = toMinecraftRotation(obj.transform.rotation);
       if (x === 0 && y === 0 && z === 0 && !obj.cuboid.rescale) return undefined;
       return { x: r(x), y: r(y), z: r(z), origin: modelBox(obj).origin, ...(obj.cuboid.rescale ? { rescale: true } : {}) };
     },
@@ -99,26 +115,31 @@ interface RootInput {
 const rootRules: readonly Rule<RootInput>[] = [
   { key: 'credit', since: '26.3', write: ({ java }) => java.credit || undefined },
   { key: 'parent', since: '26.3', write: ({ java }) => java.parent || undefined },
-  { key: 'ambientocclusion', since: '26.3', write: ({ java }) => (java.ambientOcclusion ? undefined : false) },
+  // true is the default and only written when the imported file had it (it then overrides the parent's).
+  { key: 'ambientocclusion', since: '26.3', write: ({ java }) => (!java.ambientOcclusion ? false : java.extra?.ambientocclusion === true ? true : undefined) },
   {
     key: 'texture_size',
     since: '26.3',
-    write: ({ java }) => (java.textureSize[0] === 16 && java.textureSize[1] === 16 ? undefined : [...java.textureSize]),
+    // The default is only written when the imported file had the key; the value is always the current one.
+    write: ({ java }) => (java.textureSize[0] === 16 && java.textureSize[1] === 16 && !java.extra?.texture_size ? undefined : [...java.textureSize]),
   },
   {
     key: 'textures',
     since: '26.3',
     write: ({ state, java }) => {
-      const textures = sortedTextures(state);
+      const textures = javaTextures(state);
       const refs = Object.entries(java.textureRefs ?? {});
       if (textures.length === 0 && java.particle === null && refs.length === 0) return undefined;
-      const out: Json = {};
-      for (const texture of textures) out[texture.java!.key] = textureLocation(texture);
+      // A Map, not an object: a variable called "__proto__" is a key like any other here.
+      const out = new Map<string, unknown>();
+      // Every variable of a texture is written with its location, so that a child model can override each alone.
+      const variables = textures.flatMap((t) => [t.java!.key, ...(t.java!.aliases ?? [])].map((name) => [name, t] as const));
+      for (const [name, texture] of variables.sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) out.set(name, textureJson(texture));
       const particle = java.particle !== null && Object.hasOwn(state.textures, java.particle) ? state.textures[java.particle] : undefined;
-      if (particle) out.particle = textureLocation(particle);
-      // References to variables the parent model defines ("particle": "#all").
-      for (const [key, value] of refs) if (!Object.hasOwn(out, key)) out[key] = value;
-      return Object.keys(out).length > 0 ? out : undefined;
+      if (particle) out.set('particle', textureJson(particle));
+      // References to other variables, of this model or of a parent ("particle": "#all").
+      for (const [key, value] of refs) if (key === 'particle' || !out.has(key)) out.set(key, value);
+      return out.size > 0 ? Object.fromEntries(out) : undefined;
     },
   },
   { key: 'elements', since: '26.3', write: ({ elements }) => (elements.length > 0 ? elements : undefined) },
@@ -128,11 +149,9 @@ const rootRules: readonly Rule<RootInput>[] = [
   { key: 'groups', since: '26.3', write: ({ groups }) => groups ?? undefined },
 ];
 
-/** Textures of the document that have a resource location, ordered by variable (numbers numerically). */
-function sortedTextures(state: DocState): Texture[] {
-  return Object.values(state.textures)
-    .filter((t) => t.java)
-    .sort((a, b) => a.java!.key.localeCompare(b.java!.key, 'en', { numeric: true }));
+/** Textures of the document that have a resource location. */
+function javaTextures(state: DocState): Texture[] {
+  return Object.values(state.textures).filter((t) => t.java);
 }
 
 function exportable(obj: SceneObject): obj is SceneObject & { cuboid: Cuboid } {

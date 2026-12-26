@@ -5,10 +5,12 @@ mod files;
 mod fonts;
 mod git;
 mod jobs;
+mod mac_menu;
 mod mcassets;
 mod mcp;
 mod model_files;
 mod projects;
+mod shares;
 #[cfg(test)]
 mod testing;
 mod texlib;
@@ -21,30 +23,54 @@ mod github;
 use std::sync::Arc;
 
 use bridge::Bridge;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
+use tauri_plugin_fs::FsExt;
+
+/// The files the system starts Tessel with (a double-click). The user chose them, so their shares count.
+fn started_with(files: Vec<String>) -> Vec<String> {
+  files.iter().for_each(|file| shares::record(file.as_ref()));
+  files
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>());
-  tauri::Builder::default()
+  let startup = updater::file_arguments(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default());
+  let startup_files = updater::StartupFiles::default();
+  startup_files.add(started_with(startup));
+  let builder = tauri::Builder::default();
+  // Tauri's default menu ends the app on Cmd+Q without asking the window (`mac_menu.rs`).
+  #[cfg(target_os = "macos")]
+  let builder = builder.menu(mac_menu::build).on_menu_event(mac_menu::handle);
+  builder
     // A second start (double-click on a .tessel file while Tessel runs) hands its files to the running editor.
-    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-      let files = updater::file_arguments(&args);
-      if let Some(window) = app.get_webview_window(bridge::MAIN_WINDOW) {
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        if !files.is_empty() {
-          let _ = window.emit("app://open-files", files);
-        }
-      }
+    .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+      updater::open_files(app, started_with(updater::file_arguments(&args, std::path::Path::new(&cwd))));
     }))
     .plugin(tauri_plugin_dialog::init())
+    // Only for its scope, to which the dialog plugin adds what the user picked. It gets no `fs:`
+    // permission in `capabilities`, so the webview can call none of its commands.
+    .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
     .manage(mcassets::McAssetsState::default())
     .manage(updater::UpdaterState::default())
-    .manage(updater::StartupFiles(std::sync::Mutex::new(startup)))
+    .manage(startup_files)
+    // A (re)loading editor page has lost what it was asked: fail those calls and send nothing until it registers again.
+    .on_page_load(|webview, payload| {
+      if webview.label() == bridge::MAIN_WINDOW
+        && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+        && let Some(bridge) = webview.app_handle().try_state::<Arc<Bridge>>()
+      {
+        bridge.page_loading();
+      }
+    })
     .setup(|app| {
+      let picked = app.try_fs_scope().ok_or("The file system plugin is not set up")?;
+      picked.listen(|event| {
+        if let tauri::scope::fs::Event::PathAllowed(path) = event {
+          shares::record(path);
+        }
+      });
       updater::record_start(app.handle());
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -73,13 +99,17 @@ pub fn run() {
       updater::update_install,
       updater::update_health,
       updater::update_confirm_started,
-      updater::update_rollback,
+      updater::update_rollback_prepare,
+      updater::update_rollback_start,
       updater::startup_files,
       files::read_text_file,
+      files::read_linked_text_file,
       files::read_java_model_file,
       files::read_binary_file,
       files::write_text_file,
+      files::write_palette_file,
       files::project_file_times,
+      files::refused_paths,
       files::write_binary_file,
       files::write_obj_export,
       model_files::read_java_asset_file,
@@ -105,7 +135,8 @@ pub fn run() {
       workspace::git_branches,
       workspace::git_switch_branch,
       workspace::git_commit,
-      workspace::git_pull,
+      workspace::git_fetch,
+      workspace::git_pull_apply,
       workspace::git_push,
       workspace::github_account,
       workspace::github_set_client_id,
@@ -143,6 +174,34 @@ pub fn run() {
       agent_tools::script_python_info,
       agent_tools::script_run_python,
     ])
-    .run(tauri::generate_context!())
-    .expect("error while running Tessel");
+    .build(tauri::generate_context!())
+    .expect("error while running Tessel")
+    .run(|_app, _event| {
+      // macOS does not pass opened files as arguments but as an event.
+      #[cfg(target_os = "macos")]
+      if let tauri::RunEvent::Opened { urls } = _event {
+        updater::open_files(_app, started_with(updater::file_urls(&urls)));
+      }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[cfg(windows)]
+  #[test]
+  fn the_share_of_a_file_tessel_is_started_with_counts_as_chosen() {
+    let start = |args: &[&str], cwd: &str| {
+      let args: Vec<String> = std::iter::once("tessel.exe").chain(args.iter().copied()).map(String::from).collect();
+      started_with(updater::file_arguments(&args, cwd.as_ref()))
+    };
+    // A relative argument is on the share of the folder the process was started in.
+    assert_eq!(start(&["chair.tessel"], r"\\start-relative\models\x"), [r"\\start-relative\models\x\chair.tessel"]);
+    start(&[r"\\start-absolute\models\chair.tessel", r"\\start-other\models\notes.txt"], r"C:\work");
+    let shares = shares::chosen();
+    assert!(!shares.refuses(r"\\start-relative\models\oak.png"));
+    assert!(!shares.refuses(r"\\start-absolute\models\oak.png"));
+    assert!(shares.refuses(r"\\start-other\models\oak.png"));
+  }
 }

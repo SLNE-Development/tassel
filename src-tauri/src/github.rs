@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,8 @@ pub struct Account {
   /// Whether it comes from the app settings rather than the build.
   pub client_id_from_settings: bool,
   pub user: Option<User>,
+  /// Signed out because GitHub rejected the stored token.
+  pub token_rejected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -152,6 +154,22 @@ pub enum Poll {
 struct Settings {
   #[serde(default)]
   client_id: Option<String>,
+  /// Who is signed in, for commits before GitHub has been asked (or while offline). No token.
+  #[serde(default)]
+  account: Option<Author>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Author {
+  id: u64,
+  login: String,
+  name: Option<String>,
+}
+
+impl From<&User> for Author {
+  fn from(user: &User) -> Self {
+    Self { id: user.id, login: user.login.clone(), name: user.name.clone() }
+  }
 }
 
 struct PendingLogin {
@@ -162,20 +180,26 @@ struct PendingLogin {
 pub struct GitHub {
   settings_file: PathBuf,
   settings: Mutex<Settings>,
+  /// Why the settings file could not be read at startup; saving is refused then, so it is never overwritten.
+  settings_unreadable: Option<String>,
   tokens: Box<dyn TokenStore>,
   user: Mutex<Option<User>>,
   pending: Mutex<Option<PendingLogin>>,
   /// Bumped by every start, cancel and logout, so a running poll loop notices it is stale.
   generation: AtomicU64,
+  /// Set when GitHub rejects the token, until the next sign-in or sign-out.
+  rejected: AtomicBool,
+  /// Held while the stored token and the remembered account change together (never across an await).
+  changes: Mutex<()>,
   http: reqwest::Client,
+  /// `OAUTH` and `API`; tests point them at a local stand-in.
+  oauth: String,
+  api: String,
 }
 
 impl GitHub {
   pub fn new(settings_file: PathBuf, tokens: Box<dyn TokenStore>) -> Self {
-    let settings = std::fs::read(&settings_file)
-      .ok()
-      .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-      .unwrap_or_default();
+    let loaded = crate::files::load_json::<Settings>(&settings_file);
     let http = reqwest::Client::builder()
       .user_agent(USER_AGENT)
       .timeout(Duration::from_secs(30))
@@ -183,12 +207,17 @@ impl GitHub {
       .unwrap_or_default();
     Self {
       settings_file,
-      settings: Mutex::new(settings),
+      settings: Mutex::new(loaded.value),
+      settings_unreadable: loaded.unreadable,
       tokens,
       user: Mutex::new(None),
       pending: Mutex::new(None),
       generation: AtomicU64::new(0),
+      rejected: AtomicBool::new(false),
+      changes: Mutex::new(()),
       http,
+      oauth: OAUTH.into(),
+      api: API.into(),
     }
   }
 
@@ -209,12 +238,16 @@ impl GitHub {
       return Err("That does not look like a GitHub client id (letters, digits, '.', '_' and '-' only)".into());
     }
     let mut settings = self.settings.lock().unwrap();
-    settings.client_id = client_id.map(str::to_string);
-    let json = serde_json::to_vec_pretty(&*settings).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.settings_file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the GitHub settings: {e}"))?;
-    }
-    std::fs::write(&self.settings_file, json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
+    let next = Settings { client_id: client_id.map(str::to_string), account: settings.account.clone() };
+    self.save(&next)?;
+    *settings = next;
+    Ok(())
+  }
+
+  fn save(&self, settings: &Settings) -> Result<(), String> {
+    crate::files::refuse_if_unreadable(&self.settings_unreadable, "GitHub settings file")?;
+    let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+    crate::files::write_bytes_blocking(&self.settings_file, &json).map_err(|e| format!("Could not save the GitHub settings: {e}"))
   }
 
   /// The stored token, for git and the REST calls. Never hand it to the webview or to MCP.
@@ -222,11 +255,44 @@ impl GitHub {
     self.tokens.get().ok().flatten()
   }
 
+  fn remember(&self, user: &User) {
+    self.rejected.store(false, Ordering::SeqCst);
+    *self.user.lock().unwrap() = Some(user.clone());
+    self.store_author(Some(user.into()));
+  }
+
+  fn forget(&self) {
+    *self.user.lock().unwrap() = None;
+    self.store_author(None);
+  }
+
+  fn store_author(&self, author: Option<Author>) {
+    let mut settings = self.settings.lock().unwrap();
+    if settings.account == author {
+      return;
+    }
+    settings.account = author;
+    if let Err(e) = self.save(&settings) {
+      log::warn!("{e}");
+    }
+  }
+
   /// Name and no-reply e-mail of the signed-in user, for commits in repositories without a git identity.
   pub fn identity(&self) -> Option<crate::git::Identity> {
-    let user = self.user.lock().unwrap().clone()?;
+    let current = self.user.lock().unwrap().as_ref().map(Author::from);
+    let user = current.or_else(|| self.settings.lock().unwrap().account.clone())?;
     let name = user.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.login.clone());
     Some((name, format!("{}+{}@users.noreply.github.com", user.id, user.login)))
+  }
+
+  /// Asks GitHub who is signed in, if there is a token and the account is not known.
+  pub async fn load_identity(&self) {
+    if self.identity().is_none()
+      && self.token().is_some()
+      && let Err(e) = self.fetch_user().await
+    {
+      log::warn!("Could not load the GitHub account: {e}");
+    }
   }
 
   pub async fn account(&self) -> Result<Account, String> {
@@ -236,33 +302,49 @@ impl GitHub {
       client_id_from_settings: self.settings_client_id().is_some(),
       client_id,
       user: None,
+      token_rejected: false,
     };
-    if self.tokens.get()?.is_none() {
-      *self.user.lock().unwrap() = None;
-      return Ok(account);
+    {
+      let _changes = self.changes.lock().unwrap();
+      if self.tokens.get()?.is_none() {
+        self.forget();
+        account.token_rejected = self.rejected.load(Ordering::SeqCst);
+        return Ok(account);
+      }
     }
     if let Some(user) = self.user.lock().unwrap().clone() {
       account.user = Some(user);
       return Ok(account);
     }
-    account.user = Some(self.fetch_user().await?);
+    match self.fetch_user().await {
+      Ok(user) => account.user = Some(user),
+      // The token is gone now (rejected, or signed out meanwhile): that is an answer, not a failure.
+      Err(_) if self.tokens.get()?.is_none() => account.token_rejected = self.rejected.load(Ordering::SeqCst),
+      Err(e) => return Err(e),
+    }
     Ok(account)
   }
 
   async fn fetch_user(&self) -> Result<User, String> {
-    let value = self.api(reqwest::Method::GET, "/user", None).await?;
+    let token = self.stored_token()?;
+    let value = self.api_with(&token, reqwest::Method::GET, "/user", None).await?;
     let user = parse_user(&value).ok_or("GitHub sent an unexpected answer for the account")?;
-    *self.user.lock().unwrap() = Some(user.clone());
+    let _changes = self.changes.lock().unwrap();
+    // Only for the account that is still signed in: a sign-out may have happened meanwhile.
+    if self.token().as_deref() != Some(token.as_str()) {
+      return Err("The GitHub sign-in changed while the account was loading.".into());
+    }
+    self.remember(&user);
     Ok(user)
   }
 
   /// Asks GitHub for a device code; the user enters it on the verification page.
   pub async fn start_login(&self) -> Result<DeviceCode, String> {
     let client_id = self.client_id().ok_or(NOT_CONFIGURED)?;
-    self.generation.fetch_add(1, Ordering::SeqCst);
+    let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let response = self
       .http
-      .post(format!("{OAUTH}/device/code"))
+      .post(format!("{}/device/code", self.oauth))
       .header("Accept", "application/json")
       .form(&[("client_id", client_id.as_str()), ("scope", SCOPES)])
       .send()
@@ -270,7 +352,12 @@ impl GitHub {
       .map_err(offline)?;
     let value: Value = response.json().await.map_err(offline)?;
     let code = parse_device_code(&value)?;
-    *self.pending.lock().unwrap() = Some(PendingLogin { code: code.clone(), expires_at: Instant::now() + Duration::from_secs(code.expires_in) });
+    let mut pending = self.pending.lock().unwrap();
+    // An answer that arrives late must not replace a newer code or undo a cancel (checked under the lock).
+    if self.generation.load(Ordering::SeqCst) != generation {
+      return Err(CANCELLED.into());
+    }
+    *pending = Some(PendingLogin { code: code.clone(), expires_at: Instant::now() + Duration::from_secs(code.expires_in) });
     Ok(code)
   }
 
@@ -294,7 +381,7 @@ impl GitHub {
       }
       let response = self
         .http
-        .post(format!("{OAUTH}/oauth/access_token"))
+        .post(format!("{}/oauth/access_token", self.oauth))
         .header("Accept", "application/json")
         .form(&[
           ("client_id", client_id.as_str()),
@@ -305,6 +392,10 @@ impl GitHub {
         .await
         .map_err(offline)?;
       let value: Value = response.json().await.map_err(offline)?;
+      // Cancelled or restarted while GitHub answered: the pending code is no longer ours.
+      if self.generation.load(Ordering::SeqCst) != generation {
+        return Err(CANCELLED.into());
+      }
       match parse_poll(&value) {
         Poll::Pending => {}
         Poll::SlowDown => interval += 5,
@@ -313,12 +404,16 @@ impl GitHub {
           return Err(message);
         }
         Poll::Token(token) => {
-          if self.generation.load(Ordering::SeqCst) != generation {
-            return Err(CANCELLED.into());
+          {
+            let _changes = self.changes.lock().unwrap();
+            // Under the lock, so that a sign-out cannot come in between.
+            if self.generation.load(Ordering::SeqCst) != generation {
+              return Err(CANCELLED.into());
+            }
+            *self.pending.lock().unwrap() = None;
+            self.tokens.set(&token)?;
+            self.forget();
           }
-          *self.pending.lock().unwrap() = None;
-          self.tokens.set(&token)?;
-          *self.user.lock().unwrap() = None;
           return self.fetch_user().await;
         }
       }
@@ -332,8 +427,10 @@ impl GitHub {
 
   /// Forgets the token (it stays valid on GitHub until revoked there under Settings → Applications).
   pub fn logout(&self) -> Result<(), String> {
+    let _changes = self.changes.lock().unwrap();
     self.cancel_login();
-    *self.user.lock().unwrap() = None;
+    self.forget();
+    self.rejected.store(false, Ordering::SeqCst);
     self.tokens.delete()
   }
 
@@ -349,9 +446,10 @@ impl GitHub {
       if status == Some(401) { "GitHub did not accept this token (wrong, expired or revoked).".into() } else { message }
     })?;
     let user = parse_user(&value).ok_or("GitHub sent an unexpected answer for the account")?;
+    let _changes = self.changes.lock().unwrap();
     self.cancel_login();
     self.tokens.set(token)?;
-    *self.user.lock().unwrap() = Some(user.clone());
+    self.remember(&user);
     Ok(user)
   }
 
@@ -359,7 +457,7 @@ impl GitHub {
   async fn request(&self, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, (Option<u16>, String)> {
     let mut request = self
       .http
-      .request(method, format!("{API}{path}"))
+      .request(method, format!("{}{path}", self.api))
       .bearer_auth(token)
       .header("Accept", "application/vnd.github+json")
       .header("X-GitHub-Api-Version", "2022-11-28");
@@ -375,14 +473,28 @@ impl GitHub {
     Ok(value)
   }
 
-  /// A REST call with the stored token. A rejected token is removed, so the UI shows "signed out".
+  fn stored_token(&self) -> Result<String, String> {
+    self.tokens.get()?.ok_or_else(|| "You are not signed in to GitHub".into())
+  }
+
+  /// A REST call with the stored token.
   async fn api(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
-    let token = self.tokens.get()?.ok_or("You are not signed in to GitHub")?;
-    match self.request(&token, method, path, body).await {
+    self.api_with(&self.stored_token()?, method, path, body).await
+  }
+
+  /// A REST call with `token`, the stored one. If GitHub rejects it, it is removed, so the UI shows
+  /// "signed out".
+  async fn api_with(&self, token: &str, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+    match self.request(token, method, path, body).await {
       Ok(value) => Ok(value),
       Err((Some(401), _)) => {
-        *self.user.lock().unwrap() = None;
-        let _ = self.tokens.delete();
+        // Not if the user has signed in anew in the meantime.
+        let _changes = self.changes.lock().unwrap();
+        if self.token().as_deref() == Some(token) {
+          self.forget();
+          self.rejected.store(true, Ordering::SeqCst);
+          let _ = self.tokens.delete();
+        }
         Err("The GitHub login is no longer valid. Sign in again.".into())
       }
       Err((_, message)) => Err(message),
@@ -536,8 +648,81 @@ pub fn filter_repos(repos: Vec<Repo>, query: Option<&str>) -> Vec<Repo> {
     .collect()
 }
 
+/// A local stand-in for github.com, for tests.
+#[cfg(test)]
+pub(crate) mod fake {
+  use std::io::{BufRead, BufReader, Read, Write};
+  use std::net::TcpListener;
+  use std::sync::{Arc, Mutex};
+
+  use super::*;
+
+  pub struct Server {
+    base: String,
+    requests: Arc<Mutex<Vec<String>>>,
+  }
+
+  impl Server {
+    /// `answer` gets the path of each request and returns status and body.
+    pub fn new(answer: impl Fn(&str) -> (u16, Value) + Send + Sync + 'static) -> Self {
+      let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+      let base = format!("http://{}", listener.local_addr().unwrap());
+      let requests = Arc::new(Mutex::new(Vec::new()));
+      let (seen, answer) = (requests.clone(), Arc::new(answer));
+      std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+          let (seen, answer) = (seen.clone(), answer.clone());
+          std::thread::spawn(move || {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            while reader.read_line(&mut line).unwrap() > 2 {
+              if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+              }
+              line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let path = first.split_whitespace().nth(1).unwrap_or_default().to_string();
+            seen.lock().unwrap().push(path.clone());
+            let (status, body) = answer(&path);
+            let body = body.to_string();
+            let _ = write!(
+              stream,
+              "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+              body.len()
+            );
+          });
+        }
+      });
+      Self { base, requests }
+    }
+
+    pub fn requests(&self) -> Vec<String> {
+      self.requests.lock().unwrap().clone()
+    }
+
+    /// Sends every request of `github` here.
+    pub fn serve(&self, github: &mut GitHub) {
+      github.http = reqwest::Client::builder().no_proxy().build().unwrap();
+      github.api = self.base.clone();
+      github.oauth = format!("{}/login", self.base);
+    }
+  }
+
+  /// Like `testing::block_on`, with the network and timers.
+  pub fn run<T>(future: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(future)
+  }
+
+  pub fn user() -> Value {
+    json!({ "id": 7, "login": "steve", "name": "Steve" })
+  }
+}
+
 #[cfg(test)]
 mod tests {
+  use super::fake::{Server, run, user};
   use super::*;
   use crate::testing::{TempDir, block_on};
 
@@ -618,6 +803,197 @@ mod tests {
     assert_eq!(github.token(), None);
     assert!(block_on(github.account()).unwrap().user.is_none());
     assert!(block_on(github.repos(None)).unwrap_err().contains("not signed in"));
+  }
+
+  fn steve() -> crate::git::Identity {
+    ("Steve".into(), "7+steve@users.noreply.github.com".into())
+  }
+
+  #[test]
+  fn damaged_settings_are_kept_aside() {
+    let dir = TempDir::new("github-damaged");
+    let file = dir.0.join("github.json");
+    std::fs::write(&file, b"{ not json").unwrap();
+    github(&dir).set_client_id(Some("Ov23liNew")).unwrap();
+    assert_eq!(std::fs::read(dir.0.join("github.json.damaged")).unwrap(), b"{ not json");
+  }
+
+  #[test]
+  fn unreadable_settings_are_never_overwritten() {
+    let dir = TempDir::new("github-unreadable");
+    // A folder in place of the file: reading fails, but not with NotFound.
+    let file = dir.0.join("github.json");
+    std::fs::create_dir(&file).unwrap();
+    let error = github(&dir).set_client_id(Some("Ov23liNew")).unwrap_err();
+    assert!(error.contains("not overwritten"), "{error}");
+    assert!(file.is_dir());
+    let github = github(&dir);
+    assert!(github.set_client_id(Some("Ov23liNew")).is_err());
+    assert_eq!(github.settings_client_id(), None);
+  }
+
+  #[test]
+  fn the_account_is_remembered_for_commits_until_sign_out() {
+    let dir = TempDir::new("github-remembered");
+    let file = dir.0.join("github.json");
+    std::fs::write(&file, r#"{ "clientId": "Ov23liOld" }"#).unwrap();
+    let server = Server::new(|_| (200, user()));
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    assert_eq!(github.client_id().as_deref(), Some("Ov23liOld"));
+    run(github.login_with_token("ghp_secret")).unwrap();
+    github.set_client_id(Some("Ov23liNew")).unwrap();
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("ghp_secret"));
+
+    // After a restart nothing has asked GitHub yet.
+    let restarted = GitHub::new(file.clone(), Box::new(MemoryStore::default()));
+    assert_eq!(restarted.identity(), Some(steve()));
+    assert_eq!(restarted.client_id().as_deref(), Some("Ov23liNew"));
+
+    github.logout().unwrap();
+    assert_eq!(github.identity(), None);
+    assert_eq!(GitHub::new(file, Box::new(MemoryStore::default())).identity(), None);
+  }
+
+  #[test]
+  fn a_rejected_token_forgets_the_account() {
+    let dir = TempDir::new("github-rejected");
+    let server = Server::new(|path| if path == "/user" { (200, user()) } else { (401, json!({ "message": "Bad credentials" })) });
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    run(github.login_with_token("ghp_secret")).unwrap();
+    assert!(run(github.repos(None)).unwrap_err().contains("no longer valid"));
+    assert_eq!(github.token(), None);
+    assert_eq!(github.identity(), None);
+    assert_eq!(GitHub::new(dir.0.join("github.json"), Box::new(MemoryStore::default())).identity(), None);
+  }
+
+  #[test]
+  fn a_rejected_token_shows_the_signed_out_account_until_the_next_sign_in() {
+    let dir = TempDir::new("github-expired");
+    let server = Server::new(|_| (401, json!({ "message": "Bad credentials" })));
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    github.tokens.set("gho_old").unwrap();
+    // Asked twice: the panel and the dialog both load the account.
+    for _ in 0..2 {
+      let account = run(github.account()).unwrap();
+      assert!(account.user.is_none() && account.token_rejected, "{account:?}");
+    }
+    assert_eq!(github.token(), None);
+    github.logout().unwrap();
+    assert!(!run(github.account()).unwrap().token_rejected);
+  }
+
+  #[test]
+  fn being_offline_does_not_sign_out() {
+    let dir = TempDir::new("github-offline");
+    let server = Server::new(|_| (200, user()));
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    // Nothing listens on port 1.
+    github.api = "http://127.0.0.1:1".into();
+    github.tokens.set("gho_secret").unwrap();
+    assert!(run(github.account()).unwrap_err().contains("Could not reach GitHub"));
+    assert_eq!(github.token().as_deref(), Some("gho_secret"));
+  }
+
+  /// A stand-in that numbers the device codes and holds back the answer to the request to `slow` until told.
+  fn device_server(slow: &'static str) -> (Server, std::sync::mpsc::Sender<()>) {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(Some(held));
+    let codes = AtomicU64::new(0);
+    let server = Server::new(move |path| {
+      let is_code = path == "/login/device/code";
+      let number = if is_code { codes.fetch_add(1, Ordering::SeqCst) + 1 } else { 0 };
+      if path == slow {
+        let held = held.lock().unwrap().take();
+        if let Some(held) = held {
+          let _ = held.recv_timeout(Duration::from_secs(20));
+        }
+      }
+      if is_code {
+        let code = json!({ "device_code": format!("dev{number}"), "user_code": format!("CODE-{number}"), "verification_uri": "https://github.com/login/device", "interval": 1 });
+        (200, code)
+      } else {
+        (200, json!({ "error": "access_denied" }))
+      }
+    });
+    (server, release)
+  }
+
+  fn wait_for(server: &Server, requests: usize) {
+    let started = Instant::now();
+    while server.requests().len() < requests {
+      assert!(started.elapsed() < Duration::from_secs(10), "no request arrived");
+      std::thread::sleep(Duration::from_millis(10));
+    }
+  }
+
+  fn pending_code(github: &GitHub) -> Option<String> {
+    github.pending.lock().unwrap().as_ref().map(|p| p.code.user_code.clone())
+  }
+
+  #[test]
+  fn a_late_start_does_not_replace_a_newer_sign_in_or_survive_a_cancel() {
+    for cancel in [false, true] {
+      let dir = TempDir::new(&format!("github-late-start-{cancel}"));
+      let (server, release) = device_server("/login/device/code");
+      let mut github = github(&dir);
+      server.serve(&mut github);
+      std::thread::scope(|scope| {
+        let late = scope.spawn(|| run(github.start_login()));
+        wait_for(&server, 1);
+        if cancel {
+          github.cancel_login();
+        } else {
+          run(github.start_login()).unwrap();
+        }
+        release.send(()).unwrap();
+        assert_eq!(late.join().unwrap().unwrap_err(), CANCELLED);
+      });
+      assert_eq!(pending_code(&github), (!cancel).then(|| "CODE-2".to_string()));
+    }
+  }
+
+  #[test]
+  fn an_old_wait_does_not_remove_the_code_of_a_newer_sign_in() {
+    let dir = TempDir::new("github-old-wait");
+    let (server, release) = device_server("/login/oauth/access_token");
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    run(github.start_login()).unwrap();
+    std::thread::scope(|scope| {
+      let old = scope.spawn(|| run(github.wait_login()));
+      wait_for(&server, 2);
+      run(github.start_login()).unwrap();
+      release.send(()).unwrap();
+      assert_eq!(old.join().unwrap().unwrap_err(), CANCELLED);
+    });
+    assert_eq!(pending_code(&github), Some("CODE-2".to_string()));
+  }
+
+  #[test]
+  fn signing_out_while_the_account_loads_stays_signed_out() {
+    let dir = TempDir::new("github-logout-loading");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let server = Server::new(move |_| {
+      let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
+      (200, user())
+    });
+    let mut github = github(&dir);
+    server.serve(&mut github);
+    github.tokens.set("gho_secret").unwrap();
+    std::thread::scope(|scope| {
+      let loading = scope.spawn(|| run(github.account()));
+      wait_for(&server, 1);
+      github.logout().unwrap();
+      release.send(()).unwrap();
+      assert!(loading.join().unwrap().unwrap().user.is_none());
+    });
+    assert_eq!(github.identity(), None);
+    assert_eq!(GitHub::new(dir.0.join("github.json"), Box::new(MemoryStore::default())).identity(), None);
   }
 
   #[test]

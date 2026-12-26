@@ -19,6 +19,8 @@ pub const PROJECT_EXTENSIONS: [&str; 15] =
   ["tessel", "json", "bbmodel", "mcmeta", "png", "jpg", "jpeg", "webp", "glb", "gltf", "obj", "mtl", "stl", "ply", "fbx"];
 /// Largest file read as text or bytes through the project commands.
 pub const MAX_PROJECT_FILE_BYTES: u64 = files::MAX_IMPORT_BYTES;
+/// Starts the error of `write_new_bytes` for an existing file; src/bridge/projects.ts matches it.
+pub const EXISTS_MARKER: &str = "file-exists:";
 /// Upper bound for a recursive listing, so a huge folder cannot stall the editor.
 pub const MAX_LISTED_ENTRIES: usize = 5000;
 
@@ -47,30 +49,39 @@ struct StoredProjects {
 pub struct Registry {
   file: PathBuf,
   projects: Mutex<Vec<Project>>,
+  /// Why the file could not be read at startup; saving is refused then, so it is never overwritten.
+  unreadable: Option<String>,
+  /// What the file is called in messages ("project list").
+  label: &'static str,
 }
 
 impl Registry {
-  /// Loads the list; a missing or broken file is an empty list (a broken file is kept until the next save).
+  /// Names the list in error messages (the registry also holds the texture library folders).
+  pub fn labeled(mut self, label: &'static str) -> Self {
+    self.label = label;
+    self
+  }
+
+  /// Loads the list; a missing or broken file is an empty list. A broken file is renamed to
+  /// `<name>.damaged`, so that the next save does not overwrite it. A file that exists but cannot be
+  /// read is not an empty list: every change is refused (see `files::load_json`).
   pub fn load(file: PathBuf) -> Self {
-    let projects = std::fs::read(&file)
-      .ok()
-      .and_then(|bytes| serde_json::from_slice::<StoredProjects>(&bytes).ok())
-      .map(|stored| stored.projects)
-      .unwrap_or_default();
-    Self { file, projects: Mutex::new(projects) }
+    let loaded = files::load_json::<StoredProjects>(&file);
+    Self { file, projects: Mutex::new(loaded.value.projects), unreadable: loaded.unreadable, label: "project list" }
   }
 
   pub fn list(&self) -> Vec<Project> {
     self.projects.lock().unwrap().clone()
   }
 
-  fn save(&self, projects: &[Project]) -> Result<(), String> {
-    let stored = StoredProjects { version: 1, projects: projects.to_vec() };
+  /// Writes `next` and, only if that worked, makes it the list in memory.
+  fn commit(&self, projects: &mut Vec<Project>, next: Vec<Project>) -> Result<(), String> {
+    files::refuse_if_unreadable(&self.unreadable, self.label)?;
+    let stored = StoredProjects { version: 1, projects: next };
     let json = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the project list: {e}"))?;
-    }
-    std::fs::write(&self.file, json).map_err(|e| format!("Could not save the project list: {e}"))
+    files::write_bytes_blocking(&self.file, &json).map_err(|e| format!("Could not save the {}: {e}", self.label))?;
+    *projects = stored.projects;
+    Ok(())
   }
 
   /// Registers an existing folder. A folder that is already registered is returned as it is
@@ -85,12 +96,13 @@ impl Registry {
     }
     let canonical = std::fs::canonicalize(folder).map_err(|e| format!("Could not open \"{}\": {e}", folder.display()))?;
     let mut projects = self.projects.lock().unwrap();
-    if let Some(existing) = projects.iter_mut().find(|p| same_folder(&p.path, &canonical)) {
+    let mut next = projects.clone();
+    if let Some(existing) = next.iter_mut().find(|p| same_folder(&p.path, &canonical)) {
       if remote.is_some() {
         existing.remote = remote;
       }
       let project = existing.clone();
-      self.save(&projects)?;
+      self.commit(&mut projects, next)?;
       return Ok(project);
     }
     let name = name
@@ -99,20 +111,20 @@ impl Registry {
       .map(str::to_string)
       .unwrap_or_else(|| folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Project".into()));
     let project = Project { id: new_id()?, name, path: clean_path(folder), remote };
-    projects.push(project.clone());
-    self.save(&projects)?;
+    next.push(project.clone());
+    self.commit(&mut projects, next)?;
     Ok(project)
   }
 
   /// Forgets a project; its folder stays on disk.
   pub fn remove(&self, id: &str) -> Result<(), String> {
     let mut projects = self.projects.lock().unwrap();
-    let before = projects.len();
-    projects.retain(|p| p.id != id);
-    if projects.len() == before {
+    let mut next = projects.clone();
+    next.retain(|p| p.id != id);
+    if next.len() == projects.len() {
       return Err(format!("There is no project with the id \"{id}\""));
     }
-    self.save(&projects)
+    self.commit(&mut projects, next)
   }
 
   pub fn rename(&self, id: &str, name: &str) -> Result<Project, String> {
@@ -121,13 +133,14 @@ impl Registry {
       return Err("The project name must not be empty".into());
     }
     let mut projects = self.projects.lock().unwrap();
-    let project = projects
+    let mut next = projects.clone();
+    let project = next
       .iter_mut()
       .find(|p| p.id == id)
       .ok_or_else(|| format!("There is no project with the id \"{id}\""))?;
     project.name = name.to_string();
     let project = project.clone();
-    self.save(&projects)?;
+    self.commit(&mut projects, next)?;
     Ok(project)
   }
 
@@ -351,14 +364,36 @@ pub async fn read_text(root: &Path, relative: &str) -> Result<String, String> {
   files::decode_text(&read_bytes(root, relative).await?).map_err(|e| format!("\"{}\" cannot be read: {e}", short(relative)))
 }
 
-/// Writes a project file, creating missing folders.
-pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+/// Where `relative` may be written: a project kind inside the root that is not a folder.
+fn writable(root: &Path, relative: &str) -> Result<PathBuf, String> {
   require_project_extension(relative)?;
   let path = resolve(root, relative)?;
   if relative_components(relative)?.is_empty() || path.is_dir() {
     return Err(format!("\"{}\" is a folder", short(relative)));
   }
+  Ok(path)
+}
+
+/// Writes a project file, creating missing folders.
+pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+  let path = writable(root, relative)?;
   files::write_bytes(&path_text(&path), bytes).await?;
+  Ok(path)
+}
+
+/// Like `write_bytes`, but never replaces a file: an existing one is an error starting with `EXISTS_MARKER`.
+pub async fn write_new_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+  let path = writable(root, relative)?;
+  let (target, bytes, label) = (path.clone(), bytes.to_vec(), short(relative));
+  // The atomic writer links the finished file under its name, so nothing can slip in between.
+  tokio::task::spawn_blocking(move || {
+    files::write_new_bytes_blocking(&target, &bytes).map_err(|e| match e.kind() {
+      std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{label}\" already exists"),
+      _ => format!("Could not write \"{}\": {e}", target.display()),
+    })
+  })
+  .await
+  .map_err(|e| format!("Could not write the file: {e}"))??;
   Ok(path)
 }
 
@@ -385,8 +420,9 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   if source.is_file() {
     require_project_extension(to)?;
   }
-  // Only a change of letter case may point at the same entry (case-insensitive file systems).
-  if target.exists() && !from.eq_ignore_ascii_case(to) {
+  // An existing target is only fine if it is the source itself: a change of letter case on a
+  // file system that ignores it.
+  if target.exists() && !same_entry(&source, &target) {
     return Err(format!("\"{}\" already exists", short(to)));
   }
   if let Some(parent) = target.parent() {
@@ -394,6 +430,12 @@ pub fn rename(root: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
   }
   std::fs::rename(&source, &target).map_err(|e| format!("Could not rename \"{}\": {e}", short(from)))?;
   Ok(target)
+}
+
+/// Whether two paths name one entry on disk. A link is never the same as anything: resolving it would
+/// compare what it points to, and two links to one target are two entries.
+fn same_entry(a: &Path, b: &Path) -> bool {
+  !a.is_symlink() && !b.is_symlink() && matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Moves a file or folder of the project to the trash (the recycle bin on Windows).

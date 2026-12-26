@@ -1,5 +1,6 @@
 // Result building blocks shared by commands: what an AI client needs to know about the objects a command touched.
 import { describeBounds, objectWorldBounds, worldBounds } from '../bounds';
+import { parentInfo } from '../hierarchy';
 import { initModifiers } from '../modifiers/evaluate';
 import type { DocState } from '../types';
 import { docState, type CommandContext } from './registry';
@@ -11,7 +12,7 @@ export function boundsResult(state: DocState, ids: readonly string[]) {
 }
 
 /**
- * `{ objects: [{ id, name, transform, bounds }], bounds }` for objects of the current document state:
+ * `{ objects: [{ id, name, transform (world), bounds }], bounds }` for objects of the current document state:
  * per object its world bounds, plus the union. Loads the boolean engine first if one of them needs it.
  */
 export async function objectResults(ctx: CommandContext, ids: readonly string[]) {
@@ -24,7 +25,7 @@ export async function objectResults(ctx: CommandContext, ids: readonly string[])
     objects: present.map((id) => {
       const o = state.objects[id];
       const bounds = objectWorldBounds(state, id);
-      return { id, name: o.name, transform: o.transform, bounds: bounds ? describeBounds(bounds) : null };
+      return { id, name: o.name, transform: o.transform, ...parentInfo(state, o), bounds: bounds ? describeBounds(bounds) : null };
     }),
     bounds: boundsResult(state, present),
   };

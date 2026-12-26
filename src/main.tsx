@@ -1,5 +1,7 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createAutoWeightsService } from './app/autoWeights';
 import { initPreferences } from './app/preferences';
 import { installCommandJobs } from './app/commandJobs';
 import { jobService } from './app/jobs';
@@ -22,9 +24,11 @@ import { createRenderer } from './render';
 import { installTextureLibrary, startLibraryWatch } from './texlib';
 import { registerStudioPanels } from './ui/studio/studioPanels';
 import { App } from './ui/App';
+import { AppErrorBoundary } from './ui/ErrorFallbacks';
 import { registerModelFileOpeners } from './ui/modelImport/modelImportActions';
 import { installModelDrop } from './ui/modelImport/modelImportFlows';
 import { installCloseGuard } from './ui/closeGuard';
+import { installNativeMenuGuard } from './ui/nativeMenu';
 import { droppedNotice } from './ui/droppedNotice';
 import { initLayout } from './ui/layout/layoutStore';
 import { registerBuiltInPanels } from './ui/layout/panels';
@@ -51,12 +55,15 @@ initMinecraftAssets();
 installTextureLibrary(services);
 if (services.textureLibrary) startLibraryWatch();
 services.jobs = jobService;
+services.autoWeights = createAutoWeightsService();
 services.updater = updateService;
 installCommandJobs();
 installShellWatch();
 startNativeJobs().catch(notifyError);
 startMcpBridge().catch(notifyError);
 installCloseGuard();
+// The browser build keeps its menu; there `beforeunload` asks before a reload.
+if (isTauri()) installNativeMenuGuard();
 startStartupFiles().catch(notifyError);
 startUpdater().catch(notifyError);
 // Panels are registered before the stored layout is loaded, so that it is fitted to them.
@@ -74,6 +81,8 @@ if (import.meta.env.DEV) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </StrictMode>,
 );

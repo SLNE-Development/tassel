@@ -66,6 +66,9 @@ const fakeOps: ImageOps & { packCalls: (string | null)[][] } = {
     this.packCalls.push([roughness?.id ?? null, metallic?.id ?? null]);
     return { mimeType: 'image/png', data: packedPng, width: 2, height: 2 };
   },
+  async alphaMap() {
+    return null;
+  },
   async splitChannels(_image, channels) {
     // Occlusion (R) is white, metallic (B) is white: only roughness comes back.
     return channels.map((c) => (c === 'g' ? { mimeType: 'image/png' as const, data: roughnessPng, width: 2, height: 2 } : null));
@@ -319,6 +322,8 @@ describe('export', () => {
     expect(json.accessors[json.meshes[json.nodes[3].mesh].primitives[0].indices].count).toBeGreaterThan(sphere.mesh.faces.length * 6);
 
     expect(json.materials.map((m: { name: string }) => m.name)).toEqual(['Rot lackiert', 'Default']);
+    // The editor draws both sides of a surface, so the file says the same.
+    expect(json.materials.map((m: { doubleSided?: boolean }) => m.doubleSided)).toEqual([true, true]);
     const material = json.materials[0];
     close(material.pbrMetallicRoughness.baseColorFactor, [0.603827, 0.033105, 0.005605, 1]);
     expect(material.pbrMetallicRoughness.metallicFactor).toBe(0.25);
@@ -671,6 +676,7 @@ Objects:  {
 		Properties70:  {
 			P: "DiffuseColor", "Color", "", "A",0,0,1
 			P: "Shininess", "double", "Number", "",30
+			P: "Opacity", "double", "Number", "",0.5
 		}
 	}
 }
@@ -695,6 +701,7 @@ Connections:  {
     expect(material.name).toBe('Blau');
     expect(material.baseColor).toBe('#0000ff');
     expect(material.roughness).toBeCloseTo(0.25);
+    expect(material).toMatchObject({ alphaMode: 'blend', opacity: 0.5 });
     expect(result.warnings.join(' ')).toContain('1 cm per unit');
   });
 

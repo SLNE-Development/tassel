@@ -35,6 +35,7 @@ const MODELS: Record<string, unknown> = {
   },
   'minecraft:item/generated': { parent: 'builtin/generated', display: { ground: { scale: [0.5, 0.5, 0.5] } } },
   'minecraft:item/handheld': { parent: 'item/generated', display: { thirdperson_righthand: { rotation: [0, -90, 55] } } },
+  'mymod:block/gear_cube': { parent: 'block/cube_all', textures: { all: 'mymod:block/gear' } },
   'mymod:block/loop_a': { parent: 'mymod:block/loop_b' },
   'mymod:block/loop_b': { parent: 'mymod:block/loop_a' },
 };
@@ -141,7 +142,9 @@ describe('opening a model with a parent', () => {
     expect(state.java!.parent).toBe('block/cube_all');
     expect(Object.keys(state.java!.display!)).toEqual(['gui']);
     const out = JSON.parse(exportJavaModel(state));
-    expect(out.elements[0].faces.north.texture).toBe('#all');
+    expect(out.elements[0].faces.north.texture).toBe('#north');
+    // The parent's references come along as references, so overriding "all" still changes every face.
+    expect(out.textures).toMatchObject({ all: 'mymod:block/gear', north: '#all' });
   });
 
   it('keeps only the reference when asked', async () => {
@@ -197,6 +200,19 @@ describe('parent commands', () => {
     expect(t.state().order).toHaveLength(1);
     await t.run('history.undo');
     expect(t.state().order).toHaveLength(0);
+  });
+
+  it('merges a parent whose texture image is unusable, with the placeholder and a warning', async () => {
+    const bad: ModelFileService = {
+      ...fakeService(),
+      source: () => ({ ...fakeSource(), texture: async () => ({ data: 'not base64!', width: 16, height: 16 }) }),
+    };
+    const t = testApp({ modelFiles: bad });
+    await t.run('document.import_java', { json: JSON.stringify({ parent: 'mymod:block/gear_cube' }), parent: 'reference' });
+    const merged = await t.run('minecraft.merge_parent');
+    expect(merged.elements).toBe(1);
+    expect(merged.warnings.join(' ')).toContain('placeholder');
+    expect(Object.values(t.state().textures).map((x) => x.data)).toEqual([MISSING_TEXTURE_PNG]);
   });
 
   it('re-reads the parent when it changes while shown', async () => {

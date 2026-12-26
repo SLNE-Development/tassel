@@ -367,8 +367,9 @@ describe('scene.get_object and scene.set_smooth', () => {
     const a = await add();
     await run('modifier.add', { type: 'subdivision' });
     const copy = (await run('scene.duplicate_objects', { offset: [3, 0, 0] })).objects[0].id;
-    expect(modifiers(copy)).toEqual(modifiers(a));
-    expect(evaluated(copy)).toBe(evaluated(a));
+    expect(modifiers(copy)).toEqual(modifiers(a).map((m) => ({ ...m, id: expect.any(String) })));
+    expect(modifiers(copy)[0].id).not.toBe(modifiers(a)[0].id);
+    expect(evaluated(copy)).toEqual(evaluated(a));
   });
 });
 

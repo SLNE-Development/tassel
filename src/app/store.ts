@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { commandsById } from '../core/commands';
 import type { CommandContext } from '../core/commands/registry';
 import { runCommandOn } from '../core/commands/targeting';
+import { startEntry } from '../core/commands/transaction';
 import { activeDoc, createAppState } from '../core/state';
 import type { AppState, Doc, DocState, Services } from '../core/types';
 
@@ -19,6 +20,8 @@ const ctx: CommandContext = {
 
 /** The command currently running or queued last; null when idle. */
 let tail: Promise<void> | null = null;
+/** True only while an executeExclusive task's synchronous start runs: a dev-only misuse check. */
+let inExclusiveStart = false;
 
 export interface ExecuteOptions {
   /**
@@ -31,6 +34,14 @@ export interface ExecuteOptions {
   documentId?: string;
   /** Who asked for the command: an AI client over MCP ('agent') or the user (default). Shown in the activity list. */
   origin?: 'agent' | 'user';
+  /** Aborting before the command has started (it still waits in the queue) drops it; once it runs, it runs to its end. */
+  signal?: AbortSignal;
+  /**
+   * Label of the transaction batch (history.begin_transaction) the command belongs to: the backend adds it to
+   * every command of a `batch { transaction: true }`. The command queue uses it to count the changes made
+   * while this entry runs as the batch's own, and every other change as somebody else's (see transaction.ts).
+   */
+  transaction?: string;
 }
 
 /**
@@ -57,14 +68,40 @@ export function setJobWrapper(wrapper: JobWrapper | null): void {
  * documents interleave at the granularity of whole commands.
  */
 export function execute(id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> {
+  if (import.meta.env.DEV && inExclusiveStart) console.warn(`execute("${id}") inside an executeExclusive task: awaiting it may deadlock if the queue is busy; use the task's exec`);
   const def = commandsById.get(id);
   if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
   // The target is checked when the command starts, not when it is queued: the visible tab may change in between.
   const run = () => runCommandOn(def, ctx, params, options?.documentId);
   const start = () => jobWrapper?.(id, params, options, run) ?? run();
-  const result = tail ? tail.then(start) : start();
-  // A concurrent command (a render) runs beside the queue: nothing waits for it.
-  if (def.concurrent) return result;
+  return enqueue(start, `"${id}"`, options?.signal, def.concurrent === true, options?.transaction, id);
+}
+
+/**
+ * Puts one entry on the command queue: `start` runs when everything queued before it has finished.
+ * Every runner that shares the queue goes through here, so an entry whose `signal` was aborted while
+ * it still waited (an MCP call that timed out, see src/bridge/mcp.ts) is dropped, whoever queued it:
+ * it rejects with "... was withdrawn before it started" and the queue goes on. Once started, an entry
+ * runs to its end. A concurrent entry (a render) starts after the queue too but nothing waits for it.
+ */
+function enqueue<T>(start: () => Promise<T>, what: string, signal: AbortSignal | undefined, concurrent = false, transaction?: string, command?: string): Promise<T> {
+  const guarded = () => {
+    if (signal?.aborted) return Promise.reject(new Error(`${what} was withdrawn before it started`));
+    // An open transaction learns who did what from the moment the entry really starts to the moment it settles.
+    // A concurrent entry (a render) never writes, so it opens no such window.
+    const settled = concurrent ? null : startEntry(useApp.getState(), transaction, command);
+    if (!settled) return start();
+    let running: Promise<T>;
+    try {
+      running = start();
+    } catch (error) {
+      settled(useApp.getState());
+      throw error;
+    }
+    return running.finally(() => settled(useApp.getState()));
+  };
+  const result = tail ? tail.then(guarded) : guarded();
+  if (concurrent) return result;
   const settled: Promise<void> = result.then(
     () => undefined,
     () => undefined,
@@ -74,6 +111,33 @@ export function execute(id: string, params?: unknown, options?: ExecuteOptions):
     if (tail === settled) tail = null;
   });
   return result;
+}
+
+/**
+ * Runs several commands as one queue entry: `task` starts when everything queued before it has
+ * finished, and nothing else runs until it is done. Inside, `exec` runs a command immediately
+ * (jobWrapper included) and the command blocks the queue. Never call `execute()` inside `task`:
+ * it would wait for this very entry and deadlock. A synchronous throw from `task` becomes a
+ * rejection and the queue stays alive. It shares the queue (and its bookkeeping) through `enqueue`.
+ */
+export function executeExclusive<T>(task: (exec: (id: string, params?: unknown, options?: ExecuteOptions) => Promise<unknown>) => Promise<T>): Promise<T> {
+  const exec = (id: string, params?: unknown, options?: ExecuteOptions): Promise<unknown> => {
+    const def = commandsById.get(id);
+    if (!def) return Promise.reject(new Error(`Unknown command "${id}"`));
+    const run = () => runCommandOn(def, ctx, params, options?.documentId);
+    return jobWrapper?.(id, params, options, run) ?? run();
+  };
+  const start = async () => {
+    // Only the synchronous start of `task` is certainly the task's own code: later (after an await) a call
+    // cannot be told apart from unrelated code such as a subscriber queueing a command, so it is not checked.
+    inExclusiveStart = true;
+    try {
+      return task(exec);
+    } finally {
+      inExclusiveStart = false;
+    }
+  };
+  return enqueue(start, 'The exclusive task', undefined);
 }
 
 export const selectActiveDoc = (app: AppState): Doc => activeDoc(app);

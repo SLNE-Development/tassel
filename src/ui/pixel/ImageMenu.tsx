@@ -5,15 +5,14 @@ import { ChevronDown, ImageIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { selectDocState, useApp } from '../../app/store';
-import type { Adjustment, SelectionShape } from '../../core/pixelOps';
+import type { Adjustment } from '../../core/pixelOps';
 import { curveLut } from '../../imaging/pixelArt';
 import { useT } from '../../i18n';
-import { Segmented } from '../controls';
+import { Segmented, Switch } from '../controls';
 import { itemClass, popupClass } from '../menu';
-import { clearSelectedPixels, clearUnusedSpace, cropToSelection, runPixel, transformTexture } from './pixelActions';
-import { pixelSession } from './pixelSession';
+import { commitAdjust, dialogScope, openAdjustPreview, type AdjustPreview } from './adjustPreview';
+import { clearSelectedPixels, clearUnusedSpace, cropToSelection, transformTexture } from './pixelActions';
 import { usePixel, usePixelTexture } from './pixelStore';
-import { selectionParam } from './pixelTools';
 
 // The Image menu of pixel painting, and the dialogs of the adjustments that take parameters. Their sliders
 // preview in the pixel session (nothing changes in the document); OK commits the one command.
@@ -83,37 +82,41 @@ function RangeRow({ label, value, min, max, step, onChange }: { label: string; v
  */
 function AdjustFrame({ title, adjust, children }: { title: string; adjust: Adjustment; children: ReactNode }) {
   const t = useT().pixel.panel;
-  // The selection when the dialog opened: what the preview and the command both work on.
-  const [selection] = useState<SelectionShape[] | undefined>(() => selectionParam());
-  const committed = useRef(false);
+  // The selection and frame when the dialog opened: what the preview and the command both work on.
+  const [scope] = useState(dialogScope);
+  const [allFrames, setAllFrames] = useState(false);
+  const preview = useRef<AdjustPreview>(null);
   const [busy, setBusy] = useState(false);
 
   // `adjust` is a new object on every render; its content decides when the preview is made again.
   const content = JSON.stringify(adjust);
   useEffect(() => {
-    pixelSession.show({ op: 'adjust', adjust: JSON.parse(content) as Adjustment, selection });
-  }, [content, selection]);
-  useEffect(
-    () => () => {
-      if (!committed.current) pixelSession.show(null);
-    },
-    [],
-  );
+    const opened = openAdjustPreview(scope.shapes, closeImageDialog, scope.framed);
+    preview.current = opened;
+    return opened.close;
+  }, [scope]);
+  useEffect(() => {
+    preview.current?.limit(allFrames ? scope.all : scope.shapes, scope.framed && !allFrames);
+  }, [scope, allFrames]);
+  useEffect(() => {
+    preview.current?.show(JSON.parse(content) as Adjustment);
+  }, [content]);
 
   const ok = async () => {
     if (busy) return;
     setBusy(true);
-    committed.current = true;
-    try {
-      await pixelSession.commit('paint.adjust', { adjust, selection });
-    } finally {
-      closeImageDialog();
-    }
+    await preview.current?.commit();
   };
   return (
     <Frame title={title} ok={!busy} onOk={() => void ok()} onCancel={closeImageDialog}>
-      {selection && <p className="text-[calc(12px*var(--font-scale))] text-faint">{t.onSelection}</p>}
+      {scope.selected && <p className="text-[calc(12px*var(--font-scale))] text-faint">{t.onSelection}</p>}
       {children}
+      {scope.widens && (
+        <div className="flex items-center justify-between gap-3 text-[calc(12.5px*var(--font-scale))] text-dim">
+          <span>{t.allFrames}</span>
+          <Switch checked={allFrames} label={t.allFrames} onChange={setAllFrames} />
+        </div>
+      )}
     </Frame>
   );
 }
@@ -338,9 +341,6 @@ export function ImageDialogHost() {
 }
 
 // ------------------------------------------------------------------ the menu
-
-/** Commits an adjustment without a dialog (it has no parameters). */
-const commitAdjust = (adjust: Adjustment) => runPixel(() => pixelSession.commit('paint.adjust', { adjust, selection: selectionParam() }));
 
 /** The Image menu button: adjustments, flips and rotations, resizing, cropping, clearing. */
 export function ImageMenu() {

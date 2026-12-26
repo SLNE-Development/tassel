@@ -21,8 +21,11 @@ import type { PolyMesh, StrokePoint, Texture } from '../core/types';
 import { getT } from '../i18n';
 import { brushColor, currentTarget, isScalarSlot, rememberColor, usePaint } from '../ui/paint/paintStore';
 import { paintSession } from '../ui/paint/session';
+import { useWeightPaint, weightsActive } from '../ui/paint/weightStore';
 import { notifyInfo } from '../ui/toast';
 import { uvGeometry } from '../ui/uv/geometry';
+import { createBrushRing } from './brushRing';
+import { nearestHit, perFrame } from './paintRaycast';
 
 /** What the paint view needs from the viewport engine. */
 export interface PaintHost {
@@ -89,7 +92,7 @@ function chartsOf(mesh: PolyMesh): Int32Array | null {
  * texture, so that a stroke shows while it is painted and stays put when it is committed.
  */
 export class PaintView {
-  private readonly ring = document.createElement('div');
+  private readonly ring: HTMLDivElement;
   /** One GPU texture per colour space over the session's pixel buffer; made when a material asks for it. */
   private gpu: { srgb: DataTexture | null; linear: DataTexture | null } = { srgb: null, linear: null };
   private gpuPixels: Uint8ClampedArray | null = null;
@@ -98,22 +101,13 @@ export class PaintView {
   private last: Hit | null = null;
   private pointer: { x: number; y: number } | null = null;
   private notified = 0;
+  /** The ring is cast once per frame: pointers report far more often than the screen shows. */
+  private readonly ringFrame = perFrame(() => this.updateCursor());
   /** Upload statistics for measurements in development. */
   readonly stats = { uploads: 0 };
 
   constructor(private readonly host: PaintHost) {
-    Object.assign(this.ring.style, {
-      display: 'none',
-      position: 'absolute',
-      left: '0',
-      top: '0',
-      pointerEvents: 'none',
-      boxSizing: 'border-box',
-      borderRadius: '50%',
-      border: '1px solid rgb(255 255 255 / 0.9)',
-      boxShadow: '0 0 0 1px rgb(0 0 0 / 0.55), inset 0 0 0 1px rgb(0 0 0 / 0.55)',
-    });
-    host.container.appendChild(this.ring);
+    this.ring = createBrushRing(host.container);
     const canvas = host.canvas;
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
@@ -122,9 +116,10 @@ export class PaintView {
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.unsubscribe = [
       paintSession.onChange(this.onPixels),
-      usePaint.subscribe(() => this.updateCursor()),
+      usePaint.subscribe(() => this.ringFrame.request()),
+      useWeightPaint.subscribe(() => this.ringFrame.request()),
       useApp.subscribe((app, previous) => {
-        if (app.workspace !== previous.workspace) this.updateCursor();
+        if (app.workspace !== previous.workspace) this.ringFrame.request();
       }),
     ];
     if (import.meta.env.DEV) (window as unknown as { __tesselPaint: unknown }).__tesselPaint = { view: this, session: paintSession };
@@ -138,6 +133,8 @@ export class PaintView {
     canvas.removeEventListener('pointercancel', this.onPointerUp);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.unsubscribe.forEach((off) => off());
+    this.endStroke();
+    this.ringFrame.cancel();
     this.gpu.srgb?.dispose();
     this.gpu.linear?.dispose();
     this.ring.remove();
@@ -215,8 +212,8 @@ export class PaintView {
 
   private active(): boolean {
     const app = useApp.getState();
-    // Minecraft documents paint pixel art instead (pixelPaintView.ts).
-    return app.workspace === 'paint' && !isMinecraft(selectDocState(app));
+    // Minecraft documents paint pixel art instead (pixelPaintView.ts), skinned meshes in the weights target paint weights (weightPaintView.ts).
+    return app.workspace === 'paint' && !isMinecraft(selectDocState(app)) && !weightsActive();
   }
 
   /** The point of the paint target under the given client position; null if something else (or nothing) is there. */
@@ -236,7 +233,7 @@ export class PaintView {
     target.solid.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), camera);
-    const first = raycaster.intersectObjects(this.host.solids(), false)[0];
+    const first = nearestHit(raycaster, this.host.solids());
     if (!first || first.object !== target.solid || !first.uv || first.faceIndex == null) return null;
 
     // Local scale: how much surface one UV unit covers, against how much surface one pixel sees.
@@ -287,7 +284,7 @@ export class PaintView {
       return;
     }
     const brush = { color: brushColor(ui), size: ui.size, opacity: ui.opacity, hardness: ui.hardness, spacing: SPACING, erase: ui.tool === 'eraser' };
-    if (!paintSession.begin(brush)) return;
+    if (!paintSession.textureTarget.begin(brush)) return;
     this.painting = true;
     this.last = null;
     this.host.canvas.setPointerCapture(event.pointerId);
@@ -304,16 +301,16 @@ export class PaintView {
       if (!this.connected(last, hit)) {
         // Paint up to the seam on this side and from the seam on the other, so the gap stays invisible.
         const [before, after] = this.seam(last, hit);
-        if (before) paintSession.add([this.point(event, before)]);
-        paintSession.split();
-        if (after) paintSession.add([this.point(event, after)]);
+        if (before) paintSession.textureTarget.add([this.point(event, before)]);
+        paintSession.textureTarget.split();
+        if (after) paintSession.textureTarget.add([this.point(event, after)]);
       }
     } else if (this.strokeHasPoints) {
       // Back on the object after leaving it: do not connect across the gap.
-      paintSession.split();
+      paintSession.textureTarget.split();
     }
     this.strokeHasPoints = true;
-    paintSession.add([this.point(event, hit)]);
+    paintSession.textureTarget.add([this.point(event, hit)]);
   }
 
   /** Pens report how hard they press; a mouse always paints at full size. */
@@ -363,19 +360,26 @@ export class PaintView {
       const events = event.getCoalescedEvents?.() ?? [];
       for (const e of events.length > 0 ? events : [event]) this.sample(e);
     }
-    this.updateCursor();
+    this.ringFrame.request();
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (!this.painting || (event.type === 'pointerup' && event.button !== 0)) return;
+    if (event.type === 'pointerup' && event.button !== 0) return;
+    this.endStroke();
+  };
+
+  private endStroke(): void {
+    if (!this.painting) return;
     this.painting = false;
     this.strokeHasPoints = false;
     this.last = null;
-    paintSession.end();
-  };
+    paintSession.textureTarget.end();
+  }
 
   private readonly onPointerLeave = (): void => {
     this.pointer = null;
+    // Hidden at once, not a frame late.
+    this.ringFrame.cancel();
     this.updateCursor();
   };
 
@@ -385,7 +389,7 @@ export class PaintView {
   private updateCursor(): void {
     const ui = usePaint.getState();
     const ready = this.active() && !currentTarget().problem;
-    this.host.canvas.style.cursor = ready ? 'crosshair' : '';
+    this.host.canvas.style.cursor = ready || weightsActive() ? 'crosshair' : '';
     const pointer = this.pointer;
     const hit = ready && pointer && ui.tool !== 'picker' ? this.hit(pointer.x, pointer.y) : null;
     if (!hit || !pointer || hit.uvPerPixel <= 0 || paintSession.width === 0) {

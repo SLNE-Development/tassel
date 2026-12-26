@@ -6,22 +6,23 @@ authors = ["Tessel"]
 license = "MIT"
 repository = "https://github.com/slne-development/tassel"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.94"
 
 [lib]
 name = "tessel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.7.6", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.12.7", features = [] }
+tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2"
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "2.9"
+tauri-plugin-fs = "2.8"
 tokio = { version = "1", features = ["net", "sync", "time", "fs", "rt"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-streamable-http-server"] }
@@ -37,8 +38,15 @@ trash = "5"
 
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-tauri-plugin-updater = "2"
+# Minor version fixed: `configure_client` takes the plugin's reqwest builder, which has to be our reqwest's, and
+# the plugin may change its reqwest in a minor version.
+tauri-plugin-updater = "~2.14"
+minisign-verify = "0.3"
 tauri-plugin-single-instance = "2"
+
+# Saving: the access list of a file that is replaced, and removing a temporary file (`files/atomic.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 
 # Since git2 0.21 its HTTPS support uses OpenSSL on macOS too. The macOS runner has no OpenSSL for the
 # x86_64 half of the universal build, so it is built from source there; Linux keeps the system library.

@@ -2,19 +2,29 @@
 // reload it and every instance follows. The model is in core/assets/model.ts.
 import { z } from 'zod';
 import { loadAssetFile } from '../assets/load';
+import { duplicateTracks } from '../animation';
+import { allClips, mapClips, mapClipTracks } from '../clips';
+import { lostMotionWarning } from '../followParents';
+import { convertTrack, movesObject } from '../parentKeys';
 import { reportDropped } from '../droppedData';
-import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, subMesh, syncInstance } from '../assets/model';
+import { ASSET_ID_SEPARATOR, assetInstance, assetUsers, buildAsset, documentSources, installAsset, partMaterial, subMesh, syncInstance } from '../assets/model';
 import { resolveAsset } from '../assets/refs';
 import { boundingBox } from '../mesh/polymesh';
+import { isOutwardSolid } from '../modifiers/boolean';
+import { initModifiers } from '../modifiers/evaluate';
 import { defaultMaterial } from '../materials';
 import { parseProject } from '../project';
 import type { DroppedData } from '../removedFeatures';
 import { REFS_HINT, resolveGroupId, resolveMaterialId, resolveObjectIds } from '../refs';
 import { addDoc, createDoc, emptyDocState, newId, own, uniqueName } from '../state';
-import type { AssetDef, DocState, Material, SceneObject, Vec3 } from '../types';
+import type { AssetDef, DocState, Group, Material, ObjectTrack, SceneObject, Vec3 } from '../types';
 import { META_HINT } from './meta';
 import { FREE_ONLY } from '../formats';
-import { defineCommand, docState, updateDocState, vec3, type AnyCommand, type CommandContext } from './registry';
+import { ancestorsOf, childrenOf, hasZeroScale, inheritsScale, isUniformScale, parentInfo, parentOf } from '../hierarchy';
+import { defineCommand, docState, updateDocState, vec3, withWarnings, type AnyCommand, type CommandContext } from './registry';
+
+/** What asset.define says when the objects had parent links. */
+const FLATTENED = 'The objects are attached to one another or to other objects (scene.set_parent): an asset is one fixed mesh, so it shows them at their static place and does not contain those links.';
 import { boundsResult } from './results';
 
 const assetRef = z.string().min(1).describe('Asset id or asset name (exact, or a glob that matches exactly one asset).');
@@ -89,17 +99,60 @@ export function resolveOverrides(state: DocState, asset: AssetDef, raw: Readonly
   return { overrides, materials };
 }
 
-/** An asset made from objects of the document: their geometry in world space, origin at the centre of their base. */
-function assetFromObjects(state: DocState, ids: readonly string[], base: { id: string; name: string; tags?: readonly string[] }): { asset: AssetDef; origin: Vec3 } {
+/**
+ * An asset made from objects of the document: their geometry in world space, origin at the centre of their base.
+ * `used` are the ids that contributed geometry (hidden and empty objects do not); the name defaults to the first one's.
+ */
+function assetFromObjects(
+  state: DocState,
+  ids: readonly string[],
+  base: { id: string; name?: string; tags?: readonly string[] },
+): { asset: AssetDef; origin: Vec3; used: string[] } {
   const sources = documentSources(state, ids);
   if (sources.length === 0) throw new Error('The objects have no visible geometry to make an asset of');
   const names = Object.fromEntries(Object.values(state.materials).map((m) => [m.id, m.name]));
-  const asset = buildAsset({ ...base, path: null }, sources, names);
+  const contributing = new Set(sources.map((s) => s.sourceId));
+  const used = ids.filter((id) => contributing.has(id));
+  const taken = Object.values(state.assets ?? {}).map((a) => a.name);
+  const asset = buildAsset({ ...base, name: uniqueName(taken, base.name ?? state.objects[used[0]].name), path: null }, sources, names);
   const box = boundingBox(asset.mesh)!;
   const origin: Vec3 = [(box.min[0] + box.max[0]) / 2, box.min[1], (box.min[2] + box.max[2]) / 2];
   // Move the whole asset so that its origin is at the base centre.
   const positions = asset.mesh.positions.map((v, i) => v - origin[i % 3]);
-  return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin };
+  return { asset: { ...asset, mesh: { ...asset.mesh, positions } }, origin, used };
+}
+
+const DETACHED = 'The replaced objects had no common parent that the instance could be attached to, so it has none (scene.set_parent attaches it), and objects below them went to their nearest remaining parent.';
+
+/**
+ * The place of an instance in the hierarchy when it replaces the objects `used`: below the parent that is left above
+ * all of them, if there is one. Objects attached to a replaced one move over to the instance (`children`, with their
+ * keys converted) if the same parent is left above them; the others keep what is left (core/followParents.ts).
+ */
+function replacedFamily(state: DocState, used: readonly string[], instance: SceneObject): { instance: SceneObject; children: SceneObject[]; keys: Map<string, (track: ObjectTrack) => ObjectTrack>; lostMotion: string[]; detached: boolean } {
+  const removed = new Set(used);
+  const left = (id: string) => ancestorsOf(state, id).find((ancestor) => !removed.has(ancestor.id));
+  const above = left(used[0]);
+  const shared = used.every((id) => left(id)?.id === above?.id);
+  const parent = shared && above && !hasZeroScale(above.transform) ? above : undefined;
+  const placed: SceneObject = parent ? { ...instance, parentId: parent.id, ...(isUniformScale(parent.transform.scale) ? {} : { inheritScale: false as const }) } : instance;
+  const children: SceneObject[] = [];
+  const clips = allClips(state);
+  // How the keys of a child are converted, in every clip that has keys for it.
+  const keys = new Map<string, (track: ObjectTrack) => ObjectTrack>();
+  const lostMotion: string[] = [];
+  for (const id of used) {
+    for (const childId of childrenOf(state, id)) {
+      const child = state.objects[childId];
+      if (removed.has(childId) || left(childId)?.id !== parent?.id) continue;
+      children.push({ ...child, parentId: placed.id });
+      const inheritScale = inheritsScale(child);
+      keys.set(childId, (track) => convertTrack(track, child.transform, { parent: state.objects[id].transform, inheritScale }, { parent: placed.transform, inheritScale }));
+      const gone = ancestorsOf(state, childId).filter((ancestor) => removed.has(ancestor.id));
+      if (gone.some((ancestor) => clips.some((clip) => movesObject(own(clip.tracks, ancestor.id))))) lostMotion.push(child.name);
+    }
+  }
+  return { instance: placed, children, keys, lostMotion, detached: !parent && used.some((id) => left(id) !== undefined) };
 }
 
 export const assetCommands = [
@@ -109,10 +162,11 @@ export const assetCommands = [
     description:
       'Define an asset (prefab): a model kept ONCE in the document and placed any number of times by reference (asset.place, instances.add, scatter). Instances store only the reference, a transform and optional material overrides, so a city of thousands of windows stays small, and changing the asset changes every instance. ' +
       'From a file: `path` = absolute path of a .tessel project; its visible objects become the asset (one part per material; the file\'s world origin is the asset origin), its materials and textures are copied in. Edit and save that file, then asset.reload (the desktop app also reloads by itself when the file changes). ' +
-      'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. ' +
+      'From objects: `fromIds` = objects of this document (origin: the centre of their base); `replace: true` then deletes them and places one instance where they were. If all of them are below the same parent (scene.set_parent) the instance is attached to it, and other objects attached to a replaced one are attached to the instance; otherwise those go to their nearest remaining parent. ' +
+      'Hidden objects and objects without faces do not become part of the asset: they are never deleted and are returned as `skipped` (ids). ' +
       'Returns the asset summary (id, name, parts, vertices, faces, bounds). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({
-      name: z.string().min(1).optional().describe('Asset name; default: the file name or the first object name.'),
+      name: z.string().min(1).optional().describe('Asset name; default: the file name, or the name of the first object that becomes part of the asset.'),
       path: z.string().min(1).optional().describe('Absolute path of a .tessel file.'),
       fromIds: z.array(z.string()).optional().describe(`Objects to make the asset of: ${REFS_HINT}.`),
       replace: z.boolean().default(false).describe('With fromIds: replace the objects by one instance of the new asset.'),
@@ -131,25 +185,35 @@ export const assetCommands = [
         const loaded = loadAssetFile(text, { id, name: uniqueName(taken, p.name ?? fileStem(p.path)), path: p.path, tags: p.tags });
         if (loaded.asset.mesh.faces.length === 0) throw new Error(`"${p.path}" has no visible geometry`);
         updateDocState(ctx, (s) => installAsset(s, loaded));
-        return { ...assetSummary(docState(ctx), loaded.asset), ...reportDropped(ctx.services, loaded.dropped, { name: loaded.asset.name, rewritesFile: false }) };
+        const { warnings } = reportDropped(ctx.services, loaded.dropped, { name: loaded.asset.name, rewritesFile: false });
+        return { ...assetSummary(docState(ctx), loaded.asset), ...withWarnings(warnings, loaded.linked ? [FLATTENED] : []) };
       }
       const ids = resolveObjectIds(before, p.fromIds!);
       if (ids.length === 0) throw new Error('fromIds names no objects');
-      const name = uniqueName(taken, p.name ?? before.objects[ids[0]].name);
-      const { asset, origin } = assetFromObjects(before, ids, { id, name, tags: p.tags });
-      updateDocState(ctx, (s) => {
+      const { asset, origin, used } = assetFromObjects(before, ids, { id, name: p.name, tags: p.tags });
+      const skipped = ids.filter((o) => !used.includes(o));
+      const linked = used.some((o) => parentOf(before, o) || childrenOf(before, o).length > 0);
+      let lost: string[] = [];
+      let detached = false;
+      const warnings = updateDocState(ctx, (s) => {
         let next = installAsset(s, { asset, materials: {}, textures: {} });
         if (!p.replace) return next;
-        const remove = new Set(ids);
-        const groupId = s.objects[ids[0]].groupId;
-        const instance = assetInstance(asset, { id: newId(), name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
+        const remove = new Set(used);
+        const groupId = s.objects[used[0]].groupId;
+        const placed = assetInstance(asset, { id: newId(), name: asset.name, groupId, transform: { position: origin, rotation: [0, 0, 0], scale: [1, 1, 1] } });
         const objects = { ...next.objects };
         for (const r of remove) delete objects[r];
-        objects[instance.id] = instance;
+        const family = replacedFamily(s, used, placed);
+        objects[placed.id] = family.instance;
+        for (const child of family.children) objects[child.id] = child;
+        lost = family.lostMotion;
+        detached = family.detached;
+        const instance = family.instance;
+        if (family.keys.size > 0) next = mapClipTracks(next, (id, track) => family.keys.get(id)!(track), family.keys.keys());
         next = { ...next, objects, order: [...next.order.filter((o) => !remove.has(o)), instance.id], selection: [instance.id], activeId: instance.id, edit: null };
         return next;
       });
-      return { ...assetSummary(docState(ctx), asset), ...(p.replace ? { instanceId: docState(ctx).activeId } : {}) };
+      return { ...assetSummary(docState(ctx), asset), skipped, ...(p.replace ? { instanceId: docState(ctx).activeId } : {}), ...withWarnings(linked ? [FLATTENED] : [], detached ? [DETACHED] : [], lostMotionWarning(lost), warnings) };
     },
   }),
 
@@ -223,7 +287,7 @@ export const assetCommands = [
     id: 'asset.reload',
     title: 'Asset neu laden',
     description:
-      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
+      'Read an asset\'s .tessel file again: every instance and instance set of it shows the new geometry and materials at once (material overrides stay, except those for parts the asset no longer has or materials that no longer exist, which are dropped). Use it after the asset file was changed. Returns the asset summary with `updated` (number of objects that place it). A file with data this version no longer supports is read without it and the answer lists what was dropped in `warnings`; the file itself stays unchanged until it is opened and saved.',
     params: z.object({ asset: assetRef }),
     async run(ctx, p) {
       const asset = resolveAsset(docState(ctx), p.asset);
@@ -279,6 +343,7 @@ export const assetCommands = [
             name: obj.name,
             groupId: obj.groupId,
             transform: obj.transform,
+            ...parentInfo(state, obj),
             ...(obj.asset?.overrides ? { overrides: obj.asset.overrides } : {}),
             ...(obj.instances ? { instanceSet: true, count: obj.instances.items.length } : {}),
           };
@@ -344,20 +409,96 @@ export const assetCommands = [
     id: 'asset.unlink',
     title: 'Asset-Verknüpfung lösen',
     description:
-      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
+      'Turn placed assets into ordinary objects with their own copy of the geometry (they stop following the asset). ' +
+      'An asset with several parts becomes one object per part (named `<object>/<part>`, with the material that part was drawn with) in a new group named after the object, inside the group the object was in. ' +
+      'The first part keeps the object\'s id; every part keeps its transform, visibility, modifiers, metadata and animation. A boolean modifier that used the object as its target (difference or union) becomes one modifier per part, at the same place in the stack, if every part is a closed, outward-facing solid. Otherwise, and for an intersect, which cannot be split like that, it uses the first part only (named in `warnings` with the reason). ' +
+      'Returns `unlinked` (the given objects) and `objects` (the ids of all resulting objects). Instance sets cannot be unlinked (use export or delete them). Objects: ' + REFS_HINT + '; default the selection.',
     params: z.object({ ids: z.array(z.string()).optional() }),
-    run(ctx, p) {
+    async run(ctx, p) {
+      // To tell whether the parts of a cutter are solids.
+      await initModifiers();
       const state = docState(ctx);
       const ids = (p.ids ? resolveObjectIds(state, p.ids) : [...state.selection]).filter((id) => state.objects[id].asset && !state.objects[id].instances);
       if (ids.length === 0) throw new Error('None of the objects is a single placed asset');
       const objects: Record<string, SceneObject> = {};
+      const groups: Record<string, Group> = {};
+      // Per object that is split: the ids of its parts, the first one being its own.
+      const split = new Map<string, string[]>();
+      const names = state.order.map((id) => state.objects[id].name);
+      const groupNames = Object.values(state.groups).map((g) => g.name);
       for (const id of ids) {
-        const { asset: _asset, ...rest } = state.objects[id];
-        // A copy of the mesh, so that editing it never touches the asset.
-        objects[id] = { ...rest, mesh: { ...rest.mesh } };
+        const { asset: ref, ...rest } = state.objects[id];
+        const asset = own(state.assets ?? {}, ref!.id);
+        if (!asset || asset.parts.length < 2) {
+          // A copy of the mesh, so that editing it never touches the asset.
+          objects[id] = { ...rest, mesh: { ...rest.mesh } };
+          continue;
+        }
+        const group: Group = { id: newId(), name: uniqueName(groupNames, rest.name), parentId: rest.groupId };
+        groupNames.push(group.name);
+        groups[group.id] = group;
+        const partIds = asset.parts.map((part, n) => {
+          const partId = n === 0 ? id : newId();
+          const name = uniqueName(names, `${rest.name}/${part.name}`);
+          names.push(name);
+          objects[partId] = {
+            ...rest,
+            id: partId,
+            name,
+            groupId: group.id,
+            materialId: partMaterial(part, ref!.overrides),
+            mesh: subMesh(asset.mesh, part.faceStart, part.faceCount),
+            modifiers: n === 0 ? rest.modifiers : rest.modifiers.map((m) => ({ ...m, id: newId() })),
+          };
+          return partId;
+        });
+        split.set(id, partIds);
       }
-      updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, ...objects } }));
-      return { unlinked: ids };
+      const all = (id: string) => split.get(id) ?? [id];
+      // A boolean that cut with a split object does so with each part in turn, which gives the same result for
+      // difference and union as long as every part is a solid of its own. Where that is not so, and for an
+      // intersect, it keeps the first part.
+      const solid = new Map<string, boolean>();
+      const isSolid = (id: string): boolean => {
+        let known = solid.get(id);
+        if (known === undefined) solid.set(id, (known = split.get(id)!.every((part) => isOutwardSolid(objects[part].mesh))));
+        return known;
+      };
+      const intersecting = new Set<string>();
+      const unsolid = new Set<string>();
+      for (const id of state.order.flatMap(all)) {
+        const obj = objects[id] ?? state.objects[id];
+        if (!obj.modifiers.some((m) => m.type === 'boolean' && m.targetId !== null && split.has(m.targetId))) continue;
+        const modifiers = obj.modifiers.flatMap((m) => {
+          const parts = m.type === 'boolean' && m.targetId !== null ? split.get(m.targetId) : undefined;
+          if (m.type !== 'boolean' || !parts) return [m];
+          if (m.operation === 'intersect') intersecting.add(obj.name);
+          else if (!isSolid(m.targetId!)) unsolid.add(obj.name);
+          else return parts.map((targetId, n) => ({ ...m, id: n === 0 ? m.id : newId(), targetId }));
+          // Its target is the first part already: that one kept the object's id.
+          return [m];
+        });
+        objects[id] = { ...obj, modifiers };
+      }
+      const pairs = [...split].flatMap(([id, parts]) => parts.slice(1).map((part) => [id, part] as const));
+      updateDocState(ctx, (s) =>
+        mapClips(
+          {
+            ...s,
+            objects: { ...s.objects, ...objects },
+            order: s.order.flatMap(all),
+            selection: s.selection.flatMap(all),
+            groups: { ...s.groups, ...groups },
+            groupOrder: [...s.groupOrder, ...Object.keys(groups)],
+          },
+          (animation) => duplicateTracks(animation, pairs)!,
+        ),
+      );
+      const quoted = (set: Set<string>) => [...set].map((name) => JSON.stringify(name)).join(', ');
+      const warnings: string[] = [];
+      if (intersecting.size) warnings.push(`The intersect modifiers of ${quoted(intersecting)} used an object that was split into parts: their target is now only its first part.`);
+      if (unsolid.size) warnings.push(`The boolean modifiers of ${quoted(unsolid)} used an object that was split into parts that are not all closed, outward-facing solids: their target is now only its first part.`);
+      return { unlinked: ids, objects: ids.flatMap(all), ...(warnings.length ? { warnings } : {}) };
     },
   }),
 
@@ -372,7 +513,7 @@ export const assetCommands = [
       const users = assetUsers(state, asset.id);
       if (users.length > 0 && !p.deleteInstances) throw new Error(`${users.length} objects still place the asset "${asset.name}"; pass deleteInstances: true or use asset.replace / asset.unlink first`);
       const remove = new Set(users);
-      updateDocState(ctx, (s) => {
+      const warnings = updateDocState(ctx, (s) => {
         const assets = { ...s.assets };
         delete assets[asset.id];
         const objects = { ...s.objects };
@@ -380,7 +521,7 @@ export const assetCommands = [
         const selection = s.selection.filter((id) => !remove.has(id));
         return { ...s, assets, objects, order: s.order.filter((id) => !remove.has(id)), selection, activeId: s.activeId && !remove.has(s.activeId) ? s.activeId : (selection.at(-1) ?? null) };
       });
-      return { deleted: asset.id, deletedObjects: users };
+      return { deleted: asset.id, deletedObjects: users, ...withWarnings(warnings) };
     },
   }),
 

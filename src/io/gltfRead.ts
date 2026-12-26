@@ -2,14 +2,16 @@
 // read straight from the JSON, so images keep their original bytes and no DOM is needed to load them.
 import type { Object3D, Material as ThreeMaterial } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { defaultMaterial } from '../core/materials';
-import type { ImportedScene, Texture, TextureSlot } from '../core/types';
+import { defaultMaterial, withoutAlphaDefaults } from '../core/materials';
+import type { ImportHierarchy, ImportedScene, Texture, TextureSlot } from '../core/types';
 import { FileError, dataUriBytes, toBase64 } from './bytes';
+import { notedName, readsObjects, walkObjects } from './gltfHierarchy';
+import { readRig, readWeights } from './gltfSkinRead';
 import { packGlb } from './gltfWrite';
 import { imageSize, sniffImage } from './imageInfo';
 import type { ImageOps } from './imageOps';
 import { linearToSrgb, rgbToHex } from './scene';
-import { convertTree } from './threeImport';
+import { convertTree, type TreeOptions } from './threeImport';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
@@ -62,18 +64,92 @@ function readContainer(bytes: Uint8Array<ArrayBuffer>): { json: Json; bin: Uint8
 
 const list = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 
+/** The scene to read: the one the file names, else the first. A file without scenes shows every node that is nobody's child. */
+function chosenScene(json: Json): Json {
+  const scenes = list(json.scenes);
+  const scene = scenes[json.scene ?? 0] ?? scenes[0];
+  if (scene) return scene;
+  if (list(json.nodes).length === 0) throw new FileError('The glTF file contains no scene');
+  const children = new Set(list(json.nodes).flatMap((node) => list(node?.children) as unknown as number[]));
+  return { nodes: list(json.nodes).flatMap((_, i) => (children.has(i) ? [] : [i])) };
+}
+
+/** Whether a material's texture references carry a KHR_texture_transform. */
+const hasTextureTransform = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && Object.entries(value).some(([key, child]) => key === 'KHR_texture_transform' || (key !== 'extras' && hasTextureTransform(child)));
+
+/** One warning per feature of the file that the import leaves out, naming (the first few of) what it affects. */
+function ignoredFeatures(json: Json, fallbackName: string, readsSkins: boolean): string[] {
+  const warnings: string[] = [];
+  const warn = (names: string[], message: (count: number) => string) => {
+    if (names.length > 0) warnings.push(`${message(names.length)}: ${names.slice(0, 5).join(', ')}`);
+  };
+  const nameOf = (entry: Json | undefined, i: number) => (typeof entry?.name === 'string' && entry.name ? entry.name : `#${i}`);
+  const names = (entries: unknown) => list(entries).map(nameOf);
+  const meshes = list(json.meshes);
+  const meshesWith = (test: (primitive: Json) => boolean) => meshes.flatMap((mesh, i) => (list(mesh?.primitives).some(test) ? [nameOf(mesh, i)] : []));
+  const materials = list(json.materials);
+  const materialsWith = (test: (material: Json) => boolean) =>
+    materials.flatMap((material, i) => {
+      if (!material || material.extras?.tessel?.noMaterial === true || !test(material)) return [];
+      return [typeof material.name === 'string' && material.name ? material.name : `${fallbackName}_material${i}`];
+    });
+
+  warn(names(json.animations), (n) => `Skipped ${n} animation(s), which cannot be imported`);
+  const skinned = list(json.nodes).flatMap((node, i) => (node?.skin === undefined ? [] : [nameOf(node, i)]));
+  const skins = list(json.skins).length;
+  if (skins > 0 && !readsSkins) warn(skinned.length > 0 ? skinned : names(json.skins), () => `Skipped ${skins} skin(s): bones and weights cannot be imported, so meshes stay in their bind pose`);
+  warn(
+    meshesWith((primitive) => list(primitive?.targets).length > 0),
+    (n) => `Skipped the morph targets (shape keys) of ${n} mesh(es)`,
+  );
+  warn(
+    meshesWith((primitive) => [0, 1, 2, 3].includes(primitive?.mode)),
+    (n) => `Skipped the lines and points of ${n} mesh(es), only triangles can be imported`,
+  );
+  warn(names(json.cameras), (n) => `Skipped ${n} camera(s)`);
+  warn(names(json.extensions?.KHR_lights_punctual?.lights), (n) => `Skipped ${n} light(s)`);
+  warn(
+    meshesWith((primitive) => primitive?.attributes?.COLOR_0 !== undefined),
+    (n) => `Skipped the vertex colours of ${n} mesh(es)`,
+  );
+  warn(materialsWith(hasTextureTransform), (n) => `Ignored the texture offset, rotation and scale (KHR_texture_transform) of ${n} material(s)`);
+  return warnings;
+}
+
+/**
+ * A glTF material's transparency and sides as the document's fields; invalid values are left out. An absent
+ * `doubleSided` means single-sided in glTF, unlike in the document. A cutoff above 1 shows nothing, which
+ * the document says with opacity 0.
+ */
+function readTransparency(material: Json, pbr: Json) {
+  const unit = (value: unknown) => (typeof value === 'number' && value >= 0 && value <= 1 ? value : undefined);
+  const alphaMode = material.alphaMode === 'MASK' ? ('mask' as const) : material.alphaMode === 'BLEND' ? ('blend' as const) : undefined;
+  const invisible = alphaMode === 'mask' && typeof material.alphaCutoff === 'number' && material.alphaCutoff > 1;
+  return {
+    alphaMode,
+    opacity: invisible ? 0 : unit(Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor[3] : undefined),
+    alphaCutoff: alphaMode === 'mask' ? unit(material.alphaCutoff) : undefined,
+    doubleSided: material.doubleSided === true,
+  };
+}
+
 /**
  * Reads a .glb or a self-contained .gltf. Conventions: glTF's v axis points down, ours up, so v becomes
  * 1 - v and images stay as they are. The metallicRoughness image (G = roughness, B = metallic) is split
  * into two greyscale images, because the document keeps scalar maps as separate images read by luminance;
- * an occlusion map that shares that image is split from R the same way.
+ * an occlusion map that shares that image is split from R the same way. `hierarchy`: what the nodes become.
  */
-export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps): Promise<ImportedScene> {
+export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: string, ops: ImageOps, hierarchy?: ImportHierarchy): Promise<ImportedScene> {
   const { json, bin } = readContainer(bytes);
   const warnings: string[] = [];
   for (const extension of list(json.extensionsRequired) as unknown as string[]) {
     if (UNSUPPORTED[extension]) throw new FileError(`This glTF file uses ${UNSUPPORTED[extension]} (${extension}), which is not supported. Re-export it without compression.`);
   }
+
+  // Skins become armatures where the nodes become objects (hierarchy 'auto' or 'objects'), see gltfSkinRead.ts.
+  const objectsRead = readsObjects(json, hierarchy);
+  warnings.push(...ignoredFeatures(json, fallbackName, objectsRead));
 
   // --- Buffers: the GLB chunk and data URIs. External files cannot be reached from a single-file import. ---
   const missingBuffers: string[] = [];
@@ -181,7 +257,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
     }
     if (occlusion !== null && occlusion !== packed) set('occlusion', whole(occlusion));
     materialOf.push(materials.length);
-    materials.push({
+    materials.push(withoutAlphaDefaults({
       name: typeof material.name === 'string' && material.name ? material.name : `${fallbackName}_material${i}`,
       baseColor: color(pbr.baseColorFactor, [1, 1, 1]),
       metallic: clamp(pbr.metallicFactor, 0, 1, 1),
@@ -190,7 +266,8 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       emissiveStrength: clamp(material.extensions?.KHR_materials_emissive_strength?.emissiveStrength, 0, 100, defaultMaterial.emissiveStrength),
       normalScale: clamp(material.normalTexture?.scale, 0, 10, defaultMaterial.normalScale),
       maps,
-    });
+      ...readTransparency(material, pbr),
+    }));
   }
 
   // --- Geometry and hierarchy through GLTFLoader ---------------------------------------------------
@@ -222,6 +299,9 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   if (merged.length === 0) delete stripped.buffers;
   stripped.nodes = list(json.nodes).map(({ skin: _skin, camera: _camera, extensions: _extensions, ...node }) => node);
   if (stripped.nodes.length === 0) delete stripped.nodes;
+  // Only the scene that is read: with several, the loader forgets which nodes the objects of the others came from.
+  stripped.scenes = [chosenScene(json)];
+  stripped.scene = 0;
 
   const glb = packGlb(stripped, merged);
   const gltf = await new Promise<any>((resolve, reject) => {
@@ -233,16 +313,26 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   const root = gltf.scene ?? gltf.scenes?.[0];
   if (!root) throw new FileError('The glTF file contains no scene');
   // GLTFLoader rewrites names for its animation system ("Rib -1.2 +1" becomes "Rib_-12_+1") and numbers
-  // duplicates, so names are taken from the JSON: the node's, else its mesh's, else (for the parts of a
-  // mesh with several materials) the name of the node above.
+  // duplicates, so names are taken from the JSON: the node's (that of the document if our own exporter had
+  // to change it), else its mesh's, else (for the parts of a mesh with several materials) the name of the node above.
   const nodes = list(json.nodes);
   const meshes = list(json.meshes);
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   const jsonName = (node: Object3D | null): string => {
     const found = node && gltf.parser.associations.get(node);
-    return (found && (text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
+    return (found && (notedName(nodes[found.nodes]) || text(nodes[found.nodes]?.name) || text(meshes[found.meshes]?.name))) || '';
   };
-  const tree = convertTree(root, {
+  const nodeIndex = (node: Object3D): number | undefined => gltf.parser.associations.get(node)?.nodes;
+  root.updateMatrixWorld(true);
+  const rig = objectsRead ? readRig(json, root, nodeIndex, viewBytes, warnings) : null;
+  const walk = objectsRead ? walkObjects(json, nodeIndex, rig) : undefined;
+  const options: TreeOptions = {
+    skin: (node) => {
+      if (!rig) return undefined;
+      const index = nodeIndex(node) ?? (node.parent ? nodeIndex(node.parent) : undefined);
+      const skin = index === undefined ? undefined : nodes[index]?.skin;
+      return typeof skin === 'number' ? readWeights(rig, skin, node.geometry, warnings, jsonName(node) || fallbackName) : undefined;
+    },
     flipV: true,
     fallbackName,
     material: (material: ThreeMaterial) => {
@@ -254,8 +344,11 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
       const found = gltf.parser.associations.get(node);
       return found && meshes[found.meshes]?.primitives?.[found.primitives]?.extras?.tessel?.polygons;
     },
-  });
+  };
+  const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);
+  if (rig) warnings.push(...rig.notes);
+  if (rig && rig.attached.length > 0) warnings.push(`What hangs on a bone (${rig.attached.slice(0, 5).join(', ')}) now hangs on its armature: objects cannot be attached to a bone of an imported skeleton`);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };
 }

@@ -12,6 +12,9 @@ interface PythonRun {
   lines: number;
 }
 
+/** How long the editor waits for output lines that have not arrived yet once the process has ended and no new line comes. */
+const LINE_PATIENCE_MS = 5000;
+
 let info: Promise<PythonInfo> | null = null;
 
 export const python: NonNullable<AgentToolsService['python']> = {
@@ -43,14 +46,23 @@ export const python: NonNullable<AgentToolsService['python']> = {
         module: PYTHON_MODULE,
         timeoutMs: request.timeoutMs,
       });
-      // Events and the command's answer travel separately: wait (briefly) until every line has arrived.
-      const deadline = Date.now() + 5000;
+      // Events and the command's answer travel separately: wait until every line has arrived. As long as lines
+      // keep coming the wait goes on; it ends when none has arrived for LINE_PATIENCE_MS.
+      let seen = received;
+      let deadline = Date.now() + LINE_PATIENCE_MS;
       while (received < result.lines && Date.now() < deadline) {
         await new Promise<void>((resolve) => {
           wake = resolve;
           setTimeout(resolve, 50);
         });
+        if (received !== seen) {
+          seen = received;
+          deadline = Date.now() + LINE_PATIENCE_MS;
+        }
       }
+      // Never report success for a script whose commands were lost: script.run rolls back on this error.
+      // (A timeout or a failing exit is reported by script.run with its own, more useful message.)
+      if (received < result.lines && !result.timedOut && result.exitCode === 0) throw new Error(`Only ${received} of the ${result.lines} lines the Python script printed reached the editor, so commands are missing`);
       return { exitCode: result.exitCode, stderr: result.stderr, timedOut: result.timedOut };
     } finally {
       unlisten();

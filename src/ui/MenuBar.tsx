@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { Menubar } from '@base-ui/react/menubar';
-import { Box, Type } from 'lucide-react';
+import { Box, Crosshair, Type } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { selectActiveDoc, useApp } from '../app/store';
 import { primitiveTypes } from '../core/mesh/primitives';
@@ -104,12 +104,18 @@ function MeshItems() {
       <ActionItem id="mesh.inset" icon={meshToolIcons['mesh.inset']} />
       <ActionItem id="mesh.bevel" icon={meshToolIcons['mesh.bevel']} />
       <ActionItem id="mesh.loop_cut" icon={meshToolIcons['mesh.loop_cut']} />
+      <ActionItem id="mesh.knife" icon={meshToolIcons['mesh.knife']} />
+      <ActionItem id="mesh.slide" icon={meshToolIcons['mesh.slide']} />
       <ActionItem id="mesh.subdivide" icon={meshToolIcons['mesh.subdivide']} />
+      <ActionItem id="mesh.connect" icon={meshToolIcons['mesh.connect']} />
+      <ActionItem id="mesh.bridge" icon={meshToolIcons['mesh.bridge']} />
+      <ActionItem id="mesh.rip" icon={meshToolIcons['mesh.rip']} />
       <Submenu title={t.menu.merge} icon={meshToolIcons['mesh.merge_menu']} shortcut={shortcutLabel('mesh.merge_menu')}>
         <MergeItems />
       </Submenu>
       <ActionItem id="mesh.fill" icon={meshToolIcons['mesh.fill']} />
       <ActionItem id="mesh.flip_normals" icon={meshToolIcons['mesh.flip_normals']} />
+      <ActionItem id="mesh.dissolve" icon={meshToolIcons['mesh.dissolve']} />
       <ActionItem id="mesh.delete" icon={meshToolIcons['mesh.delete']} />
       <MenuSeparator />
       <Menu.Group>
@@ -200,6 +206,7 @@ export function AddItems() {
       ))}
       <MenuSeparator />
       <ActionItem id="add.text" title={t.shapes.text} icon={Type} />
+      <ActionItem id="add.empty" title={t.parenting.actions.addEmpty} icon={Crosshair} />
       {/* Assets, instances, areas and scatter (ui/scene). */}
       <SceneAddItems />
     </>

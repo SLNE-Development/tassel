@@ -1,8 +1,9 @@
-import { execute, useApp } from '../app/store';
+import { execute, services, useApp } from '../app/store';
 import type { SyncReport } from '../core/commands/library';
 import { linkLocation } from '../core/textureLibrary';
 import type { AppState } from '../core/types';
 import { getT } from '../i18n';
+import { notifyDiffers } from '../ui/library/libraryNotices';
 import { notifyError, notifyInfo } from '../ui/toast';
 import { resolveCached, statFiles } from './service';
 
@@ -22,21 +23,28 @@ function linkedLocations(app: AppState): Map<string, { namespace: string; path: 
 let syncing = 0;
 let queue: Promise<void> = Promise.resolve();
 
-/** Runs `library.refresh` after any refresh already running, and tells the user what changed. */
-function sync(params: { documentIds?: string[]; locations?: string[] }): Promise<void> {
+/** What a refresh changed, or could not change. */
+export function notifySync(report: SyncReport): void {
+  // Textures that keep their image although the file differs: a lasting notice, once per document, texture and file content.
+  notifyDiffers(report.differs);
+  if (report.updated.length > 0) notifyInfo(getT().library.updated(report.updated.length));
+}
+
+/** Runs `library.refresh` and tells the user what changed. */
+async function refresh(params: { documentIds?: string[]; locations?: string[] }): Promise<void> {
   syncing++;
-  queue = queue.then(async () => {
-    try {
-      const report = (await execute('library.refresh', params)) as SyncReport;
-      const t = getT().library;
-      if (report.conflicts.length > 0) notifyInfo(t.conflictTitle, t.conflict(report.conflicts.map((c) => c.location).join(', ')));
-      else if (report.updated.length > 0) notifyInfo(t.updated(report.updated.length));
-    } catch (error) {
-      notifyError(error);
-    } finally {
-      syncing--;
-    }
-  });
+  try {
+    notifySync((await execute('library.refresh', params)) as SyncReport);
+  } catch (error) {
+    notifyError(error);
+  } finally {
+    syncing--;
+  }
+}
+
+/** Refreshes after any such refresh already waiting, so that focus and polling do not pile them up. */
+function sync(params: { locations?: string[] }): Promise<void> {
+  queue = queue.then(() => refresh(params));
   return queue;
 }
 
@@ -76,11 +84,16 @@ export function startLibraryWatch(): void {
     const fresh = Object.values(app.docs).filter((doc) => !synced.has(doc.id));
     for (const doc of fresh) synced.add(doc.id);
     const withLinks = fresh.filter((doc) => Object.values(doc.state.textures).some((t) => t.link)).map((doc) => doc.id);
-    if (withLinks.length > 0) void sync({ documentIds: withLinks });
+    // Into the command queue at once, so that no edit or save gets in before it. The microtask lets the
+    // command that opened the document reach the queue first.
+    if (withLinks.length > 0) queueMicrotask(() => void refresh({ documentIds: withLinks }));
   };
   syncNewDocs(useApp.getState());
   useApp.subscribe((app, previous) => {
-    if (app.docs !== previous.docs) syncNewDocs(app);
+    if (app.docs === previous.docs) return;
+    syncNewDocs(app);
+    // Documents that are gone: what they knew of the files goes with them (after a running save for them has finished).
+    for (const id of Object.keys(previous.docs)) if (!Object.hasOwn(app.docs, id)) services.textureLibrary?.memory.forget(id);
   });
   window.addEventListener('focus', () => {
     if (linkedLocations(useApp.getState()).size > 0) void sync({});

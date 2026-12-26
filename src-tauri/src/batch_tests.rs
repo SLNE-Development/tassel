@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testing::{Mock, TempDir, call, error_of};
+use crate::testing::{Mock, TempDir, block_on, call, error_of};
 
 fn batch(mock: &Mock, args: Value) -> ToolOutput {
   call(mock, "batch", args)
@@ -216,6 +216,19 @@ fn wrong_commands_execute_nothing() {
     assert!(message.starts_with(&format!("Command {index}: ")) && message.contains(text), "{message}");
   }
   assert!(mock.calls().is_empty());
+}
+
+#[test]
+fn the_transaction_tools_are_not_batch_commands() {
+  for tool in ["history_begin_transaction", "history_commit_transaction", "history_rollback_transaction"] {
+    for transaction in [false, true] {
+      let mock = Mock::new();
+      let output = batch(&mock, json!({ "transaction": transaction, "commands": [add("a"), { "tool": tool, "params": { "label": "x" } }] }));
+      assert!(only_error(&output).contains("transaction tools cannot be commands of a batch"), "{tool}");
+      assert_eq!(output.value["errors"][0]["index"], 1);
+      assert!(mock.calls().is_empty(), "nothing runs: {tool}");
+    }
+  }
 }
 
 #[test]
@@ -771,8 +784,10 @@ fn validate_only_says_when_params_cannot_be_validated() {
   // An editor without app.validate_commands: the structural checks still count.
   let old = Mock::without("app_validate_commands");
   let output = batch(&old, json!({ "commands": scene(), "validateOnly": true }));
-  assert!(!output.is_error);
-  assert_eq!(output.value["valid"], true);
+  // Not checked is not valid.
+  assert!(output.is_error);
+  assert_eq!(output.value["valid"], false);
+  assert_eq!(output.value["errors"], json!([]));
   assert_eq!(output.value["paramsValidated"], false);
   assert!(output.value["note"].as_str().unwrap().contains("NOT validated"));
   assert!(old.calls().is_empty());
@@ -783,7 +798,7 @@ fn validate_only_says_when_params_cannot_be_validated() {
   // The validation itself failing is not a verdict on the commands either.
   let failing = Mock::with(|command, _| (command == "app.validate_commands").then(|| Err("timed out".into())));
   let output = batch(&failing, json!({ "commands": scene(), "validateOnly": true }));
-  assert_eq!(output.value["valid"], true);
+  assert_eq!(output.value["valid"], false);
   assert_eq!(output.value["paramsValidated"], false);
   assert!(output.value["note"].as_str().unwrap().contains("timed out"));
 
@@ -1010,6 +1025,106 @@ fn a_transaction_commits_or_rolls_back_everything() {
 }
 
 #[test]
+fn the_calls_that_open_and_close_a_transaction_are_never_given_up_on() {
+  // A rollback that waits behind a long command (a bake) must not be withdrawn after the usual limit: the
+  // batch's changes would stay and the transaction would stay open. So the three calls have no time limit.
+  let unlimited = vec![Duration::MAX];
+  let mock = Mock::new();
+  batch(&mock, json!({ "transaction": true, "commands": [add("a")] }));
+  assert_eq!(mock.timeouts_of("history.begin_transaction"), unlimited);
+  assert_eq!(mock.timeouts_of("history.commit_transaction"), unlimited);
+  let failing = Mock::new();
+  batch(&failing, json!({ "transaction": true, "commands": [add("a"), { "tool": "scene_fail" }] }));
+  assert_eq!(failing.timeouts_of("history.rollback_transaction"), unlimited);
+  // The commands in between keep their own limits.
+  assert_ne!(mock.timeouts_of("scene.add_primitive"), unlimited);
+}
+
+#[test]
+fn resuming_before_the_first_failure_says_which_commands_were_not_repeated() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-resume-earlier");
+  let file = dir.file("early.json", json!([add("a"), add("b"), add("c"), { "tool": "scene_fail" }, add("e")]).to_string());
+  let first = batch(&mock, json!({ "file": file }));
+  assert_eq!(first.value["resumeFrom"], 3);
+  dir.file("early.json", json!([add("a"), add("b"), add("c"), add("d"), add("e")]).to_string());
+  // Asked to start at 1 although 1 and 2 succeeded: they are not run again, and the answer says so.
+  let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 1 }));
+  assert!(!resumed.is_error, "{}", resumed.value);
+  assert_eq!(mock.calls_of("scene.add_primitive").len(), 3 + 2);
+  assert_eq!(resumed.value["notRepeated"], "1-2");
+  let note = resumed.value["notRepeatedNote"].as_str().unwrap_or_else(|| panic!("no note in {}", resumed.value));
+  assert!(note.contains("succeeded in an earlier run") && note.contains("checkpoint"), "{note}");
+  // Nothing skipped, nothing said.
+  let fresh = Mock::new();
+  let plain = batch(&fresh, json!({ "commands": [add("a"), add("b")] }));
+  assert!(plain.value.get("notRepeated").is_none());
+}
+
+#[test]
+fn a_transaction_labels_its_commands_so_the_editor_can_tell_them_from_other_edits() {
+  let mock = Mock::new();
+  let done = batch(&mock, json!({ "transaction": true, "jobId": "build", "commands": [add("a"), { "tool": "scene_transform" }] }));
+  assert!(!done.is_error, "{}", done.value);
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  // Unique per batch, not the job id the caller chose (two batches may share that).
+  assert!(tag.as_str().is_some_and(|tag| !tag.is_empty() && tag != "build"), "{tag}");
+  for command in ["history.begin_transaction", "scene.add_primitive", "scene.transform", "history.commit_transaction"] {
+    let calls = mock.calls_of(command);
+    assert_eq!(calls.len(), 1, "{command}");
+    assert_eq!(calls[0]["transactionLabel"], tag, "{command}");
+  }
+  // The label of begin / commit / rollback is still the transaction's name (it names the undo step).
+  assert_eq!(mock.calls_of("history.begin_transaction")[0]["label"], "build");
+
+  // Another batch with the same job id gets another tag.
+  let again = Mock::new();
+  batch(&again, json!({ "transaction": true, "jobId": "build", "commands": [add("a")] }));
+  assert_ne!(again.calls_of("history.begin_transaction")[0]["transactionLabel"], tag);
+
+  // A batch without a transaction sends no label.
+  let mock = Mock::new();
+  batch(&mock, json!({ "commands": [add("a")] }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+}
+
+#[test]
+fn a_native_tool_in_a_transaction_labels_every_call_it_makes() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-tx-native");
+  let path = dir.path("Chair.tessel");
+  let done = batch(&mock, json!({ "transaction": true, "commands": [{ "tool": "file_save", "params": { "path": path } }] }));
+  assert!(!done.is_error, "{}", done.value);
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  // Between begin and commit: what the batch ran (checks before and after are not part of the transaction).
+  let all = mock.calls();
+  let begin = all.iter().position(|(name, _)| name == "history.begin_transaction").unwrap();
+  let end = all.iter().position(|(name, _)| name == "history.commit_transaction").unwrap();
+  let frontend_calls: Vec<_> = all[begin..end].iter().filter(|(name, _)| !name.starts_with("history.")).cloned().collect();
+  assert!(frontend_calls.len() >= 2, "{frontend_calls:?}");
+  for (name, params) in frontend_calls {
+    assert_eq!(params["transactionLabel"], tag, "{name}");
+  }
+}
+
+#[test]
+fn a_label_a_client_sends_itself_is_dropped() {
+  // Direct call.
+  let mock = Mock::new();
+  call(&mock, "scene_add_primitive", json!({ "type": "cube", "transactionLabel": "fake" }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+  // Command of a batch without a transaction, and of one with: only the batch's own tag arrives.
+  let mock = Mock::new();
+  batch(&mock, json!({ "commands": [{ "tool": "scene_add_primitive", "params": { "type": "cube", "transactionLabel": "fake" } }] }));
+  assert!(mock.calls_of("scene.add_primitive")[0].get("transactionLabel").is_none());
+  let mock = Mock::new();
+  batch(&mock, json!({ "transaction": true, "commands": [{ "tool": "scene_add_primitive", "params": { "type": "cube", "transactionLabel": "fake" } }] }));
+  let tag = mock.calls_of("history.begin_transaction")[0]["transactionLabel"].clone();
+  assert_ne!(tag, "fake");
+  assert_eq!(mock.calls_of("scene.add_primitive")[0]["transactionLabel"], tag);
+}
+
+#[test]
 fn a_stopped_file_batch_resumes_with_the_results_of_the_checkpoint() {
   let mock = Mock::new();
   let dir = TempDir::new("batch-v2-resume");
@@ -1061,4 +1176,245 @@ fn a_batch_reports_to_the_activity_list_and_can_be_cancelled() {
   assert_eq!(end["status"], "cancelled");
   // The request is forgotten once the batch ended.
   assert!(jobs::cancel_reason(job).is_none());
+}
+
+#[test]
+fn a_transaction_that_could_not_be_undone_or_recorded_says_so() {
+  for (fail, command, answer, expected) in [
+    (true, "history.rollback_transaction", json!({ "rolledBack": false, "reason": "the document was closed" }), "not rolled back: the document was closed"),
+    (false, "history.commit_transaction", json!({ "committed": false, "reason": "the document was closed" }), "not committed: the document was closed"),
+  ] {
+    let mock = Mock::with(move |name, _| (name == command).then(|| Ok(answer.clone())));
+    let commands = if fail { json!([{ "tool": "scene_fail" }]) } else { json!([{ "tool": "scene_transform" }]) };
+    let output = call(&mock, "batch", json!({ "transaction": true, "commands": commands }));
+    assert_eq!(output.value["transaction"], expected);
+  }
+}
+
+#[test]
+fn a_rollback_names_the_documents_it_could_not_put_back() {
+  let closed = json!([{ "id": "d1", "name": "Chair", "closedBy": "batch" }]);
+  let reason = "the documents the batch changed are gone, nothing could be undone (closed by the batch itself: \"Chair\")";
+  for (answer, expected) in [
+    (json!({ "rolledBack": true, "restored": 1, "closed": 0, "notRestored": closed }), json!("rolledBack")),
+    (json!({ "rolledBack": false, "reason": reason, "notRestored": closed }), json!(format!("not rolled back: {reason}"))),
+  ] {
+    let mock = Mock::with(move |name, _| (name == "history.rollback_transaction").then(|| Ok(answer.clone())));
+    let output = call(&mock, "batch", json!({ "transaction": true, "commands": [{ "tool": "scene_fail" }] }));
+    assert_eq!(output.value["transaction"], expected);
+    assert_eq!(output.value["transactionNotRestored"], closed);
+  }
+  // A complete rollback names nothing.
+  let mock = Mock::new();
+  let output = call(&mock, "batch", json!({ "transaction": true, "commands": [{ "tool": "scene_fail" }] }));
+  assert_eq!(output.value["transaction"], "rolledBack");
+  assert!(output.value.get("transactionNotRestored").is_none());
+}
+
+// ---- resuming --------------------------------------------------------------------------------
+
+#[test]
+fn resuming_after_continue_on_error_does_not_repeat_commands_that_succeeded() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-resume-continue");
+  let broken = json!([add("a"), { "tool": "scene_fail" }, add("c"), { "tool": "scene_null" }, add("d")]);
+  let file = dir.file("many.json", broken.to_string());
+  let first = batch(&mock, json!({ "file": file, "continueOnError": true }));
+  assert!(first.is_error);
+  assert_eq!(first.value["resumeFrom"], 1);
+  assert_eq!(mock.calls_of("scene.add_primitive").len(), 3);
+
+  // Fix command 1 and run from there, as the hint says: only command 1 runs again.
+  let fixed = json!([add("a"), { "tool": "scene_transform" }, add("c"), { "tool": "scene_null" }, add("d")]);
+  dir.file("many.json", fixed.to_string());
+  let resumed = batch(&mock, json!({ "file": file, "continueOnError": true, "resumeFrom": 1 }));
+  assert!(!resumed.is_error, "{}", resumed.value);
+  assert_eq!(mock.calls_of("scene.add_primitive").len(), 3, "commands 2 and 4 ran again");
+  assert_eq!(mock.calls_of("scene.null").len(), 1);
+  assert_eq!(mock.calls_of("scene.transform").len(), 1);
+  assert_eq!(resumed.value["completed"], 5);
+  assert!(!std::path::Path::new(&checkpoint_path(&file)).exists());
+}
+
+#[test]
+fn a_retry_that_fails_again_keeps_the_other_failures_to_resume() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-resume-again");
+  let file = dir.file("again.json", json!([add("a"), { "tool": "scene_fail" }, add("c"), { "tool": "scene_fail" }, add("e")]).to_string());
+  let first = batch(&mock, json!({ "file": file, "continueOnError": true }));
+  assert_eq!(first.value["resumeFrom"], 1);
+  // Command 1 is fixed, command 3 still fails: resume at 3 next time, nothing else runs again.
+  dir.file("again.json", json!([add("a"), { "tool": "scene_null" }, add("c"), { "tool": "scene_fail" }, add("e")]).to_string());
+  let second = batch(&mock, json!({ "file": file, "continueOnError": true, "resumeFrom": 1 }));
+  assert!(second.is_error);
+  assert_eq!(second.value["resumeFrom"], 3);
+  assert_eq!(mock.calls_of("scene.add_primitive").len(), 3);
+  assert_eq!(mock.calls_of("scene.null").len(), 1);
+  assert_eq!(mock.calls_of("scene.fail").len(), 3);
+}
+
+#[test]
+fn an_inline_batch_does_not_offer_a_resume_that_would_repeat_commands() {
+  let mock = Mock::new();
+  let output = batch(&mock, json!({ "continueOnError": true, "commands": [{ "tool": "scene_fail" }, add("a")] }));
+  assert!(output.is_error);
+  assert!(output.value.get("resumeFrom").is_none(), "{}", output.value);
+  assert!(output.value["resumeHint"].as_str().unwrap().contains("only those"));
+  // Stopping at the first failure leaves nothing that succeeded after it: resuming is fine.
+  let stopped = batch(&mock, json!({ "commands": [add("b"), { "tool": "scene_fail" }, add("c")] }));
+  assert_eq!(stopped.value["resumeFrom"], 1);
+}
+
+#[test]
+fn path_references_still_work_after_resuming() {
+  let mock = Mock::new();
+  let dir = TempDir::new("batch-resume-paths");
+  let commands = |second: Value| {
+    json!([
+      { "tool": "group_create", "as": "box" },
+      second,
+      { "tool": "scene_transform", "params": { "y": "$box.bounds.max.1", "first": "$box.objects.0.id", "id": "$box" } }
+    ])
+    .to_string()
+  };
+  let file = dir.file("paths.json", commands(json!({ "tool": "scene_fail" })));
+  let stopped = batch(&mock, json!({ "file": file }));
+  assert_eq!(stopped.value["resumeFrom"], 1);
+  dir.file("paths.json", commands(json!({ "tool": "scene_null" })));
+  let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 1 }));
+  assert!(!resumed.is_error, "{}", resumed.value);
+  assert_eq!(params_of(&mock, "scene.transform", 0), json!({ "y": 2.5, "first": "a1", "id": "grp1" }));
+}
+
+#[test]
+fn a_result_too_large_for_the_checkpoint_is_reported_clearly() {
+  let big = "x".repeat(MAX_SAVED_RESULT_BYTES + 1);
+  let mock = Mock::with(move |command, _| (command == "group.create").then(|| Ok(json!({ "id": "g1", "notes": big }))));
+  let dir = TempDir::new("batch-resume-big");
+  let commands = |second: Value| {
+    json!([
+      { "tool": "group_create", "as": "box" },
+      second,
+      { "tool": "scene_transform", "params": { "note": "$box.notes" } }
+    ])
+    .to_string()
+  };
+  let file = dir.file("big.json", commands(json!({ "tool": "scene_fail" })));
+  batch(&mock, json!({ "file": file }));
+  dir.file("big.json", commands(json!({ "tool": "scene_null" })));
+  let resumed = batch(&mock, json!({ "file": file, "resumeFrom": 1 }));
+  let message = only_error(&resumed);
+  assert!(message.contains("has no field \"notes\""), "{message}");
+  assert!(message.contains("checkpoint"), "{message}");
+}
+
+// ---- async batches and the job list ---------------------------------------------------------
+
+#[test]
+fn problems_before_the_first_command_are_the_answer_of_prepare() {
+  let mock = Mock::new();
+  let prepared = |args: Value| match block_on(prepare(&mock, args)) {
+    Ok(_) => panic!("expected the batch to be refused"),
+    Err(output) => output,
+  };
+  let missing = prepared(json!({ "file": TempDir::new("batch-prepare").path("typo.json"), "jobId": "j1" }));
+  assert!(missing.is_error);
+  assert!(error_of(&missing).contains("typo.json"), "{}", missing.value);
+  let unknown = prepared(json!({ "jobId": "j1", "commands": [{ "tool": "scene_nope" }] }));
+  assert!(unknown.is_error);
+  assert_eq!(unknown.value["executed"], false);
+  let validated = prepared(json!({ "jobId": "j1", "validateOnly": true, "commands": [add("a")] }));
+  assert_eq!(validated.value["valid"], true);
+  // Nothing was started, so there is no job to report.
+  assert!(mock.notes().is_empty());
+  // A good batch is prepared and runs.
+  let Ok(plan) = block_on(prepare(&mock, json!({ "jobId": "j2", "commands": [add("a")] }))) else { panic!("refused") };
+  let output = block_on(run_plan(&mock, plan));
+  assert!(!output.is_error);
+  assert_eq!(mock.notes().last().unwrap().1["jobId"], "j2");
+}
+
+#[test]
+fn the_end_event_carries_the_batch_result() {
+  let mock = Mock::new();
+  let output = batch(
+    &mock,
+    json!({ "jobId": "batch-test-result", "commands": [labelled("a", "first"), { "tool": "scene_fail" }, add("c")] }),
+  );
+  assert!(output.is_error);
+  let notes = mock.notes();
+  let end = &notes.last().unwrap().1;
+  assert_eq!(end["status"], "failed");
+  assert_eq!(end["result"]["labels"], json!({ "first": "obj1" }));
+  assert_eq!(end["result"]["resumeFrom"], 1);
+  assert_eq!(end["result"]["completed"], 1);
+  assert_eq!(end["result"]["results"][0]["result"]["id"], "obj1");
+}
+
+#[test]
+fn a_large_result_in_the_end_event_is_cut_down() {
+  let mut value = Map::new();
+  value.insert("completed".into(), json!(1));
+  value.insert("labels".into(), json!({ "a": "obj1" }));
+  value.insert("results".into(), json!(["x".repeat(MAX_EVENT_RESULT_BYTES)]));
+  let cut = event_result(&value);
+  assert!(cut.get("results").is_none());
+  assert!(cut["resultsOmitted"].is_string());
+  assert_eq!(cut["labels"], json!({ "a": "obj1" }));
+  assert_eq!(cut["completed"], 1);
+}
+
+// ---- documentId and the tools that take it ---------------------------------------------------
+
+#[test]
+fn document_id_is_only_added_to_tools_that_take_it() {
+  assert!(accepts_document_id("scene_transform"));
+  assert!(accepts_document_id("file_save"));
+  assert!(accepts_document_id("project_save"));
+  assert!(!accepts_document_id("git_commit"));
+  assert!(!accepts_document_id("project_open"));
+
+  let mock = Mock::new();
+  let commands = json!([
+    { "tool": "git_commit", "params": { "project": "p", "message": "m" } },
+    { "tool": "git_status", "params": { "project": "p" } },
+    { "tool": "project_files", "params": { "project": "p" } },
+  ]);
+  let output = batch(&mock, json!({ "documentId": "doc2", "continueOnError": true, "commands": commands.clone() }));
+  let errors = output.value["errors"].as_array().cloned().unwrap_or_default();
+  for error in &errors {
+    assert!(!error["message"].as_str().unwrap().contains("documentId"), "{error}");
+  }
+  // Validation and the run agree.
+  let checked = batch(&mock, json!({ "documentId": "doc2", "validateOnly": true, "commands": commands }));
+  assert_eq!(checked.value["valid"], true, "{}", checked.value);
+}
+
+// ---- limits ----------------------------------------------------------------------------------
+
+#[test]
+fn validation_goes_in_chunks_the_editor_accepts() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+  let calls = std::sync::Arc::new(AtomicUsize::new(0));
+  let counter = calls.clone();
+  let mock = Mock::with(move |command, params| {
+    if command != "app.validate_commands" {
+      return None;
+    }
+    let count = params["commands"].as_array().unwrap().len();
+    assert!(count <= 100_000, "{count} commands in one call");
+    // The second chunk has one problem, at its position 3.
+    let call = counter.fetch_add(1, Ordering::Relaxed);
+    Some(Ok(if call == 1 {
+      json!({ "valid": false, "errors": [{ "index": 3, "message": "bad params" }] })
+    } else {
+      json!({ "valid": true, "errors": [] })
+    }))
+  });
+  let commands: Vec<Value> = (0..VALIDATE_CHUNK * 2 + 1).map(|_| json!({ "tool": "scene_transform" })).collect();
+  let output = batch(&mock, json!({ "validateOnly": true, "commands": commands }));
+  assert_eq!(calls.load(Ordering::Relaxed), 3);
+  assert_eq!(output.value["valid"], false);
+  assert_eq!(output.value["paramsValidated"], true);
+  assert_eq!(output.value["errors"][0]["index"], VALIDATE_CHUNK + 3);
 }

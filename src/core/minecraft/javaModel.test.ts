@@ -105,7 +105,6 @@ describe('Java model import', () => {
       ['lid', [8, 8, 8]],
     ]);
     expect(warnings.some((w) => w.includes('mymod:block/machine/side') && w.includes('placeholder'))).toBe(true);
-    expect(warnings.some((w) => w.includes('"edge"') && w.includes('alias'))).toBe(true);
     await expect(exportJavaModel(state)).toMatchFileSnapshot(golden('vanilla-roundtrip.json'));
   });
 
@@ -158,6 +157,21 @@ describe('Java model validation', () => {
     expect(codes).toEqual(['error:texture_name', 'error:texture_namespace', 'error:out_of_range', 'warning:zero_uv', 'warning:generated_with_elements']);
     const result = await t.run('minecraft.validate');
     expect(result.valid).toBe(false);
+  });
+
+  it('reports the current UV size only, not the markers of explicit defaults', async () => {
+    const t = await minecraftApp();
+    await t.run('document.import_java', { json: '{"texture_size":[16,16],"ambientocclusion":true,"custom":1}' });
+    const result = await t.run('minecraft.set_settings', { textureSize: [32, 64] });
+    expect(result.textureSize).toEqual([32, 64]);
+    expect(result.extra).toEqual({ custom: 1 });
+    expect(JSON.stringify(result)).not.toContain('texture_size');
+    // Only the answer is filtered: the document keeps the markers, so the file still writes them.
+    expect(activeDoc(t.app()).state.java!.extra).toMatchObject({ texture_size: expect.anything(), ambientocclusion: true });
+    expect(JSON.parse(exportJavaModel(t.state())).texture_size).toEqual([32, 64]);
+    const onlyMarkers = await minecraftApp();
+    await onlyMarkers.run('document.import_java', { json: '{"texture_size":[16,16],"ambientocclusion":true}' });
+    expect(await onlyMarkers.run('minecraft.get_settings')).not.toHaveProperty('extra');
   });
 
   it('accepts a clean model', async () => {

@@ -4,6 +4,7 @@
 // places the asset (`SceneObject.asset`) holds exactly that mesh object, so all instances share it in memory and
 // on the GPU (the viewport caches geometry by mesh identity), and project files store only the reference
 // (core/fileFormat.ts). Reloading an asset swaps the mesh of every instance at once.
+import { carry, concatMeshes, copiedSources } from '../mesh/attributes';
 import { transformMatrix } from '../modifiers/boolean';
 import { evaluateObject } from '../modifiers/evaluate';
 import { own } from '../state';
@@ -20,6 +21,8 @@ export interface AssetSource {
   readonly transform: Transform;
   readonly materialId: string | null;
   readonly smooth: boolean;
+  /** The object of the document the geometry came from (set by `documentSources`). */
+  readonly sourceId?: string;
 }
 
 const identity: Transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
@@ -42,25 +45,7 @@ export function bakeTransform(mesh: PolyMesh, transform: Transform): PolyMesh {
     for (let c = uv.length / 2 - 1; c >= 0; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
     return out;
   });
-  return uvs ? { positions, faces, uvs } : { positions, faces };
-}
-
-/** Concatenates meshes (vertex indices shifted); UVs are kept when any mesh has them (others get zeros). */
-export function concatMeshes(meshes: readonly PolyMesh[]): PolyMesh {
-  if (meshes.length === 1) return meshes[0];
-  const positions: number[] = [];
-  const faces: number[][] = [];
-  const anyUvs = meshes.some((m) => m.uvs);
-  const uvs: number[][] = [];
-  for (const mesh of meshes) {
-    const base = positions.length / 3;
-    for (const v of mesh.positions) positions.push(v);
-    mesh.faces.forEach((face, f) => {
-      faces.push(face.map((i) => i + base));
-      if (anyUvs) uvs.push(mesh.uvs ? [...mesh.uvs[f]] : new Array<number>(face.length * 2).fill(0));
-    });
-  }
-  return anyUvs ? { positions, faces, uvs } : { positions, faces };
+  return { ...mesh, positions, faces, ...(uvs ? { uvs } : {}) };
 }
 
 /** The faces `start .. start + count - 1` of a mesh as a mesh of their own (unused vertices dropped). */
@@ -78,7 +63,8 @@ export function subMesh(mesh: PolyMesh, start: number, count: number): PolyMesh 
       return n;
     }),
   );
-  return mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  const part = mesh.uvs ? { positions, faces, uvs: mesh.uvs.slice(start, start + count) } : { positions, faces };
+  return carry(mesh, part, () => copiedSources([...remap.keys()], faces.map((_, f) => start + f)));
 }
 
 /**
@@ -109,7 +95,8 @@ export function buildAsset(
     faceStart += mesh.faces.length;
     meshes.push(mesh);
   }
-  const mesh = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
+  // An asset mesh is shared by its placed objects, which have no skin: it carries no weights.
+  const { weights: _weights, ...mesh } = meshes.length === 0 ? { positions: [], faces: [] } : concatMeshes(meshes);
   return {
     id: base.id,
     name: base.name,
@@ -140,7 +127,7 @@ export function documentSources(state: DocState, ids?: readonly string[]): Asset
     if (!obj.visible || (wanted && !wanted.has(origin))) continue;
     const { mesh } = evaluateObject(flat, id);
     if (mesh.faces.length === 0) continue;
-    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth });
+    sources.push({ name: obj.name, mesh, transform: obj.transform, materialId: obj.materialId, smooth: obj.smooth, sourceId: origin });
   }
   return sources;
 }
@@ -179,6 +166,21 @@ export function partMaterial(part: AssetPart, overrides: Readonly<Record<string,
   return part.materialId;
 }
 
+/**
+ * The material of every part of a placed asset (or instance set), else the object's one material. A placed
+ * asset takes its materials from the asset's parts and its own `asset.overrides`; its `materialId` only
+ * follows from the first part, so it must not be used to ask what the object shows.
+ */
+export function shownMaterials(state: DocState, obj: SceneObject): (string | null)[] {
+  const asset = obj.asset ? own(state.assets ?? {}, obj.asset.id) : undefined;
+  return asset ? asset.parts.map((part) => partMaterial(part, obj.asset?.overrides)) : [obj.materialId];
+}
+
+/** The ids of the materials an object actually uses (placed assets and instance sets: those of their parts). */
+export function materialsOf(state: DocState, obj: SceneObject): Set<string> {
+  return new Set(shownMaterials(state, obj).filter((id): id is string => id !== null));
+}
+
 /** The object as an instance of `asset`: its mesh, smooth flag and (first part's) material follow the asset. */
 export function syncInstance(obj: SceneObject, asset: AssetDef): SceneObject {
   const materialId = asset.parts.length > 0 ? partMaterial(asset.parts[0], obj.asset?.overrides) : null;
@@ -211,6 +213,14 @@ export function assetUsers(state: DocState, assetId: string): string[] {
   return state.order.filter((id) => state.objects[id]?.asset?.id === assetId);
 }
 
+/** The object without overrides for parts the asset does not have (any more) or for materials that do not exist ('*' stays a valid key). */
+function withoutStaleOverrides(obj: SceneObject, asset: AssetDef, materials: Readonly<Record<string, Material>>): SceneObject {
+  const entries = Object.entries(obj.asset?.overrides ?? {});
+  const kept = entries.filter(([part, id]) => (part === '*' || asset.parts.some((p) => p.name === part)) && own(materials, id));
+  if (kept.length === entries.length) return obj;
+  return { ...obj, asset: { id: asset.id, ...(kept.length > 0 ? { overrides: Object.fromEntries(kept) } : {}) } };
+}
+
 /**
  * The state with the asset added or replaced (with the materials and textures it brought) and every object
  * that places it updated: all instances of an asset change in this one step.
@@ -222,20 +232,34 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const materials = { ...state.materials };
   const textures = { ...state.textures };
   const usedElsewhere = new Set<string>();
+  // An override can name the material of any object, also one that only a later part of another asset shows.
   for (const obj of Object.values(state.objects)) {
-    if (obj.asset?.id === asset.id) {
-      for (const id of Object.values(obj.asset.overrides ?? {})) usedElsewhere.add(id);
-    } else if (obj.materialId !== null) usedElsewhere.add(obj.materialId);
+    // Every override counts, also one that is shadowed by a part override; the `materialId` of an instance of this asset only follows from the old parts.
+    // Instances of this asset lose the overrides for parts the new revision does not have (withoutStaleOverrides).
+    for (const [part, id] of Object.entries(obj.asset?.overrides ?? {})) {
+      if (obj.asset?.id !== asset.id || part === '*' || asset.parts.some((p) => p.name === part)) usedElsewhere.add(id);
+    }
+    // An instance of this asset shows what the new revision says.
+    if (obj.asset?.id !== asset.id && obj.materialId !== null) usedElsewhere.add(obj.materialId);
+  }
+  for (const other of Object.values(state.assets ?? {})) {
+    if (other.id === asset.id) continue;
+    for (const part of other.parts) if (part.materialId !== null) usedElsewhere.add(part.materialId);
   }
   for (const id of Object.keys(materials)) if (id.startsWith(prefix) && !loaded.materials[id] && !usedElsewhere.has(id)) delete materials[id];
-  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id]) delete textures[id];
   Object.assign(materials, loaded.materials);
+  // Textures are kept while any remaining material (also a kept old one or a colour-override copy) or cuboid face uses them.
+  const mapped = new Set<string>();
+  for (const material of Object.values(materials)) for (const id of Object.values(material.maps)) if (id) mapped.add(id);
+  // Cuboid faces show textures without a material.
+  for (const obj of Object.values(state.objects)) for (const face of Object.values(obj.cuboid?.faces ?? {})) if (face.texture) mapped.add(face.texture);
+  for (const id of Object.keys(textures)) if (id.startsWith(prefix) && !loaded.textures[id] && !mapped.has(id)) delete textures[id];
   Object.assign(textures, loaded.textures);
   let objects: Record<string, SceneObject> | null = null;
   for (const id of state.order) {
     const obj = state.objects[id];
     if (obj?.asset?.id !== asset.id) continue;
-    const next = syncInstance(obj, asset);
+    const next = syncInstance(withoutStaleOverrides(obj, asset, materials), asset);
     if (next === obj) continue;
     objects ??= { ...state.objects };
     objects[id] = next;
@@ -243,6 +267,29 @@ export function installAsset(state: DocState, loaded: LoadedAsset): DocState {
   const previous = own(state.assets ?? {}, asset.id);
   const stored = previous?.thumbnail && !loaded.asset.thumbnail && previous.revision === asset.revision ? { ...asset, thumbnail: previous.thumbnail } : asset;
   return { ...state, materials, textures, ...(objects ? { objects } : {}), assets: { ...state.assets, [asset.id]: stored } };
+}
+
+/**
+ * Makes the material references of loaded assets valid: a part whose material does not exist shows none, and
+ * overrides of placed assets that name a missing material or a part the asset does not have are dropped
+ * (an object's `materialId` follows again). The same objects and assets are returned when nothing is wrong.
+ */
+export function repairAssetMaterials(
+  objects: Record<string, SceneObject>,
+  assets: Record<string, AssetDef>,
+  materials: Readonly<Record<string, Material>>,
+): { objects: Record<string, SceneObject>; assets: Record<string, AssetDef> } {
+  const fixedAssets: Record<string, AssetDef> = {};
+  for (const asset of Object.values(assets)) {
+    const dangling = asset.parts.some((part) => part.materialId !== null && !own(materials, part.materialId));
+    fixedAssets[asset.id] = dangling ? { ...asset, parts: asset.parts.map((part) => (part.materialId !== null && !own(materials, part.materialId) ? { ...part, materialId: null } : part)) } : asset;
+  }
+  const fixedObjects: Record<string, SceneObject> = {};
+  for (const obj of Object.values(objects)) {
+    const asset = obj.asset ? own(fixedAssets, obj.asset.id) : undefined;
+    fixedObjects[obj.id] = asset ? syncInstance(withoutStaleOverrides(obj, asset, materials), asset) : obj;
+  }
+  return { objects: fixedObjects, assets: fixedAssets };
 }
 
 /** Re-links every asset instance to its asset's mesh (after loading a file, where instances carry no mesh). */
@@ -271,6 +318,8 @@ export type FlatObject = SceneObject & { readonly sourceId?: string };
  * (named `<name>/<part>`), an instance set one object (per part) per visible instance, its transform the
  * combination of the set's and the instance's. Objects that place no asset stay as they are (same objects).
  * Copies carry `sourceId`, the id of the object they came from. Returns `state` itself when there is nothing to resolve.
+ * A replaced object that a boolean modifier targets stays in `objects`, but not in `order`: it is not one of the
+ * document's objects any more, only what evaluateObject looks the target up in.
  */
 export function flattenAssets(state: DocState): DocState {
   if (!state.order.some((id) => state.objects[id]?.asset || state.objects[id]?.instances)) return state;
@@ -310,6 +359,10 @@ export function flattenAssets(state: DocState): DocState {
         });
       });
     }
+  }
+  const targets = new Set(Object.values(state.objects).flatMap((o) => o.modifiers.map((m) => (m.type === 'boolean' && m.enabled ? m.targetId : null))));
+  for (const id of state.order) {
+    if (targets.has(id) && !own(objects, id)) objects[id] = state.objects[id];
   }
   const selection = state.selection.flatMap((id) => order.filter((o) => o === id || objects[o].sourceId === id));
   return { ...state, objects, order, selection, activeId: null, edit: null };

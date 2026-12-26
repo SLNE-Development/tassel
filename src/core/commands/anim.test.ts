@@ -61,7 +61,7 @@ function invariantErrors(s: DocState): string[] {
   };
   for (const [id, t] of Object.entries(animation.tracks)) {
     if (!Object.hasOwn(s.objects, id)) errors.push(`track for missing object ${id}`);
-    const channels = Object.entries(t);
+    const channels = Object.entries(t).filter(([channel]) => channel !== 'holdBefore');
     if (channels.length === 0) errors.push(`empty track ${id}`);
     for (const [channel, keys] of channels) check(keys, `${id}.${channel}`);
   }
@@ -298,10 +298,37 @@ describe('anim.set_key', () => {
     const position = Array.from({ length: MAX_KEYS }, (_, frame) => ({ frame, value: [0, 0, 0] as Vec3, interpolation: 'linear' as const }));
     app = { ...app, docs: { [doc().id]: { ...doc(), state: { ...state(), animation: { fps: 24, frameCount: 120, tracks: { [id]: { position } }, camera: [] } } } } };
     await expectError('anim.set_key', { ids: [id], frame: 3, rotation: [0, 0, 0] }, `more than the ${MAX_KEYS}`);
+    await expectError('anim.set_key', { ids: [id], frame: 3, rotation: [0, 0, 0] }, 'Use fewer objects, a shorter frame range, or remove keys with anim.clear.');
     await expectError('anim.set_camera_key', { frame: 0, position: [0, 0, 5], target: [0, 0, 0] }, `more than the ${MAX_KEYS}`);
     // Replacing a key is still fine.
     await run('anim.set_key', { ids: [id], frame: 3, position: [1, 1, 1] });
     expect(track(id).position![3].value).toEqual([1, 1, 1]);
+  });
+
+  /** A cube with half as many keys as a document may hold, so that one copy of it fills the document. */
+  async function halfFull(camera: number): Promise<string> {
+    const id = await cube();
+    const position = Array.from({ length: MAX_KEYS / 2 }, (_, frame) => ({ frame, value: [0, 0, 0] as Vec3, interpolation: 'linear' as const }));
+    const shot = { frame: 0, position: [0, 0, 5] as Vec3, target: [0, 0, 0] as Vec3, fov: 40, interpolation: 'linear' as const };
+    const animation = { fps: 24, frameCount: 120, tracks: { [id]: { position } }, camera: Array.from({ length: camera }, () => shot) };
+    app = { ...app, docs: { [doc().id]: { ...doc(), state: { ...state(), animation } } } };
+    return id;
+  }
+
+  it('refuses to duplicate an object whose keys would not fit, changing nothing', async () => {
+    const id = await halfFull(1);
+    const before = state();
+    await expectError('scene.duplicate_objects', { ids: [id] }, `give the animation ${MAX_KEYS + 1} keys, more than the ${MAX_KEYS}`);
+    // A copy has no frame range to shorten.
+    await expectError('scene.duplicate_objects', { ids: [id] }, 'Use fewer objects or remove keys with anim.clear.');
+    expect(state()).toBe(before);
+  });
+
+  it('duplicates up to exactly the limit, and the file still opens', async () => {
+    const id = await halfFull(0);
+    const copy = (await run('scene.duplicate_objects', { ids: [id] })).objects[0].id;
+    const opened = parseProject(serializeProject(doc(), { compact: true })).state;
+    expect(opened.animation!.tracks[copy].position).toHaveLength(MAX_KEYS / 2);
   });
 });
 
@@ -414,6 +441,56 @@ describe('anim.shift_keys', () => {
     // One colliding object stops the whole command.
     await run('anim.set_key', { ids: [b], frame: 9, position: [9, 0, 0] });
     await expectError('anim.shift_keys', { ids: [a, b], fromFrame: 10, delta: -5 }, /collide/);
+  });
+
+  /** The animation as it comes back from a saved file. */
+  const reopened = (): Animation => parseProject(serializeProject(doc())).state.animation!;
+  const ranges = (list: readonly { from: number; to: number }[] | undefined) => list?.map((r) => [r.from, r.to]);
+
+  it('keeps the write log within the frame range, so that the file opens again', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 4, translate: [1, 0, 0] });
+    await run('anim.add_motion', { ids: [a], fromFrame: 20, toFrame: 30, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await run('anim.delete_key', { ids: [a], frame: 4 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -12 });
+    // The first motion now lies before frame 0 as a whole, the second starts at 8.
+    expect(ranges(reopened().writes)).toEqual([[8, 18]]);
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -8 });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -10 });
+    expect(ranges(reopened().writes)).toEqual([[0, 0]]);
+  });
+
+  it('cuts a write off at frame 0 and at the last possible frame', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 0, toFrame: 24, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 0 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: -12 });
+    expect(ranges(reopened().writes)).toEqual([[0, 12]]);
+    await run('anim.set_key', { ids: [a], frame: 0, position: [0, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 12 });
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: 999_995 });
+    expect(ranges(reopened().writes)).toEqual([[999_995, 1_000_000]]);
+  });
+
+  it('drops a write whose end moves before its start, and the log with its last entry', async () => {
+    const a = await cube();
+    await run('anim.add_motion', { ids: [a], fromFrame: 8, toFrame: 12, translate: [1, 0, 0] });
+    await run('anim.delete_key', { ids: [a], frame: 8 });
+    await expectUndoable('anim.shift_keys', { ids: [a], fromFrame: 10, delta: -10 });
+    expect(anim()).not.toHaveProperty('writes');
+    expect(reopened()).not.toHaveProperty('writes');
+  });
+
+  it('keeps holdBefore', async () => {
+    const a = await cube();
+    await run('anim.set_key', { ids: [a], frame: 20, visible: false });
+    await run('anim.set_hold_before', { ids: [a], channels: ['visible'], holdBefore: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
+    await expectUndoable('anim.shift_keys', { ids: [a], delta: 10 });
+    expect(track(a).holdBefore).toEqual({ visible: true });
+    expect(animatedState(state(), 5).objects[a].visible).toBe(false);
   });
 });
 
@@ -1156,10 +1233,8 @@ describe('project files', () => {
       (an) => (an.tracks = { [a]: { position: [key({ frame: 0.5 })] } }),
       (an) => (an.tracks = { [a]: { position: [key({ frame: 2_000_000 })] } }),
       (an) => (an.tracks = { [a]: { position: [key({ value: [0, 0] })] } }),
-      (an) => (an.tracks = { [a]: { position: [key({ value: [0, 0, null] })] } }),
       (an) => (an.tracks = { [a]: { position: [key({ value: [0, 0, '1'] })] } }),
       (an) => (an.tracks = { [a]: { rotation: [key({ interpolation: 'bezier' })] } }),
-      (an) => (an.tracks = { [a]: { scale: [key({ value: [1, 0, 1] })] } }),
       (an) => (an.tracks = { [a]: { visible: [key({ value: 1 })] } }),
       (an) => (an.camera = {}),
       (an) => (an.camera = [{ frame: 0, position: [0, 0, 5], target: [0, 0], fov: 40 }]),

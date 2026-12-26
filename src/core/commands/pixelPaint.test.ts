@@ -176,6 +176,17 @@ describe('pixel painting on layered textures (free documents keep working)', () 
 });
 
 describe('animated textures', () => {
+  it('keeps moved pixels inside `within`', async () => {
+    const t = testApp({ imaging });
+    const id = await addPng(t, 'strip', 2, 4);
+    await t.run('paint.pixel_stroke', { textureId: id, points: [[0, 0], [0, 1]], color: '#ff0000' });
+    const within = { x: 0, y: 0, width: 2, height: 2 };
+    await t.run('paint.move_pixels', { textureId: id, selection: [{ shape: 'rect', ...within }], dx: 0, dy: 1, within });
+    expect(await pixelAt(t, id, 0, 0)).toEqual(CLEAR);
+    expect(await pixelAt(t, id, 0, 1)).toEqual(RED);
+    expect(await pixelAt(t, id, 0, 2)).toEqual(CLEAR);
+  });
+
   it('adds frames, sets the animation and exports the .mcmeta', async () => {
     const t = await minecraftApp({}, { imaging });
     const id = await addPng(t, 'fire', 16, 16, [200, 100, 0, 255]);

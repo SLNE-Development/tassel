@@ -24,14 +24,15 @@ import { useT } from '../../i18n';
 import { slotKind } from '../../viewport/display/DisplayView';
 import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
-import { useLiveEdit } from '../live';
+import { pointerIsDown, useLiveEdit } from '../live';
 import { itemClass, popupClass } from '../menu';
 import { FieldRow, smallButton } from '../minecraft/fields';
 import { useMinecraftAssetsStatus } from '../preview/previewActions';
 import { ScrubField } from '../ScrubField';
 import { Tip } from '../Tip';
-import { notifyError, notifySuccess } from '../toast';
+import { notifySuccess } from '../toast';
 import { useDisplayUi } from './displayStore';
+import { savePreset, toggleSlot } from './presetDialog';
 
 const text = 'text-[calc(12.5px*var(--font-scale))]';
 const setView = (changes: Record<string, unknown>) => void dispatch('display.set_view', changes);
@@ -67,7 +68,7 @@ function IconButton({ label, onClick, children, active, disabled }: { label: str
 }
 
 /** Slider plus numeric field for one axis of one part. */
-function AxisRow({
+export function AxisRow({
   axis,
   value,
   min,
@@ -102,7 +103,8 @@ function AxisRow({
         className="h-4 w-full min-w-0 cursor-pointer accent-[var(--accent)]"
         onChange={(e) => onChange(Number(e.currentTarget.value))}
         onPointerUp={onEnd}
-        onKeyUp={onEnd}
+        // A key let go during a mouse drag (Ctrl+Tab) does not end the drag.
+        onKeyUp={() => !pointerIsDown() && onEnd()}
       />
       <ScrubField
         label={AXES[axis].label}
@@ -300,15 +302,7 @@ function PresetDialog() {
   const [name, setName] = useState('');
   const [slots, setSlots] = useState<DisplaySlot[]>([]);
   const close = () => useDisplayUi.setState({ presetDialog: false });
-  const save = async () => {
-    try {
-      await dispatch('display.save_preset', { name, slots });
-      notifySuccess(name);
-      close();
-    } catch (error) {
-      notifyError(error);
-    }
-  };
+  const save = () => savePreset(name, slots, close);
   return (
     <Dialog.Root
       open={open}
@@ -351,7 +345,7 @@ function PresetDialog() {
                     type="checkbox"
                     className="accent-[var(--accent)]"
                     checked={slots.includes(slot)}
-                    onChange={(e) => setSlots((list) => (e.currentTarget.checked ? [...list, slot] : list.filter((s) => s !== slot)))}
+                    onChange={(e) => toggleSlot(e, slot, setSlots)}
                   />
                   {t.slots[slot]}
                 </label>
