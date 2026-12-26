@@ -357,6 +357,12 @@ describe('mesh changes on placed assets', () => {
     await rejects('uv.transform', { objectId: placed, rotate: 90 });
     await rejects('uv.pack', { objectId: placed });
     await rejects('uv.clear', { objectId: placed });
+    for (const command of ['mesh.mark_seam', 'mesh.mark_sharp']) {
+      await rejects(command, { objectId: placed, edges: [[0, 1]] });
+      await rejects(command, { objectId: set, edges: [[0, 1]] }, /open the asset to edit it \(asset\.open\)$/);
+    }
+    await rejects('uv.seams_from_islands', { objectId: placed });
+    await rejects('uv.seams_from_islands', { objectId: set }, /open the asset to edit it \(asset\.open\)$/);
     await rejects('edit.enter', { id: placed }, /open the asset to edit it \(asset\.open\), or make the object independent first \(asset\.unlink\)/);
     await rejects('uv.unwrap', { objectId: set }, /open the asset to edit it \(asset\.open\)$/);
     await rejects('edit.enter', { id: set }, /open the asset to edit it \(asset\.open\)$/);

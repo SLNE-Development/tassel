@@ -97,6 +97,25 @@ describe.each([
     expect(state().edit?.vertices).toEqual([0, 1, 2]);
   });
 
+  it('face mode marks the edges of the faces, not every edge between their vertices', async () => {
+    await run('edit.enter');
+    await run('edit.set_element_mode', { mode: 'face' });
+    // Two opposite faces: 4 + 4 own edges, while their 8 vertices are joined by 12 edges.
+    await run('mesh.select', { indices: [0, 1] });
+    expect(await run(command)).toMatchObject({ marked: 8, total: 8 });
+    await run('edit.set_element_mode', { mode: 'vertex' });
+    await run('mesh.select', { indices: [0, 1, 2, 3, 4, 5, 6, 7] });
+    expect(await run(command)).toMatchObject({ marked: 4, total: 12 });
+  });
+
+  it('skips the degenerate edge of a face that visits a vertex twice', async () => {
+    const id = (await run('scene.add_mesh', { name: 'Dreieck', positions: [0, 0, 0, 1, 0, 0, 1, 1, 0], faces: [[0, 1, 1, 2]] })).id;
+    await run('edit.enter', { id });
+    await run('edit.set_element_mode', { mode: 'face' });
+    await run('mesh.select', { indices: [0] });
+    expect(await run(command)).toMatchObject({ total: 3 });
+  });
+
   it('needs edges, or an edit selection to take them from', async () => {
     await expect(run(command)).rejects.toThrow('pass `edges`, or enter edit mode');
     await run('edit.enter');

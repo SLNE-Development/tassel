@@ -145,7 +145,7 @@ export const uvCommands = [
     id: 'uv.seams_from_islands',
     title: 'Nähte aus UV-Inseln',
     description:
-      'Mark the boundaries of the UV islands as seams, so that the cut lines of the unwrap are marked on the mesh (and can be shown, edited or reused). ' +
+      'Mark the cut lines of the UV layout as seams: the boundaries of the UV islands, and any other edge where the UVs are not continuous, so that they are marked on the mesh (and can be shown, edited or reused). ' +
       'An edge becomes a seam when two faces that share it have different UVs at either end of it (the same test uv.pack and uv.get use to tell islands apart). ' +
       'Edges on the outline of the mesh (one face only) are NOT seams; an edge with three or more faces is a seam if any two of its faces differ. ' +
       '`replace` (default true) replaces the seams the mesh had; with false the new seams are added to them. ' +

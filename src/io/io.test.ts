@@ -1288,8 +1288,15 @@ describe('seams and sharp edges survive the glTF round trip', () => {
   });
 
   it('drops what does not fit, with a warning, and ignores a note that is not an object', async () => {
-    const { glb } = await markedCube();
+    const { glb, mesh } = await markedCube();
+    // Two valid vertices that are opposite corners of the cube: a pair, but no edge of the mesh.
+    const written = indexedTriangles(mesh, false).positions;
+    const at = (i: number) => [...written.subarray(i * 3, i * 3 + 3)];
+    const opposite = Array.from({ length: written.length / 3 }, (_, j) => j).find((j) => at(j).every((x, k) => x === -at(0)[k]))!;
+    expect(opposite).toBeGreaterThan(0);
     const broken: unknown[] = [
+      { seams: [0, opposite] },
+      { sharp: [0, opposite] },
       { seams: [0] },
       { seams: 'x' },
       { seams: [0, 0] },
