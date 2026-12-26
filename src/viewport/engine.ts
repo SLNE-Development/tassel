@@ -809,10 +809,15 @@ export class ViewportEngine {
     const plan = dragCommand(docId, this.stateOf(docId)?.animation?.tracks, items, frameOf);
     const run = execute(plan.command, plan.params, plan.options);
     run.catch((error) => {
-      console.error(error);
-      notifyError(error);
+      this.reportDragFailure(error, docId);
       this.resetTransforms();
     });
+  }
+
+  /** Shows why a committed drag failed: a document closed while the drag waited in the command queue is told as such. */
+  private reportDragFailure(error: unknown, docId: string | null): void {
+    console.error(error);
+    notifyError(docId && !this.stateOf(docId) ? new Error(getT().viewportNotices.dragTargetGone) : error);
   }
 
   // ---------------------------------------------------------------- mouse
@@ -1196,8 +1201,7 @@ export class ViewportEngine {
       return restore();
     }
     execute('mesh.transform', plan.params, plan.options).catch((error) => {
-      console.error(error);
-      notifyError(error);
+      this.reportDragFailure(error, start.docId);
       restore();
     });
     // The screen shows another document by now: nothing rebuilds the view for this change.

@@ -164,6 +164,21 @@ describe('edit mode gizmo drag', () => {
     expect(toasts()).toEqual([]);
   });
 
+  it('says the object is gone, not the raw command error, when the document is closed while the drag waits in the queue', async () => {
+    const first = useApp.getState().activeDocId;
+    await editCube();
+    await run('document.new', {});
+    await run('document.switch', { id: first });
+    startDrag();
+    moveGizmo(1);
+    const closing = run('document.close', {}, first);
+    await release();
+    await closing;
+
+    expect(toasts()).toHaveLength(1);
+    expect(messages('dragTargetGone')).toContain(toasts()[0]);
+  });
+
   it('moves the dragged vertex although another one was selected meanwhile, and keeps that selection', async () => {
     const doc = useApp.getState().activeDocId;
     const id = await editCube();
@@ -238,6 +253,23 @@ describe('object gizmo drag', () => {
     expect(state(first).objects[id].transform.position).toEqual([before[0] + 1, before[1], before[2]]);
     expect(state(second).order).toEqual([]);
     expect(toasts()).toEqual([]);
+  });
+
+  it('says the object is gone, not the raw command error, when the document is closed while the drag waits in the queue', async () => {
+    const first = useApp.getState().activeDocId;
+    await run('scene.add_primitive', { type: 'cube' });
+    await run('document.new', {});
+    await run('document.switch', { id: first });
+    startDrag();
+    moveGizmo(1);
+    // Closing is queued first, so the drag's command starts after the document is gone.
+    const closing = run('document.close', {}, first);
+    await release();
+    await closing;
+
+    expect(Object.hasOwn(useApp.getState().docs, first)).toBe(false);
+    expect(toasts()).toHaveLength(1);
+    expect(messages('dragTargetGone')).toContain(toasts()[0]);
   });
 
   it('moves a follower by the dragged amount although an agent changed the active object after the gizmo was placed', async () => {
