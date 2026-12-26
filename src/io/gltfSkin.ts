@@ -76,6 +76,17 @@ function writeMatrix(node: Json, m: Mat): void {
   if (scale.toArray().some((v) => cleanScale(v) !== 1)) node.scale = scale.toArray().map(cleanScale);
 }
 
+/** The faces turned round: the first corner stays, the rest is reversed (UVs follow). */
+function reversed(mesh: PolyMesh): PolyMesh {
+  const faces = mesh.faces.map((face) => [face[0], ...face.slice(1).reverse()]);
+  const uvs = mesh.uvs?.map((uv) => {
+    const out = [uv[0], uv[1]];
+    for (let c = uv.length / 2 - 1; c >= 1; c--) out.push(uv[c * 2], uv[c * 2 + 1]);
+    return out;
+  });
+  return { ...mesh, faces, ...(uvs ? { uvs } : {}) };
+}
+
 /**
  * The four strongest joints of every vertex. Joints are numbered like `jointOfBone` says, `extra` is the number of the
  * armature node, which gets what the bones do not move (all of a vertex without weights).
@@ -97,7 +108,7 @@ function vertexSkin(mesh: PolyMesh, jointOfBone: ReadonlyMap<string, number>, ex
       sum += list[k + 1];
     }
     if (share.size === 0) share.set(extra, 1);
-    else if (1 - sum > 1e-6) share.set(extra, 1 - sum);
+    else if (1 - sum > 1e-12) share.set(extra, 1 - sum);
     if (share.has(extra)) usesExtra = true;
     const best = [...share].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4);
     const total = best.reduce((t, [, w]) => t + w, 0);
@@ -133,7 +144,12 @@ export function planSkins(source: DocState, state: DocState, items: readonly Exp
       return item;
     }
     // The rest mesh in the space of the armature: armature^-1 * object.
-    const mesh = bakeMesh(evaluateObject(state, item.id).mesh, arm.clone().invert().multiply(transformMatrix(item.transform)));
+    // Nothing turns the faces of a skinned mesh inside out in a file: the winding follows the object alone (bakeMesh also
+    // reverses it where armature^-1 * object mirrors, which is the armature's mirroring, not the mesh's).
+    const object = transformMatrix(item.transform);
+    const toArmature = arm.clone().invert().multiply(object);
+    let mesh = bakeMesh(evaluateObject(state, item.id).mesh, toArmature);
+    if (toArmature.determinant() < 0 !== object.determinant() < 0) mesh = reversed(mesh);
     let jointOfBone = deforming.get(armatureId);
     if (!jointOfBone) {
       jointOfBone = new Map(armatureObject.armature.bones.filter((b) => b.deform !== false).map((b, i) => [b.id, i]));
@@ -218,5 +234,9 @@ export function addRigNodes(options: SkinOptions, source: DocState, host: RigHos
       options.warnings.push(`The bones ${sheared.slice(0, 5).map((b) => `"${b.name}"`).join(', ')} of "${obj.name}" are posed with a scale that is not uniform and have bones below them: that chain can shear, and tools that cannot shear show it differently.`);
     }
   }
-  return options.armatures.flatMap((id) => skins.get(id) ?? []);
+  return options.armatures.map((id) => {
+    const skin = skins.get(id);
+    if (!skin) throw new Error(`The armature "${source.objects[id]?.name ?? id}" has no node, so its skin cannot be written`);
+    return skin;
+  });
 }

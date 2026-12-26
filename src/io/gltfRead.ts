@@ -333,6 +333,7 @@ export async function readGltf(bytes: Uint8Array<ArrayBuffer>, fallbackName: str
   };
   const tree = convertTree(root, options, walk);
   warnings.push(...tree.warnings);
+  if (rig) warnings.push(...rig.notes);
   if (rig && rig.attached.length > 0) warnings.push(`What hangs on a bone (${rig.attached.slice(0, 5).join(', ')}) now hangs on its armature: objects cannot be attached to a bone of an imported skeleton`);
   if (tree.dropped > 0) warnings.push(`Dropped ${tree.dropped} degenerate triangle(s)`);
   return { objects: tree.objects, groups: tree.groups, materials, textures, warnings };

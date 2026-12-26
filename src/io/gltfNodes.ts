@@ -265,7 +265,6 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     return around;
   };
   for (const id of written) if (!parentOf(source, id)) for (const group of groupsAround(groupOf(source.objects[id]))) usedGroups.add(group);
-  for (const id of skinnedParts.keys()) for (const group of groupsAround(groupOf(source.objects[id]))) usedGroups.add(group);
   for (const id of source.groupOrder) if (usedGroups.has(id)) nodeOfGroup(id);
 
   // --- Objects -----------------------------------------------------------------------------------------------
@@ -356,9 +355,11 @@ export function planNodes(source: DocState, state: DocState, items: readonly Exp
     const obj = source.objects[id];
     const hierarchyNode = objects.get(id)?.node;
     const name = hierarchyNode === undefined ? obj.name : `${obj.name}_mesh`;
-    const index = add(name, { mesh: -1 });
+    // Always at the root (a skinned mesh node must not have a parent); its group is noted for our import.
+    const around = groupsAround(groupOf(obj));
+    const index = add(name, { mesh: -1 }, around.length > 0 ? { group: around.reverse().map((group) => source.groups[group].name) } : {});
     meshes.push({ node: nodes[index], parts, name, skin: options.skins!.objects.get(id)!.skin });
-    attach(nodeOfGroup(groupOf(obj)), index);
+    attach(null, index);
     if (hierarchyNode !== undefined) notes[hierarchyNode] = { ...notes[hierarchyNode], skinMesh: index };
   }
   const skins = options.skins ? addRigNodes(options.skins, source, { objects, add, attach }) : [];

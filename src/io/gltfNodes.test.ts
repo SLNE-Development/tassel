@@ -497,7 +497,7 @@ describe('import.file hierarchy', () => {
     await expect(run('import.file', { format: 'gltf', name: 'f.gltf', text: foreign(door), hierarchy: 'bones' })).rejects.toThrow();
   });
 
-  it('leaves bones, cameras and lights out, but keeps what is attached to them', async () => {
+  it('reads bones as an armature (Figur), leaves cameras out, and hangs what is attached to a bone on the armature', async () => {
     const { s } = await importText(
       foreign(
         [
@@ -512,8 +512,10 @@ describe('import.file hierarchy', () => {
         { skins: [{ joints: [2, 3, 4] }], cameras: [{ type: 'perspective', perspective: { yfov: 1, znear: 0.1 } }] },
       ),
     );
-    expect(Object.keys(facts(s)).sort()).toEqual(['Arm', 'Figur', 'Huefte', 'Koerper', 'Schwert']);
-    expect(facts(s).Schwert.parent).toBe('Arm');
+    // The joints are bones of the armature object Figur (no inverse bind matrices: the identity); the sword hangs on it.
+    expect(Object.keys(facts(s)).sort()).toEqual(['Figur', 'Koerper', 'Schwert']);
+    expect(Object.values(s.objects).find((o) => o.name === 'Figur')!.armature!.bones.map((b) => b.name)).toEqual(['Huefte', 'Bein', 'Arm']);
+    expect(facts(s).Schwert.parent).toBe('Figur');
   });
 
   it('puts the parts of a mesh with several materials below one empty, and bakes a shear about the origin of its node', async () => {

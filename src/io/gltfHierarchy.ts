@@ -172,6 +172,10 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
      * keep for objects with children), and the difference to that transform is baked into the vertices.
      */
     const skinPlace = (arm: RigArmature, base: Matrix4) => {
+      // glTF does not turn the faces of a skinned mesh inside out under a mirrored frame, the editor does for a mirrored object.
+      if (base.determinant() < 0 && !rig!.notes.some((n) => n.startsWith('A skeleton is mirrored'))) {
+        rig!.notes.push('A skeleton is mirrored (negative scale): its skinned meshes may show their faces inside out');
+      }
       const transform = decomposeMatrix(base) ?? closestTransform(base);
       const bake = transformMatrix(transform).invert().multiply(arm.frameMatrix);
       return { transform, bake: bake.elements.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-9) ? null : bake };
@@ -193,7 +197,7 @@ export function walkObjects(json: Json, indexOf: (node: Object3D) => number | un
         return;
       }
       const note = noteOf(node);
-      const named = parent ? notedGroup(note.group) : undefined;
+      const named = parent || Array.isArray(note.group) ? notedGroup(note.group) : undefined;
       const ownGroup = named === undefined ? parentGroup : named;
       const host = Number.isInteger(note.skinMesh) ? rig?.nodeByIndex.get(note.skinMesh) : undefined;
       const source = host && consumed.has(host) ? host : node;

@@ -539,3 +539,174 @@ describe('skins of files from other programs', () => {
     expect(Object.values(state().objects).some((o) => o.armature || o.skin)).toBe(false);
   });
 });
+
+// Review cases: valid files that other programs write.
+
+interface StripOptions {
+  ibm?: 'none' | 'missing' | 'ok';
+  meshNode?: Record<string, unknown>;
+  normalized?: boolean;
+  secondSkin?: boolean;
+  /** A second vertex at the place of vertex 0 with other weights. */
+  duplicate?: boolean;
+  /** Take Root out of the scene. */
+  noRoot?: boolean;
+  joints?: number[];
+}
+
+/** A strip of quads along Y from 0 to 2, 3 rings of 4 vertices, bound to the joints Root and Child (turned 45 degrees). */
+function stripFile(options: StripOptions = {}) {
+  const positions: number[] = [];
+  for (const y of [0, 1, 2]) for (const [x, z] of [[0.2, 0.2], [-0.2, 0.2], [-0.2, -0.2], [0.2, -0.2]]) positions.push(x, y, z);
+  const indices: number[] = [];
+  for (const band of [0, 1]) {
+    for (let e = 0; e < 4; e++) {
+      const [a, b, c, d] = [band * 4 + e, band * 4 + ((e + 1) % 4), (band + 1) * 4 + ((e + 1) % 4), (band + 1) * 4 + e];
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+  const joints: number[] = [];
+  const weights: number[] = [];
+  for (let v = 0; v < 12; v++) {
+    const ring = Math.floor(v / 4);
+    if (ring === 0) joints.push(0, 0, 0, 0), weights.push(1, 0, 0, 0);
+    else if (ring === 1) joints.push(0, 1, 0, 0), weights.push(0.5, 0.5, 0, 0);
+    else joints.push(1, 0, 0, 0), weights.push(1, 0, 0, 0);
+  }
+  if (options.duplicate) {
+    positions.push(0.2, 0, 0.2);
+    joints.push(1, 0, 0, 0);
+    weights.push(1, 0, 0, 0);
+    indices.push(12, 1, 5, 0, 5, 4);
+  }
+  const count = positions.length / 3;
+  const bind = [new Matrix4(), new Matrix4().makeTranslation(0, -1, 0)];
+  const parts: { data: Float32Array | Uint8Array | Uint16Array; type: string; componentType: number; normalized?: boolean; target?: number }[] = [
+    { data: new Float32Array(positions), type: 'VEC3', componentType: 5126, target: 34962 },
+    { data: new Uint16Array(indices), type: 'SCALAR', componentType: 5123 },
+    { data: new Uint8Array(joints), type: 'VEC4', componentType: 5121 },
+    options.normalized
+      ? { data: new Uint8Array(weights.map((w) => Math.round(w * 255))), type: 'VEC4', componentType: 5121, normalized: true }
+      : { data: new Float32Array(weights), type: 'VEC4', componentType: 5126 },
+    { data: new Float32Array(bind.flatMap((m) => m.elements)), type: 'MAT4', componentType: 5126 },
+  ];
+  const buffers = parts.map((p) => new Uint8Array(p.data.buffer));
+  const offsets: number[] = [];
+  let length = 0;
+  for (const b of buffers) {
+    offsets.push(length);
+    length += b.length + ((4 - (b.length % 4)) % 4);
+  }
+  const whole = new Uint8Array(length);
+  buffers.forEach((b, i) => whole.set(b, offsets[i]));
+  const size: Record<string, number> = { SCALAR: 1, VEC3: 3, VEC4: 4, MAT4: 16 };
+  const ibm = options.ibm ?? 'ok';
+  const skin = { name: 'Rig', joints: options.joints ?? [0, 1], ...(ibm === 'ok' ? { inverseBindMatrices: 4 } : ibm === 'missing' ? { inverseBindMatrices: 99 } : {}) };
+  const nodes: any[] = [
+    { name: 'Root', children: [1] },
+    { name: 'Child', translation: [0, 1, 0], rotation: [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)] },
+    { name: 'Body', mesh: 0, skin: 0, ...(options.meshNode ?? {}) },
+    ...(options.secondSkin ? [{ name: 'Body2', mesh: 0, skin: 1 }] : []),
+  ];
+  const json = {
+    asset: { version: '2.0', generator: 'Elsewhere' },
+    scene: 0,
+    scenes: [{ nodes: [...(options.noRoot ? [1] : [0]), 2, ...(options.secondSkin ? [3] : [])] }],
+    nodes,
+    meshes: [{ name: 'Body', primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
+    skins: [skin, ...(options.secondSkin ? [{ name: 'Rig2', joints: [1, 0], inverseBindMatrices: 4 }] : [])],
+    accessors: parts.map((p, i) => ({ bufferView: i, componentType: p.componentType, count: p.data.length / size[p.type], type: p.type, ...(p.normalized ? { normalized: true } : {}), ...(i === 0 ? { min: [-0.2, 0, -0.2], max: [0.2, 2, 0.2] } : {}) })),
+    bufferViews: parts.map((p, i) => ({ buffer: 0, byteOffset: offsets[i], byteLength: buffers[i].length, ...(p.target ? { target: p.target } : {}) })),
+    buffers: [{ byteLength: whole.length, uri: `data:application/octet-stream;base64,${Buffer.from(whole).toString('base64')}` }],
+  };
+  /** The glTF result for a joint order of Root, Child with the given inverse bind matrices. */
+  const truth = (ibms: Matrix4[]) => {
+    const local = (n: any) => new Matrix4().compose(new Vector3(...(n.translation ?? [0, 0, 0])), new Quaternion(...(n.rotation ?? [0, 0, 0, 1])), new Vector3(1, 1, 1));
+    const worlds = [local(nodes[0]), local(nodes[0]).multiply(local(nodes[1]))];
+    return Array.from({ length: count }, (_, v) => {
+      const p = new Vector3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+      const out = new Vector3();
+      for (let k = 0; k < 4; k++) {
+        const w = weights[v * 4 + k];
+        if (w !== 0) out.addScaledVector(p.clone().applyMatrix4(ibms[joints[v * 4 + k]]).applyMatrix4(worlds[joints[v * 4 + k]]), w);
+      }
+      return out;
+    });
+  };
+  return { json, count, truth, bind, identity: [new Matrix4(), new Matrix4()] };
+}
+
+const importStrip = (options: StripOptions) => run('import.file', { format: 'gltf', name: 'strip.gltf', text: JSON.stringify(stripFile(options).json) });
+/** Every wanted place has a posed vertex of the imported mesh. */
+function coveredBy(s: DocState, wanted: Vector3[]): number {
+  const id = s.order.find((o) => s.objects[o].skin)!;
+  const got = worldVertices(s, id, true);
+  return Math.max(...wanted.map((w) => Math.min(...got.map((g) => g.distanceTo(w)))));
+}
+
+describe('skins of files from other programs, review cases', () => {
+  it('takes missing inverse bind matrices as the identity', async () => {
+    const file = stripFile({ ibm: 'none' });
+    const result = await importStrip({ ibm: 'none' });
+    expect(result.warnings ?? []).toEqual([]);
+    const armature = Object.values(state().objects).find((o) => o.armature)!;
+    expect(armature.armature!.bones.map((b) => b.name)).toEqual(['Root', 'Child']);
+    expect(coveredBy(state(), file.truth(file.identity))).toBeLessThan(1e-4);
+  });
+
+  it('takes unreadable inverse bind matrices as the joints standing at their bind pose, and says so', async () => {
+    const result = await importStrip({ ibm: 'missing' });
+    expect(result.warnings.some((w: string) => /inverse bind matrices/.test(w))).toBe(true);
+    const armature = Object.values(state().objects).find((o) => o.armature)!;
+    expect(armature.armature!.bones.map((b) => b.name)).toEqual(['Root', 'Child']);
+    // Bind pose = pose of the nodes: nothing is posed and the mesh stays as it is.
+    expect(armature.armature!.pose).toBeUndefined();
+  });
+
+  it('ignores the transform of a skinned mesh node, and reads normalized weights', async () => {
+    const file = stripFile({ meshNode: { translation: [5, 0, 0], scale: [2, 2, 2] }, normalized: true });
+    await importStrip({ meshNode: { translation: [5, 0, 0], scale: [2, 2, 2] }, normalized: true });
+    expect(coveredBy(state(), file.truth(file.bind))).toBeLessThan(5e-3);
+  });
+
+  it('warns when influences point at joints that are no bones', async () => {
+    const outside = await importStrip({ noRoot: true });
+    expect(outside.warnings.some((w: string) => /no bones/.test(w))).toBe(true);
+    await run('document.new', {});
+    const range = await importStrip({ joints: [0, 7] });
+    expect(range.warnings.some((w: string) => /no bones/.test(w))).toBe(true);
+  });
+
+  it('makes one armature of several skins over the same joints, in one undo step', async () => {
+    const before = Object.keys(state().objects).length;
+    await importStrip({ secondSkin: true });
+    const objects = Object.values(state().objects);
+    expect(objects.filter((o) => o.armature)).toHaveLength(1);
+    expect(objects.filter((o) => o.skin)).toHaveLength(2);
+    await run('history.undo');
+    expect(Object.keys(state().objects)).toHaveLength(before);
+  });
+
+  it('keeps vertices at one place apart when their weights differ', async () => {
+    await importStrip({ duplicate: true });
+    const s = state();
+    const id = s.order.find((o) => s.objects[o].skin)!;
+    const at = worldVertices(s, id, false).filter((p) => p.distanceTo(new Vector3(0.2, 0, 0.2)) < 1e-6);
+    expect(at).toHaveLength(2);
+  });
+
+  it('writes the winding of a skinned mesh in a mirrored armature like the document has it', async () => {
+    const id = await skeleton({ scale: [-1, 1, 1] });
+    const mesh = await cylinder();
+    await run('skin.bind', { ids: [mesh], armatureId: id, weights: 'envelope' });
+    await run('pose.set', { armatureId: id, items: [{ bone: 'Mid', rotation: [0, 0, 40] }] });
+    const file = await load();
+    const [got, want] = [cornersOf(file.skinned[0]), expectedCorners(state(), mesh)];
+    expectSame(got, want);
+    // The same triangles turn the same way.
+    for (let t = 0; t + 2 < want.length; t += 3) {
+      const normal = (p: Vector3[]) => new Vector3().subVectors(p[t + 1], p[t]).cross(new Vector3().subVectors(p[t + 2], p[t]));
+      expect(normal(got).dot(normal(want))).toBeGreaterThan(0);
+    }
+  });
+});

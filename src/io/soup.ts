@@ -21,6 +21,8 @@ export interface SoupInput {
   matrix?: ArrayLike<number> | null;
   /** v → 1 - v, for sources whose v axis points down (glTF). */
   flipV?: boolean;
+  /** Source vertices at one position are only welded if this says the same for both (e.g. their skin weights). */
+  weldKey?: ((source: number) => string) | null;
 }
 
 /**
@@ -55,7 +57,7 @@ export function soupToPolyMesh(input: SoupInput): { mesh: PolyMesh; dropped: num
     x = tidyFloat(x) || 0;
     y = tidyFloat(y) || 0;
     z = tidyFloat(z) || 0;
-    const key = `${x},${y},${z}`;
+    const key = input.weldKey ? `${x},${y},${z}|${input.weldKey(i)}` : `${x},${y},${z}`;
     let id = welded.get(key);
     if (id === undefined) {
       id = coords.length / 3;

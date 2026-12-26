@@ -130,6 +130,8 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     const name = nameOf(node);
     const smooth = () => looksSmooth(plain(geometry.attributes.normal, 3), indices, positions.length / 3);
     const skin = options.skin?.(node);
+    // Vertices at one place that differ in their weights (lids, lips, seams) stay apart.
+    const weldKey = skin ? (source: number) => (skin.vertices[source] ?? []).join(',') : null;
     /** The mesh with the weights of the vertices it came from. */
     const weighted = (result: { mesh: PolyMesh; sources: number[] }): PolyMesh =>
       skin ? { ...result.mesh, weights: { bones: skin.bones, vertices: result.sources.map((source) => skin.vertices[source] ?? []) } } : result.mesh;
@@ -141,7 +143,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
     if (byMaterial.size <= 1) {
       let converted = bake || skin ? undefined : shared.get(geometry);
       if (!converted) {
-        const input = { positions, indices, uvs, flipV: options.flipV, matrix: bake?.elements ?? null };
+        const input = { positions, indices, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey };
         let result: ReturnType<typeof soupToPolyMesh> | null = null;
         const noted = options.polygons?.(node);
         if (noted !== undefined && noted !== null) {
@@ -169,7 +171,7 @@ export function convertTree(root: Object3D, options: TreeOptions, walk?: (tree: 
       for (const { start, count: length } of ranges) {
         for (let i = start; i < start + length; i++) joined.push(indices ? indices[i] : i);
       }
-      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: bake?.elements ?? null });
+      const result = soupToPolyMesh({ positions, indices: joined, uvs, flipV: options.flipV, matrix: bake?.elements ?? null, weldKey });
       dropped += result.dropped;
       push(weighted(result), isSmooth, materials[materialIndex]);
     }

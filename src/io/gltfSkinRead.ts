@@ -46,6 +46,8 @@ export interface RigArmature {
 export interface RigSkin {
   armature: RigArmature;
   boneOfJoint: (string | null)[];
+  /** The joint that is the armature node of our own files: it is meant to be no bone. */
+  armatureJoint: number;
 }
 
 export interface Rig {
@@ -60,6 +62,8 @@ export interface Rig {
   nodeByIndex: Map<number, Object3D>;
   /** Names of the nodes below bones that were not imported as objects of their own bones: they hang on the armature now. Filled while the tree is walked. */
   attached: string[];
+  /** Warnings found while the tree is walked. */
+  notes: string[];
 }
 
 /** The note `extras.tessel` of a node. */
@@ -134,10 +138,17 @@ export function readRig(json: Json, root: Object3D, indexOf: (node: Object3D) =>
       warnings.push(`Skipped skin ${skin?.name ?? `#${index}`}: its joints are not part of the scene, so the meshes stay in their bind pose`);
       return;
     }
-    const inverse = readMatrices(json, viewBytes, skin.inverseBindMatrices, joints.length);
-    if (skin.inverseBindMatrices !== undefined && !inverse) warnings.push(`The inverse bind matrices of skin ${skin?.name ?? `#${index}`} could not be read (float matrices are needed), so its joints are taken to stand at their bind pose`);
+    const read = skin.inverseBindMatrices === undefined ? null : readMatrices(json, viewBytes, skin.inverseBindMatrices, joints.length);
+    // Without matrices they are the identity (glTF). Matrices that are unreadable or too few: the joints stand at their bind pose now.
+    const inverse = joints.map((joint, j): Matrix4 | undefined => {
+      if (skin.inverseBindMatrices === undefined) return new Matrix4();
+      return read?.[j] ?? (joint === undefined ? undefined : nodeByIndex.get(joint)!.matrixWorld.clone().invert());
+    });
+    if (skin.inverseBindMatrices !== undefined && (!read || read.length < joints.length)) {
+      warnings.push(`The inverse bind matrices of skin ${skin?.name ?? `#${index}`} could not be read completely (float matrices for every joint are needed), so those joints are taken to stand at their bind pose`);
+    }
     const marked = noteOf(skin).armatureJoint;
-    data.push({ index, joints, inverse: joints.map((_, j) => inverse?.[j]), skip: typeof marked === 'number' && joints[marked] !== undefined ? joints[marked] : undefined });
+    data.push({ index, joints, inverse, skip: typeof marked === 'number' && joints[marked] !== undefined ? joints[marked] : undefined });
   });
 
   // Skins that share a joint are one armature.
@@ -155,7 +166,7 @@ export function readRig(json: Json, root: Object3D, indexOf: (node: Object3D) =>
   const groups = new Map<number, SkinData[]>();
   data.forEach((d, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), d]));
 
-  const rig: Rig = { armatures: [], armatureAt: new Map(), boneNodes: new Map(), skins: new Map(), nodeByIndex, attached: [] };
+  const rig: Rig = { armatures: [], armatureAt: new Map(), boneNodes: new Map(), skins: new Map(), nodeByIndex, attached: [], notes: [] };
   const claimed = new Set<number>();
   /** The joints of every group, to decide where the armature node of another one is. */
   const members = [...groups.values()];
@@ -294,7 +305,11 @@ export function readRig(json: Json, root: Object3D, indexOf: (node: Object3D) =>
     // The joint that is the armature node of our own files is no bone: what it moves stays with the armature.
     const valid = new Set(result.map((bone) => bone.id));
     for (const d of datas) {
-      rig.skins.set(d.index, { armature: arm, boneOfJoint: d.joints.map((j) => (j !== undefined && valid.has(ids.get(j) ?? '') ? ids.get(j)! : null)) });
+      rig.skins.set(d.index, {
+        armature: arm,
+        boneOfJoint: d.joints.map((j) => (j !== undefined && valid.has(ids.get(j) ?? '') ? ids.get(j)! : null)),
+        armatureJoint: d.skip === undefined ? -1 : d.joints.indexOf(d.skip),
+      });
     }
   };
 
@@ -338,6 +353,7 @@ export function readWeights(rig: Rig, skinIndex: number, geometry: BufferGeometr
     return i;
   };
   let tooMany = 0;
+  let lost = 0;
   const vertices: number[][] = [];
   for (let v = 0; v < count; v++) {
     const pairs: [number, number][] = [];
@@ -347,14 +363,17 @@ export function readWeights(rig: Rig, skinIndex: number, geometry: BufferGeometr
         const weight = [weights.getX(v), weights.getY(v), weights.getZ(v), weights.getW(v)][k];
         if (!(weight > 0)) continue;
         used++;
-        const bone = skin.boneOfJoint[[joints.getX(v), joints.getY(v), joints.getZ(v), joints.getW(v)][k]];
+        const joint = [joints.getX(v), joints.getY(v), joints.getZ(v), joints.getW(v)][k];
+        const bone = skin.boneOfJoint[joint];
         if (bone) pairs.push([slot(bone), weight]);
+        else if (joint !== skin.armatureJoint) lost++;
       }
     }
     if (used > MAX_INFLUENCES) tooMany++;
     vertices.push(packInfluences(pairs));
   }
   if (tooMany > 0) warnings.push(`"${name}": ${tooMany} vertices have more than ${MAX_INFLUENCES} influences; only the ${MAX_INFLUENCES} largest were kept`);
+  if (lost > 0) warnings.push(`"${name}": ${lost} influence(s) point at joints that are no bones (not in the scene, or out of range); they were dropped and the weights of those vertices normalised again`);
   const { weights } = normalizeWeights({ bones, vertices });
   return { armatureKey: skin.armature.key, bones: [...weights.bones], vertices: weights.vertices.map((list) => [...list]) };
 }

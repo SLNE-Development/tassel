@@ -265,13 +265,13 @@ export function addImported(state: DocState, scene: ImportedScene, fallbackName:
     if (parentKey !== undefined && parent === undefined) detached.push(unlinked.name);
     let object: SceneObject = parent === undefined ? unlinked : { ...unlinked, parentId: parent, ...(inheritScale === false ? { inheritScale } : {}) };
     // Bound to an armature of the same scene; without it (or in a Minecraft model) the weights are dropped.
-    const skinKey = minecraft ? undefined : sources[index].skinKey;
-    const armatureId = skinKey === undefined ? undefined : idOfKey.get(skinKey);
+    const skinKey = sources[index].skinKey;
+    const armatureId = skinKey === undefined || minecraft ? undefined : idOfKey.get(skinKey);
     if (armatureId !== undefined && armatureIds.has(armatureId)) object = { ...object, skin: { armatureId } };
     else if (skinKey !== undefined && object.mesh.weights) {
       const { weights: _weights, ...mesh } = object.mesh;
       object = { ...object, mesh };
-      warnings.push(`"${object.name}": the armature it is bound to was not imported, so its weights were dropped`);
+      if (!minecraft) warnings.push(`"${object.name}": the armature it is bound to was not imported, so its weights were dropped`);
     }
     // Boolean modifiers point at objects of the file: rewired to the new ids, or cleared.
     const modifiers = object.modifiers.map((m): Modifier => (m.type === 'boolean' && m.targetId !== null ? { ...m, targetId: idOfKey.get(m.targetId) ?? null } : m));
