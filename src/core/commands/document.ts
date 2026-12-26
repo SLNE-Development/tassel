@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { reportDropped } from '../droppedData';
 import { parseProject, serializeProject } from '../project';
-import { writeLinkedTextures } from './library';
+import { writeLinkedTextures, type SkipCode } from './library';
 import { docFormat } from '../formats';
 import { currentHistoryIndex, englishHistoryLabel, gotoHistory, historyEntries } from '../history';
 import { defaultJavaSettings, textureSizeSchema } from '../minecraft/schema';
+import { forgetRevisions, rememberRevision, revisionOf, sameFileContent } from '../savedState';
 import { isJavaVersion, javaVersions } from '../minecraft/versions';
 import { DEFAULT_DOC_NAME, activeDoc, addDoc, createDoc, emptyDocState, own, uniqueName, withDoc } from '../state';
 import { docFormats } from '../types';
@@ -140,10 +141,11 @@ export const documentCommands = [
     id: 'document.close',
     title: 'Dokument schließen',
     description:
-      'Close a document tab. Unsaved changes are discarded, so save first if they matter. Closing the last tab opens a new empty document.',
-    params: z.object({ id: docIdParam }),
+      'Close a document tab. Unsaved changes are discarded, so save first if they matter, or pass onlySaved. Closing the last tab opens a new empty document.',
+    params: z.object({ id: docIdParam, onlySaved: z.boolean().optional().describe('Refuse instead of closing a document with unsaved changes.') }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
+      if (p.onlySaved && doc.dirty) throw new Error(`"${doc.name}" has unsaved changes and was not closed`);
       ctx.set((app) => {
         const docs = { ...app.docs };
         delete docs[doc.id];
@@ -154,6 +156,7 @@ export const documentCommands = [
           app.activeDocId === doc.id ? docOrder[Math.min(index, docOrder.length - 1)] : app.activeDocId;
         return { ...app, docs, docOrder, activeDocId };
       });
+      forgetRevisions(doc.id);
       return { closed: doc.id, activeDocId: ctx.get().activeDocId };
     },
   }),
@@ -175,14 +178,16 @@ export const documentCommands = [
     internal: true,
     title: 'Dokument serialisieren',
     description:
-      'Return a document as Tessel project JSON text. Usually you want the file_save tool instead, which writes it to disk.',
+      'Return a document as Tessel project JSON text, with a revision token for exactly this state: pass it to document_mark_saved after writing the text to a file. Usually you want the file_save tool instead, which does all of this.',
     params: z.object({
       id: docIdParam,
       compact: z.boolean().default(false).describe('Meshes and instance transforms as base64 typed arrays (what saved files use; much smaller). document.load reads both forms.'),
     }),
     run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
-      return { id: doc.id, name: doc.name, filePath: doc.filePath, json: serializeProject(doc, { compact: p.compact }) };
+      const json = serializeProject(doc, { compact: p.compact });
+      const revision = rememberRevision(doc.id, doc.state);
+      return { id: doc.id, name: doc.name, filePath: doc.filePath, json, revision };
     },
   }),
 
@@ -191,10 +196,19 @@ export const documentCommands = [
     title: 'Dokument laden',
     description:
       'Open Tessel project JSON text as a new document tab. Usually you want the file_open tool instead, which reads a file from disk. Returns { id, name, active }; with activate: false the tab opens in the background and the visible tab stays (use the id as "documentId"). A file with data this version no longer supports opens without it and the answer lists what was dropped in `warnings`; saving the document removes that data from the file for good.',
-    params: z.object({ json: z.string(), name: z.string().min(1).optional(), filePath: z.string().optional(), activate: activateParam, locked: lockedParam }),
+    params: z.object({
+      json: z.string(),
+      name: z.string().min(1).optional(),
+      filePath: z.string().optional().describe('The file the text was read from: the document counts as saved there.'),
+      unsaved: z.boolean().default(false).describe('true: the document opens with unsaved changes, also if filePath is given (the file may not have this content).'),
+      activate: activateParam,
+      locked: lockedParam,
+    }),
     run(ctx, p) {
       const project = parseProject(p.json);
-      const opened = open(ctx, createDoc(p.name ?? project.name, project.state, p.filePath ?? null), p.activate, p.locked);
+      const doc = createDoc(p.name ?? project.name, project.state, p.filePath ?? null);
+      const loaded = p.unsaved ? { ...doc, dirty: true } : p.filePath ? { ...doc, savedState: doc.state } : doc;
+      const opened = open(ctx, loaded, p.activate, p.locked);
       return { ...opened, ...reportDropped(ctx.services, project.dropped, { name: opened.name, rewritesFile: true }) };
     },
   }),
@@ -223,22 +237,53 @@ export const documentCommands = [
     internal: true,
     title: 'Als gespeichert markieren',
     description:
-      'Mark a document as saved and remember its file path. Called after the project file was written. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed }.',
-    params: z.object({ id: docIdParam, filePath: z.string().optional(), name: z.string().min(1).optional() }),
+      'Mark a document as saved and remember its file path. Called after the project file was written. With the revision of document_serialize the document only counts as saved if it still has the serialized content; otherwise it stays unsaved (path and name are taken over either way). The result has unsavedChanges: true if the document stays unsaved. Linked textures whose pixels changed are written back into their texture library files; the result lists them under library { written, failed, skipped }. skipped (only present if not empty) names the textures, as { textureId, location, reason, code, file }, that were not written because the library file has pixels the document did not load or write itself (code "differs"), is refused ("refused"), a second texture was written to the same file ("sameFile"), or a library source is unavailable ("sourceUnavailable"). The save that skipped painting of its own leaves the document unsaved and lists those textures under unsavedTextures ({ textureId, location, code }, code as in skipped); this is not a change made while saving, so saving again does not help: every later save keeps the document unsaved and lists them again for as long as the texture shows that image, until the image is written with library_save_texture (which writes such a texture anyway), is replaced by the library version, or is changed. Exception, code "sourceUnavailable": reconnect the library source and save again; do not use library_save_texture for it, that would write the image into the project instead of the library file. The project file holds the painting, but the library file replaces it the next time the file is opened unless it was written. A revision that is not known (any more) writes no library file and leaves the document unsaved.',
+    params: z.object({
+      id: docIdParam,
+      filePath: z.string().optional().describe('The file that was written. The editor only saves to paths ending in .tessel; for any other it asks for a new one.'),
+      name: z.string().min(1).optional(),
+      revision: z.string().optional().describe('The revision document_serialize returned with the text that was written.'),
+    }),
+    history: false,
     async run(ctx, p) {
       const doc = requireDoc(ctx.get(), p.id);
-      // Saving a document also saves the library files of its linked textures (e.g. after painting).
-      const library = ctx.services.textureLibrary ? await writeLinkedTextures(ctx, doc) : null;
+      // What is in the file. Undefined for a revision that is not known (any more): then nothing counts as saved.
+      const revision = p.revision === undefined ? undefined : revisionOf(p.revision, doc.id);
+      const inFile = p.revision === undefined ? doc.state : revision?.state;
+      // Saving a document also saves the library files of its linked textures (e.g. after painting), but never over a file it does not know.
+      // Not for a revision that is not known (any more): the current pixels are not what the file holds, so nothing is written; the document stays unsaved and its next save writes them.
+      const writes = ctx.services.textureLibrary && inFile ? await writeLinkedTextures(ctx, doc, { snapshot: inFile }) : null;
+      // The saved state as the library writes left it: other textures on a file that was written show its new image, as the document does.
+      const saved = inFile && writes ? writes.state : inFile;
+      const library = writes && { written: writes.written, failed: writes.failed, ...(writes.skipped ? { skipped: writes.skipped } : {}) };
+      let unsavedChanges = false;
+      let unsavedTextures: { textureId: string; location: string; code: SkipCode }[] = [];
       ctx.set((app) => {
-        const current = app.docs[doc.id];
+        const current = own(app.docs, doc.id);
+        if (!current) return app;
+        // Paint that was not written because the file has pixels the document does not know, and is still shown.
+        unsavedTextures = (writes?.unsaved ?? []).flatMap(({ textureId, code }) => {
+          const texture = own(current.state.textures, textureId);
+          const location = (writes?.skipped?.find((s) => s.textureId === textureId) ?? writes?.failed.find((f) => f.textureId === textureId))?.location;
+          return texture !== undefined && location !== undefined && texture.data === saved?.textures[textureId]?.data ? [{ textureId, location, code }] : [];
+        });
+        // Compared now: the document may have changed since serializing, also while the textures were written.
+        unsavedChanges = !saved || !sameFileContent(saved, current.state) || unsavedTextures.length > 0;
         return withDoc(app, {
           ...current,
-          dirty: false,
+          dirty: unsavedChanges,
+          savedState: saved,
           filePath: p.filePath ?? current.filePath,
           name: p.name ?? current.name,
         });
       });
-      return library && (library.written.length > 0 || library.failed.length > 0) ? { ok: true, library } : { ok: true };
+      const listed = library && [library.written, library.failed, library.skipped ?? []].some((list) => list.length > 0);
+      return {
+        ok: true,
+        ...(unsavedChanges ? { unsavedChanges } : {}),
+        ...(unsavedTextures.length > 0 ? { unsavedTextures } : {}),
+        ...(listed ? { library } : {}),
+      };
     },
   }),
 

@@ -225,6 +225,8 @@ describe('saving before the window goes', () => {
         onCloseRequested: async (handler: (event: unknown) => void) => void (window.request = handler),
       }),
     }));
+    // The guard also watches `beforeunload` of the page.
+    vi.stubGlobal('window', new EventTarget());
     const s = await start();
     const guard = await import('../closeGuard');
     guard.installCloseGuard();

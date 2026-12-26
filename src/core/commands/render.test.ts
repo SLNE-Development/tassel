@@ -223,3 +223,24 @@ describe('render.image', () => {
     await expect(run('render.image', {}, 'missing')).rejects.toThrow(/does not exist/);
   });
 });
+
+describe('render.image while other things happen', () => {
+  it('leaves the history of a document created meanwhile alone', async () => {
+    during = async () => {
+      await run('document.new', { name: 'Meanwhile' });
+      await run('scene.add_primitive', { type: 'cube' });
+    };
+    await run('render.image', {});
+    expect(doc().name).toBe('Meanwhile');
+    expect(doc().step.command).toBe('scene.add_primitive');
+  });
+
+  it('returns the finished picture although its document was closed', async () => {
+    const background = app.activeDocId;
+    await run('document.new', { name: 'Visible' });
+    during = () => run('document.close', { id: background });
+    const result = await run('render.image', {}, background);
+    expect(result.image.base64).toBe('AAAA');
+    expect(app.docs[background]).toBeUndefined();
+  });
+});

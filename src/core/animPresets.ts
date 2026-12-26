@@ -7,7 +7,7 @@ import { evaluateTrack, holdsBefore, withKey } from './animation';
 import { meshWorldBounds, type Bounds } from './bounds';
 import { evaluateObject } from './modifiers/evaluate';
 import { own } from './state';
-import { quaternionMatrix, rotateAbout, roundVec3, scaleAbout } from './transformMath';
+import { keyScale, quaternionMatrix, rotateAbout, roundVec3, scaleAbout } from './transformMath';
 import { visibleOn } from './animVisibility';
 import type { DocState, Key, KeyInterpolation, ObjectTrack, Transform, Vec3 } from './types';
 
@@ -230,7 +230,7 @@ export function applyPreset(state: DocState, ids: readonly string[], name: Prese
         while (i >= 0 && existing[i].frame > to) i--;
         if (i >= 0) after = existing[i].interpolation;
       }
-      const fresh: Key<Vec3>[] = frames.map((frame, i) => ({ frame, value: poses[i][channel], interpolation: i < frames.length - 1 ? 'linear' : after }));
+      const fresh: Key<Vec3>[] = frames.map((frame, i) => ({ frame, value: channel === 'scale' ? keyScale(poses[i].scale) : poses[i][channel], interpolation: i < frames.length - 1 ? 'linear' : after }));
       next[channel] = [...(existing ?? []).filter((k) => k.frame < from), ...fresh, ...(existing ?? []).filter((k) => k.frame > to)];
     }
     if (name === 'fall' && p.hide) {

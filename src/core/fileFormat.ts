@@ -6,6 +6,7 @@
 //              "se"?: <seams, vertex pairs as uint16|uint32 like "f">, "sh"?: <sharp edges, the same> }
 // Instances: { "$i": 1, "ids": [...], "t": <float32, 9 per item: position, rotation, scale>, "hidden"?: [item index], "meta"?: { index: meta }, ... }
 // Floats are stored as float32 and read back rounded to 7 significant digits (0.1 stays 0.1; ~0.1 mm at 1 km).
+import type { Repairs } from './fileRepair';
 import type { Edge, InstanceItem, PolyMesh } from './types';
 
 const CHUNK = 0x8000;
@@ -93,8 +94,14 @@ export function encodeMesh(mesh: PolyMesh): Record<string, unknown> {
 }
 
 /** A compact mesh as a plain mesh (still to be validated by the project schema). Throws for malformed data. */
-export function decodeMesh(value: Record<string, unknown>): PolyMesh {
-  const positions = readFloats(value.p, 'mesh positions');
+export function decodeMesh(value: Record<string, unknown>, repairs?: Repairs): PolyMesh {
+  // A coordinate too large for float32 was stored as infinity, which no mesh may hold.
+  const finite = (v: number) => {
+    if (Number.isFinite(v)) return v;
+    if (repairs) repairs.numbers++;
+    return 0;
+  };
+  const positions = readFloats(value.p, 'mesh positions').map(finite);
   const wide = value.i === 32;
   const indices = readIndices(value.f, wide, 'mesh faces');
   const counts: number[] | number =
@@ -120,7 +127,7 @@ export function decodeMesh(value: Record<string, unknown>): PolyMesh {
     ...(value.sh !== undefined ? { sharp: readPairs(value.sh, wide, 'mesh sharp edges') } : {}),
   };
   if (value.uv === undefined) return { positions, faces, ...marks };
-  const flat = readFloats(value.uv, 'mesh uvs');
+  const flat = readFloats(value.uv, 'mesh uvs').map(finite);
   const uvs: number[][] = [];
   let at = 0;
   for (const face of faces) {
@@ -179,13 +186,13 @@ export function decodeItems(value: Record<string, unknown>): unknown[] {
  * Turns the compact parts of a parsed project file back into the plain JSON form, in place on a copy of the
  * affected entries: meshes of objects and assets, and instance items. Malformed compact data throws.
  */
-export function expandCompact(raw: unknown): unknown {
+export function expandCompact(raw: unknown, repairs?: Repairs): unknown {
   if (typeof raw !== 'object' || raw === null) return raw;
   const project = raw as Record<string, unknown>;
   const expandObject = (obj: unknown): unknown => {
     if (typeof obj !== 'object' || obj === null) return obj;
     let o = obj as Record<string, unknown>;
-    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh) };
+    if (isCompactMesh(o.mesh)) o = { ...o, mesh: decodeMesh(o.mesh, repairs) };
     const set = o.instances as Record<string, unknown> | undefined;
     if (set && typeof set === 'object' && isCompactInstances(set.items)) o = { ...o, instances: { ...set, items: decodeItems(set.items) } };
     return o;

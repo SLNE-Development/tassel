@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { execute, selectDocState, useApp } from '../app/store';
+import { materialsOf } from '../core/assets/model';
 import { getT } from '../i18n';
 import { activeFormat } from './format';
 import { openPanel } from './layout/layoutStore';
@@ -42,7 +43,8 @@ export function showMaterial(materialId: string): void {
  * switches the viewport to material shading, so that the result is visible.
  */
 export async function assigning(run: () => Promise<unknown>): Promise<void> {
-  const first = !Object.values(selectDocState(useApp.getState()).objects).some((o) => o.materialId !== null);
+  const state = selectDocState(useApp.getState());
+  const first = !Object.values(state.objects).some((o) => materialsOf(state, o).size > 0);
   try {
     await run();
     if (first && useApp.getState().shading !== 'material') await execute('view.set_shading', { shading: 'material' });

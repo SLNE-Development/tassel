@@ -49,30 +49,39 @@ struct StoredProjects {
 pub struct Registry {
   file: PathBuf,
   projects: Mutex<Vec<Project>>,
+  /// Why the file could not be read at startup; saving is refused then, so it is never overwritten.
+  unreadable: Option<String>,
+  /// What the file is called in messages ("project list").
+  label: &'static str,
 }
 
 impl Registry {
-  /// Loads the list; a missing or broken file is an empty list (a broken file is kept until the next save).
+  /// Names the list in error messages (the registry also holds the texture library folders).
+  pub fn labeled(mut self, label: &'static str) -> Self {
+    self.label = label;
+    self
+  }
+
+  /// Loads the list; a missing or broken file is an empty list. A broken file is renamed to
+  /// `<name>.damaged`, so that the next save does not overwrite it. A file that exists but cannot be
+  /// read is not an empty list: every change is refused (see `files::load_json`).
   pub fn load(file: PathBuf) -> Self {
-    let projects = std::fs::read(&file)
-      .ok()
-      .and_then(|bytes| serde_json::from_slice::<StoredProjects>(&bytes).ok())
-      .map(|stored| stored.projects)
-      .unwrap_or_default();
-    Self { file, projects: Mutex::new(projects) }
+    let loaded = files::load_json::<StoredProjects>(&file);
+    Self { file, projects: Mutex::new(loaded.value.projects), unreadable: loaded.unreadable, label: "project list" }
   }
 
   pub fn list(&self) -> Vec<Project> {
     self.projects.lock().unwrap().clone()
   }
 
-  fn save(&self, projects: &[Project]) -> Result<(), String> {
-    let stored = StoredProjects { version: 1, projects: projects.to_vec() };
+  /// Writes `next` and, only if that worked, makes it the list in memory.
+  fn commit(&self, projects: &mut Vec<Project>, next: Vec<Project>) -> Result<(), String> {
+    files::refuse_if_unreadable(&self.unreadable, self.label)?;
+    let stored = StoredProjects { version: 1, projects: next };
     let json = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-    if let Some(parent) = self.file.parent() {
-      std::fs::create_dir_all(parent).map_err(|e| format!("Could not save the project list: {e}"))?;
-    }
-    std::fs::write(&self.file, json).map_err(|e| format!("Could not save the project list: {e}"))
+    files::write_bytes_blocking(&self.file, &json).map_err(|e| format!("Could not save the {}: {e}", self.label))?;
+    *projects = stored.projects;
+    Ok(())
   }
 
   /// Registers an existing folder. A folder that is already registered is returned as it is
@@ -87,12 +96,13 @@ impl Registry {
     }
     let canonical = std::fs::canonicalize(folder).map_err(|e| format!("Could not open \"{}\": {e}", folder.display()))?;
     let mut projects = self.projects.lock().unwrap();
-    if let Some(existing) = projects.iter_mut().find(|p| same_folder(&p.path, &canonical)) {
+    let mut next = projects.clone();
+    if let Some(existing) = next.iter_mut().find(|p| same_folder(&p.path, &canonical)) {
       if remote.is_some() {
         existing.remote = remote;
       }
       let project = existing.clone();
-      self.save(&projects)?;
+      self.commit(&mut projects, next)?;
       return Ok(project);
     }
     let name = name
@@ -101,20 +111,20 @@ impl Registry {
       .map(str::to_string)
       .unwrap_or_else(|| folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Project".into()));
     let project = Project { id: new_id()?, name, path: clean_path(folder), remote };
-    projects.push(project.clone());
-    self.save(&projects)?;
+    next.push(project.clone());
+    self.commit(&mut projects, next)?;
     Ok(project)
   }
 
   /// Forgets a project; its folder stays on disk.
   pub fn remove(&self, id: &str) -> Result<(), String> {
     let mut projects = self.projects.lock().unwrap();
-    let before = projects.len();
-    projects.retain(|p| p.id != id);
-    if projects.len() == before {
+    let mut next = projects.clone();
+    next.retain(|p| p.id != id);
+    if next.len() == projects.len() {
       return Err(format!("There is no project with the id \"{id}\""));
     }
-    self.save(&projects)
+    self.commit(&mut projects, next)
   }
 
   pub fn rename(&self, id: &str, name: &str) -> Result<Project, String> {
@@ -123,13 +133,14 @@ impl Registry {
       return Err("The project name must not be empty".into());
     }
     let mut projects = self.projects.lock().unwrap();
-    let project = projects
+    let mut next = projects.clone();
+    let project = next
       .iter_mut()
       .find(|p| p.id == id)
       .ok_or_else(|| format!("There is no project with the id \"{id}\""))?;
     project.name = name.to_string();
     let project = project.clone();
-    self.save(&projects)?;
+    self.commit(&mut projects, next)?;
     Ok(project)
   }
 
@@ -372,27 +383,17 @@ pub async fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<Pa
 
 /// Like `write_bytes`, but never replaces a file: an existing one is an error starting with `EXISTS_MARKER`.
 pub async fn write_new_bytes(root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-  use tokio::io::AsyncWriteExt;
   let path = writable(root, relative)?;
-  let failed = |e: std::io::Error| format!("Could not write \"{}\": {e}", path.display());
-  if let Some(parent) = path.parent() {
-    tokio::fs::create_dir_all(parent).await.map_err(failed)?;
-  }
-  // `create_new` checks and creates in one step, so nothing can slip in between.
-  let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await.map_err(|e| match e.kind() {
-    std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{}\" already exists", short(relative)),
-    _ => failed(e),
-  })?;
-  let written = match file.write_all(bytes).await {
-    // Tokio writes in the background: only flushing reports whether it worked.
-    Ok(()) => file.flush().await,
-    error => error,
-  };
-  if let Err(e) = written {
-    drop(file);
-    let _ = tokio::fs::remove_file(&path).await;
-    return Err(failed(e));
-  }
+  let (target, bytes, label) = (path.clone(), bytes.to_vec(), short(relative));
+  // The atomic writer links the finished file under its name, so nothing can slip in between.
+  tokio::task::spawn_blocking(move || {
+    files::write_new_bytes_blocking(&target, &bytes).map_err(|e| match e.kind() {
+      std::io::ErrorKind::AlreadyExists => format!("{EXISTS_MARKER} \"{label}\" already exists"),
+      _ => format!("Could not write \"{}\": {e}", target.display()),
+    })
+  })
+  .await
+  .map_err(|e| format!("Could not write the file: {e}"))??;
   Ok(path)
 }
 
