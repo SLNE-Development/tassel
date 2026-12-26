@@ -28,6 +28,17 @@ export interface PolyMesh {
   /** Marked edges: [low, high] vertex pairs, sorted and unique; absent when there are none. */
   readonly seams?: readonly Edge[];
   readonly sharp?: readonly Edge[];
+  /** Skin weights (core/rig): the bones of the armature this mesh is bound to, and per vertex its influences. Absent = none. */
+  readonly weights?: MeshWeights;
+}
+
+/**
+ * Skin weights of a mesh: `bones` are bone ids of an armature, `vertices[v]` = [index into `bones`, weight, ...]: 0 to 4
+ * pairs, largest first, sum 1 (or empty = the vertex follows the armature object). Always one entry per vertex.
+ */
+export interface MeshWeights {
+  readonly bones: readonly string[];
+  readonly vertices: readonly (readonly number[])[];
 }
 
 export const textureMimeTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;
@@ -200,6 +211,46 @@ export interface SceneObject {
   readonly inheritScale?: false;
   /** Present on empties: objects without geometry (`mesh` has no faces) that others are attached to; only the viewport draws them. */
   readonly empty?: EmptyDisplay;
+  /** Present on armatures (core/rig): objects without geometry (`mesh` has no faces) that hold bones. Free documents only. */
+  readonly armature?: Armature;
+  /** Meshes bound to an armature: its deformation is applied after all modifiers (core/rig/skinning.ts). Dropped when the armature object is gone. */
+  readonly skin?: { readonly armatureId: string; readonly enabled?: boolean };
+  /** Only with `parentId`, an armature: the bone (id) this object is attached to. Dropped when the parent or the bone is gone. */
+  readonly parentBone?: string;
+}
+
+/** The bones of an armature object and its static pose. */
+export interface Armature {
+  /** Parents before children. */
+  readonly bones: readonly Bone[];
+  /** Static pose by bone id, relative to the rest pose; absent = rest. */
+  readonly pose?: Readonly<Record<string, BonePose>>;
+}
+
+/** One bone: its rest pose is a place and a turn in ARMATURE space, the bone points along its local +Y. */
+export interface Bone {
+  /** Unique inside its armature, kept when the armature is duplicated. */
+  readonly id: string;
+  /** Unique inside its armature. */
+  readonly name: string;
+  readonly parentId: string | null;
+  /** Position of the head in armature space, meters. */
+  readonly position: Vec3;
+  /** Euler XYZ degrees in armature space. */
+  readonly rotation: Vec3;
+  /** > 0, meters along the local +Y. */
+  readonly length: number;
+  /** The head sits on the tail of the parent: moving the parent's tail moves it. */
+  readonly connected?: boolean;
+  /** false = the bone moves nothing (a control or helper bone). Absent = true. */
+  readonly deform?: boolean;
+}
+
+/** A pose as offsets from the rest pose, in the bone's own frame: position (m), rotation (Euler XYZ degrees) and scale. */
+export interface BonePose {
+  readonly position?: Vec3;
+  readonly rotation?: Vec3;
+  readonly scale?: Vec3;
 }
 
 export const emptyDisplays = ['axes', 'cube', 'sphere', 'arrow'] as const;

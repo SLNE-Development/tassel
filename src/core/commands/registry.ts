@@ -5,6 +5,7 @@ import { followParents, type FollowOptions } from '../followParents';
 import { originStep, stepDetail } from '../history';
 import { commandAllowedIn, docFormat, formatError } from '../formats';
 import { syncCuboids } from '../minecraft/cuboid';
+import { repairRig } from '../rig/edit';
 import { activeDoc, own, withDoc } from '../state';
 import type { AppState, DocFormat, DocState, HistoryStep, Services } from '../types';
 
@@ -70,7 +71,9 @@ export function updateDocState(ctx: CommandContext, update: (state: DocState) =>
     const doc = activeDoc(app);
     // Cuboid elements keep their derived mesh (and a unit scale) whatever the command changed.
     const followed = followParents(doc.state, syncCuboids(doc.state, update(doc.state)), options);
-    const updated = followed.state;
+    // What bound meshes and attached objects point to in an armature cannot be gone (core/rig/edit.ts).
+    const rigged = repairRig(followed.state.objects);
+    const updated = rigged === followed.state.objects ? followed.state : { ...followed.state, objects: rigged };
     warnings = followed.warnings;
     // Animation tracks cannot outlive their objects (whichever command deleted them).
     const animated = (updated.animation || updated.clips) && updated.objects !== doc.state.objects ? pruneAnimation(updated) : updated;

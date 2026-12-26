@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { MAX_KEYS, MAX_KEY_FRAME, animationForFile, animationSchema, countKeys, repairAnimation } from './animation';
 import { allClips, normalizeClips } from './clips';
-import { encodeItems, encodeMesh, expandCompact } from './fileFormat';
+import { encodeItems, encodeMesh, expandCompact, rawWeights, readWeights } from './fileFormat';
 import { polyMeshSchema } from './mesh/polymesh';
+import { repairRig, repairSkins } from './rig/edit';
+import { readArmature, readSkin } from './rig/file';
 import { modifierSchema } from './modifiers/schema';
 import { syncCuboidObject, uvSize, withKnownFaceTextures } from './minecraft/cuboid';
 import { cuboidSchema, javaSettingsSchema, javaTextureRefSchema } from './minecraft/schema';
@@ -188,6 +190,10 @@ const projectSchema = z.object({
       parentId: z.string().optional().catch(undefined),
       inheritScale: z.boolean().optional().catch(undefined),
       empty: z.object({ display: z.enum(emptyDisplays), size: z.number().finite().positive() }).optional().catch(undefined),
+      // Armatures, bound meshes and bone parents (core/rig): read leniently by `rigFields`; skin weights outside this schema, see `readWeights`.
+      armature: z.unknown().optional(),
+      skin: z.unknown().optional(),
+      parentBone: z.string().optional().catch(undefined),
       // Added after the first version of the format; older files simply lack them.
       modifiers: z.array(modifierSchema).default([]),
       smooth: z.boolean().default(false),
@@ -282,6 +288,8 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   assertNoRemovedFeatures(raw);
   const kept = dropRemovedData(raw);
   raw = kept.raw;
+  // Skin weights are taken out before the mesh is expanded and validated: they are read on their own and never reject a file.
+  const weightsRaw = Array.isArray((raw as { objects?: unknown })?.objects) ? (raw as { objects: unknown[] }).objects.map(rawWeights) : [];
   // Compact meshes and instance lists (core/fileFormat.ts) are expanded first, then validated like plain ones.
   try {
     raw = expandCompact(raw);
@@ -297,11 +305,11 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   const assets = parseAssets(parsed.data.assets);
   const objects: Record<string, SceneObject> = {};
   const order: string[] = [];
-  for (const raw of parsed.data.objects) {
+  for (const [index, raw] of parsed.data.objects.entries()) {
     const id = Object.hasOwn(objects, raw.id) ? newId() : raw.id;
     // Cuboids only exist in Minecraft documents; their mesh is always derived, never trusted from the file.
-    const { cuboid, parentId, inheritScale, empty, ...plain } = linkObject(raw, assets);
-    // Parents and empties only exist in free documents.
+    const { cuboid, parentId, inheritScale, empty, armature, skin, parentBone, ...plain } = linkObject(raw, assets);
+    // Parents, empties and rigs only exist in free documents.
     const rest = minecraft
       ? plain
       : {
@@ -309,6 +317,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
           ...(parentId !== undefined ? { parentId } : {}),
           ...(parentId !== undefined && inheritScale === false ? { inheritScale } : {}),
           ...(empty && plain.mesh.faces.length === 0 ? { empty, modifiers: [] } : {}),
+          ...rigFields({ armature, skin, parentBone, hasParent: parentId !== undefined, mesh: plain.mesh, owned: plain.asset === undefined && plain.instances === undefined, weights: weightsRaw[index] }),
         };
     const obj: SceneObject = minecraft && cuboid ? syncCuboidObject({ ...rest, id, cuboid }, size) : { ...rest, id };
     objects[id] = obj;
@@ -337,7 +346,7 @@ export function parseProject(json: string): { name: string; state: DocState; dro
   // Broken references are repaired rather than rejected: the geometry is what matters.
   for (const [id, obj] of Object.entries(objects)) if (obj.cuboid) objects[id] = withKnownFaceTextures(obj, textures);
   const grouped = repairGroups(objects, groups);
-  const repaired = repairMaterials(repairParents(grouped.objects), materials, textures);
+  const repaired = repairMaterials(repairSkins(repairRig(repairParents(grouped.objects))), materials, textures);
   // Animation keys are sorted and made unique per frame; tracks of objects that are not in the file are dropped.
   let animation;
   try {
@@ -365,6 +374,24 @@ export function parseProject(json: string): { name: string; state: DocState; dro
       ...(Object.keys(assets).length > 0 ? { assets } : {}),
       ...(parsed.data.areas && parsed.data.areas.length > 0 ? { areas: Object.fromEntries(parsed.data.areas.map((a) => [a.id, a])) } : {}),
     },
+  };
+}
+
+/**
+ * The rig fields of an object of a file (core/rig): its armature (only on an object without faces), the skin of a mesh
+ * and the weights (only with a mesh of its own), the bone it is attached to (only with a parent). Anything that does not
+ * fit is left out; whether the armature and the bone exist is checked afterwards (`repairRig`).
+ */
+function rigFields(o: { armature: unknown; skin: unknown; parentBone: string | undefined; hasParent: boolean; mesh: PolyMesh; owned: boolean; weights: unknown }): Partial<SceneObject> {
+  const faces = o.mesh.faces.length > 0;
+  const armature = faces || !o.owned ? undefined : readArmature(o.armature);
+  const skin = faces && o.owned ? readSkin(o.skin) : undefined;
+  const weights = skin && o.owned ? readWeights(o.weights, o.mesh.positions.length / 3) : undefined;
+  return {
+    ...(armature ? { armature } : {}),
+    ...(skin ? { skin } : {}),
+    ...(weights ? { mesh: { ...o.mesh, weights } } : {}),
+    ...(o.parentBone !== undefined && o.hasParent ? { parentBone: o.parentBone } : {}),
   };
 }
 
