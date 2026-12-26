@@ -1,5 +1,7 @@
 // Mouse buttons and the wheel as shortcuts. They are spelled like keys ("Mouse4", "Ctrl+WheelUp"), so the
 // keymap keeps its format.
+import { useApp } from '../../app/store';
+import { mappingOf, resolveDrag, type NavMapping } from '../../core/navigation';
 import { splitCombo } from '../keymap';
 
 type Modifiers = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
@@ -44,12 +46,22 @@ export function createWheelSteps(): (e: { deltaX: number; deltaY: number; deltaM
 
 export type Refusal = 'middle' | 'right' | 'wheel';
 
-/** Why a combo cannot be bound, or null. The viewport's camera uses these. */
-export function refusedTrigger(combo: string): Refusal | null {
+/** The navigation mapping in effect (the preset or the own mapping of the preferences). */
+const currentMapping = (): NavMapping => mappingOf(useApp.getState().preferences);
+
+const mouseButtonOf: Record<string, number> = { Mouse3: 1, MouseRight: 2 };
+
+/**
+ * Why a combo cannot be bound, or null: the camera uses it. A mouse button is refused with the modifiers the navigation
+ * mapping gives a drag to (so with the Blender preset the right button is free, and Alt+middle too); the plain wheel always zooms.
+ */
+export function refusedTrigger(combo: string, mapping: NavMapping = currentMapping()): Refusal | null {
   const parts = splitCombo(combo);
-  const key = parts.pop();
-  if (key === 'Mouse3') return 'middle';
-  if (key === 'MouseRight') return 'right';
-  if ((key === 'WheelUp' || key === 'WheelDown') && parts.length === 0) return 'wheel';
-  return null;
+  const key = parts.pop() ?? '';
+  if (key === 'WheelUp' || key === 'WheelDown') return parts.length === 0 ? 'wheel' : null;
+  const button = mouseButtonOf[key];
+  if (button === undefined) return null;
+  const has = (...names: string[]) => parts.some((part) => names.includes(part));
+  const modifiers = { shiftKey: has('Shift'), ctrlKey: has('Ctrl', 'Cmd', 'Meta'), altKey: has('Alt') };
+  return resolveDrag(mapping, button, modifiers) ? (button === 1 ? 'middle' : 'right') : null;
 }

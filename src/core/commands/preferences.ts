@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { densityKeys, densityValues } from '../appearance';
+import { mergeNavigationOwn, navigationOwnPatchSchema } from '../navigation';
 import { defaultPreferences, keptOnReset, preferencesSchema, type Preferences } from '../preferences';
 import {
   builtInThemeIds,
@@ -40,10 +41,13 @@ export const preferencesCommands = [
       'Change app-wide preferences. Pass only the fields to change. They apply immediately, are saved between launches and are not part of undo.',
     // Without the defaults: omitted fields stay as they are.
     params: z.object(
-      Object.fromEntries(Object.entries(preferencesSchema.shape).map(([key, schema]) => [key, schema.unwrap().optional()])),
+      Object.fromEntries(
+        Object.entries(preferencesSchema.shape).map(([key, schema]) => [key, key === 'navigationOwn' ? navigationOwnPatchSchema.optional() : schema.unwrap().optional()]),
+      ),
     ) as unknown as z.ZodObject<{ [K in keyof typeof preferencesSchema.shape]: z.ZodOptional<z.ZodType<z.infer<(typeof preferencesSchema.shape)[K]>>> }>,
     run(ctx, p) {
-      const changes = Object.fromEntries(Object.entries(p).filter(([, value]) => value !== undefined)) as Partial<Preferences>;
+      const { navigationOwn: ownPatch, ...given } = p as typeof p & { navigationOwn?: z.infer<typeof navigationOwnPatchSchema> };
+      const changes = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as Partial<Preferences>;
       for (const key of ['theme', 'systemDarkTheme', 'systemLightTheme'] as const) {
         const choice = changes[key];
         if (choice !== undefined) changes[key] = normaliseThemeChoice(choice);
@@ -54,6 +58,7 @@ export const preferencesCommands = [
         const own = densityKeys.some((key) => changes[key] !== undefined);
         const custom = own || changes.density === 'custom';
         const sizes = custom ? densityValues(app.preferences) : {};
+        if (ownPatch) changes.navigationOwn = mergeNavigationOwn(app.preferences.navigationOwn, ownPatch);
         return { ...app, preferences: { ...app.preferences, ...sizes, ...changes, ...(custom ? { density: 'custom' as const } : {}) } };
       });
       return ctx.get().preferences;

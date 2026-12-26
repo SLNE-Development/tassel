@@ -4,8 +4,8 @@ import type { shortcutsDe } from './shortcuts.de';
 export const shortcutsEn: typeof shortcutsDe = {
   triggers: { Mouse3: 'Middle button', MouseRight: 'Right button', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down' },
   refused: {
-    middle: 'The middle button orbits the camera.',
-    right: 'The right button orbits the camera and opens menus.',
+    middle: 'The middle button moves the camera (settings: Navigation).',
+    right: 'The right button moves the camera (settings: Navigation).',
     wheel: 'The wheel zooms. Hold Ctrl, Shift or Alt with it.',
   },
   hint: 'Press +, then keys, mouse button 4/5 or the wheel with Ctrl/Alt; Esc cancels.',
@@ -13,6 +13,8 @@ export const shortcutsEn: typeof shortcutsDe = {
   presets: { lowpo: 'Lowpo', blender: 'Like Blender' },
   alsoUsed: (list: string) => `Also used by: ${list}`,
   alsoUsedShort: 'also elsewhere',
+  deadShort: 'has no effect',
+  deadKeys: (keys: string) => `${keys}: the camera uses this mouse button with the chosen mouse navigation, so this binding does nothing.`,
   ownGroup: 'Own commands',
   disabled: (title: string) => `“${title}” is not enabled yet`,
   disabledHint: 'Enable the imported command in the list of keyboard shortcuts.',
