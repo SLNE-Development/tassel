@@ -10,11 +10,12 @@ import { MAX_INSTANCES } from '../project';
 import { resolveGroupId, resolveObjectId } from '../refs';
 import { seededRandom } from '../scatter/random';
 import { newId, own, uniqueName } from '../state';
-import { eulerMatrix, rotateAbout, roundVec3 } from '../transformMath';
+import { eulerMatrix, rotateAbout, roundScale, roundVec3 } from '../transformMath';
 import { keyInterpolations } from '../types';
 import type { AssetDef, DocState, InstanceItem, InstanceSet, Key, ObjectTrack, SceneObject, Transform, Vec3 } from '../types';
 import { whereParam } from './meta';
 import { FREE_ONLY } from '../formats';
+import { MAX_KEY_FRAME } from '../animation';
 import { defineCommand, docState, updateDocState, type AnyCommand, type CommandContext } from './registry';
 
 const num = z.number().finite();
@@ -363,8 +364,8 @@ export const instanceCommands = [
       inside: regionParam.optional(),
       where: whereParam.optional(),
       selected: z.boolean().default(false),
-      fromFrame: z.number().int().min(0),
-      toFrame: z.number().int().min(1),
+      fromFrame: z.number().int().min(0).max(MAX_KEY_FRAME),
+      toFrame: z.number().int().min(1).max(MAX_KEY_FRAME),
       translate: vec3.optional(),
       rotate: vec3.optional(),
       scale: z.union([num.positive(), vec3]).optional(),
@@ -410,7 +411,7 @@ export const instanceCommands = [
         const plain = base.rotation.every((v) => v === 0) && base.scale.every((v) => v === 1);
         const poseAt = (s: number): Transform => {
           let t = start;
-          if (scale) t = { ...t, scale: roundVec3(t.scale.map((v, a) => v * (1 + (scale[a] - 1) * s))) };
+          if (scale) t = { ...t, scale: t.scale.map((v, a) => roundScale(v * (1 + (scale[a] - 1) * s), v * scale[a])) as Vec3 };
           if (p.rotate) t = rotateAbout(t, t.position, eulerMatrix(p.rotate.map((a) => a * s) as Vec3));
           if (offset) {
             const position: Vec3 = [t.position[0] + offset[0] * s, t.position[1] + offset[1] * s, t.position[2] + offset[2] * s];
@@ -452,6 +453,8 @@ export const instanceCommands = [
         }
         tracks[item.id] = track;
       }
+      // A stagger can delay the last instances past what a file holds. Also true for NaN.
+      if (!(lastFrame <= MAX_KEY_FRAME)) throw new Error(`The last key would be beyond frame ${MAX_KEY_FRAME}; use a smaller stagger or an earlier toFrame`);
       const next: SceneObject = { ...set, instances: { ...set.instances!, tracks } };
       updateDocState(ctx, (s) => ({ ...s, objects: { ...s.objects, [set.id]: next }, animation: s.animation ?? animation }));
       return {

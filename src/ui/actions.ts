@@ -22,6 +22,7 @@ import { notifyError, notifyInfo, notifySuccess } from './toast';
 import { useUi } from './uiStore';
 import { uvActions } from './uv/uvActions';
 import { toggleLibraryPanel } from './library/libraryUi';
+import { notifyNotWritten, notifySavedResult } from './library/libraryNotices';
 import { toggleHistoryPanel } from './history/historyUi';
 import { resetLayout, useLayout } from './layout/layoutStore';
 import { pixelActionDefs } from './pixel/pixelActions';
@@ -183,9 +184,38 @@ export function requestCloseDoc(id: string, lockConfirmed = false): unknown {
   return execute('document.close', { id });
 }
 
-export async function saveActiveDoc(saveAs = false): Promise<boolean> {
-  const saved = await saveProject({ saveAs });
-  if (saved) notifySuccess(getT().toasts.saved, useApp.getState().docs[useApp.getState().activeDocId]?.name);
+/** A linked texture whose skipped painting keeps its document unsaved: write it by id, show its name. */
+export interface KeptTexture {
+  textureId: string;
+  name: string;
+}
+
+/**
+ * `onNotWritten` gets the names of the linked textures whose library file could not be written;
+ * `onSavedAsCopy` the path of the copy a changed file was saved as instead; `onKeptUnsaved` the names of the linked
+ * textures whose skipped painting keeps the document unsaved (saving again does not change that).
+ */
+export async function saveActiveDoc(
+  saveAs = false,
+  onNotWritten?: (textures: string[]) => void,
+  onSavedAsCopy?: (path: string) => void,
+  onKeptUnsaved?: (textures: KeptTexture[]) => void,
+): Promise<boolean> {
+  const id = useApp.getState().activeDocId;
+  let failed: { textureId: string; location: string }[] = [];
+  let kept: { textureId: string; location: string }[] = [];
+  const saved = await saveProject({
+    saveAs,
+    onSavedAsCopy,
+    onLibraryFailed: (list) => (failed = list),
+    onLibraryNotWritten: notifyNotWritten,
+    onLibraryUnsaved: (list) => (kept = list),
+  });
+  const doc = useApp.getState().docs[id];
+  if (kept.length > 0) onKeptUnsaved?.(kept.map(({ textureId, location }) => ({ textureId, name: doc?.state.textures[textureId]?.name ?? location })));
+  const notWritten = failed.map(({ textureId, location }) => doc?.state.textures[textureId]?.name ?? location);
+  if (notWritten.length > 0) onNotWritten?.(notWritten);
+  if (saved) notifySavedResult(doc, failed, doc?.name);
   return saved;
 }
 

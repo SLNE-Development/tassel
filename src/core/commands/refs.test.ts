@@ -9,6 +9,14 @@ import { runCommand, type AnyCommand, type CommandContext } from './registry';
 const byId = new Map<string, AnyCommand>(commands.map((c) => [c.id, c]));
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+/** The PNG with its header saying this size: commands refuse an image of another size than the texture's. */
+function sized(width: number, height = width): string {
+  const bytes = Buffer.from(PNG, 'base64');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes.toString('base64');
+}
+
 let app: AppState;
 let bakes: BakeRequest[];
 let framed: readonly string[] | null;
@@ -31,7 +39,7 @@ const ctx: CommandContext = {
     baker: {
       async bake(_state, request) {
         bakes.push(request);
-        return { data: PNG, coverage: 1, distance: 1 };
+        return { data: sized(request.size), coverage: 1, distance: 1 };
       },
     },
   },
@@ -194,7 +202,7 @@ describe('object, group and material names in the scene commands', () => {
   });
 
   it('texture and paint commands take the material by name', async () => {
-    ctx.services.imaging = { blank: async () => PNG, normalFromHeight: async () => PNG } as unknown as CommandContext['services']['imaging'];
+    ctx.services.imaging = { blank: async () => sized(16), normalFromHeight: async () => sized(16) } as unknown as CommandContext['services']['imaging'];
     try {
       const created = await run('paint.create_texture', { width: 16, height: 16, materialId: 'Rubber', slot: 'baseColor' });
       expect(state().materials[rubber].maps.baseColor).toBe(created.id);

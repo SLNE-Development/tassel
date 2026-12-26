@@ -4,7 +4,7 @@ import type { AppState } from '../types';
 import { documentCommands } from './document';
 import { runCommand, type AnyCommand, type CommandContext } from './registry';
 import { sceneCommands } from './scene';
-import { runCommandOn } from './targeting';
+import { documentTargeting, runCommandOn } from './targeting';
 import { startEntry, transactionCommands } from './transaction';
 
 const byId = new Map<string, AnyCommand>([...documentCommands, ...sceneCommands, ...transactionCommands].map((c) => [c.id, c]));
@@ -203,5 +203,203 @@ describe('transaction rollback and edits made meanwhile', () => {
     await run('history.begin_transaction', { label: 'tx' });
     await run('history.rollback_transaction', { label: 'tx' });
     expect(doc().future).toHaveLength(0);
+  });
+});
+
+// Writes a document the way the file_save tool does: serialize, write the file, mark it saved.
+async function save(id: string, filePath = 'a.tessel'): Promise<void> {
+  const { revision } = await agent('document.serialize', { id });
+  await agent('document.mark_saved', { id, filePath, revision });
+}
+
+describe('a rolled-back document is only saved if its file holds it (#123)', () => {
+  it('is unsaved when the batch saved, edited and saved it again', async () => {
+    await run('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    const before = doc().state;
+    expect(doc().dirty).toBe(false);
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    await agent('scene.add_primitive', { type: 'uv_sphere' });
+    await save(doc().id);
+    const newest = doc().savedState;
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().state).toBe(before);
+    expect(doc().dirty).toBe(true);
+    expect(doc().savedState).toBe(newest);
+  });
+
+  it('is unsaved when the batch saved it for the first time', async () => {
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().state.order).toHaveLength(0);
+    expect(doc().filePath).toBe('a.tessel');
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('is unsaved when the batch renamed it without saving', async () => {
+    await run('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.rename', { id: doc().id, name: 'Renamed' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().name).toBe('Renamed');
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('is unsaved when it lost its file meanwhile', async () => {
+    await run('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    // What "detach from file" does in the project list.
+    app = { ...app, docs: { ...app.docs, [doc().id]: { ...doc(), filePath: null, dirty: true } } };
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().filePath).toBeNull();
+    expect(doc().dirty).toBe(true);
+  });
+
+  it('stays saved when nothing was written to the file but the same content', async () => {
+    await run('scene.add_primitive', { type: 'cube' });
+    await save(doc().id);
+    await agent('history.begin_transaction', { label: 'tx' });
+    await save(doc().id);
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().dirty).toBe(false);
+  });
+
+  it('stays unsaved when it was unsaved before', async () => {
+    await run('scene.add_primitive', { type: 'cube' });
+    expect(doc().dirty).toBe(true);
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(doc().dirty).toBe(true);
+  });
+});
+
+describe('a rolled-back transaction leaves a document open (#123)', () => {
+  it('opens an empty one when the user closed the only other tab', async () => {
+    const first = doc().id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    const created = (await agent('document.new', { name: 'B' })).id;
+    await agent('scene.add_primitive', { type: 'cube' });
+    await run('document.close', { id: first }); // the user (the tab it was closed in is the only other one)
+    expect(app.docOrder).toEqual([created]);
+    await agent('history.rollback_transaction', { label: 'tx' });
+    expect(app.docOrder).toHaveLength(1);
+    expect(app.docs[created]).toBeUndefined();
+    expect(app.docs[app.activeDocId]).toBeDefined();
+  });
+});
+
+describe('a rollback tells what it could not put back (#123)', () => {
+  it('lists a document somebody closed and says the rollback did nothing when that was all', async () => {
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' }, other);
+    await run('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'other' }] });
+    expect(result.reason).toMatch(/closed/);
+  });
+
+  it('says so when the batch itself closed a document it had edited', async () => {
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' }, other);
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
+    expect(result.reason).toMatch(/batch itself/);
+  });
+
+  it('lists a document the batch only closed, next to the ones put back', async () => {
+    const first = doc().id;
+    const before = doc().state;
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: true, restored: 1, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
+    expect(app.docs[first].state).toBe(before);
+  });
+
+  it('keeps the empty document that opened when the batch closed the last tab, and says nothing was undone', async () => {
+    const first = doc().id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: first });
+    const placeholder = doc().id;
+    expect(placeholder).not.toBe(first);
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, closed: 0, notRestored: [{ id: first, closedBy: 'batch' }] });
+    expect(app.docOrder).toEqual([placeholder]);
+  });
+
+  it('closes that empty document again when the batch edited it', async () => {
+    const first = doc().id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: first });
+    const placeholder = doc().id;
+    await agent('scene.add_primitive', { type: 'cube' });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: true, closed: 1 });
+    expect(app.docs[placeholder]).toBeUndefined();
+    expect(app.docOrder).toHaveLength(1);
+    expect(doc().state.order).toHaveLength(0);
+  });
+
+  it('is not a rollback when the batch only closed a document', async () => {
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: false, notRestored: [{ id: other, name: 'Zwei', closedBy: 'batch' }] });
+  });
+
+  it('is rolled back, with the closed document listed, when others were put back', async () => {
+    const first = doc().id;
+    const before = doc().state;
+    const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    await agent('scene.add_primitive', { type: 'cube' }, other);
+    await run('document.close', { id: other });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toMatchObject({ rolledBack: true, restored: 1, notRestored: [{ id: other, name: 'Zwei', closedBy: 'other' }] });
+    expect(app.docs[first].state).toBe(before);
+  });
+
+  it('reports nothing extra when everything was put back', async () => {
+    await agent('history.begin_transaction', { label: 'tx' });
+    await agent('scene.add_primitive', { type: 'cube' });
+    const result = await agent('history.rollback_transaction', { label: 'tx' });
+    expect(result).toEqual({ rolledBack: true, restored: 1, closed: 0 });
+  });
+});
+
+describe('the transaction calls do not need their target document (#123)', () => {
+  it('ignores a documentId', () => {
+    for (const id of ['history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']) expect(documentTargeting(id)).toBe('ignored');
+  });
+
+  it('rolls back and commits although the document the batch was started for was closed', async () => {
+    for (const end of ['rollback', 'commit']) {
+      app = createAppState();
+      const target = doc().id;
+      const other = (await run('document.new', { name: 'Zwei', activate: false })).id;
+      await runCommandOn(byId.get('history.begin_transaction')!, ctx, { label: end }, target);
+      await runCommandOn(byId.get('scene.add_primitive')!, ctx, { type: 'cube' }, other);
+      await run('document.close', { id: target });
+      await expect(runCommandOn(byId.get(`history.${end}_transaction`)!, ctx, { label: end }, target)).resolves.toBeDefined();
+      // The transaction is over: a second call finds none.
+      await expect(run(`history.${end}_transaction`, { label: end })).rejects.toThrow(/No transaction/);
+    }
   });
 });

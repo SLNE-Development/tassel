@@ -18,6 +18,8 @@ pub const CALL_EVENT: &str = "mcp://call";
 /// Sent when a call timed out, so the editor can drop it if it has not started yet: `{ requestId }`.
 pub const CANCEL_EVENT: &str = "mcp://cancel";
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Part of the error of a call that ran out of time; the editor may still finish it.
+pub const NO_ANSWER: &str = "did not answer";
 /// The "time limit" of a call that must never be given up on or withdrawn: the calls that open and close a
 /// transaction (see `batch::transaction_call`).
 pub const UNLIMITED: Duration = Duration::MAX;
@@ -30,7 +32,7 @@ const RELOADED: &str = "The editor window was reloaded before it answered. The c
 /// waited behind other commands.
 pub fn timeout_message(command: &str, timeout: Duration) -> String {
   format!(
-    "The editor did not answer \"{command}\" within {} seconds. If the call was still waiting behind another command, it was withdrawn and will not run. If it had already started, it cannot be stopped and may still finish: check the document before repeating it.",
+    "The editor {NO_ANSWER} \"{command}\" within {} seconds. If the call was still waiting behind another command, it was withdrawn and will not run. If it had already started, it cannot be stopped and may still finish: check the document before repeating it.",
     timeout.as_secs()
   )
 }

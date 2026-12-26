@@ -1,8 +1,7 @@
 // Blockbench project (.bbmodel, plain JSON) -> a Tessel document. Written from the public description of the
 // JSON layout only. java_block projects become Minecraft Java documents (through the Java model importer);
 // every other model format becomes a free document with the group rotations baked into the objects.
-import { imageSize } from '../imageInfo';
-import { defaultMaterial } from '../materials';
+import { defaultMaterial, imageDimensions, replaceUnusableImages } from '../materials';
 import { cuboidMesh, freeName, syncCuboidObject } from '../minecraft/cuboid';
 import { MISSING_TEXTURE_PNG, importJavaModel } from '../minecraft/javaImport';
 import { emptyDocState, newId, uniqueName } from '../state';
@@ -99,16 +98,11 @@ function readTextures(raw: unknown, images: BbImportImages, warnings: string[]):
     }
     const name = str(t.name, `texture_${index}`);
     if (data === null) warnings.push(`Texture "${name}" has no image data and was not found next to the project file; a placeholder is shown instead`);
-    else if (width === null || height === null) {
-      try {
-        const size = imageSize(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
-        if (size) {
-          width ??= size.width;
-          height ??= size.height;
-        }
-      } catch {
-        /* size stays unknown */
-      }
+    // What the project says may not be the size of the image; a file with such a texture would not open.
+    if (data !== null) {
+      const size = imageDimensions(data, width ?? 0, height ?? 0);
+      width = size.width || null;
+      height = size.height || null;
     }
     return {
       index,
@@ -271,7 +265,7 @@ export function importBbmodel(text: string, opts: { name?: string; images?: BbIm
   const ctx: Ctx = { root, elements, textures, tree, res, boxUvDefault: meta.box_uv === true, warnings, name: opts.name };
   const result = isJava ? buildJava(ctx) : buildFree(ctx);
   return {
-    state: result.state,
+    state: { ...result.state, textures: replaceUnusableImages(result.state.textures, warnings) },
     report: { format: isJava ? 'minecraft_java' : 'free', modelFormat, formatVersion, elements: result.count, dropped, warnings },
   };
 }

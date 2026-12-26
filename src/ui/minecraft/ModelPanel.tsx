@@ -10,7 +10,7 @@ import { dispatch } from '../actions';
 import { PickMenu, Segmented, Switch } from '../controls';
 import { ScrubField } from '../ScrubField';
 import { addTextureFromFile, textureAccept, useThumbnail } from '../textureFiles';
-import { addLibraryTexture, setLibraryPanelOpen } from '../library/libraryUi';
+import { addLibraryTexture, linkAllTextures, setLibraryPanelOpen } from '../library/libraryUi';
 import { LinkBadge, TextureLinkBar, useTextureDrop } from '../library/TextureLinkBar';
 import { notifyError } from '../toast';
 import { ParentSection } from '../modelImport/ParentSection';
@@ -207,7 +207,7 @@ export function TexturesPanel() {
         </button>
       </div>
       {unlinked && isTauri() && (
-        <button className={smallButton} onClick={() => void dispatch('library.link_all', {})}>
+        <button className={smallButton} onClick={() => void linkAllTextures().catch(notifyError)}>
           <Link2 size={14} strokeWidth={1.75} />
           {tl.linkAll}
         </button>

@@ -812,14 +812,9 @@ describe('project files with paint layers', () => {
     const other = Buffer.from(await encodePng(new Uint8ClampedArray(16 * 32 * 4), 16, 32)).toString('base64');
     const invalid = 'Not a valid Tessel file: ';
     expect(parse(() => {})).not.toThrow();
-    expect(parse((t) => (t.layers[1].data = other))).toThrow(`${invalid}texture "Skin": paint layer "Details" is 16 x 32 pixels, but the texture is 32 x 32`);
-    expect(parse((t) => (t.layers[1].data = JPEG))).toThrow(`${invalid}texture "Skin": paint layer "Details" is not a valid PNG image`);
-    expect(parse((t) => (t.layers[0].data = ''))).toThrow(`${invalid}texture "Skin": paint layer "Base" is not a valid PNG image`);
-    expect(parse((t) => (t.layers[0].data = 'iVBORw0KGgo='))).toThrow(`${invalid}texture "Skin": paint layer "Base" is not a valid PNG image`);
-    expect(parse((t) => (t.layers[0].data = '!!!!'))).toThrow('paint layer "Base" is not a valid PNG image');
-    expect(parse((t) => (t.layers = []))).toThrow(`${invalid}texture "Skin": has an empty list of paint layers`);
+    // A layer that does not fit is dropped, and the file says so.
+    expect(parse((t) => (t.layers[1].data = other))().dropped).toEqual([{ kind: 'repaired', what: 'lost_layers', count: 1 }]);
     expect(parse((t) => (t.layers[1].id = t.layers[0].id))).toThrow(`${invalid}texture "Skin": has two paint layers with the same id`);
-    expect(parse((t) => (t.mimeType = 'image/jpeg'))).toThrow(/texture "Skin"/);
     for (const edit of [
       (l: Record<string, unknown>) => (l.blend = 'darken'),
       (l: Record<string, unknown>) => (l.opacity = 1.5),
@@ -834,9 +829,9 @@ describe('project files with paint layers', () => {
     expect(parse((t) => (t.layers = 'none' as never))).toThrow(invalid);
   });
 
-  it('rejects a texture whose declared size is not the size of its image', async () => {
+  it('takes the size of the image for a texture that declares another', async () => {
     await imported(solid(4, [1, 2, 3, 255]), 2, 2);
-    expect(parse((t) => (t.width = 1))).toThrow('Not a valid Tessel file: texture "Imported": is 2 x 2 pixels according to its image data, not 1 x 2');
-    expect(parse((t) => (t.height = 4096))).toThrow(/is 2 x 2 pixels according to its image data, not 2 x 4096/);
+    const repaired = parse((t) => (t.height = 4096))();
+    expect(Object.values(repaired.state.textures)).toMatchObject([{ width: 2, height: 2 }]);
   });
 });

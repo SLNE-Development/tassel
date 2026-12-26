@@ -9,6 +9,14 @@ import { execute, services, useApp } from './store';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = (id: string, params?: unknown, documentId?: string): Promise<any> => execute(id, params, documentId === undefined ? undefined : { documentId });
 
+/** A 1 x 1 PNG whose header says 16 x 16: commands refuse a baked image of another size than the texture's. */
+function bakedImage(): string {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  bytes.writeUInt32BE(16, 16);
+  bytes.writeUInt32BE(16, 20);
+  return bytes.toString('base64');
+}
+
 const app = () => useApp.getState();
 const docOf = (id: string) => app().docs[id];
 
@@ -280,7 +288,7 @@ describe('execute with documentId', () => {
       bake: () =>
         new Promise((resolve) => {
           started();
-          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
         }),
     };
     try {
@@ -314,7 +322,7 @@ describe('execute with documentId', () => {
       bake: () =>
         new Promise((resolve) => {
           started();
-          release = () => resolve({ data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', coverage: 1, distance: 1 });
+          release = () => resolve({ data: bakedImage(), coverage: 1, distance: 1 });
         }),
     };
     try {
@@ -347,7 +355,8 @@ describe('documentTargeting', () => {
     expect(byKind['as-param']).toEqual(['app.get_state']);
     // An `as-param` command must really have the parameter the per-call documentId is handed to.
     for (const id of byKind['as-param']) expect(commands.find((c) => c.id === id)!.params.shape, id).toHaveProperty('documentId');
-    expect(byKind.ignored.every((id) => /^(document|preferences|app|jobs?)\./.test(id))).toBe(true);
+    expect(byKind.ignored.every((id) => /^(document|preferences|app|jobs?)\./.test(id) || /^history\.(begin|commit|rollback)_transaction$/.test(id))).toBe(true);
+    expect(byKind.ignored).toEqual(expect.arrayContaining(['history.begin_transaction', 'history.commit_transaction', 'history.rollback_transaction']));
     expect(byKind.scoped).toEqual(
       expect.arrayContaining([
         'scene.add_primitive',

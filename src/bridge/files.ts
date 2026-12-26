@@ -2,8 +2,15 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { execute, selectActiveDoc, useApp } from '../app/store';
 import { factoryModelName } from '../core/modelFiles';
+import { isProjectPath } from '../core/project';
 import { importFormats, type ExportFormat, type ExportResult, type ImportFormat } from '../core/types';
 import { documentName, getT } from '../i18n';
+import { samePath } from '../ui/projects/projectModel';
+import { assertNotRewriting, detachReplaced } from '../ui/projects/projectsStore';
+import { suggestedFileName } from './fileNames';
+import { rememberDiskTime } from './fileTimes';
+import { openOrActivate } from './openFile';
+import { confirmSaveOver } from './saveGuard';
 
 const projectFilter = () => ({ name: getT().files.project, extensions: ['tessel'] });
 
@@ -28,39 +35,81 @@ function withExtension(path: string, extension: string): string {
   return path.toLowerCase().endsWith(`.${extension}`) ? path : `${path}.${extension}`;
 }
 
-/** Characters that are not allowed in Windows file names are replaced so the dialog accepts the suggestion. */
-function suggestedFileName(name: string, extension: string): string {
-  const safe = name.replace(/[<>:"/\\|?*]/g, '_').trim() || getT().documents.untitled;
-  return `${safe}.${extension}`;
-}
-
-/** Shows an open dialog and loads the chosen .tessel project into a new tab. */
+/** Shows an open dialog and loads the chosen .tessel project into a new tab, or shows its tab if it is open already. */
 export async function openProject(): Promise<void> {
   requireDesktop();
   const path = await open({ multiple: false, directory: false, filters: [projectFilter()] });
   if (!path) return;
-  const json = await invoke<string>('read_text_file', { path });
-  await execute('document.load', { json, filePath: path, name: fileStem(path) });
+  await openOrActivate(path, () => invoke<string>('read_text_file', { path }), { name: fileStem(path) });
 }
 
-/** Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled. */
-export async function saveProject(opts?: { saveAs?: boolean }): Promise<boolean> {
+/** The suggestion for a copy of the project file `path`, next to it: "<stem> (copy).tessel". */
+function copyPath(path: string): string {
+  const folder = path.slice(0, path.length - fileName(path).length);
+  return folder + suggestedFileName(`${fileStem(path)} (${getT().files.copySuffix})`, 'tessel');
+}
+
+/** The `library` of the result of `document.mark_saved`: the linked textures that were written, failed or were not written over a file the document does not know. */
+export interface LibrarySaveReport {
+  written: { textureId: string; location: string }[];
+  failed: { textureId: string; location: string; error: string }[];
+  skipped?: { textureId: string; location: string; reason: string; code: 'differs' | 'refused' | 'sameFile' | 'sourceUnavailable'; file: string }[];
+}
+
+/**
+ * Saves the active document; asks for a path if it has none or `saveAs` is set. Resolves false if cancelled.
+ * `changedOnDisk` (set when the file changed and the user chose another file) offers a copy next to it and refuses the
+ * changed file itself (throws); `onSavedAsCopy` gets the path of such a copy.
+ */
+export async function saveProject(opts?: {
+  saveAs?: boolean;
+  changedOnDisk?: boolean;
+  onSavedAsCopy?: (path: string) => void;
+  onLibraryFailed?: (failed: { textureId: string; location: string }[]) => void;
+  /** What the save did not write of the linked library textures (not called when it wrote all or none was to be written). */
+  onLibraryNotWritten?: (documentId: string, library: LibrarySaveReport) => void;
+  /** Linked textures whose skipped painting keeps the document unsaved: saving again does not help, only writing them to the library does. */
+  onLibraryUnsaved?: (textures: { textureId: string; location: string }[]) => void;
+}): Promise<boolean> {
   requireDesktop();
   const current = selectActiveDoc(useApp.getState());
-  let path = opts?.saveAs ? null : current.filePath;
-  if (!path) {
+  // A path set over MCP may name another file (a model .json, a .gltf): never write over that with project text.
+  const own = current.filePath && isProjectPath(current.filePath) ? current.filePath : null;
+  let path = opts?.saveAs ? null : own;
+  if (path) {
+    // The file of the document: changed on disk since it was read or written?
+    const choice = await confirmSaveOver(current.id, path);
+    if (choice === 'cancel') return false;
+    if (choice === 'saveAs') return saveProject({ ...opts, saveAs: true, changedOnDisk: true });
+  } else {
+    const changed = opts?.changedOnDisk === true && own !== null;
     const chosen = await save({
-      defaultPath: current.filePath ?? suggestedFileName(documentName(current), 'tessel'),
+      defaultPath: changed ? copyPath(own) : (own ?? suggestedFileName(documentName(current), 'tessel')),
       filters: [projectFilter()],
+      ...(changed ? { title: getT().dialogs.changedOnDiskTitle } : {}),
     });
     if (!chosen) return false;
     path = withExtension(chosen, 'tessel');
+    // The file that changed is only replaced when the user said Overwrite, not by picking it here.
+    if (changed && samePath(path, own)) throw new Error(getT().files.changedFileKept);
   }
   // Serialize after the dialog, by id: the document the user was asked about is the one that gets written.
   // Compact encoding (core/fileFormat.ts); the backend also gzips large project files.
-  const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string };
+  const doc = (await execute('document.serialize', { id: current.id, compact: true })) as { id: string; json: string; revision: string };
+  assertNotRewriting([path]);
   await invoke('write_text_file', { path, contents: doc.json });
-  await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path) });
+  // Other tabs of this file hold its old content: saving one of them must not undo this write.
+  detachReplaced([path], doc.id);
+  await rememberDiskTime(doc.id, path);
+  // With the revision, what changed while the file was written stays unsaved.
+  const marked = (await execute('document.mark_saved', { id: doc.id, filePath: path, name: fileStem(path), revision: doc.revision })) as {
+    library?: LibrarySaveReport;
+    unsavedTextures?: { textureId: string; location: string }[];
+  };
+  if (marked.library?.failed.length) opts?.onLibraryFailed?.(marked.library.failed);
+  if (marked.library?.skipped?.length) opts?.onLibraryNotWritten?.(doc.id, marked.library);
+  if (marked.unsavedTextures?.length) opts?.onLibraryUnsaved?.(marked.unsavedTextures);
+  if (opts?.changedOnDisk) opts.onSavedAsCopy?.(path);
   return true;
 }
 
@@ -85,6 +134,8 @@ export async function exportFile(format: ExportFormat, opts?: { selectionOnly?: 
   // Like the MCP export (src-tauri/src/tools.rs): the machine data of a factory model is not overwritten.
   const model = factoryModelName(path);
   if (model !== null) throw new Error(getT().files.factoryExport(fileName(path), model));
+  // A Minecraft model may be an open document's file.
+  if (format === 'json') assertNotRewriting([path]);
 
   if (format === 'obj') {
     // The .obj names its side files after itself, so it is written again for the chosen name.
