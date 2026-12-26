@@ -4,6 +4,7 @@ import { frameCount } from '../../core/minecraft/paintRegions';
 import type { MirrorAxis } from '../../core/minecraft/paintRegions';
 import type { BrushShape, CopyBrushMode, PixelBlendMode, PixelRect, Px, SelectMode } from '../../core/pixelOps';
 import type { DocState, PaintLayer, Texture } from '../../core/types';
+import { followPreferences } from '../followPreferences';
 
 // Transient state of pixel painting (the paint workspace of Minecraft documents): the tools and their
 // options, the colours, what is painted on, and the selection. Nothing here is part of the document.
@@ -127,6 +128,15 @@ export const usePixel = create<PixelUiState>(() => ({
   playing: false,
   selection: null,
 }));
+
+// The brush and the view options start from the settings (and follow them when they change).
+followPreferences(usePixel, {
+  size: (p) => p.pixelBrushSize,
+  shape: (p) => p.pixelBrushShape,
+  pixelPerfect: (p) => p.pixelPerfect,
+  grid: (p) => p.pixelGrid,
+  tiled: (p) => p.pixelTiled,
+});
 
 /** Replaces the palette and keeps it for the next start. */
 export function setPalette(palette: readonly string[]): void {
