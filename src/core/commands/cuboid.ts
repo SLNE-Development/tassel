@@ -38,7 +38,7 @@ function faceTexture(state: DocState, ref: string): { id: string; variable?: str
   const java = state.textures[id].java;
   const other =
     !own(state.textures, ref) &&
-    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && state.java?.textureRefs?.[ref] !== undefined));
+    (java?.aliases?.includes(ref) || (ref === 'particle' && state.java?.particle === id) || (ref !== java?.key && Object.hasOwn(state.java?.textureRefs ?? {}, ref)));
   return { id, ...(other ? { variable: ref } : {}) };
 }
 

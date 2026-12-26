@@ -1,6 +1,8 @@
 import { useApp } from '../../app/store';
 import { frameCount } from '../../core/minecraft/paintRegions';
 import type { Adjustment, SelectionShape } from '../../core/pixelOps';
+import { getT } from '../../i18n';
+import { notifyInfo } from '../toast';
 import { runPixel } from './pixelActions';
 import { pixelSession } from './pixelSession';
 import { currentPixelTexture, pixelLayer, usePixel } from './pixelStore';
@@ -49,6 +51,14 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
   // The frame under the preview stays, as while it is painted on.
   usePixel.setState({ playing: false });
   const target = wanted();
+  // What the user picks (document, texture, layer), not what that resolves to: a texture removed from outside is no choice.
+  const pickedTexture = () => {
+    const { textureId, activeLayer } = usePixel.getState();
+    const { activeDocId, docs } = useApp.getState();
+    return JSON.stringify([activeDocId, textureId, textureId ? null : docs[activeDocId]?.state.activeId, activeLayer[openedTexture ?? '']]);
+  };
+  const openedTexture = currentPixelTexture()?.id;
+  const picked = pickedTexture();
   const still = !currentPixelTexture()?.animation;
   let limited = framed;
   let adjust: Adjustment | null = null;
@@ -102,7 +112,10 @@ export function openAdjustPreview(selection: SelectionShape[] | undefined, gone:
     gone();
   };
   const check = () => {
-    if (open && stale()) end();
+    if (!open || !stale()) return;
+    // Another texture or document is the user's own choice; the same one changing is not, and gets a word.
+    if (pickedTexture() === picked) notifyInfo(getT().pixel.panel.adjustClosed, getT().pixel.panel.adjustClosedHint);
+    end();
   };
   const offs = [
     useApp.subscribe(check),

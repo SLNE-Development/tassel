@@ -16,7 +16,7 @@ import { blankFace, freeName, syncCuboidObject, withFaceTexture } from './cuboid
 import { textureLocation } from './javaExport';
 import { MISSING_TEXTURE_PNG, importJavaModel, parseLocation } from './javaImport';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable, textureEntry, textureNames, usedVariables } from './textures';
+import { followVariable, setVariable, textureEntry, textureNames, usedVariables } from './textures';
 
 /** Where parent models and their textures come from. Missing files resolve to null. */
 export interface JavaModelSource {
@@ -52,7 +52,7 @@ export function resolveVariables(textures: Readonly<Record<string, string>>): Re
   for (const key of Object.keys(textures)) {
     const value = followVariable(textures, `#${key}`);
     const id = value.startsWith('#') ? null : normaliseId(value);
-    if (id) out[key] = id;
+    if (id) setVariable(out, key, id);
   }
   return out;
 }
@@ -133,7 +133,7 @@ export async function resolveParentChain(
           warnings.push(`Texture variable "${k}" of parent model "${chain[index]}" is neither a location nor an object with a "sprite" and was left out`);
           continue;
         }
-        textures[k] = entry.sprite;
+        setVariable(textures, k, entry.sprite);
         extras.delete(k);
         if (entry.extra && Object.keys(entry.extra).length > 0) extras.set(k, Object.keys(entry.extra));
       }
@@ -171,11 +171,11 @@ export function ownVariables(state: DocState): Record<string, string> {
   const out: Record<string, string> = {};
   for (const texture of Object.values(state.textures)) {
     if (!texture.java) continue;
-    for (const name of [texture.java.key, ...(texture.java.aliases ?? [])]) out[name] = textureLocation(texture);
+    for (const name of [texture.java.key, ...(texture.java.aliases ?? [])]) setVariable(out, name, textureLocation(texture));
   }
   const particle = state.java?.particle;
   if (particle && Object.hasOwn(state.textures, particle)) out.particle = textureLocation(state.textures[particle]);
-  for (const [key, value] of Object.entries(state.java?.textureRefs ?? {})) if (!Object.hasOwn(out, key)) out[key] = value;
+  for (const [key, value] of Object.entries(state.java?.textureRefs ?? {})) if (!Object.hasOwn(out, key)) setVariable(out, key, value);
   return out;
 }
 
@@ -225,7 +225,7 @@ export function inheritedElementsState(state: DocState): DocState | null {
   const variables: Record<string, string> = {};
   for (const [key, texture] of textures) {
     const id = normaliseId(textureLocation(texture)) ?? textureLocation(texture);
-    variables[key] = id;
+    setVariable(variables, key, id);
     images[id] = { data: texture.data, width: texture.width, height: texture.height };
   }
   const json = { textures: variables, elements: inherited.elements, ...(inherited.textureSize ? { texture_size: inherited.textureSize } : {}) };
@@ -387,9 +387,9 @@ export function mergeInherited(state: DocState): { state: DocState; elements: nu
     const seen = new Set<string>();
     while (!names.has(name) && !seen.has(name)) {
       seen.add(name);
-      const value = Object.hasOwn(refs, name) ? refs[name] : inherited.textures[name];
+      const value = Object.hasOwn(refs, name) ? refs[name] : Object.hasOwn(inherited.textures, name) ? inherited.textures[name] : undefined;
       if (!value?.startsWith('#')) break;
-      refs[name] = value;
+      setVariable(refs, name, value);
       keys.add(name);
       name = value.slice(1);
     }

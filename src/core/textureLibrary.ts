@@ -3,6 +3,7 @@
 // *link* to by resource location instead of embedding a copy for good. DOM-free and I/O-free: the
 // files are reached through `TextureLibraryService` (implemented in src/texlib).
 
+import { textureEntry } from './minecraft/textures';
 import { parseResourceLocation } from './minecraftAssets';
 import type { Doc, DocState, Texture } from './types';
 
@@ -479,13 +480,16 @@ export function fingerprint(data: string): string {
 
 /**
  * A model JSON with every texture reference to `from` changed to `to` (short form for minecraft), or
- * null when it has none. Only values of the "textures" object count; the file keeps its formatting
- * where the references can be replaced in place.
+ * null when it has none. Only entries of the "textures" object count, written as a string or as an object
+ * with a "sprite"; the file keeps its formatting where the references can be replaced in place. A leading
+ * byte order mark is ignored for reading and kept.
  */
 export function rewriteModelTextures(text: string, from: TextureLink, to: TextureLink): string | null {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const body = text.slice(bom.length);
   let model: unknown;
   try {
-    model = JSON.parse(text);
+    model = JSON.parse(body);
   } catch {
     return null;
   }
@@ -493,31 +497,39 @@ export function rewriteModelTextures(text: string, from: TextureLink, to: Textur
   const textures = (model as Record<string, unknown>).textures;
   if (!textures || typeof textures !== 'object' || Array.isArray(textures)) return null;
   const forms = new Set([linkLocation(from), shortLinkLocation(from)]);
-  const matches = (value: unknown) => {
-    if (typeof value !== 'string' || value.startsWith('#')) return false;
-    const link = tryTextureLocation(value);
-    return !!link && sameLink(link, from) && forms.has(value);
+  const matchingSprite = (value: unknown): string | null => {
+    const sprite = textureEntry(value)?.sprite;
+    if (sprite === undefined || sprite.startsWith('#')) return null;
+    const link = tryTextureLocation(sprite);
+    return link && sameLink(link, from) && forms.has(sprite) ? sprite : null;
   };
-  const keys = Object.keys(textures).filter((k) => matches((textures as Record<string, unknown>)[k]));
-  if (keys.length === 0) return null;
-  const replacement = JSON.stringify(shortLinkLocation(to));
+  const sprites = new Map(Object.entries(textures).flatMap(([key, value]) => {
+    const sprite = matchingSprite(value);
+    return sprite === null ? [] : [[key, sprite] as const];
+  }));
+  if (sprites.size === 0) return null;
+  const replacement = shortLinkLocation(to);
   // In place: each matching string literal must appear exactly as often as the textures object holds it.
-  let out = text;
+  let out = body;
   let inPlace = true;
-  for (const form of new Set(keys.map((k) => (textures as Record<string, string>)[k]))) {
+  for (const form of new Set(sprites.values())) {
     const literal = JSON.stringify(form);
     const count = out.split(literal).length - 1;
-    const expected = keys.filter((k) => (textures as Record<string, string>)[k] === form).length;
+    const expected = [...sprites.values()].filter((s) => s === form).length;
     if (count !== expected) {
       inPlace = false;
       break;
     }
-    out = out.split(literal).join(replacement);
+    out = out.split(literal).join(JSON.stringify(replacement));
   }
-  if (inPlace) return out;
-  const next = { ...(model as Record<string, unknown>), textures: { ...textures } as Record<string, unknown> };
-  for (const k of keys) (next.textures as Record<string, unknown>)[k] = shortLinkLocation(to);
-  return `${JSON.stringify(next, null, 2)}\n`;
+  if (inPlace) return bom + out;
+  // Entries are rebuilt with fromEntries: a variable called "__proto__" must stay an own key.
+  const entries = Object.entries(textures).map(([key, value]) => {
+    if (!sprites.has(key)) return [key, value] as const;
+    return [key, typeof value === 'string' ? replacement : { ...(value as object), sprite: replacement }] as const;
+  });
+  const next = { ...(model as Record<string, unknown>), textures: Object.fromEntries(entries) };
+  return `${bom}${JSON.stringify(next, null, 2)}\n`;
 }
 
 /** A .tessel file whose textures linked to `from` now link to `to`, or null when it has none. */

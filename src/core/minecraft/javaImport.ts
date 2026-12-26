@@ -12,7 +12,7 @@ import { blankFace, createCuboid, syncCuboidObject } from './cuboid';
 import { displayIssues } from './display';
 import { defaultJavaSettings } from './schema';
 import { modelToWorld, subVec, tidy } from './space';
-import { followVariable, textureEntry, type TextureEntry } from './textures';
+import { followVariable, setVariable, textureEntry, type TextureEntry } from './textures';
 import { fromMinecraftRotation } from './transforms';
 import { DEFAULT_VERSION, inRange, isJavaVersion, type Ranged } from './versions';
 
@@ -314,7 +314,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     const end = followVariable(variables, sprite);
     if (end.startsWith('#')) {
       // Defined by the parent model (or a cycle): kept as a reference and written back on export.
-      textureRefs[key] = sprite;
+      setVariable(textureRefs, key, sprite);
       if (hasExtra(alias)) warnings.push(`Texture variable "${key}" refers to "${sprite}"; its "${Object.keys(extra!).join('", "')}" cannot be kept`);
       const last = end.slice(1);
       if (Object.hasOwn(variables, last)) warnings.push(`Texture variable "${key}" is part of a cycle of references and has no texture`);
@@ -326,9 +326,9 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
     const location = locations.get(end)!;
     // The same image with other fields is another texture, which keeps them.
     if (hasExtra(alias) && locationKey(location, extra) !== locationKey(location, textures[end].java!.extra)) {
-      variables[key] = define(key, location, extra);
+      setVariable(variables, key, define(key, location, extra));
     } else {
-      textureRefs[key] = sprite;
+      setVariable(textureRefs, key, sprite);
       textureIds.set(key, end);
       if (key === 'particle') particle = end;
     }
@@ -339,7 +339,7 @@ export function importJavaModel(text: string, opts: JavaImportOptions = {}): Jav
       const faces = isObject(element) && isObject(element.faces) ? Object.values(element.faces) : [];
       for (const face of faces) {
         const variable = isObject(face) && typeof face.texture === 'string' ? face.texture.replace(/^#/, '') : null;
-        const location = variable !== null ? opts.inheritedTextures[variable] : undefined;
+        const location = variable !== null && Object.hasOwn(opts.inheritedTextures, variable) ? opts.inheritedTextures[variable] : undefined;
         if (variable === null || location === undefined || textureIds.has(variable) || location.startsWith('#')) continue;
         // A reference of the model to a variable of the parent stays one; the texture gets the parent's name.
         const name = followVariable(textureRefs, `#${variable}`).replace(/^#/, '');
